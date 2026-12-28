@@ -1646,10 +1646,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           </div>
           <div class="bfld" id="openingField">
             <div class="with-btn">
-              <label for="openingLine" data-i18n="f_opening"></label>
+              <label for="openingLine"><span data-i18n="f_opening"></span> <small id="openingNow" class="muted"></small></label>
               <button type="button" class="btn xs" id="btnOpeningHear" data-i18n="b_opening_hear"></button>
             </div>
-            <input type="text" id="openingLine" dir="auto" autocomplete="off" />
+            <input type="text" id="openingLine" dir="auto" autocomplete="off" aria-describedby="openingAi" />
             <div class="help" id="openingAi" hidden data-i18n="f_opening_ai"></div>
             <div class="pv"><span class="pv-status" id="pvOpeningStatus" aria-live="polite"></span></div>
             <audio id="pvOpeningAudio" controls preload="none" hidden></audio>
@@ -6350,7 +6350,12 @@ function clipOpening(raw) {
   }
   return out;
 }
-const cleanOpening = (raw) => clipOpening(raw).trim();
+function openingHasSpeech(s) {
+  const t = String(s || "");
+  try { return /[\p{Alphabetic}\p{Number}\p{Extended_Pictographic}]/u.test(t); }
+  catch (e) { return /[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/.test(t); }
+}
+const cleanOpening = (raw) => { const t = clipOpening(raw).trim(); return openingHasSpeech(t) ? t : ""; };
 function openingShopOn() { return !!(S && S.shop_mode); }
 function openingKey() {
   const who = pickedStyle() === "persona" ? "persona" : "assistant";
@@ -6364,10 +6369,17 @@ function openingCallLang() {
   const lang = ($("f-language") && $("f-language").value) || (S && S.language) || "";
   return lang === "__more__" ? (S && S.language) || "" : lang;
 }
+function openingLinesFor(lang) {
+  const all = S && S.opening_shop_lines_by_lang;
+  if (all && all[lang]) return all[lang];
+  if (S && S.language === lang) return S.opening_shop_lines;
+  return null;
+}
 function openingPlaceholder() {
-  const lines = S && S.opening_shop_lines;
+  const lang = openingCallLang();
+  const lines = openingLinesFor(lang);
   if (!openingShopOn() || !lines) return t("f_opening_ph");
-  const yue = S.home_speak === "yue" && String(openingCallLang()).startsWith("zh");
+  const yue = S.home_speak === "yue" && String(lang).startsWith("zh");
   const who = pickedStyle() === "persona" ? "persona" : "assistant";
   const pack = lines[(yue ? "yue_" : "") + who] || {};
   const name = String(S.shop_name || "").trim();
@@ -6415,9 +6427,19 @@ function showOpening() {
   if (key !== openingShown) { syncOpeningDraft(); openingShown = key; }
   if (document.activeElement !== el) el.value = openingDraft[key] || "";
   el.placeholder = openingPlaceholder();
+  const now = $("openingNow");
+  if (now) {
+    const who = t(pickedStyle() === "persona" ? "style_persona" : "style_assistant");
+    const extra = openingShopOn() ? " · " + t("f_shop_mode") : "";
+    now.textContent = t("f_opening_now", { who: who + extra });
+  }
   const warn = $("openingAi");
-  if (warn) warn.hidden = pickedStyle() === "persona" || openingMentionsAi(openingCallLang(), el.value);
+  const blank = !cleanOpening(el.value);
+  if (warn) warn.hidden = pickedStyle() === "persona" || blank || openingMentionsAi(openingCallLang(), el.value);
+  if (warn && warn.hidden) el.removeAttribute("aria-describedby");
+  else el.setAttribute("aria-describedby", "openingAi");
   const btn = $("btnOpeningHear");
+  if (btn) btn.setAttribute("aria-label", t("b_opening_hear") + " " + t("f_opening"));
   if (btn && !btn.dataset.making) btn.disabled = !openingHearText();
 }
 function openingDirty() {
@@ -8219,6 +8241,7 @@ $("f-language").addEventListener("change", () => {
   offerPackOnPick($("f-language").value);
   lpRender();
   updateDirty();
+  showOpening(); // the opening follows the language on the form
 });
 $("f-notify_language").addEventListener("change", () => {
   if ($("f-notify_language").value) offerPackOnPick($("f-notify_language").value);

@@ -403,6 +403,11 @@ pub struct Errand {
     /// again gets this errand back, never a second one. Empty: none sent.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub idempotency_key: String,
+    /// They named a price and the call ended before it was settled: either the
+    /// AI never handed the quote over, or it did and they said goodbye first.
+    /// The result says it may already be registered. Not an agreement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quote_left: bool,
 }
 
 fn utc_of(stamp: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -2003,6 +2008,10 @@ struct Pending {
     /// second report, a mismatched id, or one after the question is gone finds
     /// nothing here and is ignored.
     shown: Option<oneshot::Sender<()>>,
+    /// A delivery proof already fired: a chat took it, a page poll returned it,
+    /// the phone reported the notice, or a notification channel took it.
+    /// Not a second judgment — the same proofs that open the wait.
+    delivered: bool,
 }
 
 /// What ends a question waiting for the owner before its time is up.
@@ -2060,6 +2069,10 @@ struct Live {
     /// answer to a question.
     yes_at: Option<u64>,
     answer_at: Option<u64>,
+    /// The other side said goodbye while a question was still waiting.
+    left_while_asking: bool,
+    /// The call record says the other side ended the call.
+    they_hung_up: bool,
 }
 
 /// Questions kept in [`Live::delivered`], the latest.
@@ -2164,19 +2177,178 @@ fn sim_matches(want_sub: Option<i64>, want_country: &str, sub_id: Option<i64>, c
     sub_ok && country_ok
 }
 
-#[derive(Deserialize, Default)]
-struct ErrandFile {
-    #[serde(default)]
-    #[serde(deserialize_with = "read_saved_errands")]
-    errands: Vec<Errand>,
+/// One record from a saved errands file, after retired private fields are removed.
+struct SavedRow {
+    errand: Option<Errand>,
+    /// Set when `errand` is None: the JSON, so a backup can keep the record.
+    raw: Option<Value>,
 }
 
-fn read_saved_errands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Errand>, D::Error> {
-    let mut rows = Vec::<Value>::deserialize(d)?;
-    for row in &mut rows {
-        drop_saved_checklist(row);
+/// The errands in `raw`. None: not JSON, or no `errands` array. The bool is
+/// true when a retired private value was removed from a record.
+fn saved_rows(raw: &[u8]) -> Option<(Vec<SavedRow>, bool)> {
+    let value: Value = serde_json::from_slice(raw).ok()?;
+    let rows = value.get("errands")?.as_array()?;
+    let mut stripped = false;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cleaned = row.clone();
+        drop_saved_checklist(&mut cleaned);
+        if cleaned != *row {
+            stripped = true;
+        }
+        match serde_json::from_value::<Errand>(cleaned.clone()) {
+            Ok(errand) => out.push(SavedRow { errand: Some(errand), raw: None }),
+            // The error can quote the record. It is not logged.
+            Err(_) => out.push(SavedRow { errand: None, raw: Some(cleaned) }),
+        }
     }
-    rows.into_iter().map(|row| serde_json::from_value(row).map_err(serde::de::Error::custom)).collect()
+    Some((out, stripped))
+}
+
+struct LoadedErrands {
+    errands: Vec<Errand>,
+    /// False: the file could not be read nor moved aside; nothing may be written over it.
+    writable: bool,
+    /// A retired private value was removed from a record that was read.
+    stripped: bool,
+    /// Records that did not read. A complete copy of the original was kept
+    /// beside it when this is greater than zero and `writable` is true. The
+    /// original stays in place until a later save replaces it.
+    skipped: usize,
+}
+
+/// Move `path` aside the way [`read_json`] does. True when it moved. `problem`
+/// must not quote a record.
+fn park_unreadable(path: &Path, problem: &str, empty: bool) -> bool {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let aside = path.with_file_name(format!("{stem}.unreadable-{}.json", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => {
+            if empty {
+                warn!("errands: {} {problem}; moved to {} and starting empty", path.display(), aside.display());
+            } else {
+                warn!("errands: {} {problem}; moved to {}", path.display(), aside.display());
+            }
+            true
+        }
+        Err(e) => {
+            warn!(
+                "errands: {} {problem} and could not be moved aside ({e}): nothing is saved until the file is fixed",
+                path.display()
+            );
+            false
+        }
+    }
+}
+
+/// The errands in `path`. A missing file is empty. A file that is not JSON, or
+/// has no errands array, is moved aside and starts empty ([`read_json`]). One
+/// record that does not read is left out and the others are kept. The original
+/// stays where it is: a complete copy is written beside it and synced first,
+/// and only then may a save replace it. Copying fails: nothing is written over
+/// it. A copy that is already there, with the same bytes, is not made again.
+fn load_errands(path: &Path) -> LoadedErrands {
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return LoadedErrands { errands: Vec::new(), writable: true, stripped: false, skipped: 0 };
+        }
+        Err(e) => {
+            let problem = format!("cannot be read ({e})");
+            let writable = park_unreadable(path, &problem, true);
+            return LoadedErrands { errands: Vec::new(), writable, stripped: false, skipped: 0 };
+        }
+        Ok(b) => b,
+    };
+    let Some((rows, stripped)) = saved_rows(&bytes) else {
+        let writable = park_unreadable(path, "is not an errands file", true);
+        return LoadedErrands { errands: Vec::new(), writable, stripped: false, skipped: 0 };
+    };
+    let skipped = rows.iter().filter(|r| r.errand.is_none()).count();
+    let errands = rows.into_iter().filter_map(|r| r.errand).collect();
+    if skipped > 0 {
+        let writable = copy_aside(path, &bytes, skipped);
+        return LoadedErrands { errands, writable, stripped, skipped };
+    }
+    LoadedErrands { errands, writable: true, stripped, skipped: 0 }
+}
+
+/// A finished copy of an errands file that could not be read whole. A name
+/// ending in `.tmp`, or a file whose bytes differ, is not one: a copy cut off
+/// by a power loss must not count.
+fn aside_matches(path: &Path, bytes: &[u8]) -> bool {
+    let Some(dir) = path.parent() else { return false };
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let prefix = format!("{stem}.unreadable-");
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|ent| {
+        let name = ent.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(&prefix) && name.ends_with(".json") && std::fs::read(ent.path()).ok().as_deref() == Some(bytes)
+    })
+}
+
+/// Copy `bytes` beside `path` and sync it, then rename it into place. Not a
+/// hard link: an app directory often refuses one. True when a complete copy
+/// is there (an existing one with the same bytes counts). False: nothing may
+/// be written over `path`.
+fn copy_aside(path: &Path, bytes: &[u8], skipped: usize) -> bool {
+    if aside_matches(path, bytes) {
+        warn!("errands: skipped {skipped} unreadable records; a copy is already kept aside");
+        return true;
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let stamp = format!("{}-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"), uuid::Uuid::new_v4().simple());
+    let tmp = path.with_file_name(format!(".{stem}.unreadable-{stamp}.tmp"));
+    let aside = path.with_file_name(format!("{stem}.unreadable-{stamp}.json"));
+    let copied = (|| -> std::io::Result<()> {
+        let mut f = crate::private_file::create_file(&tmp)?;
+        std::io::Write::write_all(&mut f, bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &aside)?;
+        Ok(())
+    })();
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&tmp);
+        warn!(
+            "errands: skipped {skipped} unreadable records in {} and the copy could not be kept ({e}): nothing is saved until the file is fixed",
+            path.display()
+        );
+        return false;
+    }
+    warn!("errands: skipped {skipped} unreadable records in {}; copied to {}", path.display(), aside.display());
+    true
+}
+
+/// Tests: the next `n` saves from [`ErrandStore::open`] fail, as a full disk would.
+#[cfg(test)]
+fn fail_open_saves(n: u32) {
+    FAIL_OPEN_SAVES.with(|c| c.set(n));
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_OPEN_SAVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn save_opened(path: &Path, body: &[u8]) -> anyhow::Result<()> {
+    #[cfg(test)]
+    {
+        let fail = FAIL_OPEN_SAVES.with(|c| {
+            let n = c.get();
+            if n > 0 {
+                c.set(n - 1);
+                true
+            } else {
+                false
+            }
+        });
+        if fail {
+            anyhow::bail!("disk full");
+        }
+    }
+    write_atomic(path, body)
 }
 
 /// Strip retired data before an errand enters the store or a backup.
@@ -2268,13 +2440,7 @@ fn drop_saved_checklist(row: &mut Value) {
 fn scrub_saved_text(v: &mut Value, secrets: &[String]) {
     match v {
         Value::String(text) => {
-            *text = text.lines().map(|line| {
-                let folded = fold_private(line);
-                let contains_value = secrets.iter().any(|secret| {
-                    if secret.chars().count() >= 4 { folded.contains(secret) } else { folded == *secret }
-                });
-                if contains_value { "•••" } else { line }
-            }).collect::<Vec<_>>().join("\n");
+            *text = text.lines().map(|line| cover_secret(line, secrets)).collect::<Vec<_>>().join("\n");
         }
         Value::Array(items) => items.iter_mut().for_each(|v| scrub_saved_text(v, secrets)),
         Value::Object(fields) => {
@@ -2297,18 +2463,187 @@ struct ErrandFileRef<'a> {
     errands: &'a [Errand],
 }
 
+/// Errands taken from a backup file.
+pub struct CopiedErrands {
+    pub bytes: Vec<u8>,
+    /// Records that did not read. Not their contents.
+    pub skipped: usize,
+}
+
+fn copied_from(rows: Vec<SavedRow>, keep_unreadable: bool) -> Option<CopiedErrands> {
+    let skipped = rows.iter().filter(|r| r.errand.is_none()).count();
+    let bytes = if keep_unreadable && skipped > 0 {
+        let mut mixed = Vec::with_capacity(rows.len());
+        for row in rows {
+            let value = match row.errand {
+                Some(errand) => serde_json::to_value(&errand).ok()?,
+                None => row.raw.unwrap_or(Value::Null),
+            };
+            mixed.push(value);
+        }
+        serde_json::to_vec_pretty(&json!({ "errands": mixed })).ok()?
+    } else {
+        let list: Vec<Errand> = rows.into_iter().filter_map(|row| row.errand).collect();
+        serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()?
+    };
+    Some(CopiedErrands { bytes, skipped })
+}
+
+/// Sanitized errands for a restore. None: not JSON, or no errands array. A
+/// record that does not read is left out of the bytes and counted in
+/// [`CopiedErrands::skipped`].
+pub fn backup_copy_counted(raw: &[u8]) -> Option<CopiedErrands> {
+    let (rows, _) = saved_rows(raw)?;
+    copied_from(rows, false)
+}
+
 /// Serialize the current errands format when reading or writing a backup.
+/// None: not JSON, or no errands array. A record that does not read is left out.
 pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
-    let list = serde_json::from_slice::<ErrandFile>(raw).ok()?.errands;
-    serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()
+    backup_copy_counted(raw).map(|copied| copied.bytes)
+}
+
+/// Bytes to put in a new backup. Readable records are sanitized. A record that
+/// does not read is kept as its JSON, with retired private fields removed when
+/// they can be seen, so the backup does not drop the owner's data. This does
+/// not write the file the bytes were read from. None: not JSON, or no errands
+/// array (the caller leaves that file out, as before).
+pub fn backup_archive_copy(raw: &[u8]) -> Option<CopiedErrands> {
+    let (rows, _) = saved_rows(raw)?;
+    copied_from(rows, true)
+}
+
+fn halfwidth(c: char) -> char {
+    if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c }
+}
+
+/// Folded alphanumeric text, and the original character index of each folded character.
+fn fold_with_origin(s: &str) -> (String, Vec<usize>) {
+    let mut folded = String::new();
+    let mut origin = Vec::new();
+    for (i, c) in s.chars().enumerate() {
+        let half = halfwidth(c);
+        if !half.is_alphanumeric() {
+            continue;
+        }
+        for lower in half.to_lowercase() {
+            folded.push(lower);
+            origin.push(i);
+        }
+    }
+    (folded, origin)
 }
 
 fn fold_private(s: &str) -> String {
-    s.chars()
-        .map(|c| if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c })
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    fold_with_origin(s).0
+}
+
+/// Cover a retired private value where it sits in `line`, leaving the other
+/// words. The value is matched after folding (fullwidth to halfwidth, spaces
+/// and marks dropped, lower case), then the original span that folded to it,
+/// including those spaces and marks, is covered. Overlapping matches are all
+/// found and merged, and a combining mark that follows the value is covered
+/// with it. A span that cannot be mapped back covers the whole line. A value
+/// shorter than 4 folded characters matches only a line that folds to exactly
+/// that value.
+fn cover_secret(line: &str, secrets: &[String]) -> String {
+    let (folded, origin) = fold_with_origin(line);
+    let folded_chars: Vec<char> = folded.chars().collect();
+    if folded_chars.is_empty() || origin.len() != folded_chars.len() {
+        // Cannot map a match back onto the line: cover the line, as before.
+        return if holds_secret(&folded, secrets) { "•••".to_string() } else { line.to_string() };
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut ranges = Vec::new();
+    for secret in secrets {
+        let needle: Vec<char> = secret.chars().collect();
+        let n = needle.len();
+        if n == 0 || n > folded_chars.len() {
+            continue;
+        }
+        if n < 4 {
+            if folded_chars == needle {
+                match span_of(&origin, 0, n) {
+                    Some((start, end)) => ranges.push((start, extend_marks(&chars, end))),
+                    None => return "•••".to_string(),
+                }
+            }
+            continue;
+        }
+        // Every start, including ones that overlap an earlier match. Skipping
+        // ahead by `n` leaves the tail of a value that overlaps itself.
+        let mut i = 0;
+        while i + n <= folded_chars.len() {
+            if folded_chars[i..i + n] == needle[..] {
+                match span_of(&origin, i, n) {
+                    Some((start, end)) => ranges.push((start, extend_marks(&chars, end))),
+                    None => return "•••".to_string(),
+                }
+            }
+            i += 1;
+        }
+    }
+    if ranges.is_empty() {
+        return line.to_string();
+    }
+    ranges.sort();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    for (start, end) in merged {
+        if start < at || end > chars.len() || start >= end {
+            return "•••".to_string();
+        }
+        out.extend(chars[at..start].iter());
+        out.push_str("•••");
+        at = end;
+    }
+    out.extend(chars[at..].iter());
+    out
+}
+
+fn holds_secret(folded: &str, secrets: &[String]) -> bool {
+    secrets.iter().any(|secret| {
+        if secret.is_empty() {
+            false
+        } else if secret.chars().count() >= 4 {
+            folded.contains(secret.as_str())
+        } else {
+            folded == secret
+        }
+    })
+}
+
+/// A combining mark after the matched value (a Thai tone, a diacritic) belongs
+/// to that value. Leaving it would keep a piece of the value on the line.
+fn extend_marks(chars: &[char], end: usize) -> usize {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let mut e = end;
+    while e < chars.len() {
+        let with = chars[..=e].iter().collect::<String>();
+        let without = chars[..e].iter().collect::<String>();
+        if with.graphemes(true).count() > without.graphemes(true).count() {
+            break;
+        }
+        e += 1;
+    }
+    e
+}
+
+fn span_of(origin: &[usize], from: usize, len: usize) -> Option<(usize, usize)> {
+    let slice = origin.get(from..from + len)?;
+    let start = *slice.iter().min()?;
+    let end = slice.iter().max()?.checked_add(1)?;
+    (start < end).then_some((start, end))
 }
 
 /// The errands (oldest first) and their live state.
@@ -2337,10 +2672,14 @@ impl ErrandStore {
     /// The errands in `path`. One that was still under way when the agent
     /// stopped is over: failed (`agent_restarted`), to be tried again by hand;
     /// a scheduled one still waits for its time, and a redialing one goes on.
-    /// An unreadable file is kept aside ([`read_json`]).
+    /// A file that is not errands is moved aside ([`load_errands`]). One record
+    /// that does not read is left out; a complete copy of the original is kept
+    /// beside it before any save. A retired private value removed on read is
+    /// written back once; a failed write does not stop startup.
     pub fn open(path: PathBuf, sims: Arc<SimBook>) -> Arc<Self> {
-        let (file, writable) = read_json::<ErrandFile>(&path, "errands");
-        let mut list = file.unwrap_or_default().errands;
+        let loaded = load_errands(&path);
+        let (writable, stripped, skipped) = (loaded.writable, loaded.stripped, loaded.skipped);
+        let mut list = loaded.errands;
         let w = words(locale::notify_lang());
         let mut stopped = 0;
         let mut resumed = 0;
@@ -2377,12 +2716,16 @@ impl ErrandStore {
             wake: tokio::sync::Notify::new(),
             local_notice_wait: AtomicBool::new(false),
         });
-        if stopped + resumed > 0 && store.writable {
+        // Also when a private value was removed, or unreadable records were
+        // copied aside: the file on disk must not keep the value. The copy is
+        // already synced, so a failed write leaves the original in place.
+        // A failed write does not stop startup.
+        if (stopped + resumed > 0 || stripped || skipped > 0) && store.writable {
             if stopped > 0 {
                 warn!("errands under way when the agent stopped: {stopped}, marked failed (agent_restarted)");
             }
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &store.guard() }).unwrap_or_default();
-            if let Err(e) = write_atomic(&store.path, &body) {
+            if let Err(e) = save_opened(&store.path, &body) {
                 warn!("errands not saved: {e:#}");
             }
         }
@@ -2407,8 +2750,8 @@ impl ErrandStore {
     /// `agent_restarted`; a scheduled one cancelled, `restored`): a restored
     /// errand never dials by itself. How many.
     pub fn reload(&self) -> usize {
-        let (file, _) = read_json::<ErrandFile>(&self.path, "errands");
-        let mut list = file.unwrap_or_default().errands;
+        let loaded = load_errands(&self.path);
+        let mut list = loaded.errands;
         let w = words(locale::notify_lang());
         let plan_w = plan::words(locale::notify_lang());
         let restored = plan_w.restored.as_ref();
@@ -2427,7 +2770,8 @@ impl ErrandStore {
             e.result = Some(Outcome { outcome: outcome.to_string(), summary: summary.to_string(), ..Default::default() });
         }
         let n = list.len();
-        if self.writable {
+        // A file that could not be moved aside is not written over, here or at start.
+        if self.writable && loaded.writable {
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).unwrap_or_default();
             if let Err(e) = write_atomic(&self.path, &body) {
                 warn!("errands not saved: {e:#}");
@@ -2489,6 +2833,7 @@ impl ErrandStore {
         let Some(tx) = p.shown.take() else {
             return false;
         };
+        p.delivered = true;
         tx.send(()).is_ok()
     }
 
@@ -2790,6 +3135,7 @@ impl ErrandStore {
             if let Some(seen) = p.seen.take() {
                 let _ = seen.send(());
             }
+            p.delivered = true;
             if !l.delivered.contains(&p.id) {
                 l.delivered.push(p.id.clone());
                 if l.delivered.len() > DELIVERED_MAX {
@@ -2896,6 +3242,11 @@ impl ErrandStore {
     /// after the AI had spoken again: what it told them may not have been heard.
     /// `one_answer`: the owner answered one question, so that was the yes where
     /// none was to an offer.
+    /// Who ended errand `id`'s call, as its record says ([`crate::ended_by`]).
+    pub fn note_ended_by(&self, id: &str, by: Option<&str>) {
+        self.live().entry(id.to_string()).or_default().they_hung_up = by == Some(crate::ended_by::REMOTE);
+    }
+
     fn yes_unheard(&self, id: &str, one_answer: bool) -> bool {
         let all = self.live();
         let Some(l) = all.get(id) else { return false };
@@ -3077,6 +3428,23 @@ impl CallHooks {
         all.entry(self.errand_id.clone()).or_default().cause = Some(EndCause::Queue);
     }
 
+    /// The question still waiting, if the owner has not been shown it yet:
+    /// cancel its notice and end the wait, so the line is not held for a card
+    /// nobody is looking at. One already delivered is left for them to answer.
+    fn dismiss_undelivered(&self) {
+        let mut all = self.store.live();
+        let Some(l) = all.get_mut(&self.errand_id) else { return };
+        let delivered = l.pending.as_ref().is_some_and(|p| p.delivered || l.delivered.contains(&p.id));
+        if delivered {
+            return;
+        }
+        let Some(mut prev) = l.pending.take() else { return };
+        prev.cancel_notification.take();
+        if let Some(tx) = prev.answer.take() {
+            let _ = tx.send(Reply::Superseded);
+        }
+    }
+
     /// The call is ending: a question still waiting is not answered now.
     pub fn end_questions(&self) {
         let mut all = self.store.live();
@@ -3094,11 +3462,13 @@ impl CallHooks {
     /// goodbye too. True when one was waiting.
     pub fn close_question(&self) -> bool {
         let mut all = self.store.live();
-        let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()) else {
-            return false;
-        };
+        let Some(l) = all.get_mut(&self.errand_id) else { return false };
+        let Some(p) = l.pending.as_mut() else { return false };
         let closed = p.answer.take().is_some_and(|tx| tx.send(Reply::Leaving).is_ok());
         p.cancel_notification = None;
+        if closed {
+            l.left_while_asking = true;
+        }
         closed
     }
 
@@ -3149,6 +3519,10 @@ impl CallHooks {
             return Err(json!({"sent": false, "error": "unclear_amount", "instruction": UNCLEAR_AMOUNT}));
         }
         if self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= ASKS_PER_CALL_MAX {
+            // The new question is not sent. An older one the owner has not been
+            // shown yet is still holding the line: drop it, and cancel its notice.
+            // One already delivered stays, so they can still answer it.
+            self.dismiss_undelivered();
             return Err(json!({"error": "unavailable"}));
         }
         // The AI asks in the language of the call (a question in the owner's
@@ -3246,6 +3620,7 @@ impl CallHooks {
                     cancel_notification,
                     seen,
                     shown,
+                    delivered: reached,
                 });
                 Some(rx)
             } else {
@@ -3332,6 +3707,7 @@ impl CallHooks {
                             let mut all = self.store.live();
                             if let Some(p) = all.get_mut(&self.errand_id).and_then(|l| l.pending.as_mut()).filter(|p| p.id == qid) {
                                 p.expires_at = question_expiry(wait);
+                                p.delivered = true;
                             }
                         }
                         on_delivery();
@@ -4409,6 +4785,29 @@ pub fn store_chased(said: &str) -> bool {
     said.chars().any(|c| matches!(c, '?' | '？' | '¿' | '؟' | ';' | '՞'))
 }
 
+/// How long the AI may stay silent after the shop asks again, while a
+/// delivered question waits, before it is told to answer in one short sentence.
+pub const CHASE_QUIET: Duration = Duration::from_secs(3);
+
+/// One short reply while a delivered question waits. Separate from the eight
+/// still-asking reminders. Not when the question never arrived, the shop did
+/// not ask again, the owner already answered, or the AI has already spoken.
+pub fn chase_reply_due(delivered: bool, chased: bool, owner_answered: bool, ai_spoke: bool, quiet_for: Duration, already: bool) -> bool {
+    delivered && chased && !owner_answered && !ai_spoke && !already && quiet_for >= CHASE_QUIET
+}
+
+/// Direction for that one sentence: say that the owner is being asked, not
+/// that something is being looked up. Not a line to recite.
+pub fn chase_reply_context(as_owner: bool, lang: Lang) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
+    let (asking, _) = asking_lines(as_owner, &owner);
+    let text = format!(
+        "[System note, not said by the other person] They just asked again while you wait. Answer now with one short sentence, in the language of the call, that {asking}. Do not say you are looking something up, checking, or confirming. Do not agree, book, or repeat a sentence you already said. {}",
+        CALL_LANGUAGE.get()
+    );
+    crate::prompts::client_turn(&text)
+}
+
 /// How many times a call reminds the model that a dropped ask is still
 /// unanswered ([`still_asking_context`]). The note at cancellation and the
 /// note after a later turn share this count.
@@ -4431,7 +4830,12 @@ pub fn still_asking_after_turn(owed: bool, store_spoke: bool, quiet: bool, sent:
 /// The answer to an `ask_owner` call the model no longer waits for (it was
 /// cancelled, or the session changed): `response` as a note.
 pub fn late_answer_client_content(response: &Value) -> String {
-    let instruction = response.get("instruction").and_then(Value::as_str).unwrap_or("");
+    let instruction = response
+        .get("instruction")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| response.get("next").and_then(Value::as_str))
+        .unwrap_or("");
     let text = match response.get("answer").and_then(Value::as_str) {
         Some(a) => EN_ERRANDS_LATE_ANSWER.fill(&[("answer", &one_line(a, SAY_MAX_CHARS).replace(['«', '»'], "\"")), ("instruction", &instruction)]),
         None => instruction.to_string(),
@@ -6020,6 +6424,68 @@ fn status_of(outcome: &str) -> &'static str {
     }
 }
 
+/// A commitment the owner still has to decide: they are asked first, an action
+/// is on the brief, or a quote was already handed over. Asking a price, with
+/// none of these, is not one — `only_asks` may still be unread.
+fn owner_must_decide(brief: &universal::UniversalBrief) -> bool {
+    brief.asks_first
+        || brief.allowed_actions.iter().any(|a| !a.trim().is_empty())
+        || brief.authority.may.iter().any(|a| !a.trim().is_empty())
+        || brief.commit_guard.quote_revision > 0
+        || brief.commit_guard.state != universal::CommitState::None
+}
+
+/// They named a price or said they would put it down, and left before the
+/// owner could decide: the question about it was still open, or their goodbye
+/// (or their hangup, `they_hung_up`) came before the AI had closed. Only the
+/// last two things they said count. Never for an errand that only asks, one
+/// with nothing the owner has to decide, one already decided, or a refusal.
+fn quote_then_left(brief: &universal::UniversalBrief, dialogue: &str, decided: bool, left_asking: bool, they_hung_up: bool) -> bool {
+    if brief.only_asks || decided || !owner_must_decide(brief) {
+        return false;
+    }
+    let turns: Vec<(bool, &str)> = dialogue
+        .lines()
+        .filter_map(|l| l.strip_prefix("對方：").map(|t| (true, t)).or_else(|| l.strip_prefix("接聽：").map(|t| (false, t))))
+        .collect();
+    let theirs: Vec<usize> = turns.iter().enumerate().filter(|(_, (callee, _))| *callee).map(|(i, _)| i).rev().take(2).collect();
+    let says = |words: &[&str], text: &str| {
+        let low = text.to_lowercase().replace('\u{2019}', "'");
+        words.iter().any(|w| universal::has_words(&low, w))
+    };
+    if theirs.iter().any(|&i| says(&crate::core_pack::words::errands::WONT_TAKE, turns[i].1)) {
+        return false;
+    }
+    let offer = theirs
+        .iter()
+        .rev()
+        .copied()
+        .find(|&i| !universal::money_mentions(turns[i].1).is_empty() || says(&crate::core_pack::words::errands::WILL_REGISTER, turns[i].1));
+    if left_asking && brief.commit_guard.quote_revision > 0 {
+        return true;
+    }
+    let Some(offer) = offer else { return false };
+    let bye = theirs.first().copied().filter(|&i| crate::agreed::took_leave(turns[i].1));
+    let ai_closed = turns[offer..bye.unwrap_or(turns.len())].iter().any(|(callee, t)| !callee && crate::agreed::took_leave(t));
+    left_asking || ((bye.is_some() || they_hung_up) && !ai_closed)
+}
+
+/// The owner's result line for [quote_then_left], after the summary. A reading
+/// that says it is done is theirs to check: they gave no yes.
+fn note_quote_left(outcome: &mut Outcome) {
+    let line = locale::words(locale::notify_lang()).er_quote_left.clone();
+    if matches!(outcome.outcome.as_str(), "done" | "partial") {
+        outcome.outcome = "need_owner".into();
+        outcome.event = None;
+        outcome.over_limit_accepted = false;
+        if outcome.reason_code.is_empty() || outcome.reason_code == "ok" {
+            outcome.reason_code = "missing_evidence".into();
+        }
+    }
+    if !outcome.summary.contains(line.as_str()) {
+        outcome.summary = if outcome.summary.is_empty() { line } else { format!("{}\n{line}", outcome.summary) };
+    }
+}
 /// The errand's call is over and its summary written (`record_id`: its call
 /// record; `dialogue`: its merged dialogue; `answered`: the other side spoke):
 /// what came of it, and the notification. An errand cancelled meanwhile only
@@ -6053,7 +6519,11 @@ pub async fn after_call(
         }
         return;
     };
-    let vm_silent = store.live().get(id).is_some_and(|l| l.vm_silent);
+    let (vm_silent, left_asking, they_hung_up) = {
+        let live = store.live();
+        let l = live.get(id);
+        (l.is_some_and(|l| l.vm_silent), l.is_some_and(|l| l.left_while_asking), l.is_some_and(|l| l.they_hung_up))
+    };
     store.end_live(id);
     if e.is_final() {
         store.persist().await;
@@ -6101,7 +6571,17 @@ pub async fn after_call(
                 }
             };
             let one_answer = e.questions.iter().filter(|q| q.answered_by.as_deref() == Some("owner")).count() == 1;
+            // Their yes or no to a price, on a card or in an answer.
+            let decided = brief.commit_guard.owner_approved
+                || e.questions.iter().any(|q| q.answered_by.as_deref() == Some("owner") && !universal::money_mentions(&q.text).is_empty());
+            let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up);
+            if quote_left {
+                store.update(id, |e| e.quote_left = true);
+            }
             let (mut r, effects) = universal_result(cb, &e, brief, dialogue, call_summary, store.yes_unheard(id, one_answer)).await;
+            if quote_left {
+                note_quote_left(&mut r);
+            }
             if vm_silent {
                 voicemail_kept(&mut r, dialogue, &effects);
             }
@@ -8382,7 +8862,8 @@ mod tests {
         let e = store.get("old").unwrap();
         assert!(e.brief.is_none());
         assert_eq!(e.result.as_ref().unwrap().outcome, "done");
-        assert_eq!(e.result.as_ref().unwrap().summary, "Invoice confirmed\n•••");
+        // The other line stays. Only the value on this line is covered, not the words beside it.
+        assert_eq!(e.result.as_ref().unwrap().summary, "Invoice confirmed\nReference •••");
         assert_eq!(e.history[0].result.as_ref().unwrap().summary, "Nobody answered");
         let notes = crate::calls::CallNotes { dialogue: "SYNTH-ID-9K2".into(), model_checked: true, ..Default::default() };
         assert_eq!(dialogue_for_models(&store, "prior-record", true, &notes), None);
@@ -8393,6 +8874,77 @@ mod tests {
         assert!(store.reload() == 1);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("SYNTH-ID-9K2"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Before this change, reading a file with a retired private value only
+    /// stripped it in memory. The value stayed on disk until the next change
+    /// wrote the file, so this test failed: after open, the file still contained
+    /// SYNTH-ID-4M8.
+    #[test]
+    fn a_retired_private_value_is_gone_from_disk_after_the_file_is_read() {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [{
+            "id": "old", "status": "done", "task": "Ask about the invoice",
+            "checklist": {"items": [{"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH-ID-4M8", "norm": "SYNTH-ID-4M8"}}]}
+        }]});
+        std::fs::write(&path, raw.to_string()).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("SYNTH-ID-4M8"), "the control: the file has it");
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        assert_eq!(store.get("old").map(|e| e.task), Some("Ask about the invoice".to_string()));
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!disk.contains("SYNTH-ID-4M8"), "still on disk after read: {disk}");
+        assert!(!disk.contains("checklist"), "{disk}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, a line that contained a retired private value was
+    /// replaced entirely, so the request and the time on that line were lost.
+    /// This test failed: only the value should be covered.
+    #[test]
+    fn a_retired_private_value_is_covered_without_the_rest_of_the_line() {
+        let cover = |text: &str| {
+            let mut row = json!({
+                "id": "old", "status": "done", "task": text,
+                "checklist": {"items": [{"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH9K2", "norm": "SYNTH9K2"}}]}
+            });
+            drop_saved_checklist(&mut row);
+            row["task"].as_str().unwrap().to_string()
+        };
+        let kept = "問發票，參考號 •••，明天下午三點前回覆";
+        for form in ["SYNTH9K2", "SYNTH-9K2", "ＳＹＮＴＨ９Ｋ２", "SYNTH 9K2"] {
+            let line = format!("問發票，參考號 {form}，明天下午三點前回覆");
+            let got = cover(&line);
+            assert_eq!(got, kept, "{form}");
+            assert!(!got.contains(form), "{form} leaked: {got}");
+            assert!(!got.contains("SYNTH") && !got.contains("9K2") && !got.contains('Ｓ') && !got.contains('９'), "{got}");
+        }
+        assert_eq!(
+            cover("問發票，參考號 SYNTH9K2，再問一次 SYNTH9K2，明天下午三點前回覆"),
+            "問發票，參考號 •••，再問一次 •••，明天下午三點前回覆"
+        );
+        assert_eq!(cover("Ask about the invoice\n參考號 SYNTH-9K2，明天下午三點"), "Ask about the invoice\n參考號 •••，明天下午三點");
+    }
+
+    /// Before this change, a value that overlapped itself was stepped over, so
+    /// `121212` became `•••12`. Overlapping values were the same. A tone mark
+    /// after the value was left on the line.
+    #[test]
+    fn a_private_value_that_overlaps_itself_is_covered_whole() {
+        let one = vec!["1212".to_string()];
+        let got = cover_secret("121212", &one);
+        assert_eq!(got, "•••");
+        assert!(!got.contains('1') && !got.contains('2'), "{got}");
+        let both = vec!["1212".to_string(), "2121".to_string()];
+        let got = cover_secret("x12121y", &both);
+        assert_eq!(got, "x•••y", "{got}");
+        assert!(!got.contains('1') && !got.contains('2'), "{got}");
+        let tone = '\u{0E48}';
+        let line = format!("問1212{tone}完");
+        let got = cover_secret(&line, &one);
+        assert_eq!(got, "問•••完", "{got}");
+        assert!(!got.contains(tone) && !got.contains('1') && !got.contains('2'), "{got}");
     }
 
     /// An errand from before briefs keeps the details its owner gave, without
@@ -9800,6 +10352,116 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Before this change, one record that did not read failed the whole file.
+    /// open moved it aside and loaded nothing, so this test failed: the two
+    /// readable errands were not in the store.
+    #[test]
+    fn an_unreadable_errand_is_skipped_and_the_file_is_kept_aside() {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [
+            {"id": "e-one", "task": "Ask the hours", "number": "0223456701", "status": "done", "name": "North Clinic"},
+            {"id": "bad-row", "task": "UNREADABLE-MARKER", "attempts": []},
+            {"id": "e-two", "task": "Book a table", "number": "0223456702", "status": "done", "name": "South Cafe"},
+        ]});
+        let original = serde_json::to_vec(&raw).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        let one = store.get("e-one").expect("the first errand");
+        let two = store.get("e-two").expect("the third errand");
+        assert_eq!((one.task.as_str(), one.number.as_str(), one.status.as_str(), one.name.as_str()), ("Ask the hours", "0223456701", "done", "North Clinic"));
+        assert_eq!((two.task.as_str(), two.number.as_str(), two.status.as_str(), two.name.as_str()), ("Book a table", "0223456702", "done", "South Cafe"));
+        assert!(store.get("bad-row").is_none());
+        assert_eq!(store.list().len(), 2);
+        let names: Vec<String> = std::fs::read_dir(&root).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let kept: Vec<String> = names.iter().filter(|n| n.starts_with("errands.unreadable-")).cloned().collect();
+        assert_eq!(kept.len(), 1, "{names:?}");
+        assert_eq!(std::fs::read(root.join(&kept[0])).unwrap(), original, "the original file, including the unreadable record, is kept aside");
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(disk.contains("e-one") && disk.contains("e-two") && !disk.contains("UNREADABLE-MARKER"), "{disk}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    struct ResetSaves;
+    impl Drop for ResetSaves {
+        fn drop(&mut self) {
+            fail_open_saves(0);
+        }
+    }
+
+    fn two_and_one_bad() -> (PathBuf, PathBuf, Vec<u8>) {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [
+            {"id": "e-one", "task": "Ask the hours", "number": "0223456701", "status": "done", "name": "North Clinic"},
+            {"id": "bad-row", "task": "UNREADABLE-MARKER", "attempts": []},
+            {"id": "e-two", "task": "Book a table", "number": "0223456702", "status": "done", "name": "South Cafe"},
+        ]});
+        let original = serde_json::to_vec(&raw).unwrap();
+        (root, path, original)
+    }
+
+    fn complete_copies(root: &std::path::Path, original: &[u8]) -> Vec<String> {
+        std::fs::read_dir(root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("errands.unreadable-") && n.ends_with(".json") && std::fs::read(root.join(n)).ok().as_deref() == Some(original))
+            .collect()
+    }
+
+    /// Before this change, the original was renamed away before the new file
+    /// was written. A failed write left no errands.json, so the next open
+    /// loaded nothing. This test failed: the second open had no errands.
+    #[test]
+    fn a_failed_save_keeps_the_readable_errands_for_the_next_open() {
+        let _reset = ResetSaves;
+        let (root, path, original) = two_and_one_bad();
+        std::fs::write(&path, &original).unwrap();
+        fail_open_saves(1);
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        assert_eq!(store.list().len(), 2);
+        assert_eq!(store.get("e-one").unwrap().task, "Ask the hours");
+        assert_eq!(std::fs::read(&path).unwrap(), original, "the failed save must not remove the original");
+        assert_eq!(complete_copies(&root, &original).len(), 1);
+        drop(store);
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        assert_eq!(store.get("e-one").unwrap().task, "Ask the hours");
+        assert_eq!(store.get("e-two").unwrap().number, "0223456702");
+        assert!(store.get("bad-row").is_none());
+        assert_eq!(complete_copies(&root, &original).len(), 1, "the second open must not make another copy");
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(disk.contains("e-one") && disk.contains("e-two") && !disk.contains("UNREADABLE-MARKER"), "{disk}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, each open that could not write still renamed the
+    /// file, so three starts left no original and more than one aside, or none
+    /// of the readable errands. A half-written copy must not count as the one
+    /// kept copy.
+    #[test]
+    fn three_failed_saves_keep_one_copy_of_the_original() {
+        let _reset = ResetSaves;
+        let (root, path, original) = two_and_one_bad();
+        std::fs::write(&path, &original).unwrap();
+        let half = root.join("errands.unreadable-half.json");
+        std::fs::write(&half, &original[..original.len() / 2]).unwrap();
+        let cut = root.join(".errands.unreadable-cut.tmp");
+        std::fs::write(&cut, &original[..original.len() / 2]).unwrap();
+        fail_open_saves(3);
+        for _ in 0..3 {
+            let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+            assert_eq!(store.list().len(), 2);
+            assert_eq!(store.get("e-two").unwrap().name, "South Cafe");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), original, "three failed saves leave the original in place");
+        assert_eq!(complete_copies(&root, &original).len(), 1, "one complete copy, not one per start");
+        assert_ne!(std::fs::read(&half).unwrap(), original, "the half file is not the kept copy");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn review_blocked_forms() {
         let phones = [phone("p-a", &[(1, "tw"), (2, "us")])];
@@ -9937,11 +10599,140 @@ mod tests {
             }
         }
         assert_eq!(rig.store.get("e-ask-max").unwrap().questions.len(), ASKS_PER_CALL_MAX as usize);
+        // The sixth, while the fifth has not been shown: the fifth is dropped
+        // so the line is not held. One the owner is already looking at stays.
+        let held = rig.on_call("e-ask-sixth");
+        rig.store.arm_local_notice_wait();
+        // Kept, as a call keeps them while it waits: a dropped ticket ends its question.
+        let _held_tickets: Vec<AskTicket> = (0..ASKS_PER_CALL_MAX)
+            .map(|i| held.ask_send(&json!({"question": format!("待決 {i}？")}), Duration::from_secs(40)).expect("sent"))
+            .collect();
+        assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_some());
+        assert!(held.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
+        assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_none(), "an undelivered fifth is dropped");
+        assert_eq!(say(&rig.store, "e-ask-sixth", "好", Some("q5")), Err("question_closed"));
+        let seen = rig.on_call("e-ask-sixth-seen");
+        // Kept, as a call keeps them while it waits: a dropped ticket ends its question.
+        let _seen_tickets: Vec<AskTicket> = (0..ASKS_PER_CALL_MAX)
+            .map(|i| seen.ask_send(&json!({"question": format!("已看 {i}？")}), Duration::from_secs(40)).expect("sent"))
+            .collect();
+        rig.store.live_view("e-ask-sixth-seen", 0).unwrap();
+        assert!(seen.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
+        assert_eq!(say(&rig.store, "e-ask-sixth-seen", "可以", Some("q5")), Ok(()), "a delivered fifth can still be answered");
         // A blank question is no question: it does not use one up on a new call.
         let next = rig.store.attach_call("e-ask-max", "rec-2");
         assert!(next.ask_within(&json!({"question": " "}), Duration::from_millis(10)).await["error"].is_string());
         let again = next.ask_within(&json!({"question": "שמונה בערב אפשר?"}), Duration::from_millis(10)).await;
         assert_eq!(again["owner_available"].as_bool(), Some(false), "{again}");
+    }
+
+    /// A price they hung up on is written as maybe registered, never as booked,
+    /// and never as a yes the owner gave: only when they left first and the
+    /// owner had no chance to decide.
+    #[tokio::test]
+    async fn a_quote_they_hung_up_on_is_not_written_as_booked() {
+        let line = locale::words(locale::notify_lang()).er_quote_left.clone();
+        assert!(!line.contains("預訂") && !line.to_lowercase().contains("booked"), "{line}");
+        let mut plain = universal::prepare(None, "訂蛋糕", "訂蛋糕", "", "", "");
+        plain.asks_first = true;
+        let asks = universal::UniversalBrief { only_asks: true, asks_first: false, ..plain.clone() };
+        let just_price = universal::prepare(None, "問一下多少錢", "問一下多少錢", "", "", "");
+        let mut handed = plain.clone();
+        handed.commit_guard.quote_revision = 1;
+        let left = |d: &str| quote_then_left(&plain, d, false, false, false);
+        for quote_bye in [
+            "接聽：我想訂蛋糕。\n對方：總共900元，要的話再打來，再見。",
+            "接聽：I'd like a cake.\n對方：That'll be $45 for it. Goodbye.",
+            "接聽：ケーキをお願いします。\n對方：4500円になります。\n接聽：少々お待ちください。\n對方：失礼します。",
+            "接聽：我想訂蛋糕。\n對方：那我先幫你登記喔，再見。",
+        ] {
+            assert!(left(quote_bye), "{quote_bye}");
+            assert!(!quote_then_left(&asks, quote_bye, false, false, false), "only asks: {quote_bye}");
+            assert!(!quote_then_left(&just_price, quote_bye, false, false, false), "just the price: {quote_bye}");
+            assert!(!quote_then_left(&plain, quote_bye, true, false, false), "already decided: {quote_bye}");
+        }
+        // No goodbye: only a hangup of theirs, as the call record says.
+        let cut = "接聽：我想訂蛋糕。\n對方：總共900元，我先登記。";
+        assert!(!left(cut));
+        assert!(quote_then_left(&plain, cut, false, false, true));
+        for normal in [
+            // The AI closed first.
+            "對方：總共900元。\n接聽：好的，謝謝，再見。\n對方：再見。",
+            "對方：That's $45.\n接聽：Thank you, goodbye.\n對方：Bye.",
+            "對方：4500円です。\n接聽：ありがとうございます、失礼いたします。\n對方：失礼します。",
+            // The price was long before the end.
+            "對方：總共900元。\n接聽：好，那營業到幾點？\n對方：到九點。\n接聽：了解。\n對方：不客氣。\n接聽：謝謝。\n對方：再見。",
+            "對方：That's $45.\n接聽：When do you close?\n對方：At nine.\n接聽：I see.\n對方：You're welcome.\n對方：Bye.",
+            "對方：4500円です。\n接聽：何時までですか。\n對方：九時までです。\n接聽：わかりました。\n對方：どういたしまして。\n對方：失礼します。",
+            // They will not take it.
+            "對方：那個要900元，不過今天不接單了，再見。",
+            "對方：It's $45 but we're sold out, bye.",
+            "對方：4500円ですが、本日はお受けできません。失礼します。",
+        ] {
+            assert!(!left(normal), "{normal}");
+        }
+        assert!(quote_then_left(&handed, "接聽：我問一下\n對方：那我先掛了", false, true, false), "handed over, then they left");
+        assert!(!quote_then_left(&handed, "接聽：我問一下\n對方：那我先掛了", true, true, false), "decided");
+        assert!(!quote_then_left(&plain, "接聽：幾點？\n對方：我不知道，再見。", false, true, false), "no price at all");
+        for done in ["done", "partial", "need_owner"] {
+            let mut r = Outcome { outcome: done.into(), summary: "訂好了".into(), event: Some(Slot { title: "order".into(), ..Default::default() }), ..Default::default() };
+            note_quote_left(&mut r);
+            assert_eq!(r.summary, format!("訂好了\n{line}"), "the summary stays, the line comes after");
+            assert_eq!(r.outcome, "need_owner", "{done}");
+        }        let rig = Rig::new();
+        let id = "e-quote-left";
+        let mut booking = universal::prepare(None, "訂兩盒", "訂兩盒", "", "", "");
+        booking.asks_first = true;
+        rig.store.insert(Errand { id: id.into(), number: "0223456706".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, brief: Some(booking), ..Default::default() });
+        let hooks = rig.store.attach_call(id, "rec-quote");
+        hooks.picked_up();
+        let env = rig.env(vec![]);
+        after_call(&env.cb(), &rig.store, id, "rec-quote", "對方：總共900元，要不要我先登記？再見。", "", true).await;
+        let e = rig.store.get(id).unwrap();
+        assert!(e.quote_left, "recorded on the errand");
+        let r = e.result.unwrap();
+        assert_ne!(r.outcome, "done");
+        assert!(r.summary.contains(&line), "{r:?}");
+        let id2 = "e-quote-bye";
+        rig.store.insert(Errand {
+            id: id2.into(),
+            number: "0223456707".into(),
+            task: "訂兩盒".into(),
+            status: ON_CALL.into(),
+            attempts: 1,
+            brief: Some(universal::prepare(None, "訂兩盒", "訂兩盒", "", "", "")),
+            ..Default::default()
+        });
+        rig.store.update(id2, |e| {
+            if let Some(b) = e.brief.as_mut() {
+                b.commit_guard.quote_revision = 1;
+            }
+        });
+        rig.store.attach_call(id2, "rec-bye").picked_up();
+        rig.store.live().entry(id2.to_string()).or_default().left_while_asking = true;
+        after_call(&env.cb(), &rig.store, id2, "rec-bye", "對方：那我先掛了，等等回你。", "", true).await;
+        let e2 = rig.store.get(id2).unwrap();
+        assert!(e2.quote_left);
+        assert!(e2.brief.as_ref().is_some_and(|b| !b.commit_guard.owner_approved), "not treated as the owner's yes");
+        assert!(e2.result.unwrap().summary.contains(&line));
+    }
+
+    #[test]
+    fn a_chase_reply_is_one_short_sentence_and_not_a_lookup() {
+        let quiet = CHASE_QUIET;
+        assert!(chase_reply_due(true, true, false, false, quiet, false));
+        assert!(!chase_reply_due(true, true, false, false, quiet, true), "once per question");
+        assert!(!chase_reply_due(false, true, false, false, quiet, false), "not delivered");
+        assert!(!chase_reply_due(true, false, false, false, quiet, false), "no follow-up");
+        assert!(!chase_reply_due(true, true, true, false, quiet, false), "owner already answered");
+        assert!(!chase_reply_due(true, true, false, true, quiet, false), "the AI already spoke");
+        assert!(!chase_reply_due(true, true, false, false, quiet - Duration::from_millis(1), false));
+        let note = chase_reply_context(false, Lang::En);
+        assert!(note.contains("one short sentence"), "{note}");
+        assert!(note.contains("you are asking"), "{note}");
+        assert!(note.contains("looking something up"), "{note}");
+        assert!(note.contains("\"turnComplete\":true") || note.contains("\"turnComplete\": true"), "{note}");
+        assert!(!note.contains("Say this:") && !note.contains("「"), "{note}");
     }
 
     #[tokio::test]
@@ -10837,6 +11628,9 @@ mod tests {
         assert!(owner_answer_owed(asked(&["q-dropped"]).iter(), &cancelled));
         assert!(owner_answer_owed(asked(&["q-open", "q-dropped"]).iter(), &cancelled));
         assert!(!owner_answer_owed(asked(&[]).iter(), &cancelled));
+        let expired = late_answer_client_content(&json!({"answer": null, "next": "Tell them it is still not decided."}));
+        assert!(expired.contains("Tell them it is still not decided."), "{expired}");
+        assert!(!expired.contains("\"text\":\"\""), "{expired}");
         let note = late_answer_client_content(&json!({"answer": "7點半可以", "instruction": "Pass it on."}));
         assert!(note.contains("clientContent") && note.contains("«7點半可以»") && note.contains("Pass it on.") && note.contains(&*CALL_LANGUAGE.get()), "{note}");
     }
@@ -11342,6 +12136,63 @@ mod tests {
             assert!(!busy_message(hold), "hold queue must not trigger busy hangup: {hold}");
         }
         assert!(!busy_message("Şu an meşgulüz, biraz sonra arar mısınız?"));
+    }
+
+    /// Tone phrases a recording says and a person who picked up does not.
+    /// Hiragana 「あと」 and Korean 「신호음」 were missed; the other core
+    /// languages are checked for the same kind of gap. A short word a shop
+    /// might say (発信音, signal, tone, 留言) is not added on its own.
+    #[test]
+    fn voicemail_tone_phrases_match_recordings_and_not_a_person() {
+        for recording in [
+            "発信音のあとにお名前を",
+            "ピーという音のあとにお話しください",
+            "ピーッという音の後にメッセージをどうぞ",
+            "録音が終わりましたら電話をお切りください",
+            "録音が終わりましたら電話を切ってください",
+            "発信音が鳴りましたらお名前を",
+            "신호음 후에 녹음해 주세요",
+            "신호음 후 녹음해 주세요",
+            "신호음후에 메시지를 남겨 주세요",
+            "신호음이 울린 후에 메시지를 남겨 주세요",
+            "请在嘀声后留言",
+            "請在滴聲後留言",
+            "请在信号音后留言",
+            "At the tone, please record your message.",
+            "At the beep please leave your name.",
+            "Después de oír la señal puede colgar.",
+            "Después del bip, hable.",
+            "Sprechen Sie nach dem Ton.",
+            "Após o bipe, fale o seu nome.",
+        ] {
+            assert!(voicemail_message(recording), "expected voicemail: {recording}");
+        }
+        // Two lines a person who answered would say, in each core language.
+        // None of these is a recording, and hanging up here would cut the shop off.
+        for human in [
+            "Good afternoon, Riverside Bistro, how may I help you?",
+            "Tonight at seven is fully booked, but eight thirty is still open.",
+            "您好，鼎泰豐，請問幾位？",
+            "今晚七點已經滿了，八點半還有位子，要幫您留嗎？",
+            "您好，海底捞，请问几位用餐？",
+            "今晚七点已经订满了，八点还有空位。",
+            "お電話ありがとうございます。桜寿司でございます。",
+            "録音が終わりましたらお知らせします。",
+            "録音が終わりましたら電話を差し上げます。",
+            "今夜七時は満席ですが、八時ならご案内できます。",
+            "안녕하세요, 한식당입니다. 무엇을 도와드릴까요?",
+            "오늘 저녁 일곱 시는 만석이고, 여덟 시는 가능합니다.",
+            "Buenas tardes, restaurante La Plaza, ¿en qué puedo ayudarle?",
+            "A las siete estamos completos, pero a las ocho tenemos mesa.",
+            "Bonjour, restaurant Le Jardin, je vous écoute.",
+            "À dix-neuf heures c'est complet, mais vingt heures est possible.",
+            "Guten Tag, Restaurant Zur Post, was kann ich für Sie tun?",
+            "Um neunzehn Uhr ist alles belegt, um zwanzig Uhr hätte ich noch einen Tisch.",
+            "Boa tarde, restaurante da praça, em que posso ajudar?",
+            "Às sete está lotado, mas às oito temos mesa.",
+        ] {
+            assert!(!voicemail_message(human), "false positive voicemail: {human}");
+        }
     }
 
     #[test]
@@ -12350,6 +13201,46 @@ mod tests {
         ] {
             assert!(already.contains(MARK), "{already}");
         }
+    }
+
+    /// The shop is hanging up, or cannot wait, and the owner has not answered.
+    /// The note must not promise a reply or a call back for them. Both identities.
+    #[test]
+    fn errand_closing_notes_do_not_promise_a_reply_or_a_call_back() {
+        let promises = [
+            "will get back",
+            "will confirm and",
+            "will call them back",
+            "will call you back",
+            "you will get back",
+            "you will call",
+            "you will think it over",
+            "think it over and get back",
+            "think it over and call",
+        ];
+        for as_owner in [false, true] {
+            let notes = [
+                leaving_instruction(as_owner, "Alex", "Is 7:30 free?"),
+                unreachable_instruction(as_owner, "Alex", "Is 7:30 free?"),
+                still_asking_context(as_owner, Lang::En, &["Is 7:30 free?"]),
+            ];
+            for note in notes {
+                let low = note.to_lowercase();
+                for p in promises {
+                    assert!(!low.contains(p), "promise {p:?} in {note}");
+                }
+                assert!(low.contains("it is not decided yet and what they offered is noted"), "{note}");
+                assert!(low.contains("thank them"), "{note}");
+                assert!(low.contains("do not promise who will reply or call back, or when"), "{note}");
+                assert!(low.contains("do not say it is booked or refused"), "{note}");
+                assert!(low.contains("if they ask whether anyone will call back, answer honestly that it is not known"), "{note}");
+                // The thing to say ends before the floors, so goodbye is not glued to the question.
+                assert!(note.contains("say goodbye.") || note.contains("close the call.") || note.contains("close the call. Do not promise"), "{note}");
+            }
+        }
+        let leaving = leaving_instruction(false, "Alex", "Is 7:30 free?");
+        assert!(leaving.contains("say in one sentence that it is not decided yet and what they offered is noted, then thank them and say goodbye."));
+        assert_eq!(leaving, leaving_instruction(true, "Alex", "Is 7:30 free?"));
     }
 
     /// Restore the active locale after tests that change the owner name.
@@ -13866,15 +14757,20 @@ mod moved_words {
         "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
         "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
         "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "嗶一聲", "哔一声", "後留低口訊", "後留低口信",
+        "嘀聲後", "嘀声后", "滴聲後", "滴声后", "信號音後", "信号音后",
         // en
         "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
+        "at the tone, please", "at the tone please", "at the beep, please", "at the beep please",
         // ja
-        "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "ピーという音の後",
+        "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "発信音のあと", "発信音が鳴りましたら", "発信音が鳴ったら",
+        "発信音が鳴ったあと", "ピーという音の後", "ピーという音のあと", "ピーという音が鳴りましたら",
+        "ピーッという音の後", "ピーッという音のあと", "録音が終わりましたら電話をお切り", "録音が終わりましたら電話を切",
         // ko
-        "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리",
+        "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리", "신호음 후에", "신호음후에", "신호음 후 녹음", "신호음이 울린 후",
         // es
         "buzón de voz", "buzon de voz", "contestador automático", "contestador automatico", "deje su mensaje", "deja tu mensaje",
         "después del tono", "despues del tono", "después de la señal", "despues de la senal",
+        "después de oír la señal", "despues de oir la senal", "después del bip", "despues del bip",
         // fr
         "messagerie vocale", "boîte vocale", "boite vocale", "sur le répondeur", "sur le repondeur",
         "laissez votre message", "laissez un message", "après le bip", "apres le bip", "après le signal sonore",
@@ -13883,9 +14779,11 @@ mod moved_words {
         "hier ist die mailbox", "die mailbox von", "mailbox von", "nachrichten in der mailbox",
         "ihre mailbox", "meine mailbox", "auf meine mailbox", "auf die mailbox",
         "anrufbeantworter", "hinterlassen sie eine nachricht", "nachricht hinterlassen", "nach dem signalton", "nach dem piepton",
+        "sprechen sie nach dem ton",
         // pt
         "caixa postal", "correio de voz", "atendedor automático", "atendedor automatico",
         "deixe sua mensagem", "deixe a sua mensagem", "após o sinal", "apos o sinal", "depois do sinal",
+        "após o bipe", "apos o bipe", "depois do bipe",
         // it
         "segreteria telefonica", "casella vocale", "lasciare un messaggio", "lasci un messaggio", "lascia un messaggio",
         "dopo il segnale", "dopo il bip", "dopo il tono",
@@ -14226,6 +15124,15 @@ mod moved_words {
                     assert_eq!(lists[stringify!($name)], export::entry(&$name), "{}", stringify!($name));
                     alone.insert(stringify!($name).to_string(), export::entry(&$name));
                 )+
+                for name in ["WILL_REGISTER", "WONT_TAKE"] {
+                    let got = match name {
+                        "WILL_REGISTER" => export::entry(&*words::errands::WILL_REGISTER),
+                        "WONT_TAKE" => export::entry(&*words::errands::WONT_TAKE),
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(lists[name], got, "{name}");
+                    alone.insert(name.to_string(), got);
+                }
                 assert_eq!(lists.len(), alone.len());
                 assert_eq!(export::render(&alone), file, "the file is the exporter's output");
             }

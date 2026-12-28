@@ -870,10 +870,147 @@ use stall::{
 #[cfg(test)]
 use stall::{has_keyword, stall_keyword_weight};
 
+/// Openings this program puts on a turn it sends, and the language-note titles.
+/// ASCII is lower case: the search text is ASCII-lowercased, which keeps every
+/// byte where it was. A person does not say these on a phone. `system` or
+/// `instructions` alone are not here.
+const PROGRAM_PREFIX_MARKS: &[&str] = &[
+    "[system instruction",
+    "[system note",
+    "[caller speaks another language]",
+    "【系",
+    "【系統指令",
+    "【系统指令",
+    "【系統提示",
+    "【系统提示",
+    "【系統：",
+    "【系统：",
+    "【對方講別的語言】",
+    "【对方讲别的语言】",
+    "說的話】",
+    "说的话】",
+    "講的話】",
+    "讲的话】",
+    "現況】",
+    "现况】",
+    "caller said]",
+    "the caller]",
+    "other person]",
+];
+
+/// The headers as sent, lower case, so a transcript piece that is only part of
+/// one (the stream cuts a prefix in two) is still the leak. Not a word a person
+/// says: a piece counts only when it carries a bracket, the middle dot, the
+/// header's colon or its dash.
+const SENT_PREFIXES: &[&str] = &[
+    "[system instruction \u{2014} not something the caller said]",
+    "[system note \u{2014} not something the caller said]",
+    "[system note \u{2014} not said by the caller]",
+    "[system note, not said by the other person]",
+    "[system note, not said by the caller]",
+    "[system note]",
+    "[caller speaks another language]",
+    "【系統指令\u{00B7}不是對方說的話】",
+    "【系統指令\u{00B7}立刻開口\u{00B7}這不是來電者講的話】",
+    "【系統指令\u{00B7}補講現況】",
+    "【系統提示\u{00B7}不是對方說的話】",
+    "【系統：",
+    "【對方講別的語言】",
+    "【系统指令\u{00B7}不是对方说的话】",
+    "【系统指令\u{00B7}立刻开口\u{00B7}这不是来电者讲的话】",
+    "【系统指令\u{00B7}补讲现况】",
+    "【系统提示\u{00B7}不是对方说的话】",
+    "【系统：",
+    "【对方讲别的语言】",
+];
+
+fn header_punct(c: char) -> bool {
+    matches!(c, '[' | ']' | '【' | '】' | '\u{00B7}' | '：')
+}
+
+/// `chunk` (already trimmed, ASCII-lowercased) is a cut piece of `header`: the
+/// whole piece, or the start of a longer piece that still begins with one.
+fn prefix_fragment(chunk: &str, header: &str) -> bool {
+    let n = chunk.chars().count();
+    if n < 2 {
+        return false;
+    }
+    let h = header.chars().count();
+    if n <= h && header.contains(chunk) && chunk.chars().any(header_punct) {
+        return true;
+    }
+    let header_chars: Vec<char> = header.chars().collect();
+    let chunk_chars: Vec<char> = chunk.chars().collect();
+    let mut i = 0;
+    while i < header_chars.len() && i < chunk_chars.len() && header_chars[i] == chunk_chars[i] {
+        i += 1;
+    }
+    if i >= 2 && chunk_chars[..i].iter().copied().any(header_punct) {
+        return true;
+    }
+    let max = header_chars.len().min(chunk_chars.len());
+    for len in (2..=max).rev() {
+        let suffix = &header_chars[header_chars.len() - len..];
+        if chunk_chars.starts_with(suffix) && suffix.iter().copied().any(header_punct) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A cut of a sent header that the mark list does not contain whole: the opening
+/// bracket with only the start of the title, or the closing bracket with the
+/// title's tail. Ordinary speech has neither bracket.
+fn cut_header_piece(chunk: &str) -> bool {
+    let chars: Vec<char> = chunk.chars().collect();
+    let n = chars.len();
+    if n < 2 {
+        return false;
+    }
+    if chars[0] == '[' || chars[0] == '【' {
+        let rest: String = chars[1..].iter().collect();
+        const OPEN: &[&str] = &[
+            "system instruction",
+            "system note",
+            "caller speaks another language",
+            "系",
+            "對方講別的語言",
+            "对方讲别的语言",
+        ];
+        if OPEN.iter().any(|o| rest.starts_with(o) || o.starts_with(rest.as_str())) {
+            return true;
+        }
+    }
+    if matches!(chars.last().copied(), Some(']' | '】')) {
+        const TAIL: &[&str] = &[
+            "caller", "note", "person", "language", "instruction", "said", "話", "话", "況", "况", "指令", "提示", "語言", "语言",
+        ];
+        if TAIL.iter().any(|w| chunk.contains(w)) {
+            return true;
+        }
+    }
+    // 【系統： / 【系统： cut after the bracket. Not 總統：, which does not start here.
+    chunk.starts_with("統：") || chunk.starts_with("统：")
+}
+
+/// Where a program prefix, or a piece of one, starts in ASCII-lowercased `lower`.
+fn program_prefix_at(lower: &str) -> Option<usize> {
+    let mark = PROGRAM_PREFIX_MARKS.iter().filter_map(|m| lower.find(m)).min();
+    if let Some(i) = mark {
+        return Some(i);
+    }
+    let trimmed = lower.trim();
+    if trimmed.chars().count() < 2 || !(SENT_PREFIXES.iter().any(|h| prefix_fragment(trimmed, h)) || cut_header_piece(trimmed)) {
+        return None;
+    }
+    Some(lower.len() - lower.trim_start().len())
+}
+
 /// Output transcript carrying the model's own instructions instead of what it
 /// said (seen with the extended-thinking model: narrator rules and the whole
 /// persona prompt after one spoken sentence). Kept out of the call transcript
-/// and the closing / bye logic.
+/// and the closing / bye logic. A prefix this program itself sent counts too,
+/// including when the transcript cuts that prefix in two.
 fn looks_like_leaked_internals(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     ["thinker", "narrat", "structure:", "thought token", "tool names"]
@@ -882,6 +1019,7 @@ fn looks_like_leaked_internals(text: &str) -> bool {
         || ["【你是誰】", "【講話的樣子】", "【底線", "【你是谁】", "【讲话的样子】", "【底线", "[Who you are]", "[How you talk]", "[Hard line"]
             .iter()
             .any(|m| text.contains(m))
+        || program_prefix_at(&lower).is_some()
 }
 
 /// The model's narration about the call instead of words to the caller (seen
@@ -894,6 +1032,10 @@ const OLD_NARRATION_MARKS: &[&str] = &[
     "user confirmed", "end_call", "function call", "tool call", "(system", "system note", "internal note",
     // A JSON object the model printed instead of speaking (seen: `{"camera_state": …}`).
     "{\"", "{ \"",
+    // Headers this program sends. A person does not say the brackets.
+    "[system instruction", "[system note", "[caller speaks another language]", "【系", "【系統指令", "【系统指令", "【系統提示",
+    "【系统提示", "【系統：", "【系统：", "【對方講別的語言】", "【对方讲别的语言】", "說的話】", "说的话】", "講的話】", "讲的话】", "現況】",
+    "现况】", "caller said]", "the caller]", "other person]",
 ];
 
 /// The model talking about "the user" in the third person. Said to a caller it
@@ -929,7 +1071,7 @@ fn narration_start(text: &str) -> Option<usize> {
     let openers = NARRATION_OPENERS
         .iter()
         .filter_map(|m| lower.match_indices(m).map(|(i, _)| i).find(|&i| opens_sentence(text, i)));
-    let at = marks.chain(openers).min()?;
+    let at = marks.chain(openers).chain(program_prefix_at(&lower)).min()?;
     Some(sentence_start(text, at))
 }
 
@@ -7049,6 +7191,12 @@ pub async fn run_session(
             Err(e) => warn!("Gemini Live new day note failed serial={serial}: {e:#}"),
         }
     }
+    // The line had dropped and this session goes on with the call: the AI is told what the
+    // part it did not hear came to, here or, as with the day, in the pause after the opening.
+    let mut line_back_told = false;
+    if let Some(a) = appt.as_ref().filter(|a| a.book.came_back() && (!greets_kicked || warm_opening_done)) {
+        line_back_told = tell_line_back(&mut sink, a, |note| note, serial).await;
+    }
 
     // Cold path (or warm without kick yet): force first greets after audio is open.
     if !greets_kicked {
@@ -7427,6 +7575,11 @@ pub async fn run_session(
     // The note at cancellation and the note after a later turn share this count.
     let mut still_asking_reminders: u32 = 0;
     let mut still_asking_at_eou: u64 = 0;
+    // A delivered question, the shop just asked again, and the AI has been
+    // quiet. One short reply per question, not counted with the reminders above.
+    let mut shop_chase_at: Option<tokio::time::Instant> = None;
+    let mut shop_chase_chunks: u64 = 0;
+    let mut chase_sent: std::collections::HashSet<String> = std::collections::HashSet::new();
     // A question that reached the owner: the AI has had its turn to tell the
     // other side it is asking (`ask_told`), and its first note is still owed
     // after that turn (`ask_note_owed`). While it waits, a turn that says so
@@ -7459,6 +7612,7 @@ pub async fn run_session(
     let mut appt_late: std::collections::VecDeque<crate::appointments::LateAnswer> = std::collections::VecDeque::new();
     let mut appt_late_retry_at: Option<tokio::time::Instant> = None;
     let mut appt_unfinished_retry_at: Option<tokio::time::Instant> = None;
+    let mut line_back_retry_at: Option<tokio::time::Instant> = None;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
     let mut appt_told: Vec<(String, u64)> = Vec::new();
@@ -8208,6 +8362,8 @@ pub async fn run_session(
                         if errand_queue && errand_restate_sent {
                             errand_restate_owed = true;
                         }
+                        // Nor has it what the call had come to before its line dropped.
+                        line_back_told = false;
                         turn_audio.turn_over();
                         out_tx_turn.clear();
                         mute_model_audio = false;
@@ -9225,6 +9381,42 @@ pub async fn run_session(
                 wait_playout: None,
             };
         }
+        // A delivered question, the shop just asked again, and the AI has said
+        // nothing for a few seconds: one short reply that it is asking the owner.
+        // Not the quiet-line nudge, and not one of the eight still-asking notes.
+        let chase_key = ask_waiting.iter().find(|k| !ask_not_delivered.contains(k.as_str())).cloned();
+        if chase_key.is_none() {
+            shop_chase_at = None;
+        }
+        let chase_quiet = shop_chase_at.map(|t| t.elapsed()).unwrap_or_default();
+        let chase_spoke = shop_chase_at.is_some() && (audio_chunks_out > shop_chase_chunks || model_generating || ai_playing);
+        if crate::errands::chase_reply_due(
+            chase_key.is_some(),
+            shop_chase_at.is_some(),
+            false,
+            chase_spoke,
+            chase_quiet,
+            chase_key.as_ref().is_some_and(|k| chase_sent.contains(k)),
+        ) {
+            if let Some(k) = chase_key {
+                chase_sent.insert(k);
+                shop_chase_at = None;
+                model_turn_pending = true;
+                reply_clock.disarm();
+                match send_text_before_deadline(
+                    &mut sink,
+                    crate::errands::chase_reply_context(errand_as_owner, errand_lang),
+                    tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                    "gemini errand chase reply send",
+                )
+                .await
+                {
+                    Ok(()) => info!("Gemini Live errand chase reply serial={serial} n={}", chase_sent.len()),
+                    Err(e) => warn!("Gemini Live errand chase reply failed serial={serial}: {e:#}"),
+                }
+                last_activity_at = tokio::time::Instant::now();
+            }
+        }
         // A function call open (appointments) is not a quiet line; a recording gets no
         // nudge; nor does an appointment's call-back (the AI talks only when the
         // callee has). An errand's call does get one, but not on voicemail.
@@ -9302,6 +9494,26 @@ pub async fn run_session(
             lang_notes
                 .flush(&mut sink, serial, switch_note_lang, cantonese, call_region, &mut call_language, can_tell_now)
                 .await;
+        }
+        // The part of the call from before its line dropped, when the AI could not be told
+        // of it before the opening, or is on a new socket: context only, between its turns
+        // and before the caller speaks where that is possible.
+        if !line_back_told
+            && !stall_on
+            && (turns_done > 0 || warm_opening_done || rotations > 0)
+            && !model_generating
+            && !ai_turn_open
+            && !model_turn_pending
+            && !activity_open
+            && !goodbye_pending
+            && tool_open.is_empty()
+            && ivr_since.is_none()
+            && line_back_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
+        {
+            if let Some(a) = appt.as_ref().filter(|a| a.book.came_back()) {
+                line_back_told = tell_line_back(&mut sink, a, |note| in_spoken_language(note, Some(call_language.spoken())), serial).await;
+                line_back_retry_at = (!line_back_told).then(|| tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+            }
         }
         // What the owner told the AI from the phone (live_feed): in the first
         // pause, a turn the AI speaks now — once its own turn has played out
@@ -10734,6 +10946,10 @@ pub async fn run_session(
                                     push_tx_window(&mut caller_words_this_turn, if first_words.is_empty() { s_raw } else { &first_words }, 400);
                                     let s = if first_words.is_empty() { s } else { first_words.trim() };
                                     store_turn_text.push_str(s);
+                                    if errand.is_some() && crate::errands::store_chased(s) && ask_waiting.iter().any(|k| !ask_not_delivered.contains(k)) {
+                                        shop_chase_at = Some(tokio::time::Instant::now());
+                                        shop_chase_chunks = audio_chunks_out;
+                                    }
                                     let offer_now = offer_hold::Now {
                                         no_reply_to_them: wrap_up_sent || errand_menu_since.is_some() || errand_queue
                                             || errand_vm_at.is_some() || errand_voicemail || errand_carrier.is_some(),
@@ -12166,25 +12382,25 @@ pub async fn run_session(
                 if asked {
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
-                    // The owner's decision (or their silence) is what the AI says next:
-                    // a reply asked for again and not yet answered is asked for no longer.
-                    offer_hold.owner_decided();
                 }
                 ask_offers.remove(&done.key);
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
+                let superseded = done.response.get("superseded").and_then(Value::as_bool) == Some(true);
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
                 }
                 if asked && (done.gen != live_gen || !open) {
-                    // Dropped and asked again since: the newer question's answer
-                    // is the one that goes to the AI.
-                    if done.response.get("superseded").and_then(Value::as_bool) == Some(true) {
+                    // The older question ending must not clear the newer one's hold.
+                    if superseded {
                         info!(
                             "Gemini Live errand question asked again serial={serial} id={} — no note for the older one",
                             done.key
                         );
                         continue;
                     }
+                    // The owner's decision (or their silence) is what the AI says next:
+                    // a reply asked for again and not yet answered is asked for no longer.
+                    offer_hold.owner_decided();
                     // The model dropped the call (the other side spoke over the
                     // wait) or the socket changed: the owner's answer still
                     // reaches the AI, as a note.
@@ -12211,6 +12427,12 @@ pub async fn run_session(
                         Err(e) => warn!("Gemini Live errand late answer send failed serial={serial}: {e:#}"),
                     }
                     continue;
+                }
+                if asked && !superseded {
+                    // The owner's decision (or their silence) is what the AI says next:
+                    // a reply asked for again and not yet answered is asked for no longer.
+                    // A superseded older question does not clear the newer one's hold.
+                    offer_hold.owner_decided();
                 }
                 if done.gen != live_gen || !open {
                     info!(
@@ -13096,6 +13318,26 @@ fn talk_now(ai: u64, ai_at_last_caller_turn: u64, caller_turns: u64, caller_talk
         caller: caller_turns + u64::from(caller_talking),
         // A language without wording of its own: English, said in theirs.
         lang: Some(call.lang().unwrap_or(crate::locale::Lang::En)),
+    }
+}
+
+/// This session goes on with a call whose line had dropped: the AI is told what the part it
+/// did not hear came to ([`crate::appointments::ApptSession::line_back_note`]), as a note
+/// that asks for no reply; `worded` adds the call's language. True: told, or nothing to tell.
+async fn tell_line_back(sink: &mut LiveSink, a: &crate::appointments::ApptSession, worded: impl Fn(String) -> String, serial: &str) -> bool {
+    let Some(note) = a.line_back_note() else {
+        return true;
+    };
+    let payload = worded(crate::stall_script::client_note(&note));
+    match send_text_before_deadline(sink, payload, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini line back note send").await {
+        Ok(()) => {
+            info!("Gemini Live told of the part of the call before the line dropped serial={serial} times={}", note.lines().count().saturating_sub(2));
+            true
+        }
+        Err(e) => {
+            warn!("Gemini Live line back note failed serial={serial}: {e:#}");
+            false
+        }
     }
 }
 

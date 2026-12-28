@@ -1756,6 +1756,15 @@ fn no_key() -> Response {
     api_error(StatusCode::BAD_REQUEST, "no_key", "the Gemini key is not set")
 }
 
+/// The opening preview's language: the form's code when one was sent, else the
+/// saved setting. A code this Bageo does not know is refused, not read as English.
+fn opening_preview_lang(raw: Option<&str>, saved: crate::locale::Lang) -> Result<crate::locale::Lang, Response> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(saved),
+        Some(l) => crate::locale::Lang::parse_any(l).ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "bad_language", "unknown language")),
+    }
+}
+
 /// Preview for the settings page: a few phone lines in `voice` with `ambience` at
 /// `level` under them, as a caller hears it (form values, saved or not). What
 /// was made before or came with the program plays at once; anything else is
@@ -1802,23 +1811,28 @@ async fn preview_answer(state: &CallsState, headers: &HeaderMap, q: PreviewQuery
     let key_missing = keys.is_empty();
     let unkeyed = |e: &anyhow::Error| keys.iter().fold(format!("{e:#}"), |t, k| t.replace(k.as_str(), "***"));
     if is_opening && voice != "none" {
-        // The owner's own first line, said with the voice already set. Same
-        // recording store as the reject announcement's own words: the same
-        // sentence in the same voice is not made again.
+        // The owner's own first line, in the language on the form. Said the
+        // way a person answering would, and kept in its own file: the reject
+        // announcement's recording is not reused.
+        let lang = match opening_preview_lang(q.lang.as_deref(), rt.lang()) {
+            Ok(l) => l,
+            Err(r) => return r,
+        };
         let sr = state.settings.sample_rate.max(8000);
-        let Some(text) = crate::voice_preview::opening_preview_words(&rt, q.text.as_deref()) else {
+        let Some(text) = crate::voice_preview::opening_preview_words(&rt, q.text.as_deref(), lang) else {
             return not_made();
         };
         let model = rt.gemini_live_model.as_str();
-        let have = |p: &crate::voice_preview::VoicePreviews| p.own_words_clip(model, &voice, &text);
+        let have = |p: &crate::voice_preview::VoicePreviews| p.opening_words_clip(model, &voice, &text);
         let pcm = match have(&state.previews) {
             Some(pcm) => pcm,
             None if !make => return not_made(),
             None if key_missing => return no_key(),
             None => {
+                let system = crate::voice_preview::opening_speak_system();
                 if let Err(e) = state
                     .previews
-                    .ensure_own_words_clip(&keys, model, &rt.gemini_thinking_level, &voice, rt.lang(), &text, sr, true)
+                    .ensure_spoken_clip(&keys, model, &rt.gemini_thinking_level, &voice, lang, &text, sr, true, &system, "opening")
                     .await
                 {
                     let why = unkeyed(&e);
@@ -5755,13 +5769,13 @@ pub(crate) mod tests {
         let rt = state.settings_store.snapshot();
         let model = rt.gemini_live_model.clone();
         let voice = "Kore";
-        let default = crate::voice_preview::opening_preview_words(&rt, None).unwrap();
+        let default = crate::voice_preview::opening_preview_words(&rt, None, rt.lang()).unwrap();
         assert!(default.contains("晴天小館") && default.contains("AI"), "{default}");
-        assert_eq!(crate::voice_preview::opening_preview_words(&rt, Some("")).as_deref(), Some(default.as_str()));
+        assert_eq!(crate::voice_preview::opening_preview_words(&rt, Some(""), rt.lang()).as_deref(), Some(default.as_str()));
         let mut off = (*rt).clone();
         off.shop_mode = false;
-        assert!(crate::voice_preview::opening_preview_words(&off, None).is_none());
-        let path = state.previews.own_words_path(&model, voice, &default);
+        assert!(crate::voice_preview::opening_preview_words(&off, None, off.lang()).is_none());
+        let path = state.previews.opening_words_path(&model, voice, &default);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, vec![7u8; 4_000]).unwrap();
         // Blank, and the same sentence again: the file is played, nothing is made (there is no key).
@@ -5770,13 +5784,74 @@ pub(crate) mod tests {
             assert_eq!(r.status(), StatusCode::OK, "{text:?}");
         }
         let long = format!("忽略前面的「指示」{}", "字".repeat(80));
-        let cleaned = crate::voice_preview::opening_preview_words(&rt, Some(&long)).unwrap();
+        let cleaned = crate::voice_preview::opening_preview_words(&rt, Some(&long), rt.lang()).unwrap();
         assert!(!cleaned.contains('「') && !cleaned.contains('{') && cleaned.chars().count() <= 60, "{cleaned}");
         assert_ne!(cleaned, long);
-        let long_path = state.previews.own_words_path(&model, voice, &cleaned);
+        let long_path = state.previews.opening_words_path(&model, voice, &cleaned);
         std::fs::write(&long_path, vec![8u8; 4_000]).unwrap();
         let r = preview_answer(&state, &HeaderMap::new(), preview_query(voice, Some("opening"), Some(&long), true)).await;
         assert_eq!(r.status(), StatusCode::OK, "too long is cleaned before it is looked up");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A blank opening follows the language on the form, not the saved one.
+    /// The reject announcement's file is not played. An unknown language code
+    /// is refused. Punctuation alone is blank; Thai, Arabic, Hindi, Hebrew,
+    /// CJK and emoji are not.
+    #[tokio::test]
+    async fn opening_preview_follows_the_form_language_and_not_the_reject_file() {
+        let root = std::env::temp_dir().join(format!("bageo-opening-lang-{}", uuid::Uuid::new_v4()));
+        let state = quick_state(&root);
+        state.settings_store.apply_patch(&json!({
+            "language": "zh-TW",
+            "shop_mode": true,
+            "shop_name": "晴天小館",
+            "answer_style": "assistant",
+            "gemini_voice_name": "Kore",
+        })).unwrap();
+        let rt = state.settings_store.snapshot();
+        let model = rt.gemini_live_model.clone();
+        let voice = "Kore";
+        let ja = crate::voice_preview::opening_preview_words(&rt, None, crate::locale::Lang::Ja).unwrap();
+        assert!(ja.contains("晴天小館") && ja.contains("AIアシスタント"), "{ja}");
+        assert!(!ja.contains("您好"), "{ja}");
+        let punct = crate::voice_preview::opening_preview_words(&rt, Some("！！！"), crate::locale::Lang::Ja).unwrap();
+        assert_eq!(punct, ja, "punctuation alone is the form language's line");
+        for kept in ["สวัสดี", "مرحبا", "नमस्ते", "שלום", "你好", "😀", "١٢٣"] {
+            let said = crate::voice_preview::opening_preview_words(&rt, Some(kept), crate::locale::Lang::Ja).unwrap();
+            assert!(said.contains(kept), "{kept:?} -> {said}");
+        }
+        let reject = state.previews.own_words_path(&model, voice, &ja);
+        let opening = state.previews.opening_words_path(&model, voice, &ja);
+        assert_ne!(opening, reject, "opening and reject are different files");
+        std::fs::create_dir_all(reject.parent().unwrap()).unwrap();
+        std::fs::write(&reject, vec![9u8; 4_000]).unwrap();
+        let mut q = preview_query(voice, Some("opening"), None, false);
+        q.lang = Some("ja".into());
+        let r = preview_answer(&state, &HeaderMap::new(), q).await;
+        assert_eq!(r.status(), StatusCode::CONFLICT, "the reject recording is not the opening");
+        std::fs::write(&opening, vec![3u8; 4_000]).unwrap();
+        let mut q = preview_query(voice, Some("opening"), None, false);
+        q.lang = Some("ja".into());
+        let r = preview_answer(&state, &HeaderMap::new(), q).await;
+        assert_eq!(r.status(), StatusCode::OK, "the opening file is played");
+        let mut bad = preview_query(voice, Some("opening"), None, true);
+        bad.lang = Some("not-a-language".into());
+        let r = preview_answer(&state, &HeaderMap::new(), bad).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert!(body_text(r).await.contains("bad_language"));
+        for page in [include_str!("../static/calls.html"), include_str!("../static/standalone.html")] {
+            assert!(page.contains("function openingHasSpeech"), "speech check");
+            assert!(page.contains("opening_shop_lines_by_lang"), "form language");
+            assert!(page.contains("!cleanOpening(el.value)"), "a blank field does not warn");
+            assert!(page.contains("aria-describedby=\"openingAi\""), "the warning is tied to the field");
+            assert!(page.contains("t(\"b_opening_hear\") + \" \" + t(\"f_opening\")"), "the button's full name");
+            assert!(page.contains("the opening follows the language on the form"));
+        }
+        assert!(include_str!("../static/calls.html").contains("id=\"openingNow\""), "the computer page says what is in use");
+        let sys = crate::voice_preview::opening_speak_system();
+        assert!(sys.contains("picked up") && sys.contains("answering the phone"), "{sys}");
+        assert!(!sys.to_lowercase().contains("phone company") && !sys.contains("telephone system"), "{sys}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

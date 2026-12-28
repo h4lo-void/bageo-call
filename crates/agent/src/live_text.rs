@@ -68,8 +68,13 @@ pub fn words(serial: &str, call_started: &str) -> Option<String> {
         }
         e.words.clone()
     };
-    let raw = words.lock().ok()?.clone();
-    Some(crate::locale::fix_names(&crate::gemini_live::merge_dialogue_fragments(raw.trim())))
+    Some(read(&words))
+}
+
+/// `words` as a call's record has them: one line per speaker run.
+pub fn read(words: &Arc<Mutex<String>>) -> String {
+    let raw = words.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    crate::locale::fix_names(&crate::gemini_live::merge_dialogue_fragments(raw.trim()))
 }
 
 #[cfg(test)]

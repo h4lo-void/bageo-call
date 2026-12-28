@@ -5958,6 +5958,11 @@
       "{state}"
     ]
   },
+  "ph_boot_wait": {
+    "where": "a line under the AI answering switch on the phone while it has just started and cannot switch yet. Not an error. English: Phone just started. Please wait.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "ph_switching": {
     "where": "a label or sentence in the console. English: Switching…",
     "who": "the owner",
@@ -9699,6 +9704,21 @@
   },
   "f_appt_caller_changes": {
     "where": "a label or sentence in the console. English: Callers can cancel or change",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cancel_notice": {
+    "where": "Settings, bookings: how far ahead a caller must cancel or change. Shown only while callers may change theirs. English: Cancel ahead",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cancel_none": {
+    "where": "Settings, bookings: the cancel-ahead choice that means no deadline. English: No limit",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cancel_unit": {
+    "where": "Settings, bookings: the name of the hours-or-days menu beside Cancel ahead, for the screen reader. English: Unit",
     "who": "the owner",
     "placeholders": []
   },

@@ -1,6 +1,8 @@
 # Country Scam Intelligence Updater (`tools/scam_intel`)
 
-Updates and validates [`crates/agent/data/country_scams.json`](../../crates/agent/data/country_scams.json) before releases using Gemini API with Google Search grounding (`google_search`).
+> **This script does not run on the current `main`.** It reads and writes `crates/agent/data/country_scams.json`, which is no longer in this repository. The scam data is now edited in [`bageo-packs/scams`](https://github.com/h4lo-void/bageo-packs/tree/main/scams), and Bageo ships it as [`bageo-scams.json.gz`](../../crates/agent/data/packs/bageo-scams.json.gz). The rest of this page describes the script as it was written for the old file.
+
+Updates and validates `country_scams.json` before releases using Gemini API with Google Search grounding (`google_search`).
 
 ## Supported Countries
 `TW`, `CN`, `US`, `GB` (`UK`), `JP`, `KR`, `DE`, `ES`, `FR`, `BR`, `PT`, `ID` (`+62` cross-border), `IT`, `IN`.

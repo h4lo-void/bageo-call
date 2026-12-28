@@ -676,6 +676,7 @@ fn the_last_call_with_the_number_is_shown_short() {
         scam_feedback: None,
         ended_by: None,
         ended_why: None,
+        went_on: false,
     };
     let long = "ส่งพัสดุ".repeat(40);
     let mut scam = rec("c3", "2026-12-11T09:00:00+08:00", "+886 912 345 678", "假冒客服");

@@ -13,6 +13,7 @@
 //! owner can decide goes to them in their language ([owner_question]), and
 //! their reply reaches the call without the limit ([owner_reply_for_live]).
 
+use unicode_normalization::UnicodeNormalization;
 use std::collections::HashSet;
 
 use chrono::TimeZone as _;
@@ -308,8 +309,8 @@ const SIX_LINES: [&str; 6] = [
 /// The third and the last of [SIX_LINES] while the AI decides nothing on its
 /// own ([AI_MAY_DECIDE]).
 const ASK_FIRST_LINES: [&str; 2] = [
-    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say you will pass it on and get back to them, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
-    "End with thanks; of what comes next, say at most that you will pass it on and get back to them.",
+    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it is not decided and what they offered is only noted, without promising who will reply or call back or when, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
+    "End with thanks. Do not promise who will reply or call back, or when. Only while an offer is still without an answer, say that it is not decided and what they offered is noted; once it is settled, or when nothing was to be decided, never say it is not decided.",
 ];
 
 /// The third line of a call that is to order, buy or book something while the
@@ -320,7 +321,7 @@ const ASK_FIRST_LINES: [&str; 2] = [
 /// line: a table the owner already has may be held, and "we will keep it
 /// until half past seven" to "please keep the table" is no offer to ask them
 /// about (in Chinese the AI asked the owner whether to accept it).
-const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile.";
+const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
 
 impl UniversalBrief {
     /// The owner's words a call must never hear: a price limit, a most or a
@@ -740,6 +741,14 @@ pub fn iso_currency(code: &str) -> Option<String> {
     }
     let up = c.to_ascii_uppercase();
     ISO_4217.binary_search(&up.as_str()).ok().map(|_| up)
+}
+
+/// The currency a model's `currency` field names: a code, or the word or sign
+/// of the dong, the rouble, the shekel or the real, which it may hand over as
+/// they were said. "US$" and "dollars" are still asked about.
+fn currency_of_field(said: &str) -> Option<String> {
+    let word = said.trim().to_lowercase();
+    iso_currency(said).or_else(|| currency_named(&word).filter(|_| WHOLE_WORDS.contains(&word.as_str()) || matches!(word.as_str(), "₫" | "₽" | "₪")))
 }
 
 /// Digits after the point of a currency's minor unit.
@@ -1462,7 +1471,7 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
     }
     let mut checked: Option<(i64, String)> = None;
     if has_amount {
-        let Some(cur) = p.currency.as_deref().filter(|_| p.currency_explicit).and_then(iso_currency) else {
+        let Some(cur) = p.currency.as_deref().filter(|_| p.currency_explicit).and_then(currency_of_field) else {
             return ProposalVerdict::ClarifyWithCallee(Clarify::Currency);
         };
         match program_total(p) {
@@ -2046,7 +2055,7 @@ impl CheckedQuote {
 
 fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
     let (line, words) = evidence(lines, Some(q), Side::Callee)?;
-    let currency = q.get("currency").and_then(Value::as_str).and_then(iso_currency);
+    let currency = q.get("currency").and_then(Value::as_str).and_then(currency_of_field);
     let price = |k: &str| q.get(k).and_then(|v| minor_of(v, currency.as_deref().unwrap_or_default()));
     let p = Proposal {
         total_minor: price("total"),
@@ -2753,7 +2762,11 @@ fn amount_mark_end(text: &[char], after: usize) -> usize {
         .filter(|name| {
             let key = name.to_lowercase();
             lower.strip_prefix(&key).is_some_and(|rest| {
-                !name.ends_with(|c: char| c.is_ascii_alphabetic()) || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+                if WHOLE_WORDS.contains(name) {
+                    !rest.starts_with(char::is_alphanumeric)
+                } else {
+                    !name.ends_with(|c: char| c.is_ascii_alphabetic()) || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+                }
             })
         })
         .map(|name| start + name.chars().count())
@@ -3380,8 +3393,44 @@ const CURRENCY_NAMES: &[(&str, &str)] = &[
     ("₽", "RUB"), ("₴", "UAH"), ("₦", "NGN"), ("円", "JPY"), ("원", "KRW"), ("美元", "USD"), ("美金", "USD"), ("日元", "JPY"), ("日圓", "JPY"), ("日幣", "JPY"),
     ("日币", "JPY"), ("韓元", "KRW"), ("韩元", "KRW"), ("人民幣", "CNY"), ("人民币", "CNY"), ("港幣", "HKD"), ("港币", "HKD"), ("台幣", "TWD"), ("台币", "TWD"),
     ("歐元", "EUR"), ("欧元", "EUR"), ("英鎊", "GBP"), ("英镑", "GBP"), ("泰銖", "THB"), ("泰铢", "THB"), ("บาท", "THB"), ("euro", "EUR"), ("yen", "JPY"),
-    ("يورو", "EUR"), ("यूरो", "EUR"),
+    ("يورو", "EUR"), ("यूरो", "EUR"), ("reais", "BRL"), ("đồng", "VND"), ("vnđ", "VND"), ("đ", "VND"),
+    ("руб", "RUB"), ("рубль", "RUB"), ("рубля", "RUB"), ("рубли", "RUB"), ("рублей", "RUB"), ("рублю", "RUB"), ("рублям", "RUB"), ("рублем", "RUB"), ("рублём", "RUB"), ("рублями", "RUB"), ("рублях", "RUB"),
+    ("שקל", "ILS"), ("שקלים", "ILS"), ("ש״ח", "ILS"), ("ש\"ח", "ILS"),
 ];
+
+/// Names of [CURRENCY_NAMES] that are none inside another word ("рубашка",
+/// the weight "משקל").
+const WHOLE_WORDS: &[&str] = &[
+    "reais", "đồng", "vnđ", "đ", "руб", "рубль", "рубля", "рубли", "рублей", "рублю", "рублям", "рублем", "рублём", "рублями", "рублях", "שקל", "שקלים", "ש״ח", "ש\"ח",
+];
+/// "đồng" in these is no money: to agree, a clock, a colleague, a uniform, a contract…
+const DONG_WORDS: &[&str] = &[
+    "đồng ý", "đồng hồ", "đồng nghiệp", "đồng phục", "đồng bào", "đồng hành", "đồng đội", "đồng thời", "đồng chí", "đồng hương", "đồng loại", "đồng minh", "đồng bằng", "đồng tình", "đồng cảm", "đồng lòng", "đồng nhất", "đồng dạng", "đồng bộ",
+    "hợp đồng", "cộng đồng", "hội đồng",
+];
+
+/// `low` (lower case) has the currency `name` of [WHOLE_WORDS] as a word. A
+/// number written against it ("500руб", "500đ") ends where it starts.
+fn has_currency_word(low: &str, name: &str) -> bool {
+    let mut apart = String::with_capacity(low.len());
+    let mut before = ' ';
+    for ch in low.chars() {
+        if before.is_alphanumeric() && ch.is_alphanumeric() && before.is_numeric() != ch.is_numeric() {
+            apart.push(' ');
+        }
+        apart.push(ch);
+        before = ch;
+    }
+    match name {
+        "đồng" => has_words(&DONG_WORDS.iter().fold(apart, |s, w| s.replace(w, ", ")), name),
+        // One letter: money only right after its number.
+        "đ" => {
+            let words: Vec<&str> = apart.split_whitespace().collect();
+            words.windows(2).any(|w| w[0].ends_with(char::is_numeric) && w[1].trim_end_matches(|c: char| !c.is_alphanumeric()) == name)
+        }
+        _ => has_words(&apart, name),
+    }
+}
 
 /// The one currency `source` names (an ISO code in capitals, or a sign or
 /// word only one currency has); None when it names none or two.
@@ -3389,7 +3438,9 @@ fn currency_named(source: &str) -> Option<String> {
     let mut found: Vec<String> = Vec::new();
     let low = source.to_lowercase();
     for (name, code) in CURRENCY_NAMES {
-        let hit = if name.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        let hit = if WHOLE_WORDS.contains(name) {
+            has_currency_word(&low, name)
+        } else if name.chars().all(|ch| ch.is_ascii_alphabetic()) {
             has_words(source, name) || low.contains(&format!("{name}s"))
         } else if name.ends_with('$') && name.len() > 1 {
             // "US$" is not "S$": a dollar with letters before it is the one they spell.
@@ -3483,14 +3534,20 @@ const MONEY_WORDS: &[&str] = &[
 /// written out too ("fifty dollars at most"). Words that count or weigh
 /// things as well ("塊", "pound") say nothing alone.
 fn names_money(text: &str) -> bool {
-    const OTHER_USES: &[&str] = &["$", "元", "塊", "块", "圓", "圆", "real", "reais", "pound", "libra", "रु"];
+    const OTHER_USES: &[&str] = &["$", "元", "塊", "块", "圓", "圆", "real", "reais", "pound", "libra", "रु", "đồng"];
     let low = text.to_lowercase();
     !money_mentions(text).is_empty()
         || CURRENCY_NAMES.iter().map(|(n, _)| *n).chain(MONEY_WORDS.iter().copied()).filter(|w| !OTHER_USES.contains(w)).any(|w| {
             let w = w.to_lowercase();
             // A name with a sign in it is that name with its sign: as words, "A$"
             // was the "a" of "a bag", "C$" the "c" of "c'est", "AU$" the "au" of "au revoir".
-            if w.chars().all(|c| c.is_ascii_alphabetic()) { has_words(&low, &w) || has_words(&low, &format!("{w}s")) } else { low.contains(&w) }
+            if WHOLE_WORDS.contains(&w.as_str()) {
+                has_currency_word(&low, &w)
+            } else if w.chars().all(|c| c.is_ascii_alphabetic()) {
+                has_words(&low, &w) || has_words(&low, &format!("{w}s"))
+            } else {
+                low.contains(&w)
+            }
         })
 }
 
@@ -3536,7 +3593,20 @@ pub fn money_mentions(text: &str) -> Vec<String> {
         // The longest sign, word or ISO code (in capitals) next to it, in letters.
         let named = |s: &str, orig: &str, end: bool| -> Option<usize> {
             let (s, orig) = if end { (s.trim_end(), orig.trim_end()) } else { (s.trim_start(), orig.trim_start()) };
-            let hit = |w: &str| if end { s.ends_with(w) } else { s.starts_with(w) };
+            // [WHOLE_WORDS] end where the word does, read past the window; "đồng"
+            // and "đ" only follow their number.
+            let hit = |w: &str| {
+                if !WHOLE_WORDS.contains(&w) {
+                    return if end { s.ends_with(w) } else { s.starts_with(w) };
+                }
+                if end {
+                    !matches!(w, "đồng" | "đ") && s.strip_suffix(w).is_some_and(|r| !r.ends_with(char::is_alphanumeric))
+                } else {
+                    let rest: String = low[j..(j + 24).min(low.len())].iter().collect();
+                    let rest = rest.trim_start();
+                    rest.strip_prefix(w).is_some_and(|r| !r.starts_with(char::is_alphanumeric)) && !(w == "đồng" && DONG_WORDS.iter().any(|d| rest.starts_with(d)))
+                }
+            };
             let words = CURRENCY_NAMES.iter().map(|(n, _)| n.to_lowercase()).chain(MONEY_WORDS.iter().map(|w| w.to_string()));
             let mut best = words.filter(|w| hit(w)).map(|w| w.chars().count()).max();
             let code = if end { orig.rsplit(|ch: char| !ch.is_ascii_alphabetic()).next() } else { orig.split(|ch: char| !ch.is_ascii_alphabetic()).next() };
@@ -3666,6 +3736,130 @@ pub fn names_charge(text: &str) -> bool {
     CHARGE_WORDS.iter().chain(TERM_WORDS[2]).any(|w| low.contains(w))
 }
 
+/// Said right before words of [without_no_charge], they turn them round ("沒辦法免運費").
+const CANNOT: &[&str] = &["不能", "不可以", "無法", "无法", "沒辦法", "没办法", "沒有辦法", "没有办法"];
+
+/// `text` in lower case without its words that say no charge comes on top
+/// ("不另收費用", "no extra charge"): they are no charge, whatever fee word
+/// they hold. What else it says stays.
+fn without_no_charge(text: &str) -> String {
+    // Composed: a letter typed with separate marks is the same word.
+    let mut low = text.nfc().collect::<String>().to_lowercase().replace('\u{2019}', "'");
+    let mut words: Vec<&str> = crate::core_pack::words::gemini_live::NO_ADD_CHARGE.to_vec();
+    // The longest first: "不另收費用" goes whole, not as "不另收" and a rest.
+    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
+    let edge = |next: Option<char>, end: Option<char>| next.is_none_or(|c| !c.is_alphanumeric() || unspaced(c) || end.is_some_and(unspaced));
+    for w in words {
+        let mut from = 0;
+        while let Some(at) = low[from..].find(w).map(|i| from + i) {
+            let end = at + w.len();
+            let before = &low[..at];
+            if edge(before.chars().next_back(), w.chars().next())
+                && edge(low[end..].chars().next(), w.chars().next_back())
+                && !CANNOT.iter().any(|no| before.ends_with(no))
+            {
+                low.replace_range(at..end, ", ");
+                from = at + 2;
+            } else {
+                from = end;
+            }
+        }
+    }
+    low
+}
+
+/// `text` names an extra charge on top of a price already heard: a fee word,
+/// or a word for adding on (nine core languages, plus Arabic, Thai,
+/// Vietnamese, Russian, Hebrew and Hindi). A restatement of the total
+/// ("那就 900 元") is none. Writings without spaces match inside the line;
+/// the others match as their own words, inflected forms included in the list.
+/// Saying that nothing comes on top is none either ([without_no_charge]).
+pub fn names_add_charge(text: &str) -> bool {
+    let low = without_no_charge(text);
+    if names_charge(&low) {
+        return true;
+    }
+    crate::core_pack::words::gemini_live::ADD_CHARGE.iter().any(|w| has_words(&low, &w.to_lowercase()))
+}
+
+/// Words that deny the "included" after them ("livraison non comprise",
+/// "chưa bao gồm"). An apostrophe splits its word ("isn't" is "isn" "t").
+const DENIES: &[&str] = &[
+    "not", "no", "non", "never", "without", "isn", "aren", "wasn", "weren", "doesn", "don", "pas", "sans", "sin", "ni", "sem", "não", "nao", "nicht", "kein", "keine", "keinen", "ohne", "не", "без", "לא", "ללא", "בלי", "אינו", "אינה", "אינם", "ليس",
+    "ليست", "غير", "لا", "بدون", "không", "chưa", "chẳng", "नहीं", "बिना",
+];
+/// The only words, beside those of a charge ([CHARGE_WORDS]), that may stand
+/// between such a word and what it denies ("is not yet included", "nicht mit
+/// inbegriffen"). Any other means it denied something else ("no problem,
+/// shipping included").
+const BETWEEN: &[&str] = &[
+    "t", "s", "est", "is", "are", "was", "were", "be", "been", "being", "yet", "actually", "necessarily", "really", "completely", "the", "in", "price", "frais", "port", "de", "le", "la", "les", "dans", "prix", "encore", "toujours", "forcément", "être",
+    "está", "esta", "están", "estan", "va", "van", "ha", "sido", "todavía", "aún", "en", "el", "precio", "estão", "ainda", "o", "foi", "ist", "sind", "war", "mit", "im", "preis", "noch", "в", "стоимость", "цену", "был", "была", "было", "были", "có", "được", "là",
+];
+/// The same in Chinese: right before, but for the words of [HAN_BETWEEN].
+const DENIES_HAN: &[char] = &['不', '沒', '没', '未', '非', '無', '无'];
+const HAN_BETWEEN: &[char] = &['有', '會', '会', '被', '是', '在', '內', '内', '都', '算'];
+/// Japanese, Korean and Hindi deny after the word: these right after it, no
+/// word of its own between ("込みで問題ない" denies no "込み").
+const JA_DENIES: &[&str] = &[
+    "ではない", "ではありません", "ではございません", "ではなく", "じゃない", "じゃありません", "じゃなく", "でない", "でなく", "ません", "ない", "ず", "ておりません", "ておらず", "ていません", "ていない", "てはいません", "てはおりません", "てない", "にはなりません", "にはならない", "とはなりません",
+];
+const JA_BETWEEN: &[&str] = &["の価格", "の値段", "の金額", "の料金"];
+const KO_DENIES: &[&str] = &["아니", "아닙", "아님", "안됩", "안돼", "안됨", "안되", "안해", "안했", "지않", "지는않", "되지않", "되지는않", "되진않", "되어있지않", "되어있지는않", "돼있지않", "하지않"];
+const KO_BETWEEN: &[&str] = &["이", "은", "는", "도", "가"];
+const HI_DENIES: &[&str] = &["नहीं"];
+const HI_BETWEEN: &[&str] = &["है", "हैं", "किया गया"];
+
+/// One of the `included` words in `low` (lower case) is itself denied.
+fn denies_included(low: &str, included: &[&str]) -> bool {
+    let joined = |s: &str| word_chars(s).into_iter().collect::<String>();
+    // Without spaces or the marks [word_chars] makes spaces of.
+    let compact = |s: &str| word_chars(s).into_iter().filter(|c| *c != ' ').collect::<String>();
+    let denied_after = |after: &str, between: &[&str], denies: &[&str]| {
+        let after = compact(after);
+        let rest = between.iter().find_map(|w| after.strip_prefix(&compact(w))).unwrap_or(&after);
+        denies.iter().any(|no| rest.starts_with(&compact(no)) || after.starts_with(&compact(no)))
+    };
+    let denied_before = |before: &str| {
+        let word = before
+            .split_whitespace()
+            .rev()
+            .take(6)
+            .find(|t| DENIES.iter().any(|no| joined(no) == *t) || !BETWEEN.iter().chain(CHARGE_WORDS).any(|w| joined(w) == *t));
+        let spaced = word.is_some_and(|t| DENIES.iter().any(|no| joined(no) == t));
+        let han = before.trim_end().trim_end_matches(HAN_BETWEEN).ends_with(DENIES_HAN);
+        // Thai "ไม่" has no space before what it denies.
+        let mut thai = compact(before);
+        for w in ["ได้", "ใช่", "ถูก", "มี"] {
+            if let Some(cut) = thai.strip_suffix(&compact(w)) {
+                thai = cut.to_string();
+            }
+        }
+        // "불포함", "미포함" are one word; "안" and "못" stand before it.
+        let korean = ["불", "미"].iter().any(|no| before.strip_suffix(no).is_some_and(|r| r.is_empty() || r.ends_with(' ')))
+            || matches!(before.split_whitespace().next_back(), Some("안" | "못"));
+        spaced || han || thai.ends_with(&compact("ไม่")) || korean
+    };
+    let clauses = low.split(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '，' | '。' | '；' | '：' | '！' | '？' | '、' | '،' | '؛' | '।' | '\n'));
+    clauses.into_iter().any(|clause| {
+        let clause = joined(clause);
+        included.iter().map(|w| joined(w)).filter(|w| !w.is_empty()).any(|w| {
+            clause.match_indices(w.as_str()).any(|(at, _)| {
+                let (before, after) = (&clause[..at], &clause[at + w.len()..]);
+                denied_before(before) || denied_after(after, JA_BETWEEN, JA_DENIES) || denied_after(after, KO_BETWEEN, KO_DENIES) || denied_after(after, HI_BETWEEN, HI_DENIES)
+            })
+        })
+    })
+}
+/// `text` says what it names is already in the price ("含運費", "including
+/// shipping"), and nothing in it that is left out or comes on top.
+pub fn says_all_included(text: &str) -> bool {
+    let low = without_no_charge(text);
+    let has = |list: &[&str]| list.iter().any(|w| has_words(&low, &w.to_lowercase()));
+    use crate::core_pack::words::gemini_live::{ADD_CHARGE, ALL_INCLUDED, NOT_INCLUDED};
+    has(&ALL_INCLUDED) && !has(&NOT_INCLUDED) && !has(&ADD_CHARGE) && !denies_included(&low, &ALL_INCLUDED)
+}
+
 /// The currency of a [money_mentions] item: its code, or the word it has.
 fn money_sign(mention: &str) -> Option<String> {
     currency_named(mention).or_else(|| {
@@ -3694,7 +3888,8 @@ fn grouped(digits: &str) -> String {
 /// [money_mentions] for words whose lower case is longer: the numbers alone.
 fn money_mentions_plain(text: &str) -> Vec<String> {
     let low = text.to_lowercase();
-    if MONEY_WORDS.iter().any(|w| low.contains(w)) || CURRENCY_NAMES.iter().any(|(n, _)| low.contains(&n.to_lowercase())) {
+    let named = |n: &str| if WHOLE_WORDS.contains(&n) { has_currency_word(&low, n) } else { low.contains(&n.to_lowercase()) };
+    if MONEY_WORDS.iter().any(|w| low.contains(w)) || CURRENCY_NAMES.iter().any(|(n, _)| named(n)) {
         let c: Vec<char> = text.chars().collect();
         let mut out = Vec::new();
         let mut i = 0;
@@ -4182,7 +4377,7 @@ pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
     let ask = OwnerAsk {
         why: OwnerWhy::NotAuthorized,
         total_minor: program_total(p).ok().flatten(),
-        currency: p.currency.as_deref().and_then(iso_currency).unwrap_or_default(),
+        currency: p.currency.as_deref().and_then(currency_of_field).unwrap_or_default(),
         limit_id: String::new(),
         missing: Vec::new(),
     };
@@ -4230,7 +4425,7 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
     let offer = parts.join("; ").replace(['«', '»'], "\"");
     let told = out["instruction"].as_str().unwrap_or_default().to_string();
     out["instruction"] = json!(format!(
-        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that you will get back to them.",
+        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that it is not decided and what they say now is only noted. Do not promise who will reply or call back, or when.",
         p.proposal_id
     ));
     out
@@ -4312,7 +4507,7 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
         }),
         OwnerReply::None => json!({
             "decision": "owner_unanswered",
-            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
+            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known. Never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
         }),
     }
 }
@@ -4487,7 +4682,7 @@ fn word_chars(s: &str) -> Vec<char> {
 
 /// `needle` stands in `hay` as words of their own ("Lin" is not in "online"),
 /// in any case; in a writing without spaces, anywhere.
-fn has_words(hay: &str, needle: &str) -> bool {
+pub(crate) fn has_words(hay: &str, needle: &str) -> bool {
     let (h, n) = (word_chars(hay), word_chars(needle));
     if n.is_empty() || h.len() < n.len() {
         return false;
@@ -4595,6 +4790,111 @@ mod tests {
             ProposalVerdict::AskOwner(a) => Some(a.why),
             _ => None,
         }
+    }
+
+    /// Only a word that denies "included" itself takes it back, not one that
+    /// denies something else in the same breath.
+    #[test]
+    fn only_a_denial_of_included_takes_it_back() {
+        let mut wrong = Vec::new();
+        for said in [
+            "4500円、送料込みで問題ない",
+            "4500円です、送料込みなので大丈夫ですし問題ありません",
+            "45,000원, 배송비 포함, 문제 아닙니다",
+            "45,000원 배송비 포함 문제 아닙니다",
+            "45,000원 배송비 포함 문제없습니다",
+            "$45 no problem shipping included",
+            "45 euros no hay problema envío incluido",
+            "45 euros pas de souci livraison comprise",
+            "45 Euro kein Problem inklusive Versand",
+            "45 euros sem problema frete incluído",
+            "80₽ без проблем доставка включена",
+            "80 đồng không vấn đề đã bao gồm",
+            "總共 80 元沒問題含運費",
+        ] {
+            if !says_all_included(said) {
+                wrong.push(format!("included, read as not: {said}"));
+            }
+        }
+        for said in [
+            "45 euros, livraison non comprise",
+            "45 euros, la livraison n'est pas encore comprise",
+            "45 Euro, Versand nicht inbegriffen",
+            "45 Euro, Versand ist nicht mit inbegriffen",
+            "$45, shipping not included",
+            "$45, shipping isn't yet included",
+            "$45, no shipping included",
+            "45 euros, el envío no está incluido",
+            "45 euros, o frete não está incluso",
+            "80 元，運費沒有包含",
+            "80 元，运费未包含在内",
+            "4500円、送料込みではない",
+            "4500円、送料込みじゃないです",
+            "4500円、送料込みではございません",
+            "4500円、送料は含まれてはいません",
+            "4500円、送料込みの価格ではありません",
+            "45,000원, 배송비 포함 안 됨",
+            "45,000원, 배송비는 포함되지 않습니다",
+            "45,000원, 배송비 포함이 아닙니다",
+            "45,000원, 배송비 미포함",
+            "80 บาท ยังไม่ได้รวมค่าส่ง",
+            "80 đồng, phí vận chuyển chưa có bao gồm",
+            "₹80 shipping शामिल है नहीं",
+        ] {
+            if says_all_included(said) {
+                wrong.push(format!("not included, read as included: {said}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// "руб", "שקל" and "đồng" are money only as words of their own, and each
+    /// names its currency.
+    #[test]
+    fn currency_words_are_whole_words_with_their_currency() {
+        let mut wrong = Vec::new();
+        for said in [
+            "5 рубашек", "новая рубашка за 5", "рубеж 5", "המשקל כבד 5", "משקל 5", "5 משקלים",
+            "5 đồng phục", "5 đồng bào", "5 đồng hành", "5 đồng đội", "3 đồng ý kiến", "2 đồng hồ", "2 đồng nghiệp", "hợp đồng 5 năm", "5 đi", "phòng đ 5", "5đi", "5рубашек",
+        ] {
+            if !money_mentions(said).is_empty() || currency_named(said).is_some() {
+                wrong.push(format!("no money: {said}: {:?} {:?}", money_mentions(said), currency_named(said)));
+            }
+        }
+        for said in ["рубашка", "המשקל כבד", "tôi đồng ý"] {
+            if names_new_price(said, &[]) {
+                wrong.push(format!("no price: {said}"));
+            }
+        }
+        for (said, code) in [
+            ("500 đồng", "VND"), ("500 vnđ", "VND"), ("500 ₫", "VND"), ("500đ", "VND"), ("500.000đ", "VND"), ("500 đ.", "VND"), ("500đồng", "VND"), ("80руб", "RUB"), ("80руб.", "RUB"), ("80ש״ח", "ILS"), ("80 руб.", "RUB"), ("80 рубль", "RUB"), ("80 рубля", "RUB"), ("80 рублей", "RUB"), ("80 рублях", "RUB"), ("80 ₽", "RUB"),
+            ("80 שקל", "ILS"), ("80 שקלים", "ILS"), ("80 ש״ח", "ILS"), ("80 ₪", "ILS"), ("50 reais", "BRL"),
+        ] {
+            if money_mentions(said).is_empty() || currency_named(said).as_deref() != Some(code) {
+                wrong.push(format!("{code}: {said}: {:?} {:?}", money_mentions(said), currency_named(said)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The owner's limit of 500000 VND against a price said in "đồng".
+    #[test]
+    fn a_limit_in_dong_holds_a_price_said_in_dong() {
+        let _on = testing::may_decide();
+        let reply = json!({"limits": [{"kind": "money", "source": "tối đa 500000 đồng", "amount": "500000", "currency": "VND", "scope": "total", "strict": false}], "actions": [], "public_task": ""}).to_string();
+        let terms = parse_terms(&reply, "Đặt hai hộp, tối đa 500000 đồng", "US").unwrap();
+        let mut b = gift(false);
+        b.limits[0].kind = terms.limits[0].kind.clone();
+        let quoted = |total: i64| {
+            let p = Proposal::from_tool_args(&json!({"total": total, "currency": "đồng"}), "p1", 3, 1);
+            let mut o = offer(p.total_minor, "");
+            o.currency = p.currency;
+            o.currency_explicit = true;
+            evaluate_proposal(&b, &o)
+        };
+        assert_eq!(quoted(450000), ProposalVerdict::Allow { total_minor: Some(450000) });
+        let over = quoted(550000);
+        assert_eq!(why(&over), Some(OwnerWhy::OverLimit), "{over:?}");
     }
 
     #[test]
@@ -4712,6 +5012,20 @@ mod tests {
         }
     }
 
+    /// After the owner has agreed, asking again with the same amount is not a
+    /// new yes: only the existing order may be asked about.
+    #[test]
+    fn after_the_owner_agrees_the_same_amount_is_not_allowed_again() {
+        let mut b = gift(false);
+        let first = offer(Some(4000), "USD");
+        b.commit_guard.state = CommitState::PossibleCommit;
+        b.commit_guard.owner_approved = true;
+        b.commit_guard.proposal_id = first.proposal_id.clone();
+        let again = offer(Some(4000), "USD");
+        assert_eq!(evaluate_proposal(&b, &again), ProposalVerdict::QueryExistingOnly);
+        assert_ne!(evaluate_proposal(&b, &again), ProposalVerdict::Allow { total_minor: Some(4000) });
+    }
+
     /// Never-actions, other quantities and actions the owner did not allow.
     #[test]
     fn authority_quantity_and_time() {
@@ -4802,6 +5116,43 @@ mod tests {
         let mut ask_only = gift(false);
         ask_only.allowed_actions.clear();
         assert!(ask_only.six_sentence_prompt_block("Hi").contains("nothing. Only ask and pass things on."));
+    }
+
+    /// The default errand script, and an unanswered offer, must not promise a
+    /// reply or a call back for the person the AI calls for.
+    #[test]
+    fn an_unanswered_offer_does_not_promise_a_reply_or_a_call_back() {
+        let b = gift(false);
+        let p = offer(Some(5200), "USD");
+        let q = OwnerQuestion { text: "order two boxes".into(), accept: "yes, order".into(), decline: "no".into() };
+        let promises = ["get back", "call them back", "will confirm", "you will call"];
+        let none = owner_reply_about(&b, &OwnerReply::None, &q, &p).to_string().to_lowercase();
+        for p in promises {
+            assert!(!none.contains(p), "promise {p:?} in {none}");
+        }
+        assert!(none.contains("not decided") && none.contains("only noted"), "{none}");
+        assert!(none.contains("do not promise who will reply or call back"), "{none}");
+        assert!(none.contains("answer honestly that it is not known"), "{none}");
+        let script = b.six_sentence_prompt_block("Hi").to_lowercase();
+        for p in promises {
+            assert!(!script.contains(p), "promise {p:?} in {script}");
+        }
+        assert!(script.contains("not decided") && script.contains("do not promise who will reply or call back"), "{script}");
+        // The other side saying they will call back is not a promise of ours.
+        let mut ask_only = gift(false);
+        ask_only.only_asks = true;
+        let ask = ask_only.six_sentence_prompt_block("Hi").to_lowercase();
+        assert!(ask.contains("will call back") && !ask.contains("get back"), "{ask}");
+        // What is settled, or was only passed on, is never called undecided at the end.
+        for block in [&script, &ask] {
+            let end = block.lines().find(|l| l.starts_with("6. ")).unwrap();
+            assert!(end.contains("only while an offer is still without an answer"), "{end}");
+            assert!(end.contains("once it is settled, or when nothing was to be decided, never say it is not decided"), "{end}");
+        }
+        let agreed = owner_reply_about(&b, &OwnerReply::Approved, &q, &p).to_string().to_lowercase();
+        // What they said yes to is settled; only what the other side changes afterwards is not.
+        let settled = agreed.split("nothing else is agreed").next().unwrap();
+        assert!(settled.len() < agreed.len() && !settled.contains("not decided"), "{agreed}");
     }
 
     /// The plan's §4.1 example reads as a brief, and a brief round-trips.
@@ -4952,7 +5303,7 @@ mod tests {
             // The model left the code out: the words after the number still name another money.
             ("Pide dos cajas, máximo 900 pesos mexicanos", "máximo 900 pesos mexicanos", "900", "", "US", ("", 90000)),
             ("訂兩盒，最多 45 加幣", "最多 45 加幣", "45", "", "US", ("", 4500)),
-            ("Đặt hai hộp, tối đa 500 đồng", "tối đa 500 đồng", "500", "", "US", ("", 50000)),
+            ("Đặt hai hộp, tối đa 500 đồng", "tối đa 500 đồng", "500", "", "US", ("VND", 500)),
             // A word the local currency goes by, whatever the model made of it.
             ("訂兩盒，最多 300 元", "最多 300 元", "300", "CNY", "TW", ("TWD", 30000)),
             ("訂兩盒，最多 200 巴西雷亞爾", "最多 200 巴西雷亞爾", "200", "BRL", "BR", ("BRL", 20000)),

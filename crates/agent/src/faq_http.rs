@@ -160,8 +160,7 @@ fn import_settings(state: &CallsState) -> crate::faq::ImportSettings {
         min_notice_minutes: rt.appointment_min_notice_minutes,
         horizon_days: rt.appointment_horizon_days,
         parcel: rt.about_parcel.clone(),
-        // This branch has no cancel-ahead setting. Preview still lists a change; apply does not write it.
-        cancel_notice_minutes: 0,
+        cancel_notice_minutes: rt.appointment_cancel_notice_minutes,
         knowledge_chars: crate::faq::grapheme_len(&rt.knowledge_notes),
         booking_on: rt.appointment_calendar && crate::appointments::Mode::parse(&rt.appointment_mode) != crate::appointments::Mode::Off,
         closures: closure_notes(state),
@@ -803,18 +802,6 @@ async fn faq_import_preview(
     Json(preview_json(&state, &preview)).into_response()
 }
 
-fn persistable(changes: &[SettingChange]) -> (Vec<SettingChange>, Vec<String>) {
-    let mut keep = Vec::new();
-    let mut skipped = Vec::new();
-    for change in changes {
-        match change {
-            SettingChange::CancelNoticeMinutes { .. } => skipped.push(change.key_name().to_string()),
-            other => keep.push(other.clone()),
-        }
-    }
-    (keep, skipped)
-}
-
 fn patch_of(changes: &[SettingChange]) -> Value {
     let mut map = serde_json::Map::new();
     for change in changes {
@@ -837,7 +824,9 @@ fn patch_of(changes: &[SettingChange]) -> Value {
             SettingChange::AboutParcel { new, .. } => {
                 map.insert("about_parcel".into(), json!(new));
             }
-            SettingChange::CancelNoticeMinutes { .. } => {}
+            SettingChange::CancelNoticeMinutes { new, .. } => {
+                map.insert("appointment_cancel_notice_minutes".into(), json!(new));
+            }
         }
     }
     Value::Object(map)
@@ -938,14 +927,11 @@ async fn faq_import_apply(
     if preview.format_newer {
         return api_error(StatusCode::CONFLICT, "newer_text", "newer_text");
     }
-    let (keep, skipped) = persistable(&preview.setting_changes);
-    let mut writing = preview.clone();
-    writing.setting_changes = keep.clone();
-    let saved = match crate::faq::apply(&store, &writing, delete_missing, rev) {
+    let saved = match crate::faq::apply(&store, &preview, delete_missing, rev) {
         Ok(snap) => snap.faq_after,
         Err(e) => return save_response(e),
     };
-    let (settings_saved, settings_failed) = write_settings(&state, &keep);
+    let (settings_saved, settings_failed) = write_settings(&state, &preview.setting_changes);
     let (closures_added, closures_failed) = add_closures(&state, &preview.closures_to_add);
     let lang = state.settings_store.snapshot().lang();
     Json(json!({
@@ -954,7 +940,6 @@ async fn faq_import_apply(
         "faq_saved": true,
         "settings_saved": settings_saved,
         "settings_failed": settings_failed,
-        "settings_skipped": skipped,
         "closures_added": closures_added,
         "closures_failed": closures_failed,
         "undo": undo_ready(&store),
@@ -1114,12 +1099,13 @@ mod tests {
 
     fn import_text() -> String {
         format!(
-            "{header}\n\n[{hours}]\nTuesday: 11:00-21:00\n{last}: before close\n\n[{rules}]\n{length}: 90 minutes\n{late}: 10 minutes\n\n[{prices}]\n{name}: black tea\n{price}: large 40\n\n[{end}]\n",
+            "{header}\n\n[{hours}]\nTuesday: 11:00-21:00\n{last}: before close\n\n[{rules}]\n{length}: 90 minutes\n{cancel}: 1 day\n{late}: 10 minutes\n\n[{prices}]\n{name}: black tea\n{price}: large 40\n\n[{end}]\n",
             header = crate::faq::label(Lang::En, "header"),
             hours = crate::faq::label(Lang::En, "section.hours"),
             last = crate::faq::label(Lang::En, "hours.last_order"),
             rules = crate::faq::label(Lang::En, "section.rules"),
             length = crate::faq::label(Lang::En, "rules.length"),
+            cancel = crate::faq::label(Lang::En, "rules.cancel"),
             late = crate::faq::label(Lang::En, "rules.late"),
             prices = crate::faq::label(Lang::En, "section.prices"),
             name = crate::faq::label(Lang::En, "item.name"),
@@ -1167,6 +1153,8 @@ mod tests {
 
         let (status, v) = call(&state, &base, true, "POST", "/api/faq/import/apply", true, true, serde_json::to_vec(&json!({"rev": 6, "text": text, "delete_missing": false, "settings_fp": v["settings_fp"], "closures_fp": v["closures_fp"]})).unwrap()).await;
         assert_eq!((status, v["faq_saved"].as_bool()), (200, Some(true)), "{v}");
+        let cancel_ahead = || state.settings_store.snapshot().appointment_cancel_notice_minutes;
+        assert_eq!(cancel_ahead(), 1440);
         let rev = v["rev"].as_u64().unwrap();
 
         let (status, v) = call(&state, &base, true, "GET", "/api/faq/export", true, false, Vec::new()).await;
@@ -1185,6 +1173,7 @@ mod tests {
 
         let (status, v) = call(&state, &base, true, "POST", "/api/faq/import/undo", true, true, serde_json::to_vec(&json!({"rev": rev})).unwrap()).await;
         assert_eq!((status, v["undo"].as_bool()), (200, Some(false)), "{v}");
+        assert_eq!(cancel_ahead(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

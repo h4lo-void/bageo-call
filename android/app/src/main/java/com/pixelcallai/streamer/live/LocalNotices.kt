@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import com.pixelcallai.streamer.BageoStatusIcon
 import com.pixelcallai.streamer.BuildConfig
@@ -85,6 +86,31 @@ object LocalNotices {
         val digest = MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
         return "ai-question-" + digest.joinToString("") { "%02x".format(it) }
     }
+
+    /**
+     * True when the notice only repeats one that already alerted, so it updates quietly.
+     * [postedQuestionId]: the question id of the notice still up under [tag]; null when none is up.
+     * [alerted]: what this process already alerted for; null for a replay.
+     * A question notice repeats only its own question: the next one of the same errand shares
+     * the tag and still alerts, and so does one with no question id.
+     */
+    fun isRepeat(
+        event: NotifyEvent,
+        tag: String?,
+        questionId: String,
+        postedQuestionId: String?,
+        alerted: NotifyRules.AlertedTags?,
+    ): Boolean {
+        if (tag == null) return false
+        val perQuestion = event == NotifyEvent.AI_QUESTION && alerted != null
+        val question = questionId.trim()
+        if (perQuestion && question.isEmpty()) return false
+        val seen = alerted?.markAndWasSeen(if (perQuestion) "$tag/$question" else tag) == true
+        val stillUp = postedQuestionId != null && (!perQuestion || postedQuestionId == question)
+        return seen || stillUp
+    }
+
+    private const val EXTRA_QUESTION_ID = "bageo.question_id"
 
     /** Tag and id of an errand question notice. The same pair replaces the previous question. */
     fun questionSlot(taskId: String): Pair<String, Int>? {
@@ -171,12 +197,23 @@ object LocalNotices {
         val notifId = baseId(event) + if (tag == null) counter.getAndIncrement() % SLOTS else 0
         // A second "try it" alerts again: the one before goes first.
         if (preview) runCatching { nm.cancel(tag, notifId) }
-        val replacing = !preview && tag != null && runCatching {
-            nm.activeNotifications.any { it.tag == tag && it.id == notifId }
-        }.getOrDefault(false)
-        val alreadyAlerted = mode == Mode.NORMAL && alertedTags.markAndWasSeen(tag)
-        val quietUpdate = replacing || alreadyAlerted
-        val target = openTarget(event, notice.optString("open_tab"), callId, taskId, notice.optString("question_id"))
+        val questionId = notice.optString("question_id").trim()
+        val posted = if (preview || tag == null) {
+            null
+        } else {
+            runCatching { nm.activeNotifications.firstOrNull { it.tag == tag && it.id == notifId } }.getOrNull()
+        }
+        val quietUpdate = !preview && isRepeat(
+            event,
+            tag,
+            questionId,
+            posted?.let { it.notification.extras?.getString(EXTRA_QUESTION_ID).orEmpty() },
+            alertedTags.takeIf { mode == Mode.NORMAL },
+        )
+        val question = event == NotifyEvent.AI_QUESTION
+        // A new question alerts like the first one did: the earlier notice goes first.
+        if (question && !quietUpdate && posted != null) runCatching { nm.cancel(tag, notifId) }
+        val target = openTarget(event, notice.optString("open_tab"), callId, taskId, questionId)
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             identifier = tag
             openExtras(target).forEach { (key, value) -> putExtra(key, value) }
@@ -226,7 +263,7 @@ object LocalNotices {
             .setSmallIcon(if (event == NotifyEvent.SCAM) BageoStatusIcon.ALERT else BageoStatusIcon.NORMAL)
             .setColor(if (event == NotifyEvent.SCAM) CapsuleTint.SCAM.argb else BageoStatusIcon.accent(ctx))
             .addExtras(BageoStatusIcon.extras())
-            .setOnlyAlertOnce(tag != null)
+            .setOnlyAlertOnce(tag != null && (!question || quietUpdate))
             .setSubText(category.takeUnless { title.contains(it, ignoreCase = true) })
             .setContentTitle(title)
             .setContentText(firstLine)
@@ -234,6 +271,7 @@ object LocalNotices {
             .setContentIntent(openPi)
             .setAutoCancel(true)
         callBack?.let { (label, dialPi) -> builder.addAction(android.R.drawable.ic_menu_call, label, dialPi) }
+        if (question) builder.addExtras(Bundle().apply { putString(EXTRA_QUESTION_ID, questionId) })
         // Style "full": the full-screen intent wakes a locked or dark screen; on a screen in use
         // Android turns it into a heads-up banner by its own rule.
         NotifyPolicy.decorate(ctx, builder, event, fullScreen = openPi)

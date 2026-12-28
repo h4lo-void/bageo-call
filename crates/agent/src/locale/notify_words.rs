@@ -40,6 +40,9 @@ pub struct Words {
     pub n_errand_ask_question: String,
     pub n_errand_ask_options: String,
     pub n_errand_ask_link: String,
+    /// Appended to an errand result when they quoted a price and hung up
+    /// before it was settled. Not a confirmation that it was booked.
+    pub er_quote_left: String,
     pub n_blocked: String,
     pub n_voicemail: String,
     pub n_number: String,
@@ -256,6 +259,14 @@ pub struct Words {
     pub ap_sms_restored: String,
     /// The phone was offline too long to do what the caller agreed; the owner decides.
     pub ap_offline_long: String,
+    /// Title: a caller wants a booking cancelled.
+    pub ap_wants_cancel: String,
+    /// `{who}`, `{when}`: they asked after the deadline, so the owner decides.
+    pub ap_late_cancel: String,
+    /// Why a new time waits: asked after the deadline.
+    pub ap_late_why: String,
+    /// Agreed before the deadline and not done by itself; the owner decides.
+    pub ap_said_in_time: String,
     // Lines of the call record, notifications and the note for the summary
     // model that were written in Chinese and English only.
     /// A number with its contact's name in a title; `{number}`, `{name}`.
@@ -494,15 +505,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "30fd6a630882e63bf1367a28a7adda9e5ffed013d177f5cdd9ab7edb7f0d9ecf", 250),
-        ("zh-TW", "135c2c44661f193458c838aae6150add047d7bf31b686e21f5e5011f5eca58d8", 250),
-        ("zh-CN", "9b4516ccf92ce779427c5d95ffcbf59f6051e7ab53431a30cd93e7f432eeae5b", 250),
-        ("ja", "b8163be7a60fce8fe1dbb6c7f919c2bb09bc7a2e3485e6baa02c7ef73e0e1c9c", 250),
-        ("ko", "d28dd820828b61c01e8685709afcc35690183477624d488e1161032cb1440252", 250),
-        ("es", "8cea41a6c019f34984b2de67521f405d53bc085d3835d1cd816accebfc45d8e2", 250),
-        ("fr", "dccff4265b8415184aad7fa8b65987079d0530f911bc9780a402ede4e83ffbb7", 250),
-        ("de", "ae8acf838234c3c4a61c697fdd7e86dc2838fb5bd236933190b180293afbb821", 250),
-        ("pt", "c56b7b21c2a36d50a0f523a5022a5a6c06e6182329831be762c7bbf8f9c30368", 250),
+        ("en", "402d0ee114b44b17aca3ae012f60af53c75d965cd644fb03a27fdab05050669b", 255),
+        ("zh-TW", "35a196f38fd13dad357504a77307fe72db63855f110477ec234ba1efc0df8dc6", 255),
+        ("zh-CN", "2d3f56b1c0449f4aaeb655111f48a3a63124bac2a45e322c3a13fa19bcd1ed00", 255),
+        ("ja", "1e5e060195568c19185ca77c7289ede0ea723e5fa991ce3be0ef4f852b77f03a", 255),
+        ("ko", "b8b4f040f0fcf5e3df8f433588a1b8a8eb6d52685aebc0ceb305b48840410193", 255),
+        ("es", "b1530bc9452ff6ddc19dee3fa51ed4b8a19ef0b9678585e18683d8bfb712d1d2", 255),
+        ("fr", "a0cde27f0de56522916c9ab05decc616fc3de129175b6254b0eb3f9bb23abd86", 255),
+        ("de", "209dc06f2ac33e94556aa61fa412c11f0eb38eeca2f0608a3b668029eec27df0", 255),
+        ("pt", "9341fb9d75d831c3561c7ecc5b93a88351a90459d79c935bf7c689f57fcc18e4", 255),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

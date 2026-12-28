@@ -923,3 +923,64 @@ fn check_proposal_tool_helpers() {
     assert_eq!(check["parameters"]["properties"]["action"]["enum"], json!(["訂禮盒", "something else"]));
     assert!(fns.iter().filter(|f| f["name"] != CHECK_PROPOSAL).all(|f| !f.to_string().contains("訂禮盒")));
 }
+
+/// A reading that says done, confirmed by their words `quote` on line `line`.
+fn done_reading(line: usize, quote: &str) -> Value {
+    json!({"outcome": "done", "summary": "店家說好了", "details": "", "accepted": false, "quotes": [], "confirmed": {"line": line, "quote": quote}})
+}
+
+/// Asking a price and closing as usual stays done, the summary as read.
+/// A quote and a goodbye on a call that only asks the price does not become
+/// "may already be registered" either: nothing on the brief needs a decision.
+#[tokio::test]
+async fn a_price_asked_on_a_call_that_ends_as_usual_stays_done() {
+    let line = locale::words(locale::notify_lang()).er_quote_left.clone();
+    let b = |only_asks| universal::UniversalBrief { revision: 1, task: "問一下多少錢".into(), public_task: "問一下多少錢".into(), only_asks, ..Default::default() };
+    for (quote, call, hung) in [
+        ("總共900元", "接聽：請問多少錢？\n對方：總共900元。\n接聽：好的，謝謝，再見。\n對方：再見。", false),
+        ("That'll be $45", "接聽：How much is it?\n對方：That'll be $45.\n接聽：Great, thank you, goodbye.\n對方：Bye.", false),
+        ("4500円です", "接聽：おいくらですか。\n對方：4500円です。\n接聽：ありがとうございます、失礼いたします。\n對方：失礼します。", false),
+        ("總共900元", "接聽：請問多少錢？\n對方：總共900元，謝謝，再見。", true),
+        ("That'll be $45", "接聽：How much is it?\n對方：That'll be $45. Goodbye.", true),
+        ("4500円です", "接聽：おいくらですか。\n對方：4500円です。失礼します。", true),
+    ] {
+        for only_asks in [true, false] {
+            let (r, _, e) = ended_universal(b(only_asks), done_reading(2, quote), call).await;
+            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("done", "店家說好了"), "{only_asks} {hung} {call}: {r:?}");
+            assert!(!e.quote_left && !r.summary.contains(&line) && !r.summary.contains("可能已經登記"), "{call}: {r:?}");
+        }
+    }
+}
+
+/// A price and a goodbye with nothing handed to the owner: the summary stays
+/// and the line comes after it. No yes of the owner's: never left as done.
+#[tokio::test]
+async fn a_price_and_a_goodbye_adds_the_line_after_the_summary() {
+    let line = locale::words(locale::notify_lang()).er_quote_left.clone();
+    let b = || universal::UniversalBrief { revision: 1, task: "訂蛋糕".into(), public_task: "訂蛋糕".into(), asks_first: true, ..Default::default() };
+    for (quote, call) in [
+        ("總共900元", "接聽：我想訂蛋糕。\n對方：總共900元，要的話再打來，再見。"),
+        ("That'll be $45", "接聽：I'd like a cake.\n對方：That'll be $45 for it. Goodbye."),
+        ("4500円になります", "接聽：ケーキをお願いします。\n對方：4500円になります。失礼します。"),
+    ] {
+        let (r, _, e) = ended_universal(b(), done_reading(2, quote), call).await;
+        assert_eq!(r.outcome, "need_owner", "{call}: {r:?}");
+        assert!(r.summary.starts_with("店家說好了") && r.summary.ends_with(&line), "{call}: {r:?}");
+        assert!(e.quote_left, "{call}");
+    }
+}
+
+/// The owner said yes and the shop said the total again as it hung up: no line.
+#[tokio::test]
+async fn a_total_said_again_after_the_owners_yes_adds_nothing() {
+    let mut b = universal::UniversalBrief { revision: 1, task: "訂蛋糕".into(), public_task: "訂蛋糕".into(), ..Default::default() };
+    b.commit_guard.owner_approved = true;
+    for (quote, call) in [
+        ("總共900元", "接聽：好，那就訂。\n對方：好，總共900元，再見。"),
+        ("$45 in total", "接聽：Yes, please.\n對方：Good, $45 in total. Bye."),
+        ("4500円です", "接聽：お願いします。\n對方：はい、4500円です。失礼します。"),
+    ] {
+        let (r, _, e) = ended_universal(b.clone(), done_reading(2, quote), call).await;
+        assert!(!e.quote_left && !r.summary.contains(&locale::words(locale::notify_lang()).er_quote_left), "{call}: {r:?}");
+    }
+}

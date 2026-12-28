@@ -135,9 +135,11 @@ fn kick_from_opening(
         return crate::prompts::kick_open_own(
             &saved.line,
             &saved.shop_name,
+            saved.shop,
             saved.lang,
             prompt_lang,
             saved.assistant,
+            crate::locale::active().owner_admits_ai,
             opening,
             local,
             from_abroad,
