@@ -2319,7 +2319,7 @@ thread_local! {
     static FAIL_OPEN_SAVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-fn save_opened(path: &Path, body: &[u8]) -> std::io::Result<()> {
+fn save_opened(path: &Path, body: &[u8]) -> anyhow::Result<()> {
     #[cfg(test)]
     {
         let fail = FAIL_OPEN_SAVES.with(|c| {
@@ -2332,7 +2332,7 @@ fn save_opened(path: &Path, body: &[u8]) -> std::io::Result<()> {
             }
         });
         if fail {
-            return Err(std::io::Error::other("disk full"));
+            anyhow::bail!("disk full");
         }
     }
     write_atomic(path, body)
