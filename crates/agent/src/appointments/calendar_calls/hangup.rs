@@ -2155,6 +2155,12 @@ fn caller_timing_at_the_deadline_is_still_in_time_and_the_length_is_said() {
     assert_eq!((at(1441), at(1440), at(1439)), (super::super::Timing::Do, super::super::Timing::Do, super::super::Timing::LateNotice));
     // A clock that jumps makes no panic of a start before the call.
     assert_eq!(at(-90), super::super::Timing::LateNotice);
+    // Daylight saving is not special-cased. A gap or a fold must not panic.
+    let gap = chrono::NaiveDate::from_ymd_opt(2030, 3, 10).unwrap().and_hms_opt(2, 30, 0).unwrap();
+    let fold = chrono::NaiveDate::from_ymd_opt(2030, 11, 3).unwrap().and_hms_opt(1, 30, 0).unwrap();
+    for start in [gap, fold] {
+        let _ = super::super::caller_timing(60, start, start - chrono::Duration::hours(25), Some((start + chrono::Duration::hours(1), start - chrono::Duration::minutes(30))));
+    }
     assert_eq!(super::super::notice_length(1440), "1 day");
     assert_eq!(super::super::notice_length(2880), "2 days");
     assert_eq!(super::super::notice_length(180), "3 hours");
@@ -2476,6 +2482,11 @@ async fn the_owner_is_not_held_to_the_deadline() {
     let (rt, calls) = (with_deadline("direct", 43_200), w.calls());
     assert!(w.owner(&rt, &calls).cancel(&t.id, "owner", Some(Reply::None)).await.unwrap().is_ok());
     assert!(w.events().is_empty());
+    // Time off cancels the same way, and is not held to the deadline.
+    let later = next(Weekday::Tue, 11);
+    let u = w.had("direct", &later, "Alex").await;
+    assert!(w.owner(&rt, &calls).cancel_unasked(&u.id).await.unwrap().is_ok());
+    assert!(w.events().is_empty(), "a day off still takes it off");
 }
 
 /// Every place where the program takes off or moves a booking for a caller is
