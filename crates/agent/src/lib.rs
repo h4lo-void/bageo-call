@@ -6156,29 +6156,17 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
         let call_id = call.id.clone();
         let ser = serial.clone();
         let caller = caller_id.clone();
+        call.left(gemini_transcript.clone(), trtc_ai_ended);
         state.call_reattach.park(&ser, &caller, call).await;
         let registry = state.call_reattach.clone();
-        let store = state.calls.clone();
-        let transcript = gemini_transcript.clone();
         let notify_state = state.clone();
         tokio::spawn(async move {
             tokio::time::sleep(CALL_REATTACH_WINDOW).await;
-            if let Some(mut call) = registry.take_parked_by_id(&call_id).await {
+            if let Some(call) = registry.take_parked_by_id(&call_id).await {
                 info!(
                     "call reattach window expired id={call_id} serial={ser} — finalize"
                 );
-                call.note_ended(ended_by::LineEnd::ConnectionLost);
-                let appointment_book = call.appointment_book();
-                // The parked call kept its data: the summary reads that.
-                let snap = call.snap();
-                let _wrap_up = store.wrap_up();
-                let record = store.finalize(call, "ended").await;
-                save_reject_list_notes(&notify_state, &record);
-                if should_run_ai_call_summary(trtc_ai_ended, &record.events) || record.went_on {
-                    spawn_ai_talk_tg_summary(&notify_state, &record, transcript, appointment_book, snap);
-                } else {
-                    store.after_call_done(&record.id).await;
-                }
+                end_left_call(&notify_state, call).await;
             }
         });
     }
@@ -10036,7 +10024,13 @@ fn ai_talk_tg_summary_with(
                 // They said yes and were gone before the AI could set it.
                 if !(scam_call || ai_missed || ai_silent) {
                     book.of_call(&call_id);
-                    early.finish_agreed(&task_store, &calls, &call_record, book, said_so_far(&live_transcript)).await;
+                    if books {
+                        early.finish_agreed(&task_store, &calls, &call_record, book, said_so_far(&live_transcript)).await;
+                    } else {
+                        // No task before it is read, and none noted as made.
+                        book.finish_agreed().await;
+                        calls.keep_after_call(&call_id, book.outcome(), said_so_far(&live_transcript)).await;
+                    }
                     book.keep_left_open(&caller_words(&live_transcript)).await;
                 }
                 // A time sent back for the caller's yes that they hung up on is kept, marked unconfirmed.
@@ -12199,6 +12193,24 @@ fn display_caller_id(caller_id: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The phone's connection to `call` is gone and nobody comes back to it: it is over, and
+/// its record is sealed, read and told of.
+async fn end_left_call(state: &AppState, mut call: ActiveCall) {
+    let _wrap_up = state.calls.wrap_up();
+    call.note_ended(ended_by::LineEnd::ConnectionLost);
+    let (transcript, in_talk) = call.at_end();
+    let appointment_book = call.appointment_book();
+    // The parked call kept its data: the summary reads that.
+    let snap = call.snap();
+    let record = state.calls.finalize(call, "ended").await;
+    save_reject_list_notes(state, &record);
+    if should_run_ai_call_summary(in_talk, &record.events) || record.went_on {
+        spawn_ai_talk_tg_summary(state, &record, transcript, appointment_book, snap);
+    } else {
+        state.calls.after_call_done(&record.id).await;
+    }
+}
+
 async fn ensure_active_call(
     state: &AppState,
     active_call: &ActiveCallSlot,
@@ -12231,9 +12243,21 @@ async fn ensure_active_call(
         return EnsureCall::Existing;
     }
 
-    if let Some(mut stolen) = state.call_reattach.steal(serial, caller_id).await {
+    let mut left = state.call_reattach.steal(serial, caller_id).await;
+    // Without a number it may be somebody else. A phone has one call at a time, turns a
+    // second away and hangs up when its connection stays gone: this is another call, and
+    // the one before is over, also where its connection is not known to be gone yet.
+    if let Some(over) = left.take_if(|c| !has_digits(caller_id) && c.was_answered()) {
+        info!("call without a number is over id={} serial={serial}: the phone is on another one", over.id);
+        let (state, wrap_up) = (state.clone(), state.calls.wrap_up());
+        tokio::spawn(async move {
+            let _wrap_up = wrap_up;
+            end_left_call(&state, over).await;
+        });
+    }
+    if let Some(mut stolen) = left {
         stolen.set_caller_id(caller_id);
-        // Without a number it may be somebody else: they get nobody's appointments.
+        // Nor is anything agreed on carried over where the record does go on.
         if has_digits(caller_id) {
             stolen.line_back();
         }
