@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::appointments::calendar_calls::{agree, exchange};
+use crate::summary_retry::Redo as _;
 use tokio::sync::Semaphore;
 
 /// A summary service that answers each request once it is let: with the next of
