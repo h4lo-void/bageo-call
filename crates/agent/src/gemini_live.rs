@@ -9177,7 +9177,7 @@ pub async fn run_session(
         // A delivered question, the shop just asked again, and the AI has said
         // nothing for a few seconds: one short reply that it is asking the owner.
         // Not the quiet-line nudge, and not one of the eight still-asking notes.
-        let chase_key = ask_waiting.iter().find(|k| !ask_not_delivered.contains(k)).cloned();
+        let chase_key = ask_waiting.iter().find(|k| !ask_not_delivered.contains(k.as_str())).cloned();
         if chase_key.is_none() {
             shop_chase_at = None;
         }

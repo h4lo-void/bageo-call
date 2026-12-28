@@ -6122,14 +6122,14 @@ fn quote_then_left(brief: &universal::UniversalBrief, dialogue: &str, decided: b
         let low = text.to_lowercase().replace('\u{2019}', "'");
         words.iter().any(|w| universal::has_words(&low, w))
     };
-    if theirs.iter().any(|&i| says(crate::core_pack::words::errands::WONT_TAKE, turns[i].1)) {
+    if theirs.iter().any(|&i| says(&crate::core_pack::words::errands::WONT_TAKE, turns[i].1)) {
         return false;
     }
     let offer = theirs
         .iter()
         .rev()
         .copied()
-        .find(|&i| !universal::money_mentions(turns[i].1).is_empty() || says(crate::core_pack::words::errands::WILL_REGISTER, turns[i].1));
+        .find(|&i| !universal::money_mentions(turns[i].1).is_empty() || says(&crate::core_pack::words::errands::WILL_REGISTER, turns[i].1));
     if left_asking && brief.commit_guard.quote_revision > 0 {
         return true;
     }
@@ -6142,7 +6142,7 @@ fn quote_then_left(brief: &universal::UniversalBrief, dialogue: &str, decided: b
 /// The owner's result line for [quote_then_left], after the summary. A reading
 /// that says it is done is theirs to check: they gave no yes.
 fn note_quote_left(outcome: &mut Outcome) {
-    let line = words(locale::notify_lang()).er_quote_left.clone();
+    let line = locale::words(locale::notify_lang()).er_quote_left.clone();
     if matches!(outcome.outcome.as_str(), "done" | "partial") {
         outcome.outcome = "need_owner".into();
         outcome.event = None;
@@ -10116,7 +10116,7 @@ mod tests {
     /// owner had no chance to decide.
     #[tokio::test]
     async fn a_quote_they_hung_up_on_is_not_written_as_booked() {
-        let line = words(locale::notify_lang()).er_quote_left.clone();
+        let line = locale::words(locale::notify_lang()).er_quote_left.clone();
         assert!(!line.contains("預訂") && !line.to_lowercase().contains("booked"), "{line}");
         let mut plain = universal::prepare(None, "訂蛋糕", "訂蛋糕", "", "", "");
         plain.asks_first = true;

@@ -9928,6 +9928,7 @@ fn ai_talk_tg_summary_now(
     let ai_silent = record.tts_bytes == 0;
     // What the call's record says it agreed to (read again from the call's book below).
     let recorded_appointment = record.appointment.clone();
+    let ended_by = record.ended_by.clone();
     let task_store = state.task_store.clone();
     let control = state.control.clone();
     let call_record = record.clone();
@@ -10573,7 +10574,7 @@ fn ai_talk_tg_summary_now(
                 errands: Some(errand_store.as_ref()),
             };
             if errand_call {
-                errand_store.note_ended_by(task_id, record.ended_by.as_deref());
+                errand_store.note_ended_by(task_id, ended_by.as_deref());
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
                 if let Some(summary) = errands::record_summary(&errand_store, task_id, &call_id, &notes.summary) {
                     let kept = calls
