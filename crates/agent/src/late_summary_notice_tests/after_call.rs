@@ -821,6 +821,43 @@ async fn a_summary_no_channel_took_is_tried_again_and_not_for_ever() {
     }
 }
 
+/// The appointment of the call does not wait for a summary no channel takes: its card goes
+/// out after the first try, once.
+#[tokio::test]
+async fn a_card_does_not_wait_for_a_summary_no_channel_takes() {
+    let mut w = world("rw").await;
+    let (mut state, root) = state_with(&w, "");
+    let ask = appointments::Appointment {
+        start: on(2, 10), end: on(2, 11), status: appointments::PENDING.into(), mode: "confirm".into(),
+        sim_country: Some("tw".into()), tag: "plain-2".into(), ..Default::default()
+    };
+    let record = read_and_untold(&state, json!({})).await;
+    let made: Vec<String> = appointments::create_tasks(&w.store, &record, &ask).await.into_iter().map(|t| t.id).collect();
+    assert_eq!(made.len(), 1);
+    // How often the card was out at each try of the summary.
+    let got: Arc<std::sync::Mutex<Vec<usize>>> = Arc::default();
+    let (seen, id) = (got.clone(), made[0].clone());
+    let app = axum::Router::new().fallback(move || {
+        let cards = appointments::NOTICED.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|n| **n == id).count();
+        seen.lock().unwrap().push(cards);
+        async { axum::http::StatusCode::BAD_GATEWAY }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    state.settings.notify_webhook_url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let notice: calls::SummaryNotice = serde_json::from_value(json!({ "body": "Meeting on Friday" })).unwrap();
+    state.calls.after_call_to_tell(&record.id, &ask, made, notice).await;
+    anew(&mut state, &mut w, "");
+    for _ in 0..200 {
+        if got.lock().unwrap().len() >= INTERRUPT_NOTICE_TRIES.len() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(*got.lock().unwrap(), vec![0, 1, 1, 1]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The phone's own app comes back only after the wait for it: it is shown the summary then,
 /// once, or after the next start if it does not come at all.
 #[tokio::test]

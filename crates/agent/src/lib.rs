@@ -1505,30 +1505,35 @@ async fn see_to_after_call(state: AppState, mut call: CallRecord, mut left: call
     let mut notice = left.notice.filter(|_| !deleted).unwrap_or_default();
     if !notice.is_told() {
         info!("the summary of a call is told of after a restart call_id={}", call.id);
-        let told = SummaryTold { calls: &state.calls, control: state.control.as_ref(), call: &call, appointment: &left.appointment, tasks: &untold };
-        // The network may not be up yet, nor the app: the cards below wait for it too.
-        for wait in INTERRUPT_NOTICE_TRIES {
+    }
+    for (n, wait) in INTERRUPT_NOTICE_TRIES.into_iter().enumerate() {
+        if !notice.is_told() {
+            // The network may not be up yet, nor the app.
             tokio::time::sleep(Duration::from_secs(wait)).await;
             deleted = state.calls.get(&call.id).await.is_none();
             if deleted {
                 notice = calls::SummaryNotice::default();
             } else {
+                let told = SummaryTold { calls: &state.calls, control: state.control.as_ref(), call: &call, appointment: &left.appointment, tasks: &untold };
                 told.once_more(&state, &mut notice).await;
             }
-            if notice.is_told() {
-                break;
+        }
+        // The cards come after the first try, not after the last.
+        if n == 0 {
+            // A deleted call has no page.
+            let page = if deleted { String::new() } else { notify::call_detail_url(&eff, &call.id) };
+            for id in untold.clone() {
+                if let Some(task) = state.task_store.get(&id).await {
+                    appointments::after_summary(&state.http, &owner, &task, &page).await;
+                }
+                untold.retain(|t| *t != id);
+                if !deleted {
+                    state.calls.after_call_to_tell(&call.id, &left.appointment, untold.clone(), notice.clone()).await;
+                }
             }
         }
-    }
-    // A deleted call has no page.
-    let page = if deleted { String::new() } else { notify::call_detail_url(&eff, &call.id) };
-    for id in untold.clone() {
-        if let Some(task) = state.task_store.get(&id).await {
-            appointments::after_summary(&state.http, &owner, &task, &page).await;
-        }
-        untold.retain(|t| *t != id);
-        if !deleted {
-            state.calls.after_call_to_tell(&call.id, &left.appointment, untold.clone(), notice.clone()).await;
+        if notice.is_told() {
+            break;
         }
     }
     if notice.is_told() {
