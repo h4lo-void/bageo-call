@@ -7,6 +7,8 @@
 use super::*;
 use chrono::Weekday;
 
+mod line_back;
+
 /// Shop mode off, as most calls are; a caller may change what they have.
 fn usual(accept: &str) -> RuntimeSettings {
     let mut rt = settings(accept);
