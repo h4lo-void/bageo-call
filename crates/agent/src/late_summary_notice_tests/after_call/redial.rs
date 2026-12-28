@@ -577,28 +577,126 @@ async fn a_new_time_agreed_on_before_the_drop_stands_when_the_ai_fails() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Whoever rings without a number may be anybody: the record goes on, the appointments of
-/// the one before do not.
+/// Whoever rings without a number may be anybody: the call before ends by itself, with its
+/// own words, summary, recording and appointment, whether its connection is known to be
+/// gone by then or not, and the one after has nothing of it.
 #[tokio::test]
-async fn a_hidden_number_back_at_once_gets_nobodys_appointments() {
-    for caller in ["", CALLER] {
+async fn two_hidden_callers_in_a_row_are_two_calls() {
+    let said = ["接聽：喂，你好\n對方：我想約時間剪頭髮\n接聽：好，幫您記下了\n", "接聽：喂，你好\n對方：我想約時間染頭髮\n接聽：好，幫您記下了\n"];
+    let words = ["剪頭髮", "染頭髮"];
+    for dropped in [true, false] {
+        for mode in ["notes", "hold"] {
+            let name = format!("dropped={dropped} {mode}");
+            let w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(WRITTEN.to_string()); 2]).await;
+            let (state, root) = state_with(&w, &url);
+            state.settings_store.apply_patch(&json!({ "appointment_calendar": mode != "notes" })).unwrap();
+            let mut rt = settings("hold");
+            rt.appointment_calendar = mode != "notes";
+            let starts = [on(2, 10), on(3, 11)];
+            let mut slots: Vec<ActiveCallSlot> = Vec::new();
+            let mut ids: Vec<String> = Vec::new();
+            for n in 0..2 {
+                let slot: ActiveCallSlot = Default::default();
+                assert_eq!(ensure_active_call(&state, &slot, PHONE, "", 16_000, "active").await, EnsureCall::Started, "{name}");
+                let s = if mode == "notes" { appointments::ApptSession::for_call(&rt, "").unwrap() } else { w.call_with(&rt, "").await };
+                let text = Arc::new(std::sync::Mutex::new(said[n].to_string()));
+                live_text::started(PHONE, &text);
+                {
+                    let mut call = slot.lock().await;
+                    let call = call.as_mut().unwrap();
+                    call.set_ai_segment_active(true);
+                    call.said_into(text.clone());
+                    s.book.spoken_into(text.clone());
+                    call.set_appointments(s.book.clone());
+                    call.write_tts(&[1; 64_000]);
+                    ids.push(call.id.clone());
+                }
+                agree(&s, &starts[n]).await;
+                assert_eq!((s.book.goes_on(), s.book.outcomes().len()), (false, 1), "{name}");
+                if n == 0 && dropped {
+                    let mut call = slot.lock().await.take().unwrap();
+                    call.left(text, true);
+                    state.call_reattach.park(PHONE, "", call).await;
+                }
+                slots.push(slot);
+            }
+            assert_ne!(ids[0], ids[1], "{name}");
+            // The first is read while the second goes on.
+            until("the first is read", async || state.calls.load_notes(&ids[0]).await.is_some() && !state.calls.wrapping_up()).await;
+            assert!(slots[0].lock().await.is_none() && slots[1].lock().await.is_some(), "{name}");
+            assert_eq!(standing(&w).await, vec![(starts[0].clone(), "pending".to_string())], "{name}");
+            assert_eq!(state.calls.get(&ids[1]).await.unwrap().ended_at, None, "{name}: the second goes on");
+            let call = slots[1].lock().await.take().unwrap();
+            state.call_reattach.forget(PHONE, "", &call.id).await;
+            let (book, text) = (call.appointment_book(), Arc::new(std::sync::Mutex::new(said[1].to_string())));
+            let record = state.calls.finalize(call, "ended").await;
+            ai_talk_tg_summary_now(&state, &record, text, book, call_snap::for_this_call());
+            until("the second is read", async || state.calls.load_notes(&ids[1]).await.is_some() && !state.calls.wrapping_up()).await;
+            let mut audio = Vec::new();
+            for n in 0..2 {
+                let notes = state.calls.load_notes(&ids[n]).await.unwrap();
+                let sent = asked.lock().unwrap()[n]["messages"][1]["content"].as_str().unwrap().to_string();
+                for text in [&notes.dialogue, &sent] {
+                    assert!(text.contains(words[n]) && !text.contains(words[1 - n]), "{name} {n}: {text}");
+                }
+                assert_eq!(notes.appointment.unwrap().each().iter().map(|a| a.start.clone()).collect::<Vec<_>>(), vec![starts[n].clone()], "{name} {n}");
+                let record = state.calls.get(&ids[n]).await.unwrap();
+                assert!(record.ended_at.is_some() && !record.went_on, "{name} {n}");
+                audio.push(record.audio_path.unwrap());
+            }
+            assert_ne!(audio[0], audio[1], "{name}: a recording each");
+            assert_eq!((standing(&w).await.len(), told(&w).await), (2, vec![1, 1]), "{name}");
+            assert!(state.calls.after_calls().await.is_empty() && left_on_disk(&state) == 0, "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
+/// Without a number the record still goes on where it is the same call: one that only rang
+/// so far, or one the AI placed itself. One with a number does as before.
+#[tokio::test]
+async fn a_hidden_number_goes_on_with_a_call_that_is_the_same_one() {
+    for (caller, status, event, same) in [
+        ("", "ringing", None, true),
+        ("", "active", Some("ai_callback"), true),
+        ("", "active", Some("ai_errand"), true),
+        (CALLER, "active", None, true),
+        ("", "active", None, false),
+    ] {
         let w = world("rw").await;
         let (state, root) = state_with(&w, "");
         let slot: ActiveCallSlot = Default::default();
-        assert_eq!(ensure_active_call(&state, &slot, PHONE, caller, 16_000, "active").await, EnsureCall::Started);
-        let s = w.call_with(&settings("hold"), caller).await;
-        answers(&slot, &s).await;
-        s.book.spoken_into(Arc::new(std::sync::Mutex::new(SAID.to_string())));
-        agree(&s, &on(2, 10)).await;
-        assert_eq!(s.book.outcomes().len(), 1);
-        let slot = back_at_once(&state, slot, caller).await;
-        let again = w.call_with(&settings("hold"), caller).await;
-        answers(&slot, &again).await;
-        let known = !caller.is_empty();
-        assert_eq!((again.book.goes_on(), again.book.outcomes().len()), (known, usize::from(known)), "{caller}");
-        assert_eq!(again.book.parts(&Arc::default()).len(), 1 + usize::from(known), "{caller}");
+        assert_eq!(ensure_active_call(&state, &slot, PHONE, caller, 16_000, status).await, EnsureCall::Started);
+        let mut call = slot.lock().await.take().unwrap();
+        event.iter().for_each(|e| call.push_event(e));
+        let id = call.id.clone();
+        state.call_reattach.park(PHONE, caller, call).await;
+        let slot: ActiveCallSlot = Default::default();
+        let ensured = ensure_active_call(&state, &slot, PHONE, caller, 16_000, "active").await;
+        let name = format!("{caller:?} {status} {event:?}");
+        assert_eq!(ensured, if same { EnsureCall::Reattached } else { EnsureCall::Started }, "{name}");
+        assert_eq!(slot.lock().await.as_ref().unwrap().id == id, same, "{name}");
+        until("the ends are seen to", async || !state.calls.wrapping_up()).await;
+        assert_eq!(state.calls.get(&id).await.unwrap().ended_at.is_none(), same, "{name}");
         let _ = std::fs::remove_dir_all(root);
     }
+}
+
+/// Lost a second time before the AI answered again, a call ends with the talk it had.
+#[tokio::test]
+async fn a_connection_lost_again_before_the_ai_answered_keeps_the_talk() {
+    let w = world("rw").await;
+    let (state, root) = state_with(&w, "");
+    let mut call = state.calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+    let texts: [Arc<std::sync::Mutex<String>>; 3] = Default::default();
+    for (n, in_talk, given) in [(0, true, 0), (1, false, 0), (2, true, 2)] {
+        call.said_into(texts[n].clone());
+        call.left(texts[n].clone(), in_talk);
+        let (words, talked) = call.at_end();
+        assert!(Arc::ptr_eq(&words, &texts[given]) && talked, "{n}");
+    }
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// The line drops twice within the wait for the first drop, so the end may come with the

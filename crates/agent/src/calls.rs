@@ -394,6 +394,11 @@ pub struct ActiveCall {
     ended_by: Option<(&'static str, Option<&'static str>)>,
     /// [`CallRecord::went_on`].
     went_on: bool,
+    /// Where the session on it writes what is said ([`Self::said_into`]).
+    said: Option<Arc<std::sync::Mutex<String>>>,
+    /// The words when the phone's connection was lost, and whether the AI was talking then
+    /// ([`Self::left`]).
+    left: Option<(Arc<std::sync::Mutex<String>>, bool)>,
     /// The data the call reads ([`crate::call_snap`]): taken when its record
     /// started, or the ring prewarm's when it adopts that session; kept through
     /// a reconnect and handed to the summary.
@@ -474,9 +479,37 @@ impl ActiveCall {
         }
     }
 
+    /// Where the words of the session on the call go.
+    pub fn said_into(&mut self, words: Arc<std::sync::Mutex<String>>) {
+        self.said = Some(words);
+    }
+
+    /// The phone's connection is gone, and nobody said that the call is over: its words and
+    /// whether the AI was talking then, for an end that comes without that connection. Lost
+    /// again before the AI answered, it is still the talk from before that is told of.
+    pub fn left(&mut self, words: Arc<std::sync::Mutex<String>>, in_talk: bool) {
+        if in_talk || !self.left.as_ref().is_some_and(|(_, talked)| *talked) {
+            self.left = Some((words, in_talk));
+        }
+    }
+
+    /// What [`Self::left`] says, or as far as is known without it.
+    pub fn at_end(&self) -> (Arc<std::sync::Mutex<String>>, bool) {
+        self.left.clone().unwrap_or_else(|| (self.said.clone().unwrap_or_default(), self.has_event("ai_segment_start")))
+    }
+
+    /// Somebody who rang the phone was put through: it did not only ring, and the AI did
+    /// not place it.
+    pub fn was_answered(&self) -> bool {
+        ["active", "hello", "hello_reattach"].iter().any(|e| self.has_event(e))
+            && !crate::appointments::is_ai_callback(&self.events)
+            && !crate::errands::is_errand_record(&self.events)
+    }
+
     /// The words of the call so far, those from before its line dropped too.
     fn words(&self) -> Option<String> {
-        let words = crate::live_text::words(&self.serial, &self.started_at);
+        // The phone may be on another call by now.
+        let words = self.said.as_ref().map(crate::live_text::read).or_else(|| crate::live_text::words(&self.serial, &self.started_at));
         let before = self.appointments.as_ref().map(|b| b.words_before_last()).unwrap_or_default();
         if before.is_empty() { words } else { Some(before + &words.unwrap_or_default()) }
     }
@@ -3164,6 +3197,8 @@ impl CallStore {
             scam: None,
             ended_by: None,
             went_on: false,
+            said: None,
+            left: None,
             snap: crate::call_snap::for_this_call(),
             errand_calls: self.errand_calls.clone(),
         }
@@ -4236,6 +4271,8 @@ mod tests {
             scam: None,
             ended_by: None,
             went_on: false,
+            said: None,
+            left: None,
             snap: crate::call_snap::for_this_call(),
             errand_calls: Arc::default(),
         }
