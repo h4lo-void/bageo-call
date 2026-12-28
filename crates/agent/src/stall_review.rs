@@ -2001,6 +2001,7 @@ mod tests {
     /// A one-request-per-connection HTTP server: answers each request in turn
     /// with (status, body, delay) and hands back what it was sent.
     async fn serve(replies: Vec<(u16, &'static str, Duration)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        warm();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let handle = tokio::spawn(async move {
@@ -2064,6 +2065,7 @@ mod tests {
 
     /// Accepts each step in order, but a hang does not block the next accept.
     async fn serve_each(plan: Vec<Once>) -> (String, Arc<Mutex<Vec<String>>>, StopServer) {
+        warm();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -2695,6 +2697,10 @@ mod tests {
         assert_eq!(review_from_body(NORMAL).map(|r| r.verdict), Some(Verdict::Normal));
     }
 
+    /// Loads what a request is built from, as the agent does when it starts
+    /// ([`crate::scam_db::init`]). The first test to need it would otherwise load it
+    /// inside its review: in a debug build that alone outlasts [`REVIEW_TIMEOUT`], and
+    /// the model's answer is never read.
     fn warm() {
         let _ = request_body("對方：保證獲利", &hits(), "", true);
     }

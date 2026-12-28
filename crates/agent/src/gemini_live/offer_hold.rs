@@ -53,7 +53,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::universal::{money_mentions, names_new_price, numbers_in, MILLI};
+use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, numbers_in, says_all_included, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -73,6 +73,10 @@ const DROP_MAX: Duration = Duration::from_secs(1);
 
 /// How long the line stays open for the answer to a note after their goodbye.
 const TOLD_MAX: Duration = Duration::from_secs(3);
+
+/// Characters kept from a fragment that names an extra charge but not yet an
+/// amount, so the next fragment can complete it ("另外加 80" / "元可以嗎").
+const ADD_TAIL: usize = 24;
 
 /// What the call is doing as a reply begins or words of theirs come.
 #[derive(Debug, Clone, Copy, Default)]
@@ -174,6 +178,9 @@ pub struct OfferHold {
     dropping: Option<Dropping>,
     /// The reply being dropped had begun to go out.
     dropping_seen: bool,
+    /// `words` is only the tail of a fragment that named an extra charge and
+    /// no amount yet, kept for the next fragment. A later turn does not inherit it.
+    kept_tail: bool,
 }
 
 impl OfferHold {
@@ -235,11 +242,16 @@ impl OfferHold {
     /// money is one.
     fn take_words(&mut self, approved: bool) -> bool {
         let words = std::mem::take(&mut self.words);
+        self.kept_tail = false;
         let numbers = numbers_in(&words);
         let amounts: Vec<i128> = money_mentions(&words).iter().flat_map(|m| numbers_in(m)).collect();
+        let added = names_add_charge(&words);
         let money = amounts.iter().any(|a| !self.money.contains(a) || self.open_money.contains(a))
             // Money with its number written out ("fifty dollars more").
-            || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &self.known));
+            || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &self.known))
+            // After a yes, the same amount with an extra charge is a new price,
+            // unless they say that charge is already in it.
+            || (approved && added && !amounts.is_empty() && !says_all_included(&words));
         let number = names_new_price(&words, &self.known) || numbers.iter().any(|n| self.open.contains(n));
         for n in numbers {
             if n != MILLI && !self.known.contains(&n) {
@@ -247,10 +259,18 @@ impl OfferHold {
             }
             self.known.push(n);
         }
-        for a in amounts {
+        for &a in &amounts {
             if !self.money.contains(&a) {
                 self.open_money.push(a);
                 self.money.push(a);
+            }
+        }
+        // The amount may be in the next fragment. Keep the end of this one.
+        if added && amounts.is_empty() {
+            let keep: String = words.chars().rev().take(ADD_TAIL).collect::<Vec<_>>().into_iter().rev().collect();
+            if !keep.trim().is_empty() {
+                self.words = keep;
+                self.kept_tail = true;
             }
         }
         money || (number && !approved)
@@ -429,6 +449,10 @@ impl OfferHold {
     /// held, looked at or being dropped. Their words and numbers stay, and a
     /// reply to a price that never went out is still owed its function call.
     pub fn reconnected(&mut self) {
+        if self.kept_tail {
+            self.words.clear();
+            self.kept_tail = false;
+        }
         self.owed |= self.held.as_ref().is_some_and(|h| h.priced) || self.told.is_some() || self.dropping.is_some();
         self.held = None;
         self.looked = false;
@@ -449,6 +473,10 @@ impl OfferHold {
         }
         self.looked = false;
         self.passed = false;
+        if self.kept_tail {
+            self.words.clear();
+            self.kept_tail = false;
+        }
         self.their_turns = their_turns;
         // Cut off while held: the price it answered is still owed its call.
         self.owed |= self.held.as_ref().is_some_and(|h| h.priced);
@@ -737,6 +765,130 @@ mod tests {
         let mut h = stated();
         hear(&mut h, "總共九百");
         assert!(h.first_audio("好", turn(2), t0));
+    }
+
+    /// After a yes, the same amount with an extra charge is a new price. A
+    /// restatement of the total is not. A charge split across two fragments
+    /// is read together.
+    #[test]
+    fn after_yes_the_same_amount_with_an_extra_charge_is_held() {
+        let t0 = Instant::now();
+        let mut h = stated();
+        hear(&mut h, "總共80元");
+        assert!(h.first_audio("x", turn(2), t0));
+        offer(&mut h, 2);
+        h.turn_over(true, 2);
+        hear(&mut h, "80 元，另外包裝再加 80");
+        assert!(h.first_audio("好的", agreed(3), t0), "same 80, but an extra charge");
+        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+        offer(&mut h, 3);
+        h.turn_over(true, 3);
+        hear(&mut h, "好，那就 80 元");
+        assert!(!h.first_audio("thanks", agreed(4), t0), "restating the total is not a new charge");
+        h.turn_over(true, 4);
+        // The amount's currency word is in the next fragment.
+        hear(&mut h, "另外加 80");
+        assert!(!h.first_audio("好", agreed(5), t0), "no amount in the first fragment");
+        assert_eq!(h.their_words("元可以嗎", agreed(5), t0), Heard::Cut, "the two fragments together are a charge");
+        // Other writings: an extra on a number already heard, and a restatement that is not.
+        for (again, extra, restated) in [
+            ("That'll be $45 total.", "plus an extra $45 for the bag", "So, 45 dollars then."),
+            ("合計4500円です", "別途4500円かかります", "それでは4500円で"),
+            ("총 45,000원입니다", "추가로 45,000원입니다", "그러면 45,000원입니다"),
+            ("Son 45 euros", "un recargo de 45 euros", "Entonces 45 euros."),
+            ("Das macht 45 Euro", "Aufpreis 45 Euro", "Also 45 Euro."),
+            ("Ça fait 45 euros", "en plus 45 euros", "Donc 45 euros."),
+            ("São 45 euros", "um adicional de 45 euros", "Então 45 euros."),
+            ("المجموع ٤٥ جنيه", "رسوم إضافية ٤٥ جنيه", "إذن ٤٥ جنيه"),
+            ("รวม $80", "ค่าเพิ่ม $80", "งั้น $80"),
+            ("Tổng cộng 80 đồng", "phụ thu 80 đồng", "Vậy là 80 đồng."),
+            ("Итого $80", "доплата $80", "Тогда $80."),
+            ("הסכום $80", "תוספת $80", "אז $80"),
+            ("कुल 80 रुपये", "अतिरिक्त 80 रुपये", "तो 80 रुपये"),
+        ] {
+            let mut h = stated();
+            hear(&mut h, again);
+            assert!(h.first_audio("x", turn(2), t0), "{again}");
+            offer(&mut h, 2);
+            h.turn_over(true, 2);
+            hear(&mut h, extra);
+            assert!(h.first_audio("ok", agreed(3), t0), "{extra}");
+            offer(&mut h, 3);
+            h.turn_over(true, 3);
+            hear(&mut h, restated);
+            assert!(!h.first_audio("thanks", agreed(4), t0), "{restated}");
+        }
+    }
+
+    /// After a yes, the same total said with a charge already in it is no new
+    /// price. One that says the charge is left out or comes on top is.
+    #[test]
+    fn after_yes_a_total_with_the_charge_included_is_not_held() {
+        for (first, included, excluded) in [
+            ("總共80元", "好，總共 80 元，含運費", "好，總共 80 元，不含運費"),
+            ("总共80元", "好，总共 80 元，运费包含在内", "好，总共 80 元，运费另计"),
+            ("That'll be $45 total.", "so $45 including shipping", "so $45, shipping not included"),
+            ("合計4500円です", "送料込みで4500円です", "4500円です、送料は含まれません"),
+            ("총 45,000원입니다", "배송비 포함 45,000원입니다", "45,000원입니다, 배송비 불포함"),
+            ("Son 45 euros", "45 euros con envío incluido", "45 euros, envío no incluido"),
+            ("Ça fait 45 euros", "45 euros, livraison comprise", "45 euros, livraison non comprise"),
+            ("Das macht 45 Euro", "45 Euro inklusive Versand", "45 Euro, Versand nicht enthalten"),
+            ("São 45 euros", "45 euros com frete incluso", "45 euros, frete não incluído"),
+            ("المجموع ٤٥ جنيه", "٤٥ جنيه شامل رسوم الشحن", "٤٥ جنيه، الشحن غير شامل"),
+            ("รวม 80 บาท", "80 บาท รวมค่าส่งแล้ว", "80 บาท ไม่รวมค่าส่ง"),
+            ("Tổng cộng 80 đồng", "80 đồng đã gồm phí vận chuyển", "80 đồng, phí chưa bao gồm"),
+            ("Итого 80₽", "80₽ shipping включена", "80₽ shipping не включена"),
+            ("הסכום ₪80", "₪80 shipping כולל", "₪80 shipping לא כולל"),
+            ("कुल ₹80", "₹80 shipping शामिल", "₹80 shipping शामिल नहीं"),
+        ] {
+            let t0 = Instant::now();
+            for (again, held) in [(included, false), (excluded, true)] {
+                let mut h = stated();
+                hear(&mut h, first);
+                assert!(h.first_audio("x", turn(2), t0), "{first}");
+                offer(&mut h, 2);
+                h.turn_over(true, 2);
+                hear(&mut h, again);
+                assert_eq!(h.first_audio("ok", agreed(3), t0), held, "{again}");
+            }
+        }
+    }
+
+    /// After a yes, the same total said with nothing coming on top is no new
+    /// price, whatever fee word the saying holds. A charge named beside it is.
+    #[test]
+    fn after_yes_a_total_with_no_extra_charge_is_not_held() {
+        for (first, again, held) in [
+            ("總共900元", "總共 900 元，不另收費用", false),
+            ("总共900元", "总共 900 元，不另收费用", false),
+            ("合計4500円です", "4500円です、追加料金はかかりません", false),
+            ("총 45,000원입니다", "45,000원입니다, 추가 요금은 없습니다", false),
+            ("That'll be $45 total.", "so $45, no extra charge", false),
+            ("Son 45 euros", "45 euros, sin cargo extra", false),
+            ("Ça fait 45 euros", "45 euros, sans frais supplémentaires", false),
+            ("Das macht 45 Euro", "45 Euro, ohne Aufpreis", false),
+            ("São 45 euros", "45 euros, sem custo adicional", false),
+            ("المجموع ٤٥ جنيه", "٤٥ جنيه بدون رسوم إضافية", false),
+            ("รวม 80 บาท", "80 บาท ไม่มีค่าใช้จ่ายเพิ่มเติม", false),
+            ("Tổng cộng 80 đồng", "80 đồng, không phụ thu", false),
+            ("Итого 80₽", "80₽ без дополнительной платы", false),
+            ("הסכום ₪80", "₪80 ללא תוספת תשלום", false),
+            ("कुल ₹80", "₹80 कोई अतिरिक्त शुल्क नहीं", false),
+            ("總共900元", "總共 900 元，不收運費，但包裝另加 100 元", true),
+            ("總共900元", "總共 900 元，不收運費，包裝另加", true),
+            ("總共900元", "總共 900 元，沒辦法免運費", true),
+            ("That'll be $45 total.", "$45, no extra charge for the box but a delivery fee on top", true),
+            ("Son 45 euros", "45 euros, sin cargo extra, más el envío aparte", true),
+        ] {
+            let t0 = Instant::now();
+            let mut h = stated();
+            hear(&mut h, first);
+            assert!(h.first_audio("x", turn(2), t0), "{first}");
+            offer(&mut h, 2);
+            h.turn_over(true, 2);
+            hear(&mut h, again);
+            assert_eq!(h.first_audio("ok", agreed(3), t0), held, "{again}");
+        }
     }
 
     /// The same number is another thing as money: "20 more" when the task is

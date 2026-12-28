@@ -1949,6 +1949,13 @@ async fn a_booking_kept_once_can_be_kept_again() {
     }
 }
 
+/// How many notices the owner got about the bookings of `c`. The list is the whole
+/// program's: tests running beside this one put theirs in it too.
+async fn told(c: &Call) -> usize {
+    let mine: Vec<String> = c.w.store.list(0).await.into_iter().map(|t| t.id).collect();
+    crate::appointments::NOTICED.lock().unwrap().iter().filter(|id| mine.contains(id)).count()
+}
+
 /// The phone stays offline after a new time was agreed: too close to it, it is the
 /// owner's, and it is not set when the phone comes back.
 #[tokio::test]
@@ -1974,11 +1981,11 @@ async fn a_new_time_left_offline_is_handed_over_when_too_close() {
     let o = c.w.owner(&rt, &calls);
     // An hour before the new time.
     let near = chrono::NaiveDateTime::parse_from_str(&new, "%Y-%m-%dT%H:%M").unwrap() - chrono::Duration::hours(1);
-    let before = crate::appointments::NOTICED.lock().unwrap().len();
+    let before = told(&c).await;
     o.finish_left(&Client::new(), near).await;
     let a = find().await.1;
     assert!(a.left_to_do.is_empty() && a.status == PENDING, "{a:?}");
-    assert_eq!(crate::appointments::NOTICED.lock().unwrap().len() - before, 1, "told once");
+    assert_eq!(told(&c).await - before, 1, "told once");
     let cal = c.w.cal.clone();
     let _phone = FakePhone::connect(&c.w.reg, PHONE, Some("rw"), move |req| cal.lock().unwrap().answer(req)).await;
     o.finish_left(&Client::new(), near).await;
@@ -2006,10 +2013,10 @@ async fn a_reschedule_is_not_lost_or_done_twice_when_the_program_starts_anew() {
     let (mut rt, calls) = (anew.w.texting("direct").await, anew.w.calls());
     rt.appointment_caller_changes = true;
     let o = anew.w.owner(&rt, &calls);
-    let before = crate::appointments::NOTICED.lock().unwrap().len();
+    let before = told(&anew).await;
     o.finish_left(&Client::new(), noon).await;
     o.finish_left(&Client::new(), noon).await;
-    let added = crate::appointments::NOTICED.lock().unwrap().len() - before;
+    let added = told(&anew).await - before;
     assert_eq!(added, 1, "told once");
     assert_eq!(anew.w.events(), vec![old.clone()], "the original time is not moved");
     let waiting = anew.w.store.list(0).await.into_iter().filter(|t| t.appointment.as_ref().is_some_and(|a| a.status == PENDING && a.start == new)).count();
@@ -2026,9 +2033,9 @@ async fn a_reschedule_is_not_lost_or_done_twice_when_the_program_starts_anew() {
     let o = done.w.owner(&rt, &calls);
     let events = done.w.events();
     let waiting = done.w.store.list(0).await.len();
-    let before = crate::appointments::NOTICED.lock().unwrap().len();
+    let before = told(&done).await;
     o.finish_left(&Client::new(), noon).await;
-    assert_eq!((done.w.events(), done.w.store.list(0).await.len(), crate::appointments::NOTICED.lock().unwrap().len() - before), (events, waiting, 0));
+    assert_eq!((done.w.events(), done.w.store.list(0).await.len(), told(&done).await - before), (events, waiting, 0));
 }
 
 /// The phone stays offline: a few minutes is not given up; night does not ring;
@@ -2067,11 +2074,11 @@ async fn an_offline_phone_does_not_give_up_until_it_is_too_close() {
     let (mut rt, calls) = (night.w.texting("direct").await, night.w.calls());
     rt.appointment_caller_changes = true;
     let o = night.w.owner(&rt, &calls);
-    let before = crate::appointments::NOTICED.lock().unwrap().len();
+    let before = told(&night).await;
     o.finish_left(&Client::new(), at_hour(7)).await;
     let a = night.prior().await.1;
     assert!(a.left_to_do.what == "cancel" && a.cancel_why.is_empty(), "night waits: {a:?}");
-    assert_eq!(crate::appointments::NOTICED.lock().unwrap().len(), before);
+    assert_eq!(told(&night).await, before);
 
     // Starts before morning: hand it over, without a notice.
     let early = Call::again(&at, Lang::ZhTw).await;
@@ -2085,11 +2092,11 @@ async fn an_offline_phone_does_not_give_up_until_it_is_too_close() {
     let (mut rt, calls) = (early.w.texting("direct").await, early.w.calls());
     rt.appointment_caller_changes = true;
     let o = early.w.owner(&rt, &calls);
-    let before = crate::appointments::NOTICED.lock().unwrap().len();
+    let before = told(&early).await;
     o.finish_left(&Client::new(), at_hour(6)).await;
     let a = early.prior().await.1;
     assert!(a.cancel_asked && a.cancel_why == "waited" && a.left_to_do.is_empty(), "handed over: {a:?}");
-    assert_eq!(crate::appointments::NOTICED.lock().unwrap().len(), before, "no ring at night");
+    assert_eq!(told(&early).await, before, "no ring at night");
     let cal = early.w.cal.clone();
     let _phone = FakePhone::connect(&early.w.reg, PHONE, Some("rw"), move |req| cal.lock().unwrap().answer(req)).await;
     o.finish_left(&Client::new(), at_hour(12)).await;

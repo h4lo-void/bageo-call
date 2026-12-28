@@ -40,6 +40,9 @@ pub struct Words {
     pub n_errand_ask_question: String,
     pub n_errand_ask_options: String,
     pub n_errand_ask_link: String,
+    /// Appended to an errand result when they quoted a price and hung up
+    /// before it was settled. Not a confirmation that it was booked.
+    pub er_quote_left: String,
     pub n_blocked: String,
     pub n_voicemail: String,
     pub n_number: String,
@@ -494,15 +497,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "30fd6a630882e63bf1367a28a7adda9e5ffed013d177f5cdd9ab7edb7f0d9ecf", 250),
-        ("zh-TW", "135c2c44661f193458c838aae6150add047d7bf31b686e21f5e5011f5eca58d8", 250),
-        ("zh-CN", "9b4516ccf92ce779427c5d95ffcbf59f6051e7ab53431a30cd93e7f432eeae5b", 250),
-        ("ja", "b8163be7a60fce8fe1dbb6c7f919c2bb09bc7a2e3485e6baa02c7ef73e0e1c9c", 250),
-        ("ko", "d28dd820828b61c01e8685709afcc35690183477624d488e1161032cb1440252", 250),
-        ("es", "8cea41a6c019f34984b2de67521f405d53bc085d3835d1cd816accebfc45d8e2", 250),
-        ("fr", "dccff4265b8415184aad7fa8b65987079d0530f911bc9780a402ede4e83ffbb7", 250),
-        ("de", "ae8acf838234c3c4a61c697fdd7e86dc2838fb5bd236933190b180293afbb821", 250),
-        ("pt", "c56b7b21c2a36d50a0f523a5022a5a6c06e6182329831be762c7bbf8f9c30368", 250),
+        ("en", "9f04f7184fc1798a78097776671a89f599ee1b94df816186ae18eb37cd4218eb", 251),
+        ("zh-TW", "0e12158f34befaa4e708dabc05b3ee02fdbe397a7954fa802b50c451e052778e", 251),
+        ("zh-CN", "86dcff7a9bbab5494cc4af48189c8d3a8f632e3cf44af331889cf51ab1dddc3f", 251),
+        ("ja", "ad79fe43b47ee1ec8b2de0e5d5c061c03e724f126f5bae4ce4681c38927e6dfd", 251),
+        ("ko", "0d4188ba2cf81b9c214f760230b9735a00cad0ac8c5864f64369f6413e38777e", 251),
+        ("es", "9de75da61549a4e8488c4bc3f41d5c40cb4040aa6cdcfaa1504dc775cb16c9a6", 251),
+        ("fr", "0cbe6d9ed7ee45e2d55e6251af0188f30f3475ab07feef72778b9d47bd2983e8", 251),
+        ("de", "62f3322ef43ce5442d0bbb095320c0886bfa70cf7d29074a35998871481c53a4", 251),
+        ("pt", "95a92c1cec4a1b34a81b9f3e8a12650e82bcf1abfc8259e509dd6c0442673bd9", 251),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

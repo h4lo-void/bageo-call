@@ -7724,7 +7724,7 @@ function errandCard(e) {
 function erLiveState(id) {
   let st = erLive.get(id);
   if (!st) {
-    st = { after: 0, lines: [], question: null, answered: "", watching: false, inflight: false, status: "", box: null, els: null, lang: "", qShown: "", stick: true, top: 0, reload: "" };
+    st = { after: 0, lines: [], question: null, answered: "", watching: false, inflight: false, polled: null, status: "", box: null, els: null, lang: "", qShown: "", stick: true, top: 0, reload: "" };
     erLive.set(id, st);
   }
   return st;
@@ -7841,15 +7841,22 @@ async function erOpenSought() {
   const card = erCards.get(id);
   if (!card) return;
   const seek = erSeek;
-  erLiveState(id);
-  await erPoll(id);
+  const st = erLiveState(id);
+  // A read already on its way may be older than the question the notice names.
+  if (st.inflight) await st.polled;
+  const read = await erPoll(id);
   if (erSeek !== seek) return;
   const q = card.el.querySelector(".er-q");
   const target = q && !q.hidden ? q : card.el;
   erSeek = "";
+  // The notice's question is answered, timed out or replaced by a later one.
+  const qid = slash < 0 ? "" : seek.slice(slash + 1);
+  const over = !!qid && read && !(st.question && st.question.id === qid && st.answered !== qid && !erQuestionOver(st.question));
+  if (over) toast(t("er_q_over"), true);
   requestAnimationFrame(() => {
     target.scrollIntoView({ block: "center" });
-    const focus = q && q.querySelector("input,button");
+    // A later question is not the one the tap meant: no cursor in its box.
+    const focus = !over && q && q.querySelector("input,button");
     if (focus) focus.focus({ preventScroll: true });
   });
 }
@@ -7868,10 +7875,16 @@ async function erAnswer(id, qid, text, btn) {
   if (!(await erSay(id, text, qid, btn))) { erAnswered.delete(key); return; }
   if (st) { st.answered = qid; if (st.els) erRenderQ(id, st); }
 }
+// True when the live state was read just now.
 async function erPoll(id) {
   const st = erLive.get(id);
-  if (!st || st.inflight) return;
+  if (!st || st.inflight) return false;
   st.inflight = true;
+  st.polled = erPollOnce(id, st);
+  try { return await st.polled; }
+  finally { st.inflight = false; }
+}
+async function erPollOnce(id, st) {
   try {
     const d = await api("/errands" + erPath(id, "/live?after=" + st.after));
     if (erLive.get(id) !== st) return;
@@ -7890,8 +7903,8 @@ async function erPoll(id) {
     }
     const e = er.list.find((x) => x.id === id);
     if (d.status && e && d.status !== e.status && st.reload !== d.status) { st.reload = d.status; loadErrands(); }
-  } catch (_) {}
-  finally { st.inflight = false; }
+    return true;
+  } catch (_) { return false; }
 }
 function erBdiFill(key, vars) {
   const raw = t(key);
