@@ -934,7 +934,7 @@ fn done_reading(line: usize, quote: &str) -> Value {
 /// "may already be registered" either: nothing on the brief needs a decision.
 #[tokio::test]
 async fn a_price_asked_on_a_call_that_ends_as_usual_stays_done() {
-    let line = words(locale::notify_lang()).er_quote_left.clone();
+    let line = locale::words(locale::notify_lang()).er_quote_left.clone();
     let b = |only_asks| universal::UniversalBrief { revision: 1, task: "問一下多少錢".into(), public_task: "問一下多少錢".into(), only_asks, ..Default::default() };
     for (quote, call, hung) in [
         ("總共900元", "接聽：請問多少錢？\n對方：總共900元。\n接聽：好的，謝謝，再見。\n對方：再見。", false),
@@ -956,7 +956,7 @@ async fn a_price_asked_on_a_call_that_ends_as_usual_stays_done() {
 /// and the line comes after it. No yes of the owner's: never left as done.
 #[tokio::test]
 async fn a_price_and_a_goodbye_adds_the_line_after_the_summary() {
-    let line = words(locale::notify_lang()).er_quote_left.clone();
+    let line = locale::words(locale::notify_lang()).er_quote_left.clone();
     let b = || universal::UniversalBrief { revision: 1, task: "訂蛋糕".into(), public_task: "訂蛋糕".into(), asks_first: true, ..Default::default() };
     for (quote, call) in [
         ("總共900元", "接聽：我想訂蛋糕。\n對方：總共900元，要的話再打來，再見。"),
@@ -981,6 +981,6 @@ async fn a_total_said_again_after_the_owners_yes_adds_nothing() {
         ("4500円です", "接聽：お願いします。\n對方：はい、4500円です。失礼します。"),
     ] {
         let (r, _, e) = ended_universal(b.clone(), done_reading(2, quote), call).await;
-        assert!(!e.quote_left && !r.summary.contains(&words(locale::notify_lang()).er_quote_left), "{call}: {r:?}");
+        assert!(!e.quote_left && !r.summary.contains(&locale::words(locale::notify_lang()).er_quote_left), "{call}: {r:?}");
     }
 }

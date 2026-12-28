@@ -4425,7 +4425,7 @@ impl CallAppointments {
             return;
         };
         let args = json!({ "start": start, "title": title, "caller_name": name, "confirmed_by_caller": true, "replaces_previous": replaces });
-        s.propose_on_calendar(&cal, &args, now, next_seq(), 0, &AtomicBool::new(false), &talk).await;
+        Box::pin(s.propose_on_calendar(&cal, &args, now, next_seq(), 0, &AtomicBool::new(false), &talk)).await;
         let mut b = self.book();
         let set: Vec<Appointment> = b.slots.iter().map(|s| s.appt.clone()).collect();
         for slot in b.slots.iter_mut().filter(|s| may_book && s.appt.start == start && waits_for_phone(&s.appt)) {
@@ -4694,7 +4694,7 @@ impl CallAppointments {
                 cal.owner().clear_if_judged(id).await;
                 continue;
             };
-            s.move_prior(&cal, p, &json!({ "new_start": to }), true, true, number, now, next_seq(), &AtomicBool::new(false), &talk).await;
+            Box::pin(s.move_prior(&cal, p, &json!({ "new_start": to }), true, true, number, now, next_seq(), &AtomicBool::new(false), &talk)).await;
             // Judged: a restart must not also make a waiting time from the mark.
             cal.owner().clear_if_judged(id).await;
             let ready = may_book && p.appt.stands() && p.task.serial == cal.serial;
@@ -6493,6 +6493,9 @@ impl ApptSession {
         response
     }
 
+    /// Each function is boxed, and so are the changes of an appointment they lead to
+    /// ([`Owner`]): those hold several appointments each, and unboxed all of it is part of
+    /// every future that waits for it, down to the thread's stack.
     async fn answer_tool(&self, call: &ToolCall, dropped: &AtomicBool, talk: &Talk) -> Value {
         let now = self.now().naive_local();
         let cleaned;
@@ -6506,19 +6509,19 @@ impl ApptSession {
             MANAGE if self.changes_bookings() => {
                 let seq = if call.seq == 0 { next_seq() } else { call.seq };
                 match &self.calendar {
-                    Some(cal) => self.manage(cal, &call.args, now, seq, call.after, dropped, talk).await,
+                    Some(cal) => Box::pin(self.manage(cal, &call.args, now, seq, call.after, dropped, talk)).await,
                     None => json!({ "error": "unavailable" }),
                 }
             }
             CHECK => match &self.calendar {
-                Some(cal) => self.check_calendar(cal, &call.args, now, dropped, talk).await,
+                Some(cal) => Box::pin(self.check_calendar(cal, &call.args, now, dropped, talk)).await,
                 None => self.check(&call.args, now),
             },
             PROPOSE => {
                 let seq = if call.seq == 0 { next_seq() } else { call.seq };
                 match &self.calendar {
-                    Some(cal) => self.propose_on_calendar(cal, &call.args, now, seq, call.after, dropped, talk).await,
-                    None => self.propose(&call.args, now, seq, call.after).await,
+                    Some(cal) => Box::pin(self.propose_on_calendar(cal, &call.args, now, seq, call.after, dropped, talk)).await,
+                    None => Box::pin(self.propose(&call.args, now, seq, call.after)).await,
                 }
             }
             other => {
@@ -7091,7 +7094,7 @@ impl ApptSession {
         let new = json!({ "new_start": args.get("start"), "period": args.get("period") });
         let said = self.book.book().changes.either_asked.is_some_and(|ai| talk.answered_since(ai));
         let sure = sure && (said || matches!(shown, Relation::Change(_))) && (list.len() == 1 || !earlier.is_empty());
-        OfEarlier::Done(self.move_prior(cal, &list[i], &new, said_yes, sure, &number, now, p.seq, dropped, talk).await)
+        OfEarlier::Done(Box::pin(self.move_prior(cal, &list[i], &new, said_yes, sure, &number, now, p.seq, dropped, talk)).await)
     }
 
     /// The earlier appointment whose new time is being looked up: it is not in
@@ -7970,7 +7973,7 @@ impl CallCalendar {
     /// on the phone, is not told of them.
     async fn call_off_quietly(&self, changes: &[TaskRecord]) {
         for c in changes {
-            match self.owner().cancel(&c.id, "caller", Some(Reply::None)).await {
+            match Box::pin(self.owner().cancel(&c.id, "caller", Some(Reply::None))).await {
                 Ok(Ok(change)) => self.clear_card(&change.task),
                 Ok(Err(why)) => info!("appointment change not called off task_id={}: {}", c.id, why.code()),
                 Err(e) => warn!("appointment change not called off task_id={}: {e:#}", c.id),
@@ -8024,9 +8027,9 @@ impl ApptSession {
         match action.as_str() {
             "cancel" => {
                 let said = self.book.settled_in_words(talk, || self.book.words_cancel(&prior.appt.start, &theirs)).await;
-                self.cancel_prior(cal, prior, said, yes, sure, dropped, talk).await
+                Box::pin(self.cancel_prior(cal, prior, said, yes, sure, dropped, talk)).await
             }
-            "reschedule" => self.move_prior(cal, prior, args, yes, sure, &number, now, seq, dropped, talk).await,
+            "reschedule" => Box::pin(self.move_prior(cal, prior, args, yes, sure, &number, now, seq, dropped, talk)).await,
             "keep" => self.keep_prior(cal, prior, false, talk).await,
             _ => self.tell_prior(prior, talk),
         }
@@ -8082,7 +8085,7 @@ impl ApptSession {
         if list.is_empty() || std::mem::replace(&mut self.book.book().changes.followed, true) {
             return list;
         }
-        let _ = tokio::time::timeout(QUERY_WAIT, cal.owner().follow_calendar()).await;
+        let _ = tokio::time::timeout(QUERY_WAIT, Box::pin(cal.owner().follow_calendar())).await;
         let mut now_there = prior_bookings(&cal.store, number, now).await;
         for p in &mut now_there {
             let was = list.iter().find(|o| o.task.id == p.task.id && o.appt.start != p.appt.start);
@@ -8284,7 +8287,11 @@ impl ApptSession {
     /// event is really gone.
     async fn take_off(&self, cal: &CallCalendar, prior: &Prior, stood: &str, after: bool) -> std::result::Result<(), Refusal> {
         let id = prior.task.id.as_str();
-        let done = if after { cal.owner().cancel_for_caller(id, None, stood).await } else { cal.owner().cancel_as(id, "caller", Some(Reply::None), false, Some(stood)).await };
+        let done = if after {
+            Box::pin(cal.owner().cancel_for_caller(id, None, stood)).await
+        } else {
+            Box::pin(cal.owner().cancel_as(id, "caller", Some(Reply::None), false, Some(stood))).await
+        };
         let task = match done {
             Ok(done) => done?.task,
             Err(e) => {
@@ -8458,7 +8465,7 @@ impl ApptSession {
                             // Moving takes the turn itself and looks once more.
                             drop(turn);
                             let stood = self.book.stood(prior);
-                            why = match cal.owner().shift(id, &to, Some((&except.tags, &stood)), Some(Reply::None), false).await {
+                            why = match Box::pin(cal.owner().shift(id, &to, Some((&except.tags, &stood)), Some(Reply::None), false)).await {
                                 Ok(Ok(change)) => return self.moved(cal, prior, &p, &change.task, talk).await,
                                 Ok(Err(Refusal::Conflict | Refusal::OutsideRules)) => {
                                     look.busy.push(span);
@@ -8643,7 +8650,7 @@ impl ApptSession {
         match prior {
             Some(p) => {
                 lines.push(p.appt.headline(lang));
-                kept = cal.owner().leave_note(&p.task.id, &text, false).await;
+                kept = Box::pin(cal.owner().leave_note(&p.task.id, &text, false)).await;
             }
             None => lines.extend(untouched_line(list.iter(), lang)),
         }
@@ -9145,9 +9152,9 @@ impl Owner<'_> {
                 // An unread `-after` spool finishes that end: do not also do it here.
                 if left.judged_by != *THIS_RUN && !self.call_end_open(&left.call_id).await {
                     if left.what == LEFT_MOVE {
-                        self.hand_move(http, &task.id, &left).await;
+                        Box::pin(self.hand_move(http, &task.id, &left)).await;
                     } else {
-                        self.hand_over(http, &task.id, &left, Refusal::Changed).await;
+                        Box::pin(self.hand_over(http, &task.id, &left, Refusal::Changed)).await;
                     }
                 }
                 continue;
@@ -9157,16 +9164,16 @@ impl Owner<'_> {
                 if offline && too_close_left(&task, &left, now) {
                     let start = task.appointment.as_ref().and_then(|a| parse_local(&a.start)).unwrap_or(now);
                     if !defer_until_day(now, start) {
-                        self.hand_too_close(http, &task.id, &left, booking::at_night(now)).await;
+                        Box::pin(self.hand_too_close(http, &task.id, &left, booking::at_night(now))).await;
                     }
                 }
                 continue;
             }
-            if left.what != LEFT_TEXT && !self.do_left(http, &task.id, &left).await {
+            if left.what != LEFT_TEXT && !Box::pin(self.do_left(http, &task.id, &left)).await {
                 continue;
             }
             if !booking::at_night(now) && self.leave_to_do(&task.id, LeftToDo::default()).await {
-                self.text_change(http, &task.id).await;
+                Box::pin(self.text_change(http, &task.id)).await;
             }
         }
     }
@@ -9174,7 +9181,7 @@ impl Owner<'_> {
     /// Done, and its caller to be told ([`LEFT_TEXT`]). False: not done, now or at all.
     async fn do_left(&self, http: &Client, id: &str, left: &LeftToDo) -> bool {
         let cancels = left.what == LEFT_CANCEL;
-        let done = if cancels { self.cancel_for_caller(id, Some(left), &left.stood).await } else { self.book_left(id, left).await };
+        let done = if cancels { Box::pin(self.cancel_for_caller(id, Some(left), &left.stood)).await } else { Box::pin(self.book_left(id, left)).await };
         let change = match done {
             Ok(Ok(change)) => change,
             Ok(Err(Refusal::Offline)) => return false,
@@ -24280,6 +24287,18 @@ pub(crate) mod calendar_calls {
                     assert!(s.book.outcomes().is_empty());
                 }
             }
+        }
+
+        /// Whatever a function does, waiting for its answer takes little of the stack: a
+        /// debug build has room for one such future at each place that waits for one, and
+        /// a long test ran out of its 2 MB on Windows.
+        #[tokio::test]
+        async fn waiting_for_a_function_takes_little_stack() {
+            let w = world("rw").await;
+            let s = w.call("direct").await;
+            let call = call_of(MANAGE, json!({}));
+            let size = std::mem::size_of_val(&s.run_tool(&call));
+            assert!(size <= 4096, "{size} bytes: box what it waits for");
         }
 
         /// What was set on this call and what was there before stay apart.

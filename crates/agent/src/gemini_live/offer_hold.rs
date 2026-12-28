@@ -259,7 +259,7 @@ impl OfferHold {
             }
             self.known.push(n);
         }
-        for a in amounts {
+        for &a in &amounts {
             if !self.money.contains(&a) {
                 self.open_money.push(a);
                 self.money.push(a);

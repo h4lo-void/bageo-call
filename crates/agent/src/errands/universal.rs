@@ -3685,7 +3685,7 @@ pub fn says_all_included(text: &str) -> bool {
     let low = text.to_lowercase().replace('\u{2019}', "'");
     let has = |list: &[&str]| list.iter().any(|w| has_words(&low, &w.to_lowercase()));
     use crate::core_pack::words::gemini_live::{ADD_CHARGE, ALL_INCLUDED, NOT_INCLUDED};
-    has(ALL_INCLUDED) && !has(NOT_INCLUDED) && !has(ADD_CHARGE)
+    has(&ALL_INCLUDED) && !has(&NOT_INCLUDED) && !has(&ADD_CHARGE)
 }
 
 /// The currency of a [money_mentions] item: its code, or the word it has.
