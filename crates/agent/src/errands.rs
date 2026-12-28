@@ -11634,7 +11634,10 @@ mod tests {
             "ピーという音のあとにお話しください",
             "ピーッという音の後にメッセージをどうぞ",
             "録音が終わりましたら電話をお切りください",
+            "発信音が鳴りましたらお名前を",
             "신호음 후에 녹음해 주세요",
+            "신호음 후 녹음해 주세요",
+            "신호음후에 메시지를 남겨 주세요",
             "신호음이 울린 후에 메시지를 남겨 주세요",
             "请在嘀声后留言",
             "請在滴聲後留言",
@@ -11658,6 +11661,7 @@ mod tests {
             "您好，海底捞，请问几位用餐？",
             "今晚七点已经订满了，八点还有空位。",
             "お電話ありがとうございます。桜寿司でございます。",
+            "録音が終わりましたらお知らせします。",
             "今夜七時は満席ですが、八時ならご案内できます。",
             "안녕하세요, 한식당입니다. 무엇을 도와드릴까요?",
             "오늘 저녁 일곱 시는 만석이고, 여덟 시는 가능합니다.",
@@ -12708,24 +12712,18 @@ mod tests {
                 for p in promises {
                     assert!(!low.contains(p), "promise {p:?} in {note}");
                 }
-                assert!(low.contains("not decided"), "{note}");
-                assert!(low.contains("offered") && low.contains("noted"), "{note}");
-                assert!(low.contains("thank"), "{note}");
-                assert!(low.contains("never promise a reply or a call back"), "{note}");
-                assert!(low.contains("never say when"), "{note}");
+                assert!(low.contains("it is not decided yet and what they offered is noted"), "{note}");
+                assert!(low.contains("thank them"), "{note}");
+                assert!(low.contains("do not promise who will reply or call back, or when"), "{note}");
                 assert!(low.contains("do not say it is booked or refused"), "{note}");
-                assert!(low.contains("answer honestly that it is not known"), "{note}");
-                let who = if as_owner { "from you or anyone" } else { "or anyone" };
-                assert!(low.contains(who), "{note}");
-                if as_owner {
-                    assert!(!low.contains("alex will"), "{note}");
-                }
+                assert!(low.contains("if they ask whether anyone will call back, answer honestly that it is not known"), "{note}");
+                // The thing to say ends before the floors, so goodbye is not glued to the question.
+                assert!(note.contains("say goodbye.") || note.contains("close the call.") || note.contains("close the call. Do not promise"), "{note}");
             }
         }
-        assert!(leaving_instruction(false, "Alex", "Is 7:30 free?").to_lowercase().contains("from alex or anyone"));
-        assert!(unreachable_instruction(false, "Alex", "Is 7:30 free?").to_lowercase().contains("from alex or anyone"));
-        assert!(leaving_instruction(true, "Alex", "Is 7:30 free?").to_lowercase().contains("from you or anyone"));
-        assert!(unreachable_instruction(true, "Alex", "Is 7:30 free?").to_lowercase().contains("from you or anyone"));
+        let leaving = leaving_instruction(false, "Alex", "Is 7:30 free?");
+        assert!(leaving.contains("say in one sentence that it is not decided yet and what they offered is noted, then thank them and say goodbye."));
+        assert_eq!(leaving, leaving_instruction(true, "Alex", "Is 7:30 free?"));
     }
 
     /// Restore the active locale after tests that change the owner name.
@@ -14247,10 +14245,11 @@ mod moved_words {
         "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
         "at the tone, please", "at the tone please", "at the beep, please", "at the beep please",
         // ja
-        "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "発信音のあと", "ピーという音の後", "ピーという音のあと",
-        "ピーッという音の後", "ピーッという音のあと", "録音が終わりましたら",
+        "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "発信音のあと", "発信音が鳴りましたら", "発信音が鳴ったら",
+        "発信音が鳴ったあと", "ピーという音の後", "ピーという音のあと", "ピーという音が鳴りましたら",
+        "ピーッという音の後", "ピーッという音のあと", "録音が終わりましたら電話を",
         // ko
-        "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리", "신호음 후에", "신호음이 울린 후",
+        "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리", "신호음 후에", "신호음후에", "신호음 후 녹음", "신호음이 울린 후",
         // es
         "buzón de voz", "buzon de voz", "contestador automático", "contestador automatico", "deje su mensaje", "deja tu mensaje",
         "después del tono", "despues del tono", "después de la señal", "despues de la senal",

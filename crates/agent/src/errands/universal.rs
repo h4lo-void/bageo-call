@@ -308,8 +308,8 @@ const SIX_LINES: [&str; 6] = [
 /// The third and the last of [SIX_LINES] while the AI decides nothing on its
 /// own ([AI_MAY_DECIDE]).
 const ASK_FIRST_LINES: [&str; 2] = [
-    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say you will pass it on and get back to them, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
-    "End with thanks; of what comes next, say at most that you will pass it on and get back to them.",
+    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it is not decided and what they offered is only noted, without promising who will reply or call back or when, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
+    "End with thanks; of what comes next, say at most that it is not decided and what they offered is noted. Do not promise who will reply or call back, or when.",
 ];
 
 /// The third line of a call that is to order, buy or book something while the
@@ -320,7 +320,7 @@ const ASK_FIRST_LINES: [&str; 2] = [
 /// line: a table the owner already has may be held, and "we will keep it
 /// until half past seven" to "please keep the table" is no offer to ask them
 /// about (in Chinese the AI asked the owner whether to accept it).
-const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile.";
+const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
 
 impl UniversalBrief {
     /// The owner's words a call must never hear: a price limit, a most or a
@@ -4252,7 +4252,7 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
     let offer = parts.join("; ").replace(['«', '»'], "\"");
     let told = out["instruction"].as_str().unwrap_or_default().to_string();
     out["instruction"] = json!(format!(
-        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that you will get back to them.",
+        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that it is not decided and what they say now is only noted. Do not promise who will reply or call back, or when.",
         p.proposal_id
     ));
     out
@@ -4334,7 +4334,7 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
         }),
         OwnerReply::None => json!({
             "decision": "owner_unanswered",
-            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
+            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known. Never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
         }),
     }
 }
@@ -4838,6 +4838,33 @@ mod tests {
         let mut ask_only = gift(false);
         ask_only.allowed_actions.clear();
         assert!(ask_only.six_sentence_prompt_block("Hi").contains("nothing. Only ask and pass things on."));
+    }
+
+    /// The default errand script, and an unanswered offer, must not promise a
+    /// reply or a call back for the person the AI calls for.
+    #[test]
+    fn an_unanswered_offer_does_not_promise_a_reply_or_a_call_back() {
+        let b = gift(false);
+        let p = offer(Some(5200), "USD");
+        let q = OwnerQuestion { text: "order two boxes".into(), accept: "yes, order".into(), decline: "no".into() };
+        let promises = ["get back", "call them back", "will confirm", "you will call"];
+        let none = owner_reply_about(&b, &OwnerReply::None, &q, &p).to_string().to_lowercase();
+        for p in promises {
+            assert!(!none.contains(p), "promise {p:?} in {none}");
+        }
+        assert!(none.contains("not decided") && none.contains("only noted"), "{none}");
+        assert!(none.contains("do not promise who will reply or call back"), "{none}");
+        assert!(none.contains("answer honestly that it is not known"), "{none}");
+        let script = b.six_sentence_prompt_block("Hi").to_lowercase();
+        for p in promises {
+            assert!(!script.contains(p), "promise {p:?} in {script}");
+        }
+        assert!(script.contains("not decided") && script.contains("do not promise who will reply or call back"), "{script}");
+        // The other side saying they will call back is not a promise of ours.
+        let mut ask_only = gift(false);
+        ask_only.only_asks = true;
+        let ask = ask_only.six_sentence_prompt_block("Hi").to_lowercase();
+        assert!(ask.contains("will call back") && !ask.contains("get back"), "{ask}");
     }
 
     /// The plan's §4.1 example reads as a brief, and a brief round-trips.
