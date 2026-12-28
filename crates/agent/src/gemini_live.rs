@@ -925,7 +925,7 @@ const SENT_PREFIXES: &[&str] = &[
 ];
 
 fn header_punct(c: char) -> bool {
-    matches!(c, '[' | ']' | '【' | '】' | '\u{00B7}' | '：' | '\u{2014}')
+    matches!(c, '[' | ']' | '【' | '】' | '\u{00B7}' | '：')
 }
 
 /// `chunk` (already trimmed, ASCII-lowercased) is a cut piece of `header`: the
