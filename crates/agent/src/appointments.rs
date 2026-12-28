@@ -171,6 +171,7 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CAL_TELL_UNKNOWN = "en/appointments_cal_tell_unknown";
     EN_APPOINTMENTS_CAL_TELL_HELD = "en/appointments_cal_tell_held";
     EN_APPOINTMENTS_CAL_TELL_CHANGE = "en/appointments_cal_tell_change";
+    EN_APPOINTMENTS_CAL_TELL_CHANGE_LATE = "en/appointments_cal_tell_change_late";
     EN_APPOINTMENTS_CAL_TELL_BOOKED = "en/appointments_cal_tell_booked";
     EN_APPOINTMENTS_CAL_TELL_WITHDRAWN = "en/appointments_cal_tell_withdrawn";
     EN_APPOINTMENTS_CAL_WITHDRAW = "en/appointments_cal_withdraw";
@@ -1447,6 +1448,9 @@ pub struct LeftToDo {
     /// When the caller hung up, `YYYY-MM-DDTHH:MM`. Empty: not known.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hung_at: String,
+    /// The reschedule was asked for after the owner's deadline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub late: bool,
 }
 
 /// Tells this run of the program from the ones before it.
@@ -1616,6 +1620,9 @@ pub struct Appointment {
     /// Why that was not done: `late`, `waited`, or blank. Anything else reads as blank.
     #[serde(default, skip_serializing_if = "String::is_empty", deserialize_with = "cancel_why_in")]
     pub cancel_why: String,
+    /// The owner is still to be told of that, by day ([`Owner::leave_wish`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tell_by_day: bool,
     /// It was set on the call, and after that the caller said no to something, gave it up
     /// or wanted to think, in these words: whether it stands has to be asked.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -4797,8 +4804,8 @@ impl CallAppointments {
                 let b = self.book();
                 b.changes.late.iter().filter(|t| !b.changes.asks.iter().any(|a| a.to.is_none() && a.task == **t)).cloned().collect()
             };
-            for id in kept {
-                s.forget_late(&cal, &id).await;
+            for p in s.priors(now).await.iter().filter(|p| kept.contains(&p.task.id)) {
+                s.forget_late(&cal, p, true).await;
             }
             self.note_doubts();
             self.plan_changes(&s, &cal, now).await;
@@ -5014,6 +5021,7 @@ impl CallAppointments {
                 left.what = LEFT_MOVE.into();
                 left.to_start = to.clone();
                 if let Some(p) = list.iter().find(|p| p.task.id == plan.task) {
+                    left.late = s.past_notice(cal, p);
                     if let (Some(span), Some(at)) = (span_of(&p.appt), parse_local(to)) {
                         left.to_end = stamp(at + (span.end - span.start));
                     }
@@ -8691,7 +8699,7 @@ impl ApptSession {
         // One set on this call is not a prior: the deadline does not hold it.
         if self.past_notice(cal, prior) && !dropped.load(Ordering::SeqCst) {
             self.want_cancel_late(cal, prior).await;
-            let tell = format!("{}{}", self.past_deadline(cal, talk), self.others_named(prior, talk));
+            let tell = format!("{}{}", past_deadline(cal), self.others_named(prior, talk));
             return self.change_answer(json!({ "status": "owner_decides", "cancelled": false }), &prior.appt.start, tell, talk);
         }
         // Counts the times it was said and is not so.
@@ -8775,13 +8783,6 @@ impl ApptSession {
         Ok(())
     }
 
-    /// What to say of a change asked for after the deadline.
-    fn past_deadline(&self, cal: &CallCalendar, talk: &Talk) -> String {
-        let said = check_back_said(&self.active(), self.reply);
-        let notice = notice_length(cal.rt.appointment_cancel_notice_minutes);
-        EN_APPOINTMENTS_CAL_CHANGE_TELL_PAST_DEADLINE.fill(&[("notice", &notice), ("said", &said)])
-    }
-
     /// Too late to be cancelled by itself: that they want it is kept on the
     /// appointment for the owner to decide, who is told at once.
     async fn want_cancel_late(&self, cal: &CallCalendar, prior: &Prior) {
@@ -8791,25 +8792,26 @@ impl ApptSession {
             return;
         }
         self.book.book().changes.late.push(id.to_string());
-        let lang = locale::notify_lang();
-        let who = match prior.appt.caller_name.trim() {
-            "" => display_caller(&self.caller_id).to_string(),
-            name => name.to_string(),
-        };
-        let line = locale::fill_in(lang, &texts().ap_late_cancel, &[("who", &who), ("when", &prior.appt.when(lang))]);
+        let line = who_and_when(&texts().ap_late_cancel, &prior.appt, &self.caller_id);
         self.tell_owner_now(cal, id, texts().ap_wants_cancel.to_string(), vec![line]);
     }
 
-    /// They leave it after all, or ask for another time instead.
-    async fn forget_late(&self, cal: &CallCalendar, id: &str) {
-        let marked = {
+    /// They leave it after all (`kept`: the owner is told), or ask for another time
+    /// instead. The wish may be from an earlier call.
+    async fn forget_late(&self, cal: &CallCalendar, prior: &Prior, kept: bool) {
+        let id = prior.task.id.as_str();
+        let here = {
             let mut b = self.book.book();
             let before = b.changes.late.len();
             b.changes.late.retain(|t| t != id);
             b.changes.late.len() != before
         };
-        if marked {
-            cal.owner().forget_late(id).await;
+        if !here && prior.appt.cancel_why != "late" {
+            return;
+        }
+        if cal.owner().forget_late(id).await && kept {
+            let line = who_and_when(&texts().ap_late_kept, &prior.appt, &self.caller_id);
+            self.tell_owner_now(cal, id, texts().ap_stays.to_string(), vec![line]);
         }
     }
 
@@ -8837,7 +8839,7 @@ impl ApptSession {
             b.changes.asks.iter().any(|a| a.task == id) || b.changes.request_of(id).is_some()
         };
         self.book.drop_change(id);
-        self.forget_late(cal, id).await;
+        self.forget_late(cal, prior, true).await;
         {
             let mut b = self.book.book();
             b.left_open.clear();
@@ -9042,7 +9044,10 @@ impl ApptSession {
         let late = self.past_notice(cal, prior);
         if late {
             appt.auto_error = PAST_DEADLINE.to_string();
-            self.forget_late(cal, id).await;
+            // Until they say yes to the new time, what they wanted on an earlier call stands.
+            if p.confirmed || self.book.book().changes.late.iter().any(|t| t == id) {
+                self.forget_late(cal, prior, false).await;
+            }
         } else if cal.wants_direct || why == OUTSIDE_HOURS {
             appt.auto_error = why.to_string();
         }
@@ -9091,6 +9096,8 @@ impl ApptSession {
             EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_MOVED.fill(&[("when", &say_stamp(&prior.appt.start, lang)), ("new", &say_stamp(&p.start, lang)), ("why", &why)])
         } else if waits_yes {
             self.about(&EN_APPOINTMENTS_CAL_CHANGE_TELL_WAITS_YES, prior, &p.talk)
+        } else if late {
+            EN_APPOINTMENTS_CAL_TELL_CHANGE_LATE.fill(&[("earlier", &say_stamp(&prior.appt.start, lang))])
         } else {
             EN_APPOINTMENTS_CAL_TELL_CHANGE.fill(&[("earlier", &say_stamp(&prior.appt.start, lang)), ("said", &said)])
         };
@@ -9102,7 +9109,7 @@ impl ApptSession {
             answer["ask_first"] = json!(true);
         }
         if late {
-            tell = format!("{tell} {}", self.past_deadline(cal, &p.talk));
+            tell = format!("{tell} {}", past_deadline(cal));
         }
         if !p.confirmed && !let_be && !doubted {
             tell = format!("{tell} {}", EN_APPOINTMENTS_CAL_CHANGE_ASK_BACK.fill(&[("when", &say_stamp(&prior.appt.start, lang)), ("example", &read_back_example(lang, p.span.start))]));
@@ -9282,6 +9289,46 @@ pub async fn prior_note(rt: &RuntimeSettings, store: &TaskStore, caller_id: &str
     untouched_line(list.iter().filter(|p| !of_call(p)), locale::notify_lang())
 }
 
+/// What to say of a change asked for after the deadline. It promises no answer: while the
+/// owner decides nothing, nothing is sent.
+fn past_deadline(cal: &CallCalendar) -> String {
+    let notice = notice_length(cal.rt.appointment_cancel_notice_minutes);
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_PAST_DEADLINE.fill(&[("notice", &notice)])
+}
+
+/// `text` with {who} as the caller of `appt`, by name or else `number`, and its time.
+fn who_and_when(text: &str, appt: &Appointment, number: &str) -> String {
+    let lang = locale::notify_lang();
+    let who = match appt.caller_name.trim() {
+        "" => display_caller(number).to_string(),
+        name => name.to_string(),
+    };
+    locale::fill_in(lang, text, &[("who", &who), ("when", &appt.when(lang))])
+}
+
+/// Mark `appt` as wanted off and not done by itself, and why (`late` or `waited`).
+/// False: it is off, or marked so already.
+fn want_off(appt: &mut Appointment, why: &str) -> bool {
+    if appt.status == DECLINED || appt.cancel_why == why {
+        return false;
+    }
+    (appt.cancel_asked, appt.tell_by_day) = (true, false);
+    appt.cancel_why = why.into();
+    if appt.left_to_do.what == LEFT_CANCEL {
+        appt.left_to_do.clear();
+    }
+    true
+}
+
+/// Nobody wants `appt` off any more. The caller's other words stay with it.
+fn want_on(appt: &mut Appointment) {
+    (appt.cancel_asked, appt.tell_by_day) = (false, false);
+    appt.cancel_why.clear();
+    let p = texts();
+    let not_done = OWNER_CANCEL_NOT_DONE.for_owner();
+    appt.caller_notes.retain(|n| !n.starts_with(&not_done) && ![&p.ap_offline_long, &p.ap_said_in_time, &p.ap_late_why].contains(&n));
+}
+
 impl Owner<'_> {
     /// Keep what a caller left word of with the appointment. `cancel_asked`:
     /// they wanted it cancelled, and it was not done.
@@ -9310,13 +9357,8 @@ impl Owner<'_> {
             warn!("appointment wish to cancel not kept task_id={task_id}");
             return false;
         };
-        if appt.status == DECLINED || appt.cancel_why == why {
+        if !want_off(&mut appt, why) {
             return false;
-        }
-        appt.cancel_asked = true;
-        appt.cancel_why = why.into();
-        if appt.left_to_do.what == LEFT_CANCEL {
-            appt.left_to_do.clear();
         }
         let kept = self.save(&task, &appt, None).await;
         if let Err(e) = &kept {
@@ -9325,44 +9367,74 @@ impl Owner<'_> {
         kept.is_ok()
     }
 
-    /// The caller leaves it after all, on the call that found it too late.
-    async fn forget_late(&self, task_id: &str) {
+    /// The caller leaves it after all. True: the owner had been told that they wanted it off.
+    async fn forget_late(&self, task_id: &str) -> bool {
         let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
-            return;
+            return false;
         };
         if appt.cancel_why != "late" {
-            return;
+            return false;
         }
-        appt.cancel_asked = false;
-        appt.cancel_why.clear();
-        if let Err(e) = self.save(&task, &appt, None).await {
+        let told = !appt.tell_by_day;
+        want_on(&mut appt);
+        let kept = self.save(&task, &appt, None).await;
+        if let Err(e) = &kept {
             warn!("appointment wish to cancel not taken back task_id={task_id}: {e:#}");
         }
+        told && kept.is_ok()
     }
 
-    /// Why a change agreed in time was left to the owner: it could not be done in time.
-    fn waited_note(&self) -> String {
-        let p = texts();
-        if self.rt.appointment_cancel_notice_minutes > 0 { p.ap_said_in_time.to_string() } else { p.ap_offline_long.to_string() }
-    }
-
-    /// A late summary shows a cancellation agreed in time, and it is too close to
-    /// the appointment by now to do it unasked.
-    async fn too_close_after(&self, http: &Client, task_id: &str) {
-        info!("appointment left to the owner task_id={task_id}: {}", Refusal::TooClose.code());
-        if !self.mark_wanted(task_id, "waited").await {
+    /// A summary that comes later shows a cancellation that is the owner's to decide:
+    /// asked too late (`late`), or in time and too close to the appointment by now
+    /// (`waited`, `note` says why). It is kept at once. The owner is told, at night not
+    /// before morning, and not at all of one that starts before that.
+    async fn leave_wish(&self, http: &Client, task_id: &str, why: &str, note: &str, now: NaiveDateTime) {
+        let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
+            warn!("appointment wish to cancel not kept task_id={task_id}");
+            return;
+        };
+        if !want_off(&mut appt, why) {
             return;
         }
+        info!("appointment left to the owner task_id={task_id}: {why}");
+        if !note.is_empty() {
+            push_note(&mut appt, note);
+        }
+        appt.tell_by_day = appt.here_span().is_some_and(|s| defer_until_day(now, s.start));
+        match self.save(&task, &appt, None).await {
+            Ok(saved) if !booking::at_night(now) => self.tell_wish(http, &saved, &appt).await,
+            Ok(_) => {}
+            Err(e) => warn!("appointment wish to cancel not kept task_id={task_id}: {e:#}"),
+        }
+    }
+
+    /// The owner reads by day what [`Self::leave_wish`] kept at night, if that is still so.
+    async fn tell_wish_by_day(&self, http: &Client, task_id: &str, now: NaiveDateTime) {
         let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
             return;
         };
-        let note = self.waited_note();
-        push_note(&mut appt, &note);
-        let lines = [appt.headline(locale::notify_lang()), note].join("\n");
-        match self.save(&task, &appt, None).await {
-            Ok(saved) => tell_owner(http, self.rt, &saved, &texts().ap_wants_cancel, &lines).await,
-            Err(e) => warn!("appointment left to the owner not kept task_id={task_id}: {e:#}"),
+        if !std::mem::take(&mut appt.tell_by_day) {
+            return;
         }
+        let open = appt.cancel_asked && appt.status != DECLINED && appt.here_span().is_some_and(|s| s.start > now);
+        match self.save(&task, &appt, None).await {
+            Ok(saved) if open => self.tell_wish(http, &saved, &appt).await,
+            Ok(_) => {}
+            Err(e) => warn!("appointment wish to cancel not told task_id={task_id}: {e:#}"),
+        }
+    }
+
+    async fn tell_wish(&self, http: &Client, task: &TaskRecord, appt: &Appointment) {
+        let p = texts();
+        let mut lines = Vec::new();
+        if appt.cancel_why == "late" {
+            lines.push(format!("{}{}{}", p.n_number, p.sep, display_caller(&task.caller_id)));
+            lines.push(who_and_when(&p.ap_late_cancel, appt, &task.caller_id));
+        } else {
+            lines.push(appt.headline(locale::notify_lang()));
+            lines.extend(appt.caller_notes.iter().rev().find(|n| [&p.ap_said_in_time, &p.ap_late_why].contains(n)).cloned());
+        }
+        tell_owner(http, self.rt, task, &p.ap_wants_cancel, &lines.join("\n")).await;
     }
 
     /// The call is over: what its caller wanted done with the appointments they
@@ -9625,6 +9697,9 @@ impl Owner<'_> {
             ..Default::default()
         };
         neu.zone_here();
+        if left.late {
+            neu.auto_error = PAST_DEADLINE.to_string();
+        }
         let lang = locale::notify_lang();
         let created = TaskRecord {
             id: String::new(),
@@ -9660,7 +9735,10 @@ impl Owner<'_> {
         if quiet {
             return;
         }
-        let body = format!("{}\n{}", neu.headline(lang), change_line(&appt.start));
+        let mut body = format!("{}\n{}", neu.headline(lang), change_line(&appt.start));
+        if left.late {
+            body = format!("{body}\n{}", texts().ap_late_why);
+        }
         tell_owner(http, self.rt, &created, &OWNER_CALLER_MOVED.for_owner(), &body).await;
     }
 
@@ -9674,7 +9752,11 @@ impl Owner<'_> {
             return;
         }
         appt.left_to_do.clear();
-        let note = self.waited_note();
+        let p = texts();
+        let hung = parse_local(&left.hung_at).unwrap_or(NaiveDateTime::MIN);
+        // One just made was not held to the deadline.
+        let in_time = self.rt.appointment_cancel_notice_minutes > 0 && !just_made(&task, &appt, hung);
+        let note = if in_time { p.ap_said_in_time.to_string() } else { p.ap_offline_long.to_string() };
         let open = appt.status != DECLINED;
         if open && left.what == LEFT_CANCEL {
             appt.cancel_asked = true;
@@ -9714,14 +9796,9 @@ impl Owner<'_> {
         if !appt.stands() || !wanted {
             return Ok(Err(Refusal::BadRequest));
         }
-        appt.cancel_asked = false;
-        appt.cancel_why.clear();
+        want_on(&mut appt);
         appt.taken_back.clear();
         appt.left_to_do.clear();
-        // Only what was said of the cancelling: the caller's other words stay.
-        let p = texts();
-        let not_done = OWNER_CANCEL_NOT_DONE.for_owner();
-        appt.caller_notes.retain(|n| !n.starts_with(&not_done) && *n != p.ap_offline_long && *n != p.ap_said_in_time);
         let line = self.tell(&task, &mut appt, Word::Stays, String::new(), reply, false).await?;
         self.finish(&task, appt, &texts().ap_stays, vec![line]).await
     }
@@ -9769,6 +9846,9 @@ impl Owner<'_> {
             return;
         };
         for task in self.store.list(0).await {
+            if task.appointment.as_ref().is_some_and(|a| a.tell_by_day) && !booking::at_night(now) {
+                Box::pin(self.tell_wish_by_day(http, &task.id, now)).await;
+            }
             let left = task.appointment.as_ref().filter(|a| a.moved_to.is_empty()).map(|a| a.left_to_do.clone()).unwrap_or_default();
             if !left.judged_by.is_empty() {
                 // Its call is still being read, or never was to the end.
@@ -15591,10 +15671,18 @@ impl<'a> Owner<'a> {
             s.use_calendar(self.rt, &call.serial, link);
             s.book.book().began = Some(asked);
             if let Some(cal) = &s.calendar {
-                let timing = p.appt.here_span().map(|span| caller_timing(notice_for(self.rt, &p.task, &p.appt, asked), span.start, asked, Some((now, hung))));
+                // With no deadline set, how close it is by now does not matter either.
+                let held = self.rt.appointment_cancel_notice_minutes > 0;
+                let span = p.appt.here_span().filter(|_| held);
+                let timing = span.map(|span| caller_timing(notice_for(self.rt, &p.task, &p.appt, asked), span.start, asked, Some((now, hung))));
                 match timing {
-                    Some(Timing::LateNotice) => s.want_cancel_late(cal, p).await,
-                    Some(Timing::TooClose) => self.too_close_after(http, &p.task.id).await,
+                    Some(Timing::LateNotice) => self.leave_wish(http, &p.task.id, "late", "", now).await,
+                    Some(Timing::TooClose) => {
+                        let words = texts();
+                        // One just made was not held to the deadline, so it was not kept either.
+                        let note = if just_made(&p.task, &p.appt, asked) { &words.ap_late_why } else { &words.ap_said_in_time };
+                        self.leave_wish(http, &p.task.id, "waited", note, now).await;
+                    }
                     _ => {
                         if s.take_off(cal, p, &stands_as(&p.appt, None), true).await.is_ok() {
                             self.text_changes(http, &s.book).await;

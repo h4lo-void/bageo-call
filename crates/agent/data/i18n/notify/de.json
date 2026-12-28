@@ -167,6 +167,7 @@
     "ap_offline_long": "Das Telefon war zu lange offline. Wartet auf deine Entscheidung.",
     "ap_wants_cancel": "Möchte absagen",
     "ap_late_cancel": "{who} {when}: Absagefrist vorbei. Wartet auf deine Entscheidung.",
+    "ap_late_kept": "{who} {when}: möchte ihn doch behalten.",
     "ap_late_why": "Absagefrist vorbei. Wartet auf deine Entscheidung.",
     "ap_said_in_time": "Wurde vor Ablauf der Frist gesagt. Wartet auf deine Entscheidung.",
     "n_named_number": "{number} ({name})",

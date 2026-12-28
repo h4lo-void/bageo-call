@@ -167,6 +167,7 @@
     "ap_offline_long": "휴대폰이 너무 오래 오프라인이었습니다. 결정을 기다립니다.",
     "ap_wants_cancel": "상대가 취소를 원함",
     "ap_late_cancel": "{who} {when}: 취소 기한이 지났습니다. 결정을 기다립니다.",
+    "ap_late_kept": "{who} {when}: 상대가 그대로 두겠다고 했습니다.",
     "ap_late_why": "취소 기한이 지났습니다. 결정을 기다립니다.",
     "ap_said_in_time": "상대는 기한 전에 알렸습니다. 결정을 기다립니다.",
     "n_named_number": "{number} ({name})",

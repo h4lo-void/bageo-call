@@ -10113,7 +10113,6 @@ function apptNoticeProblem(el) {
   const unit = el.querySelector(".bk-u").value;
   if (unit === "none" || apptNoticeValue(el) !== null) return null;
   const num = el.querySelector(".bk-n");
-  if (num.value === "") return null;
   const day = unit === "day";
   const said = (n) => new Intl.NumberFormat(loc(), { style: "unit", unit: day ? "day" : "hour", unitDisplay: "long" }).format(n);
   return { box: el.parentElement.querySelector(".field-err"), at: num, text: t("appt_range_dur", { min: said(1), max: said(day ? 30 : 720) }) };
