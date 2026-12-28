@@ -8951,7 +8951,7 @@ async fn replay_change_counts_a_yes_to_the_ais_own_question() {
 
 /// "I'd like to move my appointment", and the model looks the new time up and
 /// sets it like any other: it is moved, and there is one booking. Without a word
-/// of the one they have, it is one more.
+/// of the one they have, the model says that it is one more.
 #[tokio::test]
 async fn replay_change_a_new_time_set_like_any_other_moves_it() {
     use crate::appointments::calendar_calls::on;
@@ -8960,6 +8960,7 @@ async fn replay_change_a_new_time_set_like_any_other_moves_it() {
     for (said, moves) in [("I'd like to move my appointment to one o'clock.", true), ("Is one o'clock open?", false)] {
         let w = rings_again(&old).await;
         let mut s = opened();
+        let said_new = Step::Send(tool_call("p2", crate::appointments::PROPOSE, json!({ "start": new, "title": "Haircut", "confirmed_by_caller": true, "moves_earlier": false })));
         s.extend([
             Step::Await("realtimeInput.activityEnd", 1),
             Step::Send(json!({ "serverContent": { "inputTranscription": { "text": said } } })),
@@ -8970,7 +8971,7 @@ async fn replay_change_a_new_time_set_like_any_other_moves_it() {
             Step::Send(turn_complete()),
             Step::Await("realtimeInput.activityEnd", 2),
             heard_yes(),
-            said_yes(&new),
+            if moves { said_yes(&new) } else { said_new },
             Step::Await("toolResponse", 2),
             Step::Send(model_audio(400)),
             Step::Send(turn_complete()),

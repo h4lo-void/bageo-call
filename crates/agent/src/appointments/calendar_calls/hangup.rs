@@ -77,7 +77,7 @@ impl Call {
     async fn books(&self, at: &str) {
         self.ai(&format!("請問是要約{}嗎？", say(at, Lang::ZhTw)));
         self.caller("對，沒錯。");
-        let v = propose(&self.s, at, json!({ "confirmed_by_caller": true, "replaces_previous": false })).await;
+        let v = propose(&self.s, at, json!({ "confirmed_by_caller": true, "replaces_previous": false, "moves_earlier": false })).await;
         assert_eq!(v["status"], "booked", "{v}");
     }
 
