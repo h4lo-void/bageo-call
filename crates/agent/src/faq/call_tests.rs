@@ -85,12 +85,28 @@ fn contact(kind: &str) -> Contact {
     }
 }
 
+/// `f` as this call reads it. A call already in scope keeps that snapshot.
+fn as_call<T>(f: impl FnOnce() -> T) -> T {
+    if crate::call_snap::in_call().is_some() {
+        f()
+    } else {
+        crate::call_snap::sync_scope(crate::call_snap::for_this_call(), f)
+    }
+}
+
 fn answered(rt: &RuntimeSettings, code: &str, calendar: bool) -> String {
-    rt.gemini_system_prompt_for_call_with(Some(lang(code)), calendar)
+    as_call(|| rt.gemini_system_prompt_for_call_with(Some(lang(code)), calendar))
+}
+
+fn from_kind(rt: &RuntimeSettings, code: &str, calendar: bool, kind: &str) -> String {
+    as_call(|| {
+        let base = rt.gemini_system_prompt_for_call_with(Some(lang(code)), calendar);
+        with_contact(&base, rt, Some(&contact(kind)), lang(code), None)
+    })
 }
 
 fn from_contact(rt: &RuntimeSettings, code: &str) -> String {
-    with_contact(&answered(rt, code, false), rt, Some(&contact("normal")), lang(code), None)
+    from_kind(rt, code, false, "normal")
 }
 
 fn blocks(prompt: &str) -> usize {
@@ -151,7 +167,7 @@ fn a_stranger_and_a_contact_hear_their_own_part() {
     // A blocked or stalled number is nobody the owner knows.
     let rt = rt("persona");
     for kind in ["blacklist", "stall"] {
-        let prompt = with_contact(&answered(&rt, "en", false), &rt, Some(&contact(kind)), Lang::En, None);
+        let prompt = from_kind(&rt, "en", false, kind);
         assert!(!prompt.contains("friends cake"), "{kind}");
     }
     let _ = std::fs::remove_dir_all(dir);
@@ -177,10 +193,10 @@ fn contacts_only_switch_keeps_the_whole_book_from_strangers() {
 fn a_call_judged_sales_or_scam_gets_nothing_of_it() {
     crate::call_snap::attach_faq(None);
     let rt = rt("persona");
-    let was: Vec<_> = LANGS.iter().map(|c| rt.persona_stall_system_prompt_in(Some(lang(c)))).collect();
+    let was: Vec<_> = LANGS.iter().map(|c| as_call(|| rt.persona_stall_system_prompt_in(Some(lang(c))))).collect();
     let dir = publish(&book());
     for (code, was) in LANGS.iter().zip(was) {
-        assert_eq!(rt.persona_stall_system_prompt_in(Some(lang(code))), was, "{code}");
+        assert_eq!(as_call(|| rt.persona_stall_system_prompt_in(Some(lang(code)))), was, "{code}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -212,7 +228,7 @@ fn the_owners_own_prompt_gets_it_too_and_the_old_relay_flow_does_not() {
     old.gemini_persona_mode = false;
     old.language = "zh-TW".into();
     if !old.persona_flow_active() {
-        assert_eq!(blocks(&old.gemini_system_prompt_for_call()), 0);
+        assert_eq!(blocks(&as_call(|| old.gemini_system_prompt_for_call())), 0);
     }
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -269,13 +285,24 @@ fn only_the_address_leaves_the_hard_line_and_only_with_the_book_in_hand() {
                     let dir = publish(&book());
                     let stranger = answered(&rt, code, calendar);
                     assert_eq!(hard_line(&stranger), if locked { &base } else { &excepted }, "{case}: stranger");
-                    let known = with_contact(&stranger, &rt, Some(&contact("normal")), lang(code), None);
+                    let known = from_kind(&rt, code, calendar, "normal");
                     assert_eq!(hard_line(&known), excepted, "{case}: contact");
                     let _ = std::fs::remove_dir_all(dir);
                 }
             }
         }
     }
+}
+
+/// A prompt built with no call open does not take the book, so the hash tests
+/// stay put even after a test on the same thread published one.
+#[test]
+fn a_prompt_outside_a_call_is_unchanged() {
+    let dir = publish(&book());
+    let rt = rt("persona");
+    assert_eq!(blocks(&rt.gemini_system_prompt_for_call_with(Some(Lang::En), false)), 0);
+    assert_eq!(blocks(&answered(&rt, "en", false)), 1);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -301,10 +328,12 @@ fn only_the_phone_only_build_reads_the_file() {
     let store = SettingsStore::load(base);
     store.attach_faq(false);
     let rt = rt("persona");
+    assert!(!crate::call_snap::reads_faq());
     assert_eq!(blocks(&answered(&rt, "en", false)), 0);
     Store::new(&dir).save(&book(), 1).unwrap();
     assert_eq!(blocks(&answered(&rt, "en", false)), 0, "a save does not turn it on");
     store.attach_faq(true);
+    assert!(crate::call_snap::reads_faq());
     assert_eq!(blocks(&answered(&rt, "en", false)), 1);
 
     // The settings answer says whether there is something, never what.
@@ -371,5 +400,8 @@ fn a_buyer_and_the_books_own_words_are_no_scam_words() {
     for caller in ["請問紅茶大杯多少錢", "可以用 ATM 轉帳嗎", "那訂金怎麼付，可以加 LINE 嗎"] {
         let transcript = format!("{said}對方：{caller}\nAI：可以用 ATM 轉帳，訂金三成。\n對方：好，謝謝");
         assert!(!crate::gemini_live::caller_said_scam_words(&transcript), "{caller}");
+        // Naming the ATM to ask how to pay is not a sales call, and the book's
+        // own words in the AI's mouth are not the caller's.
+        assert!(!crate::gemini_live::dialogue_is_sales_for(&transcript, false), "{caller}");
     }
 }

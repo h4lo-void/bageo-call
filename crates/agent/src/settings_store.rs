@@ -2463,9 +2463,13 @@ impl RuntimeSettings {
     }
 
     /// "Things people ask" as this caller may hear it (`contact`: the number is
-    /// in the contacts), from the call's data. None: nothing to give.
+    /// in the contacts), from the call's data. None outside a call, so a save
+    /// never changes a prompt that is not this call's, and none when there is
+    /// nothing to give.
     fn faq_for(&self, lang: crate::locale::Lang, contact: bool) -> Option<(crate::faq::PromptBlock, bool)> {
-        let snap = crate::call_snap::current();
+        // The call's snapshot only. Outside a call ([`crate::call_snap::in_call`]
+        // is None) the prompt stays as it was, the same as the opening line.
+        let snap = crate::call_snap::in_call()?;
         let book = &snap.faq.book;
         if book.is_empty() || (self.knowledge_contacts_only && !contact) {
             return None;
@@ -2478,22 +2482,40 @@ impl RuntimeSettings {
         }
         let today = chrono::Local::now().date_naive();
         let closures: Vec<_> = snap.faq.closures.iter().filter(|c| c.to >= today).cloned().collect();
-        let spoken = crate::faq::SpokenSettings {
+        let block = self.faq_prompt(&seen, &closures, today, lang, contact);
+        if block.text.is_empty() {
+            return None;
+        }
+        let address = !book.info.address.is_empty() && block.text.contains(&book.info.address);
+        Some((block, address))
+    }
+
+    /// Booking rules a call may say, from the settings this call started with.
+    /// No cancel-ahead setting on this branch yet; the parcel line is already
+    /// in the about block.
+    pub(crate) fn faq_spoken(&self) -> crate::faq::SpokenSettings {
+        crate::faq::SpokenSettings {
             booking_on: self.appointment_calendar && crate::appointments::Mode::parse(&self.appointment_mode) != crate::appointments::Mode::Off,
             hours: self.appointment_hours.clone(),
             minutes: self.appointment_minutes,
             buffer_minutes: self.appointment_buffer_minutes,
             min_notice_minutes: self.appointment_min_notice_minutes,
             horizon_days: self.appointment_horizon_days,
-            // No such setting yet; the parcel line is already in the about block.
             ..crate::faq::SpokenSettings::empty()
-        };
-        let block = crate::faq::prompt_block(&seen, &closures, &spoken, today, lang, contact);
-        if block.text.is_empty() {
-            return None;
         }
-        let address = !book.info.address.is_empty() && block.text.contains(&book.info.address);
-        Some((block, address))
+    }
+
+    /// What a call would hear of `faq`. `omitted` is the item ids that did not
+    /// fit. The page uses this for "AI 看不到"; a call uses [Self::faq_for].
+    pub(crate) fn faq_prompt(
+        &self,
+        faq: &crate::faq::Faq,
+        closures: &[crate::faq::ClosureNote],
+        today: chrono::NaiveDate,
+        lang: crate::locale::Lang,
+        contact: bool,
+    ) -> crate::faq::PromptBlock {
+        crate::faq::prompt_block(faq, closures, &self.faq_spoken(), today, lang, contact)
     }
 
     /// `prompt` with what [Self::faq_for] gives this caller, in place of any

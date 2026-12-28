@@ -107,6 +107,12 @@ pub(crate) fn attach_faq(root: Option<PathBuf>) {
     publish(|s| s.faq = Arc::new(root.map(FaqSnap::read).unwrap_or_default()));
 }
 
+/// This build reads the book into calls. The page and the API use this, not
+/// [`crate::config::is_embedded`], so a test can try both.
+pub(crate) fn reads_faq() -> bool {
+    latest().faq.root.is_some()
+}
+
 /// The book or the time off under `root` was written: read it for the next
 /// call. Nothing for a folder calls do not read.
 pub(crate) fn faq_changed(root: &Path) {

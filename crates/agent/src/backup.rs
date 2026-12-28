@@ -4979,6 +4979,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// An older book's extra field still reads after a restore. A newer one's
+    /// file is kept and the call hears nothing, and either one is personal.
+    #[tokio::test]
+    async fn faq_of_an_older_or_newer_file_is_restored_as_the_call_reads_it() {
+        let (old_root, new_root, dest) = (temp_root("faqold"), temp_root("faqnew"), temp_root("faqdest"));
+        let old = state_at(&old_root);
+        old.settings_store.apply_patch(&json!({"owner_name": "Old Example"})).unwrap();
+        let old_path = crate::faq::Store::new(&old_root).faq_path();
+        std::fs::write(
+            &old_path,
+            r#"{"version": 1, "rev": 1, "items": [{"id": "i1", "kind": "price", "name": "old bun", "prices": ["5"], "unsure": false}]}"#,
+        )
+        .unwrap();
+        let (name, bytes) = export_bytes(&old, &["settings"]).await;
+        assert!(String::from_utf8_lossy(&unpacked(&bytes)).contains("old bun"));
+
+        let dest_state = state_at(&dest);
+        dest_state.settings_store.attach_faq(true);
+        let preview = preview_upload(&dest_state, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&dest_state, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert_eq!(faq_address(&dest), "");
+        assert!(crate::call_snap::for_this_call().faq.book.items.iter().any(|i| i.name == "old bun"));
+        assert!(crate::faq::holds_personal(&dest));
+
+        let newer = state_at(&new_root);
+        std::fs::write(crate::faq::Store::new(&new_root).faq_path(), r#"{"version": 99, "rev": 1, "items": []}"#).unwrap();
+        let (status, res) = call_export(&newer, json!({"items": ["settings"]})).await;
+        assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")));
+        let (name, bytes) = export_bytes(&newer, &["settings"]).await;
+        let preview = preview_upload(&dest_state, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&dest_state, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert!(crate::faq::Store::new(&dest).faq_path().is_file(), "a newer file is kept");
+        assert!(crate::call_snap::for_this_call().faq.book.is_empty());
+        assert!(crate::faq::holds_personal(&dest));
+        for d in [old_root, new_root, dest] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     /// People, their numbers, SIMs, errands and calls leave in a sealed file, or
     /// plain only when the owner says so (allow_plain).
     #[tokio::test]
