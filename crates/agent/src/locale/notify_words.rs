@@ -494,15 +494,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "24d78cd876faa5c71b2f5d34c35142b098a1050408b88df44e1407dcc8a5247c", 248),
-        ("zh-TW", "eebba782e2dbf384c55ca6fce02cb18595e1a8afb9597b3628dc4172d10f4549", 248),
-        ("zh-CN", "6d2c3639293652252851bfeec9619fc2e6a8d93dd0668efbb6a2a52e6743a94c", 248),
-        ("ja", "cdaa55566e4d26016eec8286a369b10dec506b05e79be9b6fd405b1cb93a3680", 248),
-        ("ko", "96dacae4ac02ba5cf00e2a5abd443661884521b47869a92dd470028c3b9205d4", 248),
-        ("es", "05f0b24a3311fbad7f954f78189a485eec322c754eb393ed7c7196792a930d33", 248),
-        ("fr", "be32d108bbf0fc2c2c67fbd26474d5c65c3e37729c25ab2f6a751a6e8eaf4032", 248),
-        ("de", "c57bad874d34ba46181bc02eb9631ec60d64c69640bebdeb84e3f6992d192887", 248),
-        ("pt", "c2fbdc989be49feb1adcad8a124b9bf6f436505f8f8e965eb3fc6473b338cbad", 248),
+        ("en", "30fd6a630882e63bf1367a28a7adda9e5ffed013d177f5cdd9ab7edb7f0d9ecf", 250),
+        ("zh-TW", "135c2c44661f193458c838aae6150add047d7bf31b686e21f5e5011f5eca58d8", 250),
+        ("zh-CN", "9b4516ccf92ce779427c5d95ffcbf59f6051e7ab53431a30cd93e7f432eeae5b", 250),
+        ("ja", "b8163be7a60fce8fe1dbb6c7f919c2bb09bc7a2e3485e6baa02c7ef73e0e1c9c", 250),
+        ("ko", "d28dd820828b61c01e8685709afcc35690183477624d488e1161032cb1440252", 250),
+        ("es", "8cea41a6c019f34984b2de67521f405d53bc085d3835d1cd816accebfc45d8e2", 250),
+        ("fr", "dccff4265b8415184aad7fa8b65987079d0530f911bc9780a402ede4e83ffbb7", 250),
+        ("de", "ae8acf838234c3c4a61c697fdd7e86dc2838fb5bd236933190b180293afbb821", 250),
+        ("pt", "c56b7b21c2a36d50a0f523a5022a5a6c06e6182329831be762c7bbf8f9c30368", 250),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");
