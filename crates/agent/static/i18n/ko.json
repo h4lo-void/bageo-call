@@ -2012,7 +2012,6 @@
     "faq_err_many": "너무 많아서 저장하지 않았습니다.",
     "faq_err_name": "이름을 입력하세요.",
     "faq_err_newer": "먼저 Bageo를 업데이트하세요.",
-    "faq_err_save": "저장되지 않았습니다. 다시 시도하세요.",
     "faq_err_share": "공유할 앱이 없습니다. 복사하세요.",
     "faq_err_text": "파일을 읽을 수 없습니다. 텍스트 파일을 쓰세요.",
     "faq_err_time": "시간은 09:00처럼 쓰세요.",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "다른 규칙",
     "faq_outside": "예약 가능 시간이 영업시간 밖입니다",
     "faq_parking": "주차",
-    "faq_part_faq": "설정은 저장했습니다. 이 내용은 저장하지 못했습니다.",
     "faq_part_off": "내용은 저장했습니다. 휴무는 다 넣지 못했습니다.",
     "faq_part_set": "내용은 저장했습니다. 설정은 저장하지 못했습니다.",
     "faq_payment": "결제",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "파일로 저장",
     "faq_save_in": "저장",
     "faq_save_part": "읽힌 것만 저장",
-    "faq_see_all": "모두 보기",
     "faq_see_which": "어떤 것인지",
     "faq_set_chg": "바뀌는 설정",
     "faq_share_body": "데이터가 휴대폰 밖으로 나갑니다. 받는 곳을 확인하세요.",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "이번에는 함께 지울 수 없습니다.",
     "faq_overwrite": "덮어쓰기",
     "faq_reason_edit": "이유 수정",
-    "faq_why_far": "너무 멉니다.",
     "faq_why_long": "너무 길어 넣지 않았습니다.",
     "faq_why_range": "범위를 벗어났습니다."
   }

@@ -2012,7 +2012,6 @@
     "faq_err_many": "Too many. Nothing was saved.",
     "faq_err_name": "Add a name.",
     "faq_err_newer": "Update Bageo first.",
-    "faq_err_save": "Not saved. Try again.",
     "faq_err_share": "No app can take this. Copy it instead.",
     "faq_err_text": "Can't read that file. Use a plain text file.",
     "faq_err_time": "Write the time as 09:00.",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "Other rules",
     "faq_outside": "Bookable times fall outside opening hours",
     "faq_parking": "Parking",
-    "faq_part_faq": "Settings were saved. The question book was not.",
     "faq_part_off": "The question book was saved. Not all time off was added.",
     "faq_part_set": "The question book was saved. Settings were not.",
     "faq_payment": "Payment",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "Save file",
     "faq_save_in": "Save",
     "faq_save_part": "Save what is clear",
-    "faq_see_all": "See all",
     "faq_see_which": "See which",
     "faq_set_chg": "Settings that will change",
     "faq_share_body": "This leaves your phone. Check who gets it.",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "These cannot be deleted together.",
     "faq_overwrite": "Overwrite",
     "faq_reason_edit": "Edit reason",
-    "faq_why_far": "Too far ahead.",
     "faq_why_long": "Too long. It was left out.",
     "faq_why_range": "Out of range."
   }

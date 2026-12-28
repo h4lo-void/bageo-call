@@ -2012,7 +2012,6 @@
     "faq_err_many": "Zu viele. Nichts wurde gespeichert.",
     "faq_err_name": "Gib einen Namen ein.",
     "faq_err_newer": "Aktualisiere zuerst Bageo.",
-    "faq_err_save": "Nicht gespeichert. Versuch es noch einmal.",
     "faq_err_share": "Keine App kann das übernehmen. Kopiere es.",
     "faq_err_text": "Datei nicht lesbar. Nimm eine Textdatei.",
     "faq_err_time": "Schreib die Zeit als 09:00.",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "Andere Regeln",
     "faq_outside": "Buchbare Zeiten liegen außerhalb",
     "faq_parking": "Parken",
-    "faq_part_faq": "Einstellungen gespeichert. Dies nicht.",
     "faq_part_off": "Gespeichert. Nicht alle Pausen wurden hinzugefügt.",
     "faq_part_set": "Gespeichert. Die Einstellungen nicht.",
     "faq_payment": "Zahlung",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "Datei speichern",
     "faq_save_in": "Speichern",
     "faq_save_part": "Das Klare speichern",
-    "faq_see_all": "Alles ansehen",
     "faq_see_which": "Welche",
     "faq_set_chg": "Einstellungen, die sich ändern",
     "faq_share_body": "Das verlässt das Telefon. Prüfe den Empfänger.",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "Diesmal nicht zusammen löschen.",
     "faq_overwrite": "Überschreiben",
     "faq_reason_edit": "Grund ändern",
-    "faq_why_far": "Zu weit weg.",
     "faq_why_long": "Zu lang. Wurde nicht übernommen.",
     "faq_why_range": "Außerhalb des Bereichs."
   }

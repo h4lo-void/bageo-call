@@ -2012,7 +2012,6 @@
     "faq_err_many": "已經太多，沒存成。",
     "faq_err_name": "請填名稱。",
     "faq_err_newer": "請先更新 Bageo。",
-    "faq_err_save": "沒存成，請再試一次。",
     "faq_err_share": "找不到可分享的 App，請改用複製。",
     "faq_err_text": "讀不到檔案，請改用純文字檔。",
     "faq_err_time": "時間請寫成 09:00。",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "其他規定",
     "faq_outside": "可預約時段超出營業時間",
     "faq_parking": "停車",
-    "faq_part_faq": "設定已存，題庫沒存到。",
     "faq_part_off": "題庫已存，休假沒有全部加上。",
     "faq_part_set": "題庫已存，設定沒存到。",
     "faq_payment": "付款",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "存檔",
     "faq_save_in": "存起來",
     "faq_save_part": "先存看得懂的",
-    "faq_see_all": "看全部",
     "faq_see_which": "看哪些",
     "faq_set_chg": "會改到的設定",
     "faq_share_body": "資料會離開手機，請確認對象。",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "這次不能一併刪除。",
     "faq_overwrite": "覆蓋",
     "faq_reason_edit": "改原因",
-    "faq_why_far": "太遠。",
     "faq_why_long": "太長，沒放進去。",
     "faq_why_range": "超出範圍。"
   }

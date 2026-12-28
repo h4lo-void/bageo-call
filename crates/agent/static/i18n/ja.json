@@ -2012,7 +2012,6 @@
     "faq_err_many": "多すぎるので、保存しませんでした。",
     "faq_err_name": "名前を入れてください。",
     "faq_err_newer": "先に Bageo を更新してください。",
-    "faq_err_save": "保存できませんでした。もう一度試してください。",
     "faq_err_share": "共有できるアプリがありません。コピーしてください。",
     "faq_err_text": "読めません。テキストファイルにしてください。",
     "faq_err_time": "時刻は 09:00 の形で書いてください。",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "その他の決まり",
     "faq_outside": "予約できる時間が営業時間の外です",
     "faq_parking": "駐車",
-    "faq_part_faq": "設定は保存しました。この内容は保存できませんでした。",
     "faq_part_off": "内容は保存しました。休みは全部は追加できませんでした。",
     "faq_part_set": "内容は保存しました。設定は保存できませんでした。",
     "faq_payment": "支払い",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "ファイルに保存",
     "faq_save_in": "保存する",
     "faq_save_part": "読めた分だけ保存",
-    "faq_see_all": "すべて見る",
     "faq_see_which": "どれか見る",
     "faq_set_chg": "変わる設定",
     "faq_share_body": "データがスマホの外に出ます。相手を確認してください。",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "今回はまとめて削除できません。",
     "faq_overwrite": "上書き",
     "faq_reason_edit": "理由を変える",
-    "faq_why_far": "遠すぎます。",
     "faq_why_long": "長すぎるので入れませんでした。",
     "faq_why_range": "範囲の外です。"
   }

@@ -2012,7 +2012,6 @@
     "faq_err_many": "Trop d'éléments. Rien n'a été enregistré.",
     "faq_err_name": "Indiquez un nom.",
     "faq_err_newer": "Mettez d'abord Bageo à jour.",
-    "faq_err_save": "Pas enregistré. Réessayez.",
     "faq_err_share": "Aucune app ne peut le recevoir. Copiez-le.",
     "faq_err_text": "Fichier illisible. Utilisez un fichier texte.",
     "faq_err_time": "Écrivez l'heure ainsi : 09:00.",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "Autres règles",
     "faq_outside": "Des créneaux sont hors des horaires",
     "faq_parking": "Stationnement",
-    "faq_part_faq": "Les réglages sont enregistrés. Pas ceci.",
     "faq_part_off": "Enregistré. Toutes les fermetures n'ont pas été ajoutées.",
     "faq_part_set": "Enregistré. Les réglages ne l'ont pas été.",
     "faq_payment": "Paiement",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "Enregistrer le fichier",
     "faq_save_in": "Enregistrer",
     "faq_save_part": "Enregistrer le clair",
-    "faq_see_all": "Tout voir",
     "faq_see_which": "Voir lesquels",
     "faq_set_chg": "Réglages qui changeront",
     "faq_share_body": "Cela quitte le téléphone. Vérifiez le destinataire.",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "On ne peut pas les supprimer ensemble.",
     "faq_overwrite": "Écraser",
     "faq_reason_edit": "Modifier le motif",
-    "faq_why_far": "Trop loin.",
     "faq_why_long": "Trop long. Il n'a pas été inclus.",
     "faq_why_range": "Hors limites."
   }

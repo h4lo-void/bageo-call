@@ -10463,11 +10463,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "faq_err_save": {
-    "where": "the phone question book. English: Not saved. Try again.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "faq_err_share": {
     "where": "the phone question book. English: No app can take this. Copy it instead.",
     "who": "the owner",
@@ -10651,11 +10646,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "faq_part_faq": {
-    "where": "the phone question book. English: Settings were saved. The question book was not.",
-    "who": "the owner",
-    "placeholders": []
-  },
   "faq_part_off": {
     "where": "the phone question book. English: The question book was saved. Not all time off was added.",
     "who": "the owner",
@@ -10777,11 +10767,6 @@
   },
   "faq_save_part": {
     "where": "the phone question book. English: Save what is clear",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "faq_see_all": {
-    "where": "the phone question book. English: See all",
     "who": "the owner",
     "placeholders": []
   },
@@ -10927,11 +10912,6 @@
   },
   "faq_reason_edit": {
     "where": "the phone question book. English: Edit reason",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "faq_why_far": {
-    "where": "the phone question book. English: Too far ahead.",
     "who": "the owner",
     "placeholders": []
   },

@@ -2012,7 +2012,6 @@
     "faq_err_many": "Há itens demais. Nada foi guardado.",
     "faq_err_name": "Escreva um nome.",
     "faq_err_newer": "Atualize o Bageo primeiro.",
-    "faq_err_save": "Não foi guardado. Tente de novo.",
     "faq_err_share": "Nenhuma app pode receber isto. Copie.",
     "faq_err_text": "Não dá para ler. Use um ficheiro de texto.",
     "faq_err_time": "Escreva a hora como 09:00.",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "Outras regras",
     "faq_outside": "Há horários fora do expediente",
     "faq_parking": "Estacionamento",
-    "faq_part_faq": "As definições foram guardadas. Isto não.",
     "faq_part_off": "Guardado. Nem todas as folgas foram adicionadas.",
     "faq_part_set": "Guardado. As definições não.",
     "faq_payment": "Pagamento",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "Guardar ficheiro",
     "faq_save_in": "Guardar",
     "faq_save_part": "Guardar o que está claro",
-    "faq_see_all": "Ver tudo",
     "faq_see_which": "Ver quais",
     "faq_set_chg": "Definições que vão mudar",
     "faq_share_body": "Isto sai do telemóvel. Confirme quem recebe.",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "Desta vez não dá para apagar juntos.",
     "faq_overwrite": "Substituir",
     "faq_reason_edit": "Mudar o motivo",
-    "faq_why_far": "Longe demais.",
     "faq_why_long": "Longo demais. Não entrou.",
     "faq_why_range": "Fora do intervalo."
   }

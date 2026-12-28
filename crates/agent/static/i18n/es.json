@@ -2012,7 +2012,6 @@
     "faq_err_many": "Hay demasiados. No se guardó.",
     "faq_err_name": "Escribe un nombre.",
     "faq_err_newer": "Actualiza Bageo primero.",
-    "faq_err_save": "No se guardó. Inténtalo de nuevo.",
     "faq_err_share": "Ninguna app puede recibirlo. Cópialo.",
     "faq_err_text": "No se puede leer. Usa un archivo de texto.",
     "faq_err_time": "Escribe la hora como 09:00.",
@@ -2048,7 +2047,6 @@
     "faq_other_rules": "Otras reglas",
     "faq_outside": "Hay citas fuera del horario",
     "faq_parking": "Aparcamiento",
-    "faq_part_faq": "Se guardaron los ajustes. Esto no.",
     "faq_part_off": "Se guardó. No se añadieron todos los cierres.",
     "faq_part_set": "Se guardó. Los ajustes no.",
     "faq_payment": "Pago",
@@ -2073,7 +2071,6 @@
     "faq_save_file": "Guardar archivo",
     "faq_save_in": "Guardar",
     "faq_save_part": "Guardar lo claro",
-    "faq_see_all": "Ver todo",
     "faq_see_which": "Ver cuáles",
     "faq_set_chg": "Ajustes que cambiarán",
     "faq_share_body": "Sale del teléfono. Comprueba a quién se lo envías.",
@@ -2103,7 +2100,6 @@
     "faq_no_delete": "Esta vez no se pueden borrar juntos.",
     "faq_overwrite": "Sobrescribir",
     "faq_reason_edit": "Cambiar motivo",
-    "faq_why_far": "Demasiado lejos.",
     "faq_why_long": "Demasiado largo. No se incluyó.",
     "faq_why_range": "Fuera de rango."
   }

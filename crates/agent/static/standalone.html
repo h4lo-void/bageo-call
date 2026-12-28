@@ -1032,10 +1032,12 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 #sp-faq .faq-times>div{flex:1 1 9em;min-inline-size:0}
 #sp-faq .bfld .field{margin:0}
 #sp-faq .faq-num{display:flex;align-items:center;gap:10px}
-#sp-faq .faq-num input,#sp-faq .bk-notice input:not([hidden]){inline-size:6.8rem;flex:0 0 auto}
+#sp-faq .faq-num input[type=number]:not([hidden]),#sp-faq .bk-notice input[type=number]:not([hidden]){inline-size:6.8rem;flex:0 1 auto}
+#sp-faq .faq-num .muted{white-space:nowrap}
 #sp-faq .bsw{display:flex;align-items:center;gap:12px;min-inline-size:0;overflow:visible}
 #sp-faq .bsw .switch{flex:0 0 auto;margin-inline:0;position:relative}
 #sp-faq .faq-warn{background:color-mix(in srgb, var(--warn, #c47b00) 16%, var(--panel, var(--bg)));border:1px solid var(--warn, #c47b00)}
+#sp-faq .faq-fresh{white-space:pre-line}
 #sp-faq .faq-foot{display:flex;flex-wrap:wrap;gap:8px;margin-block-start:16px}
 #sp-faq .faq-foot .btn{flex:1 1 8em;min-inline-size:0;min-block-size:48px;white-space:normal}
 #sp-faq .faq-mark{color:var(--on-surface-variant)}
@@ -12681,6 +12683,7 @@ let faqDeleteWant = false;
 let faqBusy = false;
 let faqOverwrite = null;
 let faqNote = "";
+let faqLater = "";
 
 function faqCall(path, opts) {
   if (typeof window.__faqFetch === "function") return window.__faqFetch(path, opts);
@@ -12793,7 +12796,7 @@ function faqTitleOf(path) {
   if (p[0] === "import") return t("ct_import");
   if (p[0] === "export") return t("bk_exp_ok");
   if (p[0] === "guide") return t("faq_guide");
-  if (p[0] === "omitted") return t("faq_which_title");
+  if (p[0] === "omitted") return t("faq_unseen");
   return t("faq_title");
 }
 function faqMenuSync() {
@@ -12861,6 +12864,10 @@ function faqMarkSnap() {
 }
 function faqEnter() {
   faqPath = faqWant ? String(faqWant).split("/").filter(Boolean) : [];
+  faqErr = "";
+  faqOverwrite = null;
+  faqNote = faqLater;
+  faqLater = "";
   faqShow();
 }
 async function faqReload() {
@@ -12887,7 +12894,7 @@ async function faqShow() {
   } catch (e) {
     if (e && e.status === 404) { faqAvail = false; faqMenuSync(); setHash("settings"); return; }
     if (top) {
-      clear(top).append(faqBanner("bad", t("faq_err_save")));
+      clear(top).append(faqBanner("bad", t("err_save_failed")));
     }
     return;
   }
@@ -12935,7 +12942,7 @@ function faqRender(host, path, live) {
     box.tabIndex = -1;
     host.prepend(box);
   }
-  if (live && faqNote && !host.querySelector("#faqNote")) host.append(faqBanner("", faqNote));
+  if (live && faqNote) host.prepend(faqBanner("", faqNote));
 }
 function faqLock(host) {
   if (faqWritable()) return;
@@ -13302,36 +13309,40 @@ function faqApptPatch() {
 }
 async function faqPutSettings(patch) {
   const d = await faqCall("/settings", jsonBody("PUT", patch));
-  if (d && d.settings && typeof setServerSettings === "function") setServerSettings(d.settings);
-  return true;
+  if (d && d.settings) faqTakeSettings(d.settings, Object.keys(patch));
 }
-function faqSideNote(setOk, faqOk) {
-  if (setOk && faqOk) return "";
-  if (faqOk && !setOk) return t("faq_part_set");
-  if (setOk && !faqOk) return t("faq_part_faq");
-  return t("faq_err_save");
+// The settings pages save what their fields hold when they are left, so the fields take the new values too.
+function faqTakeSettings(settings, keys) {
+  for (const k of keys) delete pendingPatch[k];
+  setServerSettings(settings);
+  populate();
 }
-async function faqSaveRules() {
+async function faqReloadSettings() {
+  const d = await faqCall("/settings");
+  if (d && d.settings) faqTakeSettings(d.settings, Object.keys(FAQ_SET_KEYS));
+}
+// The question book first: when it is not saved, the settings stay as they were too.
+async function faqSaveBlock(path, block, body, patch) {
   if (faqBusy) return;
-  const keep = faqCapture();
-  const patch = faqApptPatch();
-  if (patch && patch.error) { faqShowStay(patch.error); faqApply(keep); return; }
-  let setOk = true;
-  if (patch) {
-    try { await faqPutSettings(patch); } catch (_) { setOk = false; }
-  }
-  const body = { rev: faqOverwrite ? faqOverwrite.rev : (Number(faqData.rev) || 0), rules: { late_hold: $("faqLate").value, other: $("faqOther").value } };
-  const d = await faqWrite("/faq/rules", body, keep);
-  const note = faqSideNote(setOk, !!d);
-  if (!d) { faqApply(keep); if (note && note !== t("faq_err_save")) faqShowStay(note); return; }
-  faqData.rules = d.rules || body.rules;
+  const d = await faqWrite(path, { rev: Number(faqData.rev) || 0, [block]: body }, faqCapture());
+  if (!d) return;
+  faqData[block] = d[block] || body;
   faqData.rev = d.rev;
   if (d.omitted) faqData.omitted = d.omitted;
-  faqErr = note;
-  if (!faqErr) toast(t("m_autosaved"));
-  faqApply(keep);
+  if (patch) {
+    faqBusy = true;
+    faqLockButtons(true);
+    try { await faqPutSettings(patch); }
+    catch (_) { faqShowStay(t("faq_part_set")); return; }
+    finally { faqBusy = false; faqLockButtons(false); }
+  }
+  toast(t("m_autosaved"));
   faqMarkSnap();
-  if (faqErr) faqShowStay(faqErr);
+}
+async function faqSaveRules() {
+  const patch = faqApptPatch();
+  if (patch && patch.error) { faqShowStay(patch.error); return; }
+  await faqSaveBlock("/faq/rules", "rules", { late_hold: $("faqLate").value, other: $("faqOther").value }, patch);
 }
 function faqInfo(host, live) {
   faqStatus(host);
@@ -13350,22 +13361,9 @@ function faqInfo(host, live) {
   if (live && faqWritable()) host.append(faqSaveBar(() => faqSaveInfo()));
 }
 async function faqSaveInfo() {
-  if (faqBusy) return;
-  const keep = faqCapture();
-  let setOk = true;
-  try { await faqPutSettings({ about_parcel: $("faqParcel").value }); } catch (_) { setOk = false; }
-  const body = { rev: faqOverwrite ? faqOverwrite.rev : (Number(faqData.rev) || 0), info: { address: $("faqAddr").value, parking: $("faqPark").value, payment: $("faqPay").value, returns: $("faqRet").value } };
-  const d = await faqWrite("/faq/info", body, keep);
-  const note = faqSideNote(setOk, !!d);
-  if (!d) { faqApply(keep); if (note && note !== t("faq_err_save")) faqShowStay(note); return; }
-  faqData.info = d.info || body.info;
-  faqData.rev = d.rev;
-  if (d.omitted) faqData.omitted = d.omitted;
-  faqErr = note;
-  if (!faqErr) toast(t("m_autosaved"));
-  faqApply(keep);
-  faqMarkSnap();
-  if (faqErr) faqShowStay(faqErr);
+  const parcel = $("faqParcel").value.trim();
+  await faqSaveBlock("/faq/info", "info", { address: $("faqAddr").value, parking: $("faqPark").value, payment: $("faqPay").value, returns: $("faqRet").value },
+    parcel === ((S && S.about_parcel) || "") ? null : { about_parcel: parcel });
 }
 function faqItemMark(it) {
   const bits = [];
@@ -13396,7 +13394,7 @@ function faqItem(host, id, kindHint, live) {
   const fresh = id === "new";
   const found = fresh ? null : ((faqData && faqData.items) || []).find((it) => String(it.id) === decodeURIComponent(id));
   if (!fresh && !found) {
-    host.append(faqBanner("bad", t("faq_err_save")));
+    host.append(faqBanner("bad", t("err_save_failed")));
     return;
   }
   const it = found || { kind: kindHint === "qa" ? "qa" : "price", name: "", group: "", prices: [], addons: [], detail: "", from: null, until: null, contacts_only: false };
@@ -13577,7 +13575,7 @@ async function faqEditReason(c) {
     c.reason = reason || null;
     faqPaint();
   } catch (_) {
-    faqShowStay(t("faq_err_save"));
+    faqShowStay(t("err_save_failed"));
   }
 }
 async function faqDeleteClosure(id) {
@@ -13586,7 +13584,7 @@ async function faqDeleteClosure(id) {
     faqClosures = faqClosures.filter((c) => c.id !== id);
     faqPaint();
   } catch (e) {
-    faqShowStay(t("faq_err_save"));
+    faqShowStay(t("err_save_failed"));
   }
 }
 function faqOmittedPage(host) {
@@ -13620,12 +13618,28 @@ function faqShowStay(text, bad) {
   box.append(h("span", { class: "grow", text }));
   try { box.focus(); } catch (_) {}
 }
-function faqFreshSummary() {
-  const bits = [];
-  for (const it of ((faqData && faqData.items) || []).slice(0, 8)) {
-    bits.push(it.name + ((it.prices && it.prices[0]) ? " " + it.prices[0] : ""));
+function faqFreshSummary(path, body) {
+  const d = faqData || {};
+  const line = (key, v) => (v ? t(key) + " " + v : "");
+  let bits = [];
+  if (path === "/faq/hours") {
+    const x = d.hours || {};
+    bits = (x.week || []).map((w) => faqWeekday(w.day) + " " + (w.closed ? t("faq_closed") : (w.periods || []).map((p) => p[0] + "–" + p[1]).join(", ")));
+    bits.push(line("faq_last_order", x.last_order), line("faq_holiday", x.holiday), line("ct_note", x.note));
+  } else if (path === "/faq/rules") {
+    const x = d.rules || {};
+    bits = [line("faq_late", x.late_hold), line("faq_other_rules", x.other)];
+  } else if (path === "/faq/info") {
+    const x = d.info || {};
+    bits = [line("faq_address", x.address), line("faq_parking", x.parking), line("faq_payment", x.payment), line("faq_returns", x.returns)];
+  } else if (path === "/faq/refuse") {
+    bits = d.refuse || [];
+  } else {
+    const id = (body && body.item && body.item.id) || decodeURIComponent(path.split("/")[3] || "");
+    const it = (d.items || []).find((x) => x.id === id);
+    if (it) bits = [it.name, line("faq_group", it.group), ...(it.prices || []), ...(it.addons || []), it.detail, [it.from, it.until].filter(Boolean).join("–"), it.contacts_only ? t("faq_contacts") : ""];
   }
-  return bits.join("\n");
+  return bits.filter(Boolean).join("\n") || t("faq_empty");
 }
 async function faqWrite(path, body, keep, method) {
   if (faqBusy) return null;
@@ -13643,6 +13657,7 @@ async function faqWrite(path, body, keep, method) {
     const d = await faqCall(path, jsonBody(method || "PUT", body));
     faqErr = "";
     faqOverwrite = null;
+    for (const id of ["faqErr", "faqFresh"]) if ($(id)) $(id).remove();
     return d;
   } catch (e) {
     const code = String((e && e.data && e.data.code) || "");
@@ -13655,9 +13670,9 @@ async function faqWrite(path, body, keep, method) {
         if (e.data && e.data.rev != null && faqData) faqData.rev = e.data.rev;
       }
       faqApply(typed);
-      faqOverwrite = { rev: Number(faqData && faqData.rev) || 0, summary: faqFreshSummary() };
+      faqOverwrite = { rev: Number(faqData && faqData.rev) || 0, summary: faqFreshSummary(path, body) };
       faqShowStay(t("faq_err_changed"));
-      if (faqOverwrite.summary) faqShowNote(faqOverwrite.summary);
+      faqShowFresh(faqOverwrite.summary);
       return null;
     }
     if (e && e.status === 409 && (code === "newer" || code === "newer_text")) {
@@ -13665,7 +13680,7 @@ async function faqWrite(path, body, keep, method) {
       faqShowStay(t("faq_err_newer"));
       return null;
     }
-    const msg = code === "too_many" ? t("faq_err_many") : code === "bad_time" ? t("faq_err_time") : code === "bad_date" ? t("faq_err_date") : t("faq_err_save");
+    const msg = code === "too_many" ? t("faq_err_many") : code === "bad_time" ? t("faq_err_time") : code === "bad_date" ? t("faq_err_date") : t("err_save_failed");
     faqApply(typed);
     faqShowStay(msg);
     return null;
@@ -13674,19 +13689,18 @@ async function faqWrite(path, body, keep, method) {
     faqLockButtons(false);
   }
 }
-function faqShowNote(text) {
-  faqNote = text || "";
+function faqShowFresh(text) {
   const top = $("faqTop");
-  if (!top || !faqNote) return;
-  let box = $("faqNote");
+  if (!top) return;
+  let box = $("faqFresh");
   if (!box) {
-    box = h("div", { id: "faqNote", class: "banner", role: "status" });
+    box = h("div", { id: "faqFresh", class: "banner faq-fresh", role: "status" });
     const err = $("faqErr");
     if (err && err.nextSibling) top.insertBefore(box, err.nextSibling);
     else top.prepend(box);
   }
   box.textContent = "";
-  box.append(h("span", { class: "grow", text: faqNote }));
+  box.append(h("span", { class: "grow", dir: "auto", text }));
 }
 const FAQ_BYTES = 512 * 1024;
 const FAQ_SET_KEYS = {
@@ -13738,7 +13752,7 @@ function faqPickFile() {
 function faqImportErr(code) {
   const el = $("faqImportErr");
   if (!el) return;
-  const msg = code === "too_large" ? t("faq_err_big") : code === "not_text" ? t("faq_err_text") : code === "cancelled" ? t("faq_pick_cancel") : t("faq_err_save");
+  const msg = code === "too_large" ? t("faq_err_big") : code === "not_text" ? t("faq_err_text") : code === "cancelled" ? t("faq_pick_cancel") : t("err_save_failed");
   el.hidden = false;
   el.tabIndex = -1;
   el.textContent = msg;
@@ -13817,8 +13831,7 @@ function faqWhy(reason) {
   if (reason === "bad_date") return t("faq_err_date");
   if (reason === "too_many") return t("faq_err_many");
   if (reason === "too_long") return t("faq_why_long");
-  if (reason === "too_far") return t("faq_why_far");
-  if (reason === "out_of_range") return t("faq_why_range");
+  if (reason === "too_far" || reason === "out_of_range") return t("faq_why_range");
   return String(reason || "");
 }
 function faqDeleteOn() {
@@ -13851,13 +13864,12 @@ function faqWentPublic(it) {
 }
 function faqImportPreview(host) {
   const p = faqPreview;
-  if (!p) { host.append(faqBanner("bad", t("faq_err_save"))); return; }
+  if (!p) { host.append(faqBanner("bad", t("err_save_failed"))); return; }
   if (faqApplied) {
     host.append(faqBanner("", t("m_autosaved")));
     if (faqApplied.settings_failed && faqApplied.settings_failed.length) host.append(faqBanner("warn", t("faq_part_set")));
     if (faqApplied.closures_failed) host.append(faqBanner("warn", t("faq_part_off")));
     if (faqApplied.undo) host.append(h("p", {}, h("button", { type: "button", class: "btn", id: "faqUndoBtn", text: t("faq_undo"), onclick: () => faqUndo() })));
-    if (faqNote) host.append(faqBanner("", faqNote));
     return;
   }
   const added = faqAddedNow(p);
@@ -13936,7 +13948,7 @@ function faqImportPreview(host) {
   const missing = (p.delete_ids || []).length || (p.deleted || []).length;
   if (missing && !p.format_newer) {
     const can = p.can_delete !== false && !p.incomplete;
-    const ck = h("input", { type: "checkbox", id: "faqDelMiss", disabled: !can, checked: faqDeleteWant && can, onchange: () => { faqDeleteWant = ck.checked; faqPaint(); } });
+    const ck = h("input", { type: "checkbox", id: "faqDelMiss", disabled: !can, checked: faqDeleteWant && can, onchange: () => { faqDeleteWant = ck.checked; faqPaint(); if ($("faqDelMiss")) $("faqDelMiss").focus({ preventScroll: true }); } });
     host.append(h("p", { text: t("faq_keep_n", { n: missing }) }));
     host.append(h("label", { class: "bsw" }, h("span", {}, h("b", { text: t("faq_delete_missing") })), bswitch(ck)));
     if (!can) host.append(h("p", { class: "help", text: p.incomplete ? t("faq_incomplete") : t("faq_no_delete") }));
@@ -13965,6 +13977,7 @@ async function faqApplyImport() {
     faqErr = "";
     faqNote = "";
     try { await faqReload(); } catch (_) { if (d.rev != null) faqData.rev = d.rev; }
+    try { await faqReloadSettings(); } catch (_) {}
     if (d.undo != null && faqData) faqData.undo = d.undo;
     faqPaint();
   } catch (e) {
@@ -13973,6 +13986,7 @@ async function faqApplyImport() {
     if (e && e.status === 409 && (code === "stale_preview" || code === "just_changed")) {
       faqShowStay(t("faq_err_changed"));
       try {
+        await faqReload();
         faqPreview = await faqCall("/faq/import/preview", jsonBody("POST", { text: faqImportText }));
         faqOldItems = JSON.parse(JSON.stringify((faqData && faqData.items) || faqOldItems));
       } catch (_) {}
@@ -13980,7 +13994,7 @@ async function faqApplyImport() {
       return;
     }
     if (e && e.status === 409) { faqShowStay(t("faq_err_newer")); return; }
-    faqShowStay(t("faq_err_save"));
+    faqShowStay(t("err_save_failed"));
   } finally {
     faqBusy = false;
     faqLockButtons(false);
@@ -13997,11 +14011,14 @@ async function faqUndo() {
     const d = await faqCall("/faq/import/undo", jsonBody("POST", { rev: Number(faqData.rev) || 0 }));
     faqApplied = null;
     try { await faqReload(); } catch (_) { if (d.rev != null && faqData) faqData.rev = d.rev; }
-    if (faqData) faqData.undo = false;
-    faqNote = (d.kept_manual && d.kept_manual.length) ? t("faq_undo_kept") + " " + d.kept_manual.map(faqKeptName).join(", ") : "";
+    try { await faqReloadSettings(); } catch (_) {}
+    if (faqData && d.undo != null) faqData.undo = d.undo;
+    const kept = (d.kept_manual && d.kept_manual.length) ? t("faq_undo_kept") + " " + d.kept_manual.map(faqKeptName).join(", ") : "";
+    faqPreview = null;
     faqErr = "";
     toast(t("m_autosaved"));
-    faqPaint();
+    if (faqPath.length) { faqLater = kept; faqMarkSnap(); setHash("settings/faq"); }
+    else { faqNote = kept; faqPaint(); }
   } catch (e) {
     const code = String((e && e.data && e.data.code) || "");
     if (code === "just_changed") {
@@ -14009,7 +14026,7 @@ async function faqUndo() {
       faqShowStay(t("faq_err_changed"));
       return;
     }
-    faqShowStay(code === "nothing" ? t("faq_nothing") : t("faq_err_save"));
+    faqShowStay(code === "nothing" ? t("faq_nothing") : t("err_save_failed"));
   } finally { faqBusy = false; }
 }
 function faqExport(host) {
@@ -14070,11 +14087,10 @@ async function faqRunExport(mode) {
   try {
     const note = faqContactsNote();
     const text = await faqLoadExport(!!note);
-    if (note) faqShowNote(note);
     if (mode === "copy") { await copyWithToast(text); if (note) faqShowStay(note, false); return; }
     if (mode === "file") { if (note) faqShowStay(note, false); faqSaveTextFile(text, "faq.txt"); return; }
     await faqShare(text, true, note);
-  } catch (_) { faqShowStay(t("faq_err_save")); }
+  } catch (_) { faqShowStay(t("err_save_failed")); }
 }
 async function faqRunGuide(mode, kind) {
   try {
@@ -14082,16 +14098,18 @@ async function faqRunGuide(mode, kind) {
     const text = String((d && d.text) || "");
     if (mode === "copy") { await copyWithToast(text); return; }
     await faqShare(text, kind === "with_current");
-  } catch (_) { faqShowStay(t("faq_err_save")); }
+  } catch (_) { faqShowStay(t("err_save_failed")); }
 }
 async function faqRunOld() {
   const back = document.activeElement;
   const ok = await ask({ title: t("faq_guide_old"), body: t("faq_guide_old_ask"), ok: t("faq_share_go") });
   if (back && back.focus) { try { back.focus(); } catch (_) {} }
   if (!ok) return;
-  const d = await faqCall("/faq/guide?kind=full&lang=" + encodeURIComponent(lang));
   const old = String((S && S.knowledge_notes) || "").split(/\n\s*\n/).filter((p) => !/只給聯絡人|contacts only/i.test(p)).join("\n\n");
-  await faqShare(String((d && d.text) || "") + "\n\n" + old, true);
+  try {
+    const d = await faqCall("/faq/guide?kind=full&lang=" + encodeURIComponent(lang));
+    await faqShare(String((d && d.text) || "") + "\n\n" + old, false);
+  } catch (_) { faqShowStay(t("err_save_failed")); }
 }
 window.__faqTest = {
   get avail() { return faqAvail; },
