@@ -6418,6 +6418,7 @@ function boTag(b) {
     : b.state === "conflict" ? ["bo_st_conflict", "bo-amber"]
     : b.state === "expired" ? ["bo_st_expired", "bo-amber"]
     : b.cancel_asked ? [b.cancel_why === "late" ? "bo_wants_cancel_late" : "bo_wants_cancel", "bo-amber"]
+    : b.taken_back ? ["bo_wants_cancel", "bo-amber"]
     : b.owner_changed ? ["bo_owner_changed", "bo-amber"]
     : b.state === "change" ? ["bo_st_change", "accent"]
     : b.state === "declined" ? ["d_appt_declined", ""]
@@ -6651,6 +6652,8 @@ let boSheet = null;
 function boAsk(b, action) {
   const d = $("boDlg");
   if (typeof d.showModal !== "function" || boBusy.has(b.id)) return;
+  // Beside "Keep", "leave it as it is" would say the same.
+  $("boDlgCancel").dataset.i18n = action === "keep" ? "close" : "bo_keep";
   applyI18n(d);
   boSheet = { b, action, sending: false };
   const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell", keep: "bo_stays_q" }[action];

@@ -5,7 +5,7 @@
 //! it was seen to, and a summary that calls it a sales call only later.
 
 use super::*;
-use crate::appointments::calendar_calls::{agree_with, on, propose, settings, world, World, PHONE};
+use crate::appointments::calendar_calls::{agree_move, agree_with, on, propose, settings, world, World, PHONE};
 use crate::appointments::Reply;
 use crate::summary_retry::Redo as _;
 
@@ -702,4 +702,71 @@ async fn a_call_deleted_before_the_phone_is_back_is_not_read() {
             let _ = std::fs::remove_dir_all(root);
         }
     }
+}
+
+/// Stopped before the call was read, and after the start it turns out to be a sales or
+/// scam call or one the AI failed on: the new time agreed on it for an earlier
+/// appointment is not put to the owner to accept, who reads that it was asked for. What
+/// another call left on an appointment is still there.
+#[tokio::test]
+async fn a_change_left_by_a_call_that_is_let_go_goes_with_it() {
+    for (events_of_call, summary) in [(&[][..], PITCH), (&["persona_stall_spam"], PITCH), (&["persona_ai_fail_hangup"], WRITTEN)] {
+        let name = format!("{events_of_call:?}");
+        let mut w = world("rw").await;
+        let (mine, others) = (w.had("direct", &on(4, 10), "Alex").await, w.had("direct", &on(6, 10), "Alex").await);
+        let (url, _) = summary_service(vec![Some(summary.to_string()); 2]).await;
+        let (mut state, root) = state_with(&w, &url);
+        let s = w.call("hold").await;
+        agreed(&s, 1).await;
+        let record = ended(&state, &s, events_of_call, None).await;
+        drop(s);
+        for (task, day, call_id) in [(&mine, 5, record.id.as_str()), (&others, 7, "another-call")] {
+            let mut a = task.appointment.clone().unwrap();
+            a.left_to_do = serde_json::from_value(json!({
+                "what": "move", "stood": "", "judged_by": "the run before", "call_id": call_id, "to_start": on(day, 11), "to_end": on(day, 12)
+            }))
+            .unwrap();
+            w.store.patch(&task.id, tasks::TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+        }
+        anew(&mut state, &mut w, &url);
+        let notes = noted(&state, &record.id).await.unwrap_or_else(|| panic!("{name}: no notes after the start"));
+        let a = w.store.get(&mine.id).await.unwrap().appointment.unwrap();
+        assert!(a.left_to_do.is_empty() && a.status == "booked" && a.start == on(4, 10), "{name}: {a:?}");
+        assert!(a.caller_notes.len() == 1 && notes.summary.contains(&a.caller_notes[0]), "{name}: {:?} {}", a.caller_notes, notes.summary);
+        assert!(!w.store.get(&others.id).await.unwrap().appointment.unwrap().left_to_do.is_empty(), "{name}: another call's");
+        let rt = state.settings_store.snapshot();
+        let owner = appointments::Owner { rt: &rt, console: "", store: &w.store, calls: &state.calls, control: Some(&w.reg) };
+        owner.finish_left(&state.http, chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap()).await;
+        let waiting: Vec<String> = standing(&w).await.into_iter().filter(|(_, status)| status == "pending").map(|(start, _)| start).collect();
+        assert_eq!(waiting, vec![on(7, 11)], "{name}: only the other call's new time");
+        assert_eq!(appointments::NOTICED.lock().unwrap().iter().filter(|id| **id == mine.id).count(), 0, "{name}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// The caller had said yes to a new time for an earlier appointment, and then the AI
+/// failed: that time is not kept, and the owner reads what they wanted, on the call and
+/// with the appointment. Started anew, nothing is added.
+#[tokio::test]
+async fn a_new_time_agreed_on_before_the_ai_failed_is_not_lost() {
+    let mut w = world("rw").await;
+    let had = w.had("direct", &on(4, 10), "Alex").await;
+    let (url, _) = summary_service(vec![Some(WRITTEN.to_string()); 2]).await;
+    let (mut state, root) = state_with(&w, &url);
+    let s = w.call_again("hold").await;
+    agree_move(&s, &on(4, 10), &on(5, 11)).await;
+    assert!(s.book.outcomes().iter().any(|a| a.start == on(5, 11) && !a.time_unconfirmed), "they had said yes");
+    let (_, notes) = summed_up(&state, &s, SAID, &["persona_ai_fail_hangup"]).await;
+    drop(s);
+    for _ in 0..2 {
+        let a = w.store.get(&had.id).await.unwrap().appointment.unwrap();
+        assert!(a.caller_notes.len() == 1 && a.caller_notes[0].contains("沒有") && notes.summary.contains(&a.caller_notes[0]), "{:?} {}", a.caller_notes, notes.summary);
+        assert_eq!((standing(&w).await, w.kept()), (vec![(on(4, 10), "booked".to_string())], vec![]));
+        anew(&mut state, &mut w, &url);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let rt = state.settings_store.snapshot();
+        let owner = appointments::Owner { rt: &rt, console: "", store: &w.store, calls: &state.calls, control: Some(&w.reg) };
+        owner.finish_left(&state.http, chrono::Local::now().date_naive().and_hms_opt(12, 0, 0).unwrap()).await;
+    }
+    let _ = std::fs::remove_dir_all(root);
 }
