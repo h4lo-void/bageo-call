@@ -49,6 +49,7 @@
 //! withdraws an asking the model has not answered, and a new connection
 //! starts with nothing held, looked at or dropped.
 
+use unicode_normalization::UnicodeNormalization;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -241,7 +242,8 @@ impl OfferHold {
     /// was not handed. `approved`: the owner said yes to an offer, and only
     /// money is one.
     fn take_words(&mut self, approved: bool) -> bool {
-        let words = std::mem::take(&mut self.words);
+        // Composed, so a letter sent with separate marks reads as the same word.
+        let words: String = std::mem::take(&mut self.words).nfc().collect();
         self.kept_tail = false;
         let numbers = numbers_in(&words);
         let amounts: Vec<i128> = money_mentions(&words).iter().flat_map(|m| numbers_in(m)).collect();
@@ -888,6 +890,49 @@ mod tests {
             h.turn_over(true, 2);
             hear(&mut h, again);
             assert_eq!(h.first_audio("ok", agreed(3), t0), held, "{again}");
+        }
+    }
+
+    /// An "included" that is denied, whatever word denies it, leaves a charge
+    /// on top; so does an extra in a currency named by its word, or written
+    /// with separate marks.
+    #[test]
+    fn after_yes_a_denied_inclusion_or_a_named_currency_extra_is_held() {
+        use unicode_normalization::UnicodeNormalization;
+        for (first, again, held) in [
+            ("Ça fait 45 euros", "45 euros, livraison non comprise", true),
+            ("Ça fait 45 euros", "45 euros, la livraison n'est pas comprise", true),
+            ("Ça fait 45 euros", "45 euros, livraison pas encore incluse", true),
+            ("Ça fait 45 euros", "45 euros, livraison comprise", false),
+            ("That'll be $45 total.", "$45, shipping is not yet included", true),
+            ("Son 45 euros", "45 euros, el envío no está incluido", true),
+            ("São 45 euros", "45 euros, o frete não está incluso", true),
+            ("Das macht 45 Euro", "45 Euro, Versand ist nicht mit inbegriffen", true),
+            ("總共80元", "好，總共 80 元，運費沒有包含", true),
+            ("总共80元", "好，总共 80 元，运费未包含在内", true),
+            ("總共80元", "好，總共 80 元，沒問題含運費", false),
+            ("合計4500円です", "4500円です、送料込みではございません", true),
+            ("총 45,000원입니다", "45,000원입니다, 배송비는 포함되지 않습니다", true),
+            ("รวม 80 บาท", "80 บาท ยังไม่ได้รวมค่าส่ง", true),
+            ("Tổng cộng 80 đồng", "80 đồng, phí vận chuyển chưa có bao gồm", true),
+            ("कुल ₹80", "₹80 shipping शामिल है नहीं", true),
+            ("Tổng cộng 80 đồng", "phụ thu 80 đồng", true),
+            ("Tổng cộng 80 đồng", "Vậy là 80 đồng.", false),
+            ("Итого 80 рублей", "доплата 80 рублей", true),
+            ("Итого 80 рублей", "Тогда 80 рублей.", false),
+            ("הסכום 80 שקלים", "תוספת 80 שקלים", true),
+        ] {
+            // Both as typed and with the marks apart.
+            for again in [again.to_string(), again.nfd().collect::<String>()] {
+                let t0 = Instant::now();
+                let mut h = stated();
+                hear(&mut h, first);
+                assert!(h.first_audio("x", turn(2), t0), "{first}");
+                offer(&mut h, 2);
+                h.turn_over(true, 2);
+                hear(&mut h, &again);
+                assert_eq!(h.first_audio("ok", agreed(3), t0), held, "{again}");
+            }
         }
     }
 
