@@ -5933,6 +5933,11 @@
       "{state}"
     ]
   },
+  "ph_boot_wait": {
+    "where": "a line under the AI answering switch on the phone while it has just started and cannot switch yet. Not an error. English: Phone just started. Please wait.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "ph_switching": {
     "where": "a label or sentence in the console. English: Switching…",
     "who": "the owner",

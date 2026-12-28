@@ -880,6 +880,7 @@
     "ph_to_normal": "Switch to normal phone",
     "ph_to_ai": "Let the AI answer again",
     "ph_switching": "Switching…",
+    "ph_boot_wait": "Phone just started. Please wait.",
     "ph_to_normal_t": "Make {name} a normal phone?",
     "ph_to_normal_b": "Calls will ring. You answer them.",
     "ph_now_normal": "It is now a normal phone",

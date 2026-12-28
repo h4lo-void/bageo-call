@@ -880,6 +880,7 @@
     "ph_to_normal": "Auf normales Telefon umstellen",
     "ph_to_ai": "Wieder die KI annehmen lassen",
     "ph_switching": "Wird umgestellt…",
+    "ph_boot_wait": "Handy gerade eingeschaltet. Bitte warten.",
     "ph_to_normal_t": "„{name}“ auf normales Telefon umstellen?",
     "ph_to_normal_b": "Anrufe klingeln. Du gehst selbst ran.",
     "ph_now_normal": "Jetzt ein normales Telefon",

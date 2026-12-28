@@ -880,6 +880,7 @@
     "ph_to_normal": "改成普通手机",
     "ph_to_ai": "改回 AI 接听",
     "ph_switching": "切换中…",
+    "ph_boot_wait": "手机刚开机，请稍等",
     "ph_to_normal_t": "把“{name}”改成普通手机？",
     "ph_to_normal_b": "来电会响，要自己接。",
     "ph_now_normal": "已改成普通手机",
