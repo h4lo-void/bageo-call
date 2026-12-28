@@ -10366,11 +10366,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "faq_cancel_notice": {
-    "where": "the phone question book. English: Notice to cancel",
-    "who": "the owner",
-    "placeholders": []
-  },
   "faq_closed": {
     "where": "the phone question book. English: Closed",
     "who": "the owner",

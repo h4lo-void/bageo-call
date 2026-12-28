@@ -1028,8 +1028,11 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 #sp-faq input:not([type=checkbox]):not([type=radio]):focus,#sp-faq textarea:focus,#sp-faq select:focus{scroll-margin-block:28vh}
 #sp-faq .field{position:relative;display:block;min-inline-size:0;inline-size:100%}
 #sp-faq .field>input,#sp-faq input[type=time],#sp-faq input[type=date]{position:static !important;opacity:1 !important;inline-size:100%;width:100%;min-inline-size:0;min-block-size:48px;height:auto;pointer-events:auto}
-#sp-faq .faq-times{display:flex;flex-direction:column;align-items:stretch;gap:8px}
-#sp-faq .faq-times .field{flex:1 1 auto;inline-size:100%}
+#sp-faq .faq-times{display:flex;flex-wrap:wrap;gap:8px}
+#sp-faq .faq-times>div{flex:1 1 9em;min-inline-size:0}
+#sp-faq .bfld .field{margin:0}
+#sp-faq .faq-num{display:flex;align-items:center;gap:10px}
+#sp-faq .faq-num input,#sp-faq .bk-notice input:not([hidden]){inline-size:6.8rem;flex:0 0 auto}
 #sp-faq .bsw{display:flex;align-items:center;gap:12px;min-inline-size:0;overflow:visible}
 #sp-faq .bsw .switch{flex:0 0 auto;margin-inline:0;position:relative}
 #sp-faq .faq-warn{background:color-mix(in srgb, var(--warn, #c47b00) 16%, var(--panel, var(--bg)));border:1px solid var(--warn, #c47b00)}
@@ -12734,6 +12737,13 @@ function faqField(label, el, hint) {
   if (hint) box.append(h("div", { class: "help", text: hint }));
   return box;
 }
+function faqTimes(from, to) {
+  const side = (el, label) => h("div", {}, h("label", { for: el.id, text: label }), h("div", { class: "field border" }, el));
+  return h("div", { class: "faq-times", dir: "ltr" }, side(from, t("f_appt_from")), side(to, t("f_appt_to")));
+}
+function faqNumber(el, unit) {
+  return h("div", { class: "faq-num" }, el, h("span", { class: "muted", text: t(unit) }));
+}
 function faqRow(label, summary, onclick) {
   const btn = h("button", { type: "button", class: "srow", onclick }, h("span", { class: "sl", text: label }));
   const sv = h("span", { class: "sv" });
@@ -12844,6 +12854,7 @@ function faqApply(text) {
     if (el.type === "checkbox" || el.type === "radio") el.checked = v === "1";
     else el.value = v;
   });
+  if ($("faqCancel")) apptNoticeSync($("faqCancel"));
 }
 function faqMarkSnap() {
   const top = $("faqTop");
@@ -13122,7 +13133,7 @@ function faqDay(host, day, live) {
     const n = i + 1;
     const from = h("input", { type: "time", id: "faqFrom" + i, value: p[0] || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("faq_period") + " " + n + " " + t("f_appt_from") } });
     const to = h("input", { type: "time", id: "faqTo" + i, value: p[1] || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("faq_period") + " " + n + " " + t("f_appt_to") } });
-    box.append(h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("faq_period") + " " + n }), h("div", { class: "faq-times", dir: "ltr" }, h("div", { class: "field border" }, from), h("div", { class: "field border" }, to))));
+    box.append(h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("faq_period") + " " + n }), faqTimes(from, to)));
   });
   host.append(box);
   const err = h("div", { class: "banner bad", id: "faqDayErr", role: "alert", hidden: true });
@@ -13178,8 +13189,6 @@ function faqRules(host, live) {
     if (faqOutsideHours(rows)) host.append(faqBanner("warn", t("faq_outside")));
   }
   const rules = (faqData && faqData.rules) || {};
-  // appointment_cancel_notice_minutes belongs on another branch. The empty slot above late hold is where that field goes.
-  host.append(h("div", { id: "faqCancelNoticeSlot", hidden: true }));
   const late = faqCap(h("input", { type: "text", id: "faqLate", dir: "auto", value: rules.late_hold || "", disabled: !faqWritable() }), 80);
   const other = faqCap(h("textarea", { id: "faqOther", dir: "auto", value: rules.other || "", disabled: !faqWritable() }), 300);
   host.append(h("div", { class: "bcard" }, faqField(t("faq_late"), late), faqField(t("faq_other_rules"), other)));
@@ -13201,22 +13210,39 @@ function faqApptEditor(host, rows) {
     const n = i + 1;
     const from = h("input", { type: "time", id: "faqApptFrom" + i, value: row.from || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("f_appt_hours") + " " + n + " " + t("f_appt_from") } });
     const to = h("input", { type: "time", id: "faqApptTo" + i, value: row.to || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("f_appt_hours") + " " + n + " " + t("f_appt_to") } });
-    slots.append(h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("f_appt_hours") + " " + n }), h("div", { class: "faq-times", dir: "ltr" }, h("div", { class: "field border" }, from), h("div", { class: "field border" }, to))));
+    slots.append(h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("f_appt_hours") + " " + n }), faqTimes(from, to)));
   }
-  const len = h("input", { type: "number", id: "faqApptLen", min: "5", max: "480", step: "5", inputmode: "numeric", value: String(S.appointment_minutes || ""), disabled: !faqWritable() });
-  const gap = h("input", { type: "number", id: "faqApptGap", min: "0", max: "120", step: "5", inputmode: "numeric", value: String(S.appointment_buffer_minutes || 0), disabled: !faqWritable() });
-  const soon = h("input", { type: "number", id: "faqApptSoon", min: "0", max: "10080", step: "15", inputmode: "numeric", value: String(S.appointment_min_notice_minutes || 0), disabled: !faqWritable() });
-  const horizon = h("input", { type: "number", id: "faqApptHor", min: "1", max: "365", step: "1", inputmode: "numeric", value: String(S.appointment_horizon_days || 30), disabled: !faqWritable() });
+  const len = h("input", { type: "number", id: "faqApptLen", min: "5", max: "480", step: "1", inputmode: "numeric", value: String(S.appointment_minutes || ""), disabled: !faqWritable() });
+  const gap = h("input", { type: "number", id: "faqApptGap", min: "0", max: "120", step: "1", inputmode: "numeric", value: String(S.appointment_buffer_minutes || 0), disabled: !faqWritable() });
+  const soon = h("input", { type: "number", id: "faqApptSoon", min: "0", max: "10080", step: "1", inputmode: "numeric", value: String(S.appointment_min_notice_minutes || 0), disabled: !faqWritable() });
+  const horizon = h("input", { type: "number", id: "faqApptHor", min: "1", max: "180", step: "1", inputmode: "numeric", value: String(S.appointment_horizon_days || 30), disabled: !faqWritable() });
   host.append(h("div", { class: "bcard" },
     h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("f_appt_days") }), box),
     slots,
-    faqField(t("f_appt_len"), len),
-    faqField(t("f_appt_buffer"), gap),
-    faqField(t("f_appt_notice"), soon),
-    faqField(t("f_appt_horizon"), horizon)));
+    faqField(t("f_appt_len"), faqNumber(len, "unit_minutes")),
+    faqField(t("f_appt_buffer"), faqNumber(gap, "unit_minutes")),
+    faqField(t("f_appt_notice"), faqNumber(soon, "unit_minutes")),
+    faqField(t("f_appt_horizon"), faqNumber(horizon, "unit_days")),
+    S.appointment_caller_changes ? faqCancelField() : ""));
   if (faqSameHours() && faqWritable()) {
     host.append(h("p", {}, h("button", { type: "button", class: "link", dataset: { allow: "1" }, text: t("faq_copy_hours"), onclick: faqCopyHours })));
   }
+}
+// The same number and unit as in the booking settings.
+function faqCancelField() {
+  const el = $("f-appointment_cancel_notice_minutes").cloneNode(true);
+  el.id = "faqCancel";
+  delete el.dataset.k;
+  el.removeAttribute("aria-labelledby");
+  el.setAttribute("aria-label", t("f_appt_cancel_notice"));
+  const num = el.querySelector(".bk-n"), unit = el.querySelector(".bk-u");
+  num.id = "faqCancelN";
+  unit.id = "faqCancelU";
+  num.disabled = unit.disabled = !faqWritable();
+  unit.addEventListener("change", () => apptNoticeSync(el));
+  const box = h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("f_appt_cancel_notice") }), el, h("div", { class: "field-err", hidden: true }));
+  apptFillNotice(el, S.appointment_cancel_notice_minutes);
+  return box;
 }
 function faqSameHours() {
   const week = ((faqData && faqData.hours && faqData.hours.week) || []).filter((d) => d && !d.closed && d.periods && d.periods.length);
@@ -13251,10 +13277,23 @@ function faqApptPatch() {
   for (let i = 0; i < 2; i++) {
     const from = $("faqApptFrom" + i).value;
     const to = $("faqApptTo" + i).value;
-    if ((from && !to) || (!from && to)) return { error: "half" };
-    if (from && to) slots.push({ days, from, to });
+    if (!from && !to) continue;
+    if (!apptRangeOk(from, to)) return { error: t("appt_err_hours") };
+    slots.push({ days, from, to });
+  }
+  if (!days) return { error: t("appt_err_days") };
+  if (!slots.length) return { error: t("appt_err_hours") };
+  for (const [id, unit] of [["faqApptLen", "minute"], ["faqApptGap", "minute"], ["faqApptSoon", "minute"], ["faqApptHor", "day"]]) {
+    const el = $(id);
+    if (el.value === "" || !el.checkValidity()) return { error: t("appt_range_dur", { min: fmtUnit(Number(el.min), unit), max: fmtUnit(Number(el.max), unit) }) };
+  }
+  const cancel = $("faqCancel") ? { appointment_cancel_notice_minutes: apptNoticeValue($("faqCancel")) } : {};
+  if (cancel.appointment_cancel_notice_minutes === null) {
+    const day = $("faqCancelU").value === "day";
+    return { error: t("appt_range_dur", { min: fmtUnit(1, day ? "day" : "hour"), max: fmtUnit(day ? 30 : 720, day ? "day" : "hour") }) };
   }
   return {
+    ...cancel,
     appointment_hours: slots,
     appointment_minutes: Number($("faqApptLen").value) || 0,
     appointment_buffer_minutes: Number($("faqApptGap").value) || 0,
@@ -13277,7 +13316,7 @@ async function faqSaveRules() {
   if (faqBusy) return;
   const keep = faqCapture();
   const patch = faqApptPatch();
-  if (patch && patch.error) { faqShowStay(t("faq_err_time")); faqApply(keep); return; }
+  if (patch && patch.error) { faqShowStay(patch.error); faqApply(keep); return; }
   let setOk = true;
   if (patch) {
     try { await faqPutSettings(patch); } catch (_) { setOk = false; }
@@ -13658,7 +13697,7 @@ const FAQ_SET_KEYS = {
   appointment_min_notice_minutes: "f_appt_notice",
   appointment_horizon_days: "f_appt_horizon",
   about_parcel: "ab_parcel",
-  appointment_cancel_notice_minutes: "faq_cancel_notice",
+  appointment_cancel_notice_minutes: "f_appt_cancel_notice",
 };
 function faqBytes(text) {
   return new TextEncoder().encode(String(text || "")).length;
@@ -13748,7 +13787,7 @@ async function faqPreviewGo() {
   } finally { faqBusy = false; }
 }
 function faqSetLabel(key) {
-  const map = { appointment_hours: "f_appt_hours", appointment_minutes: "f_appt_len", appointment_buffer_minutes: "f_appt_buffer", appointment_min_notice_minutes: "f_appt_notice", appointment_horizon_days: "f_appt_horizon", about_parcel: "ab_parcel", appointment_cancel_notice_minutes: "faq_cancel_notice" };
+  const map = { appointment_hours: "f_appt_hours", appointment_minutes: "f_appt_len", appointment_buffer_minutes: "f_appt_buffer", appointment_min_notice_minutes: "f_appt_notice", appointment_horizon_days: "f_appt_horizon", about_parcel: "ab_parcel", appointment_cancel_notice_minutes: "f_appt_cancel_notice" };
   const k = map[key];
   return k && hasText(k) ? t(k) : key;
 }
@@ -13768,6 +13807,9 @@ function faqHourText(v) {
 }
 function faqSetShown(key, v) {
   if (key === "appointment_hours") return faqHourText(v);
+  if (key === "appointment_cancel_notice_minutes" && !Number(v)) return t("f_appt_cancel_none");
+  if (/minutes$/.test(key) && v >= 1440 && v % 1440 === 0) return fmtUnit(v / 1440, "day");
+  if (/minutes$/.test(key) && v >= 60 && v % 60 === 0) return fmtUnit(v / 60, "hour");
   if (/minutes$/.test(key)) return fmtUnit(Number(v) || 0, "minute");
   if (key === "appointment_horizon_days") return fmtUnit(Number(v) || 0, "day");
   return v == null ? "" : String(v);
@@ -13815,7 +13857,6 @@ function faqImportPreview(host) {
     host.append(faqBanner("", t("m_autosaved")));
     if (faqApplied.settings_failed && faqApplied.settings_failed.length) host.append(faqBanner("warn", t("faq_part_set")));
     if (faqApplied.closures_failed) host.append(faqBanner("warn", t("faq_part_off")));
-    if (faqApplied.settings_skipped && faqApplied.settings_skipped.length) host.append(faqBanner("", t("faq_rejected")));
     if (faqApplied.undo) host.append(h("p", {}, h("button", { type: "button", class: "btn", id: "faqUndoBtn", text: t("faq_undo"), onclick: () => faqUndo() })));
     if (faqNote) host.append(faqBanner("", faqNote));
     return;
