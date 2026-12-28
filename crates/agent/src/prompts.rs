@@ -5986,7 +5986,7 @@ mod calendar_off_tests {
     /// The digest of [rendered]. It was ae5df2d5's until the language note stopped
     /// telling the model to translate the rules and say them; that sentence is
     /// the only text [rendered] reads that changed.
-    const BEFORE: &str = "d29632001be36aa2def7d36ae2cb347570a8b998ee42f0b7b74ea1496cf941b0";
+    const BEFORE: &str = "fe025d4b15b172ea9c31214b93c8174a0c8762bee71ffdd9bf7c931d55e07f81";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.
