@@ -469,6 +469,10 @@ pub struct RuntimeSettings {
     /// How long before the booking that text goes, minutes (60–10080).
     #[serde(default = "default_appointment_remind_minutes")]
     pub appointment_remind_minutes: u32,
+    /// How long before the start a caller may still cancel or move their booking
+    /// by themselves, minutes (0-43200); 0 = no limit.
+    #[serde(default)]
+    pub appointment_cancel_notice_minutes: u32,
     /// Who the AI is on the calls it makes for the owner ([`crate::errands`]):
     /// `assistant` (the owner's assistant; default) or `owner` (the owner
     /// in person). Each errand may pick its own.
@@ -1121,6 +1125,10 @@ fn clamp_appointment_horizon(v: u32) -> u32 {
 
 fn clamp_appointment_remind(v: u32) -> u32 {
     v.clamp(60, 10080)
+}
+
+fn clamp_appointment_cancel_notice(v: u32) -> u32 {
+    v.min(43200)
 }
 
 fn read_appointment_hours<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<crate::booking::Hours>>, D::Error> {
@@ -2063,6 +2071,7 @@ impl RuntimeSettings {
             appointment_caller_changes: false,
             appointment_remind_sms: false,
             appointment_remind_minutes: default_appointment_remind_minutes(),
+            appointment_cancel_notice_minutes: 0,
             errand_identity: sanitize_errand_identity(&env_or("ERRAND_IDENTITY", "assistant")),
             errand_booking_name: sanitize_errand_booking_name(&env_or("ERRAND_BOOKING_NAME", "")),
             errand_callback_number: sanitize_errand_callback_number(&env_or("ERRAND_CALLBACK_NUMBER", "")),
@@ -2794,6 +2803,7 @@ impl RuntimeSettings {
             appointment_caller_changes,
             appointment_remind_sms,
             appointment_remind_minutes,
+            appointment_cancel_notice_minutes,
             ui_password_prompted,
             talk_style_level,
             update_check,
@@ -2844,6 +2854,7 @@ impl RuntimeSettings {
         self.appointment_event_reminder_minutes = clamp_appointment_lead(self.appointment_event_reminder_minutes);
         self.appointment_horizon_days = clamp_appointment_horizon(self.appointment_horizon_days);
         self.appointment_remind_minutes = clamp_appointment_remind(self.appointment_remind_minutes);
+        self.appointment_cancel_notice_minutes = clamp_appointment_cancel_notice(self.appointment_cancel_notice_minutes);
         self.knowledge_notes = crate::prompts::sanitize_knowledge(&self.knowledge_notes);
         self.contact_knowledge_notes = crate::prompts::sanitize_knowledge(&self.contact_knowledge_notes);
         self.owner_aliases = clean_owner_aliases(&self.owner_aliases, &self.owner_name);
@@ -3389,6 +3400,8 @@ struct Overrides {
     appointment_remind_sms: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     appointment_remind_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appointment_cancel_notice_minutes: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     errand_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4871,6 +4884,8 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     p_bool(patch, "appointment_remind_sms", &mut ov.appointment_remind_sms);
     p_u32(patch, "appointment_remind_minutes", &mut ov.appointment_remind_minutes);
     ov.appointment_remind_minutes = ov.appointment_remind_minutes.map(clamp_appointment_remind);
+    p_u32(patch, "appointment_cancel_notice_minutes", &mut ov.appointment_cancel_notice_minutes);
+    ov.appointment_cancel_notice_minutes = ov.appointment_cancel_notice_minutes.map(clamp_appointment_cancel_notice);
     p_string(patch, "errand_identity", &mut ov.errand_identity);
     if let Some(v) = ov.errand_identity.take() {
         ov.errand_identity = Some(sanitize_errand_identity(&v));
@@ -6505,6 +6520,25 @@ mod tests {
         assert_eq!(rt.appointment_hours[0].days, "2");
         std::fs::write(&path, r#"{"appointment_hours":7}"#).unwrap();
         assert_eq!(SettingsStore::load(base).snapshot().appointment_hours, crate::booking::default_hours());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_cancel_notice_is_off_by_default_and_at_most_thirty_days() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-cancel-notice-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        assert_eq!(store.snapshot().appointment_cancel_notice_minutes, 0);
+        assert_eq!(store.masked_json()["appointment_cancel_notice_minutes"], 0);
+        let set = |v: serde_json::Value| store.apply_patch(&json!({ "appointment_cancel_notice_minutes": v })).unwrap().appointment_cancel_notice_minutes;
+        assert_eq!(set(json!(1440)), 1440);
+        assert_eq!(set(json!(43200)), 43200);
+        assert_eq!(set(json!(43201)), 43200);
+        assert_eq!(set(json!(-5)), 43200);
+        assert_eq!(set(json!(0)), 0);
+        assert_eq!(SettingsStore::load(base).snapshot().appointment_cancel_notice_minutes, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

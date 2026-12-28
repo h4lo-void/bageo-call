@@ -252,6 +252,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "appointments_cal_change_tell_cancelled",
                 "appointments_cal_change_tell_late",
                 "appointments_cal_change_tell_not_done",
+                "appointments_cal_change_tell_past_deadline",
                 "appointments_cal_change_tell_taken",
                 "appointments_cal_change_tell_waits_yes",
                 "appointments_cal_change_ask_back",
