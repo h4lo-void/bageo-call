@@ -4948,7 +4948,9 @@ mod tests {
             assert!(end.contains("once it is settled, or when nothing was to be decided, never say it is not decided"), "{end}");
         }
         let agreed = owner_reply_about(&b, &OwnerReply::Approved, &q, &p).to_string().to_lowercase();
-        assert!(!agreed.contains("not decided"), "{agreed}");
+        // What they said yes to is settled; only what the other side changes afterwards is not.
+        let settled = agreed.split("nothing else is agreed").next().unwrap();
+        assert!(settled.len() < agreed.len() && !settled.contains("not decided"), "{agreed}");
     }
 
     /// The plan's §4.1 example reads as a brief, and a brief round-trips.
