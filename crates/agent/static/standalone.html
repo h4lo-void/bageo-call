@@ -1700,6 +1700,16 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
             <div class="bfld" id="shopModeNameField" hidden><label for="shopModeName" data-i18n="f_shop_name"></label>
               <input type="text" id="shopModeName" data-k="shop_name" data-t="text" maxlength="40" dir="auto" data-i18n-ph="f_shop_name_ph" />
               <div class="help" id="shopNoScam" data-i18n="f_shop_no_scam"></div></div>
+            <div class="bfld" id="openingField">
+              <div class="with-btn">
+                <label for="openingLine"><span data-i18n="f_opening"></span> <small id="openingNow" class="muted"></small></label>
+                <button type="button" class="btn xs" id="btnOpeningHear" data-i18n="b_opening_hear"></button>
+              </div>
+              <input type="text" id="openingLine" dir="auto" autocomplete="off" enterkeyhint="done" aria-describedby="openingAi" />
+              <div class="help" id="openingAi" hidden data-i18n="f_opening_ai"></div>
+              <div class="pv"><span class="pv-status" id="pvOpeningStatus" aria-live="polite"></span></div>
+              <audio id="pvOpeningAudio" controls preload="none" hidden></audio>
+            </div>
           </div>
         </div>
 
@@ -3741,6 +3751,7 @@ function hasPendingChanges() {
       if (promptDraft.assistant.trim() !== String(base.gemini_assistant_prompt || "")) return true;
       continue;
     }
+    if (openingDirty()) return true;
     if (!isNumberInputValid(el)) { const typed = curValue(el); if (typed !== null && JSON.stringify(typed) !== JSON.stringify(base[k])) return true; continue; }
     const val = curValue(el);
     if (val === null || ((k === "language" || k === "notify_language") && val === "__more__")) continue;
@@ -8357,6 +8368,7 @@ async function saveCurrentSettings(explicitClick, blurInputs) {
     patch.notify_channels = chans.map(chanPayload);
     hadDirtyChans = true;
   }
+  Object.assign(patch, openingPatch());
 
   const simSaves = [];
   if (settingsSub === "adv") {
@@ -9673,7 +9685,7 @@ $("btnChanAdd").addEventListener("click", () => {
 const pvSeq = new WeakMap();
 // The words under a player follow the player: playing, paused, finished.
 const pvMeta = new WeakMap();
-for (const id of ["pvVoiceAudio", "pvAmbAudio", "pvRejectAudio"]) {
+for (const id of ["pvVoiceAudio", "pvAmbAudio", "pvRejectAudio", "pvOpeningAudio"]) {
   const au = $(id);
   const say = (key) => { const m = pvMeta.get(au); if (m && !au.hidden) { m.statusEl.className = "pv-status"; m.statusEl.textContent = t(key, { what: m.what }); } };
   au.addEventListener("playing", () => { const m = pvMeta.get(au); if (m) m.failed = false; say("pv_playing"); });
@@ -9888,6 +9900,25 @@ $("ambFile").addEventListener("change", () => {
 $("ambName").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("btnAmbUp").click(); }
 });
+$("openingLine").addEventListener("compositionstart", () => { openingComposing = true; });
+$("openingLine").addEventListener("compositionend", () => { openingComposing = false; syncOpeningDraft(); $("openingLine").value = clipOpening($("openingLine").value); showOpening(); queueOpeningSave(); });
+$("openingLine").addEventListener("input", () => { if (!openingComposing) { syncOpeningDraft(); const el = $("openingLine"); const next = clipOpening(el.value); if (el.value !== next) { const at = el.selectionStart; el.value = next; try { el.setSelectionRange(at, at); } catch (_) {} } } showOpening(); queueOpeningSave(); });
+$("shopModeName").addEventListener("input", () => showOpening());
+$("btnOpeningHear").addEventListener("click", () => {
+  const text = openingHearText();
+  if (!text) return;
+  const btn = $("btnOpeningHear");
+  btn.dataset.making = "1";
+  playPreview({ clip: "opening", voice: $("f-gemini_voice_name").value, lang: openingCallLang(), text, make: "true" }, $("pvOpeningStatus"), $("pvOpeningAudio"), t("f_opening"), [btn]).finally(() => { delete btn.dataset.making; showOpening(); });
+});
+function queueOpeningSave() {
+  const patch = openingPatch();
+  Object.assign(pendingPatch, patch);
+  applyOptimisticPatch(patch);
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => savePatch({}, true), 450);
+  queueSaveBtn();
+}
 $("btnPvReject").addEventListener("click", () => {
   const voice = $("f-reject_voice_name").value || $("f-gemini_voice_name").value;
   playPreview({ clip: "reject", voice, lang: pvLang(), text: $("f-reject_text").value }, $("pvRejectStatus"), $("pvRejectAudio"), voice, [$("btnPvReject")]);
@@ -10249,6 +10280,143 @@ for (const el of form.querySelectorAll('[data-t="dur"][data-on]')) {
 // Populate & Wire Settings Form
 let promptDraft = { assistant: "", persona: "" };
 let promptStyleShown = "assistant";
+let openingDraft = { opening_persona: "", opening_assistant: "", opening_shop_persona: "", opening_shop_assistant: "" };
+let openingShown = "opening_assistant";
+let openingComposing = false;
+const OPENING_KEYS = ["opening_persona", "opening_assistant", "opening_shop_persona", "opening_shop_assistant"];
+function openingDrop(ch) {
+  const c = ch.codePointAt(0);
+  if (c <= 31 || (c >= 127 && c <= 159)) return true;
+  return "\"「」『』“”«»‹›{}".includes(ch) || c === 0x200B || c === 0x200E || c === 0x200F || c === 0x2028 || c === 0x2029 || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069) || c === 0xFEFF;
+}
+function openingWide(ch) {
+  const c = ch.codePointAt(0);
+  return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE10 && c <= 0xFE19) || (c >= 0xFE30 && c <= 0xFE6F) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x20000 && c <= 0x3FFFD) || (c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF);
+}
+// As typed: no trimming, or a space could not be typed between two words.
+function clipOpening(raw) {
+  const kept = Array.from(String(raw || "")).filter((ch) => !openingDrop(ch)).slice(0, 1920).join("");
+  const seg = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+  const parts = seg ? Array.from(seg.segment(kept), (s) => s.segment) : Array.from(kept);
+  let out = "", units = 0, chars = 0;
+  for (const g of parts) {
+    const n = Array.from(g).length, w = openingWide(g) ? 2 : 1;
+    if (chars + n > 1920 || units + w > 120) break;
+    out += g; chars += n; units += w;
+  }
+  return out;
+}
+function openingHasSpeech(s) {
+  const t = String(s || "");
+  try { return /[\p{Alphabetic}\p{Number}\p{Extended_Pictographic}]/u.test(t); }
+  catch (e) { return /[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/.test(t); }
+}
+const cleanOpening = (raw) => { const t = clipOpening(raw).trim(); return openingHasSpeech(t) ? t : ""; };
+function openingShopOn() {
+  const sw = $("shopModeOn");
+  return sw ? !!sw.checked : !!(S && S.shop_mode);
+}
+function openingKey() {
+  const who = pickedStyle() === "persona" ? "persona" : "assistant";
+  return openingShopOn() ? "opening_shop_" + who : "opening_" + who;
+}
+function openingLegacy() {
+  const lang = ($("f-language") && $("f-language").value) || (S && S.language) || "";
+  return !!(S && S.gemini_persona_mode === false && lang === "zh-TW");
+}
+function openingCallLang() {
+  const lang = ($("f-language") && $("f-language").value) || (S && S.language) || "";
+  return lang === "__more__" ? (S && S.language) || "" : lang;
+}
+function openingLinesFor(lang) {
+  const all = S && S.opening_shop_lines_by_lang;
+  if (all && all[lang]) return all[lang];
+  if (S && S.language === lang) return S.opening_shop_lines;
+  return null;
+}
+function openingPlaceholder() {
+  const lang = openingCallLang();
+  const lines = openingLinesFor(lang);
+  if (!openingShopOn() || !lines) return t("f_opening_ph");
+  const yue = S.home_speak === "yue" && String(lang).startsWith("zh");
+  const who = pickedStyle() === "persona" ? "persona" : "assistant";
+  const pack = lines[(yue ? "yue_" : "") + who] || {};
+  const nameEl = $("shopModeName");
+  const name = (nameEl ? nameEl.value : (S.shop_name || "")).trim();
+  const tpl = name && pack.named ? String(pack.named).split("{shop}").join(name) : (pack.plain || "");
+  return tpl || t("f_opening_ph");
+}
+function openingMentionsAi(lang, text) {
+  const words = S && S.opening_ai_words && S.opening_ai_words[lang];
+  if (!words || !words.length) return true;
+  const lower = String(text || "").toLowerCase();
+  return words.some((w) => {
+    const word = String(w);
+    if (!word) return false;
+    if (openingWide(word)) return String(text || "").includes(word);
+    const want = word.toLowerCase();
+    let rest = lower;
+    while (rest.includes(want)) {
+      const i = rest.indexOf(want);
+      const before = i === 0 ? "" : rest[i - 1];
+      const after = rest[i + want.length] || "";
+      const letter = (ch) => ch && /[A-Za-z\u00C0-\u024F]/.test(ch);
+      if (!letter(before) && !letter(after)) return true;
+      rest = rest.slice(i + want.length);
+    }
+    return false;
+  });
+}
+function syncOpeningDraft() {
+  const el = $("openingLine");
+  if (!el || !openingShown) return;
+  openingDraft[openingShown] = openingComposing ? el.value : cleanOpening(el.value);
+}
+function openingHearText() {
+  const typed = cleanOpening($("openingLine") ? $("openingLine").value : "");
+  if (typed) return typed;
+  const ph = openingPlaceholder();
+  return ph === t("f_opening_ph") ? "" : ph;
+}
+function showOpening() {
+  const el = $("openingLine"), box = $("openingField");
+  if (!el || !box) return;
+  if (openingLegacy()) { box.hidden = true; return; }
+  box.hidden = false;
+  const key = openingKey();
+  if (key !== openingShown) { syncOpeningDraft(); openingShown = key; }
+  if (document.activeElement !== el) el.value = openingDraft[key] || "";
+  el.placeholder = openingPlaceholder();
+  const now = $("openingNow");
+  if (now) {
+    const who = t(pickedStyle() === "persona" ? "style_persona" : "style_assistant");
+    const extra = openingShopOn() ? " · " + t("f_shop_mode") : "";
+    now.textContent = t("f_opening_now", { who: who + extra });
+  }
+  const warn = $("openingAi");
+  const blank = !cleanOpening(el.value);
+  if (warn) warn.hidden = pickedStyle() === "persona" || blank || openingMentionsAi(openingCallLang(), el.value);
+  if (warn && warn.hidden) el.removeAttribute("aria-describedby");
+  else el.setAttribute("aria-describedby", "openingAi");
+  const btn = $("btnOpeningHear");
+  if (btn) btn.setAttribute("aria-label", t("b_opening_hear") + " " + t("f_opening"));
+  if (btn && !btn.dataset.making) btn.disabled = !openingHearText();
+}
+function openingDirty() {
+  syncOpeningDraft();
+  return OPENING_KEYS.some((k) => (openingDraft[k] || "") !== String((S && S[k]) || ""));
+}
+function openingPatch() {
+  syncOpeningDraft();
+  const patch = {};
+  for (const k of OPENING_KEYS) if ((openingDraft[k] || "") !== String((S && S[k]) || "")) patch[k] = openingDraft[k] || "";
+  return patch;
+}
+function loadOpeningDraft() {
+  for (const k of OPENING_KEYS) openingDraft[k] = String((S && S[k]) || "");
+  openingShown = openingKey();
+  showOpening();
+}
 const syncPromptDraft = () => { promptDraft[promptStyleShown] = $("f-gemini_persona_prompt").value; };
 const curDefaultPrompt = () => (S && S.default_prompts && S.default_prompts[pickedStyle()]) || (S && S.default_prompt) || "";
 const curDefaultTemplate = () => (S && S.default_prompt_templates && S.default_prompt_templates[pickedStyle()]) || (S && S.default_prompt_template) || curDefaultPrompt();
@@ -10471,6 +10639,7 @@ function syncDynamicSettingsUi() {
   $("tsBox").querySelectorAll(".bts-phone").forEach((el) => { el.style.display = asMe ? "" : "none"; });
   $("tsBox").querySelectorAll(".bts-headset").forEach((el) => { el.style.display = asMe ? "none" : ""; });
   $("shopModeNameField").hidden = !$("shopModeOn").checked;
+  showOpening();
   // The owner's own prompt replaces the talk style and shop mode.
   const custom = $("f-gemini_persona_prompt").value.trim();
   // Bageo also knows a saved copy of an older or other-language built-in prompt.
@@ -10630,6 +10799,7 @@ function populate() {
     for (const sec of ["gemini_api_key", "gemini_api_keys_backup", "summary_api_key", "backup_password"]) refreshSecret(sec);
     promptDraft = { assistant: String(S.gemini_assistant_prompt || ""), persona: String(S.gemini_persona_prompt || "") };
     promptStyleShown = pickedStyle();
+    loadOpeningDraft();
     $("f-gemini_persona_prompt").value = promptDraft[promptStyleShown];
     $("defaultPrompt").textContent = curDefaultPrompt();
     $("sumReady").className = "tag " + (S.summary_ready ? "ok" : "warn");
@@ -10760,6 +10930,7 @@ $("f-language").addEventListener("change", () => {
   tsRender(true);
   offerPackOnPick($("f-language").value);
   lpRender();
+  showOpening(); // the opening follows the language on the form
 });
 $("f-notify_language").addEventListener("change", () => {
   if ($("f-notify_language").value) offerPackOnPick($("f-notify_language").value);
@@ -11135,7 +11306,7 @@ const bkTicked = (host) => Array.from(host.querySelectorAll("input:checked"), (b
 // Settings with the owner's name or notes in them (empty unless the owner wrote them; Bageo checks a
 // few more and says so): such settings are personal data like keys and people.
 const BK_PERSONAL = ["owner_name", "owner_aliases", "owner_status_text", "about_work", "about_say", "about_avoid", "about_parcel",
-  "about_extra", "shop_name", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
+  "about_extra", "shop_name", "opening_persona", "opening_assistant", "opening_shop_persona", "opening_shop_assistant", "knowledge_notes", "contact_knowledge_notes", "gemini_persona_prompt", "gemini_assistant_prompt", "reject_text",
   "name_corrections", "spam_blocklist"];
 const bkFilled = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : false);
 function bkPlainRisky(items) {

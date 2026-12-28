@@ -104,12 +104,61 @@ pub(super) fn persona_kick_with_local(
     region: Option<crate::country_profile::Region>,
     prompt_lang: crate::locale::Lang,
 ) -> String {
-    let active = crate::locale::active();
-    let text = match &active.shop {
-        Some(shop) => crate::prompts::kick_open_shop(shop, active.lang, prompt_lang, active.assistant, opening, local, from_abroad, region),
-        None => persona_kick_text(active.lang, active.assistant, opening, local, from_abroad, region, prompt_lang),
+    // A call reads the opening it started with. Outside a call (and before
+    // settings have published one) the live switches are read, so a test that
+    // never saved settings is unchanged.
+    let text = match crate::call_snap::in_call().filter(|s| s.opening.set) {
+        Some(snap) => kick_from_opening(&snap.opening, opening, local, from_abroad, region, prompt_lang),
+        None => {
+            let active = crate::locale::active();
+            match &active.shop {
+                Some(shop) => crate::prompts::kick_open_shop(shop, active.lang, prompt_lang, active.assistant, opening, local, from_abroad, region),
+                None => persona_kick_text(active.lang, active.assistant, opening, local, from_abroad, region, prompt_lang),
+            }
+        }
     };
     crate::prompts::client_turn(&text)
+}
+
+/// The opening of a call that has one frozen in its snapshot. A line the owner
+/// wrote is said as written. A blank line in shop mode is the shop's greeting
+/// even when the owner's own prompt is in use (`shop()` would be None then).
+fn kick_from_opening(
+    saved: &crate::call_snap::Opening,
+    opening: Option<crate::locale::Lang>,
+    local: Option<&crate::prompts::LocalHello>,
+    from_abroad: bool,
+    region: Option<crate::country_profile::Region>,
+    prompt_lang: crate::locale::Lang,
+) -> String {
+    if !saved.line.is_empty() {
+        return crate::prompts::kick_open_own(
+            &saved.line,
+            &saved.shop_name,
+            saved.shop,
+            saved.lang,
+            prompt_lang,
+            saved.assistant,
+            crate::locale::active().owner_admits_ai,
+            opening,
+            local,
+            from_abroad,
+            region,
+        );
+    }
+    if saved.shop {
+        return crate::prompts::kick_open_shop(
+            &saved.shop_name,
+            saved.lang,
+            prompt_lang,
+            saved.assistant,
+            opening,
+            local,
+            from_abroad,
+            region,
+        );
+    }
+    persona_kick_text(saved.lang, saved.assistant, opening, local, from_abroad, region, prompt_lang)
 }
 
 /// [persona_kick_with_local]'s instruction for the setting's language `lang`
