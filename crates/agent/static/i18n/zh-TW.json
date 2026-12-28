@@ -906,6 +906,7 @@
     "ph_to_normal": "改成一般手機",
     "ph_to_ai": "改回 AI 接聽",
     "ph_switching": "切換中…",
+    "ph_boot_wait": "手機剛開機，請稍等",
     "ph_to_normal_t": "把「{name}」改成一般手機？",
     "ph_to_normal_b": "來電會響，要自己接。",
     "ph_now_normal": "已改成一般手機",

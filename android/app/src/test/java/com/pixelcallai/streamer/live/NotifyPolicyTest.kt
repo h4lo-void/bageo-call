@@ -849,4 +849,35 @@ class NotifyPolicyTest {
         assertEquals(LocalNotices.OpenTarget("errands", ""), LocalNotices.openTarget(NotifyEvent.ERRAND_RESULT, "", "rec_demo_1", "errand9", "q1"))
         assertEquals(LocalNotices.OpenTarget("errands", ""), LocalNotices.openTarget(NotifyEvent.AI_QUESTION, "", "", "a')+b", "q1"))
     }
+
+    @Test
+    fun the_next_question_of_an_errand_alerts_again_and_only_a_resend_is_quiet() {
+        val seen = NotifyRules.AlertedTags()
+        val tag = LocalNotices.questionTag("errand9")
+        fun repeat(question: String, posted: String?, alerted: NotifyRules.AlertedTags? = seen) =
+            LocalNotices.isRepeat(NotifyEvent.AI_QUESTION, tag, question, posted, alerted)
+
+        assertFalse(repeat("q1", null))
+        assertTrue(repeat("q1", "q1"))
+        assertFalse(repeat("q2", "q1"))
+        assertTrue(repeat("q2", "q2"))
+        // Dealt with and gone from the shade: sent again, it stays quiet.
+        assertTrue(repeat("q1", null))
+        assertTrue(repeat("q2", null))
+        // Still up from before the app was restarted.
+        assertTrue(repeat("q3", "q3", NotifyRules.AlertedTags()))
+        // No question id: rather alert.
+        assertFalse(repeat("", ""))
+        assertFalse(repeat(" ", "q2"))
+        // A replay is quiet whenever a notice of the errand is up.
+        assertTrue(repeat("q1", "q2", null))
+        assertFalse(repeat("q1", null, null))
+
+        // A summary still goes by its tag alone.
+        val summary = LocalNotices.summaryTag(NotifyEvent.SUMMARY, "rec_demo_1")
+        fun again(posted: String?) = LocalNotices.isRepeat(NotifyEvent.SUMMARY, summary, "", posted, seen)
+        assertFalse(again(null))
+        assertTrue(again(null))
+        assertTrue(LocalNotices.isRepeat(NotifyEvent.SUMMARY, summary, "", "", NotifyRules.AlertedTags()))
+    }
 }

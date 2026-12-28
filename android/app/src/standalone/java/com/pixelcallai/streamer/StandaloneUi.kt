@@ -152,6 +152,12 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
+    private val holdListener = Runnable {
+        activity.runOnUiThread {
+            if (!activity.isDestroyed) pushNativeState()
+        }
+    }
+
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (activity.isDestroyed) return
@@ -266,6 +272,7 @@ class StandaloneUi(private val activity: Activity) {
         PhoneModeManager.reconcileLocalMirror(activity)
         PhoneModeManager.addListener(modeListener)
         PhoneModeManager.addResultListener(resultListener)
+        PhoneModeManager.addHoldListener(holdListener)
         if (Prefs.isAiCallEnabled(activity) && hasRequiredPerms()) {
             val screeningHeld =
                 activity.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
@@ -288,6 +295,7 @@ class StandaloneUi(private val activity: Activity) {
     fun onPause() {
         PhoneModeManager.removeListener(modeListener)
         PhoneModeManager.removeResultListener(resultListener)
+        PhoneModeManager.removeHoldListener(holdListener)
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(backPollRunnable)
     }
@@ -917,7 +925,8 @@ class StandaloneUi(private val activity: Activity) {
     private fun buildNativeStateJson(): JSONObject {
         val mode = PhoneModeManager.reconcileLocalMirror(activity)
         val ai = mode == Prefs.PHONE_MODE_AI
-        val switching = PhoneModeManager.isSwitching()
+        // During the boot wait the page shows that instead, also while a try is under way.
+        val switching = PhoneModeManager.isSwitching() && !PhoneModeManager.isBootHolding()
 
         val moduleOk = AnswerReadiness.moduleOk(activity)
         val permsOk = runtimePermissions.all { isGranted(it) }
@@ -978,6 +987,7 @@ class StandaloneUi(private val activity: Activity) {
             .put("mode", mode)
             .put("ai_enabled", ai)
             .put("switching", switching)
+            .put("boot_wait", PhoneModeManager.isBootHolding())
             .put("mode_error", errText)
             .put("mode_error_code", errCode)
             .put("mode_error_arg", errArg)
@@ -1244,23 +1254,26 @@ class StandaloneUi(private val activity: Activity) {
             }
         }
 
+        /**
+         * `"boot"` when the phone is still starting: the page shows the wait at once, not
+         * "Switching…". `"go"` for an ordinary switch.
+         */
         @JavascriptInterface
-        fun setAiMode(enable: Boolean) {
-            activity.runOnUiThread {
-                performHaptic("toggle")
-                Prefs.markManualModeSwitch(activity)
-                if (enable) {
-                    if (!hasRequiredPerms()) {
-                        pendingAutoAiAfterPerms = true
-                        requestMissingRuntimePermissions()
-                        pushNativeState()
-                        return@runOnUiThread
-                    }
-                    startModeSwitch(Prefs.PHONE_MODE_AI)
-                } else {
-                    startModeSwitch(Prefs.PHONE_MODE_NORMAL)
+        fun setAiMode(enable: Boolean): String {
+            if (enable && !hasRequiredPerms()) {
+                activity.runOnUiThread {
+                    performHaptic("toggle")
+                    Prefs.markManualModeSwitch(activity)
+                    pendingAutoAiAfterPerms = true
+                    requestMissingRuntimePermissions()
+                    pushNativeState()
                 }
+                return "go"
             }
+            Prefs.markManualModeSwitch(activity)
+            activity.runOnUiThread { performHaptic("toggle") }
+            val waiting = startModeSwitch(if (enable) Prefs.PHONE_MODE_AI else Prefs.PHONE_MODE_NORMAL)
+            return if (waiting) "boot" else "go"
         }
 
         @JavascriptInterface
@@ -1708,8 +1721,8 @@ class StandaloneUi(private val activity: Activity) {
         }, "bageo-contacts-sync").start()
     }
 
-    private fun startModeSwitch(target: String) {
-        PhoneModeManager.requestSwitch(
+    private fun startModeSwitch(target: String): Boolean {
+        val waiting = PhoneModeManager.requestSwitchAfterBoot(
             activity,
             target,
             callBusy = !PhoneModeManager.isPhoneIdle(activity),
@@ -1717,14 +1730,22 @@ class StandaloneUi(private val activity: Activity) {
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 if (result.ok && result.mode == Prefs.PHONE_MODE_AI && hasRequiredPerms()) {
-                    DialerRoleHelper.ensureRoles(activity)
+                    val settled = DialerRoleHelper.ensureRoles(activity)
                     CallAudioService.ensureArmed(activity)
+                    if (!settled && PhoneModeManager.withinBootWindow()) {
+                        PhoneModeManager.watchDialerAfterBoot(activity) {
+                            activity.runOnUiThread {
+                                if (!activity.isDestroyed) pushNativeState()
+                            }
+                        }
+                    }
                 }
                 pushNativeState()
                 refreshSoon()
             }
         }
-        pushNativeState()
+        activity.runOnUiThread { if (!activity.isDestroyed) pushNativeState() }
+        return waiting
     }
 
     private fun ringIsOn(): Boolean = try {

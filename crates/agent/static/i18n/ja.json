@@ -880,6 +880,7 @@
     "ph_to_normal": "通常のスマホにする",
     "ph_to_ai": "AI が出るように戻す",
     "ph_switching": "切り替え中…",
+    "ph_boot_wait": "起動したばかりです。少々お待ちください",
     "ph_to_normal_t": "「{name}」を通常のスマホにしますか？",
     "ph_to_normal_b": "着信が鳴り、自分で出ます。",
     "ph_now_normal": "通常のスマホにしました",
