@@ -401,6 +401,31 @@ async fn a_line_that_dropped_keeps_what_was_agreed_before() {
     }
 }
 
+/// Notes mode does not look at the calendar. The task is still there before the
+/// summary, nobody is told yet, and the summary does not make a second one.
+#[tokio::test]
+async fn a_notes_call_has_its_one_task_before_the_summary() {
+    let w = world("rw").await;
+    let (url, asked, go) = held_service(vec![Some(WRITTEN)]).await;
+    let (state, root) = state_with(&w, &url);
+    state.settings_store.apply_patch(&json!({ "appointment_sms": true, "appointment_calendar": false, "appointment_accept": "hold" })).unwrap();
+    let mut off = settings("hold");
+    off.appointment_calendar = false;
+    let s = appointments::ApptSession::for_call(&off, CALLER).unwrap();
+    agree(&s, &on(2, 10)).await;
+    let record = ended(&state, &s, &[], None).await;
+    ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(SAID.to_string())), Some(s.book.clone()), call_snap::for_this_call());
+    until("the summary is asked for", async || *asked.lock().unwrap() == 1).await;
+    assert_eq!(standing(&w).await, vec![(on(2, 10), "pending".to_string())]);
+    assert_eq!((w.cal.lock().unwrap().texts.len(), told(&w).await, w.cal.lock().unwrap().events.len()), (0, vec![0], 0));
+    go.add_permits(1);
+    until("the notes", async || state.calls.load_notes(&record.id).await.is_some()).await;
+    until("all is seen to", async || !state.calls.wrapping_up()).await;
+    assert_eq!((standing(&w).await, told(&w).await, w.cal.lock().unwrap().events.len()), (vec![(on(2, 10), "pending".to_string())], vec![1], 0));
+    assert!(state.calls.load_notes(&record.id).await.unwrap().appointment.is_some());
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A line that dropped before anything was agreed on: as before, each part by itself.
 #[tokio::test]
 async fn a_line_that_dropped_with_nothing_agreed_starts_over() {
