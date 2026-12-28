@@ -1,0 +1,16 @@
+{
+  "AI_WORDS": {
+    "type": "&[(&str, &[&str])]",
+    "value": [
+      ["zh-TW", ["AI", "ai", "人工智能", "人工智慧", "助理", "助手", "機器人", "机器人"]],
+      ["zh-CN", ["AI", "ai", "人工智能", "助理", "助手", "机器人"]],
+      ["en", ["AI", "A.I.", "assistant"]],
+      ["ja", ["AI", "アシスタント", "人工知能"]],
+      ["ko", ["AI", "비서", "인공지능", "어시스턴트"]],
+      ["es", ["IA", "asistente", "inteligencia artificial"]],
+      ["fr", ["IA", "assistant", "assistante", "intelligence artificielle"]],
+      ["de", ["KI", "Assistent", "Assistentin"]],
+      ["pt", ["IA", "assistente", "inteligência artificial"]]
+    ]
+  }
+}

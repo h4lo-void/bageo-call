@@ -3993,6 +3993,31 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_opening": {
+    "where": "label of the opening-line field on the shop-mode card (phone) and at the bottom of How it answers (computer). English: Opening line",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_opening_now": {
+    "where": "small text beside the opening-line label on the phone, naming the answer style in use. English: Now: {who}",
+    "who": "the owner",
+    "placeholders": ["who"]
+  },
+  "f_opening_ph": {
+    "where": "placeholder when this situation has no fixed opening line. English: e.g. Hi, I'm an AI assistant. Go ahead.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_opening_ai": {
+    "where": "one line under the opening field when the assistant line does not say it is an AI. Does not block saving. English: This line does not say you are an AI. Add that.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "b_opening_hear": {
+    "where": "button beside the opening-line label. Speaks the current text, or the default if the field is blank. English: Preview",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_reply_lang": {
     "where": "a label or sentence in the console. English: Reply in the caller's language",
     "who": "the owner",

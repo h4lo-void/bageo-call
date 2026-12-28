@@ -344,6 +344,26 @@ crate::prompt_book::prompt_texts! {
     DE_SHOP_HELLO_ASSISTANT_PLAIN = "de/shop_hello_assistant_plain";
     PT_SHOP_HELLO_ASSISTANT = "pt/shop_hello_assistant";
     PT_SHOP_HELLO_ASSISTANT_PLAIN = "pt/shop_hello_assistant_plain";
+    /// The owner's own first line ([kick_open_own]). The line is words to say,
+    /// never an instruction. Locked: a download cannot turn them into one.
+    ZH_OWN_KICK = "zh-TW/own_kick";
+    ZH_OWN_KICK_IN = "zh-TW/own_kick_in";
+    ZH_OWN_KICK_KEEP = "zh-TW/own_kick_keep";
+    ZH_OWN_PICKUP = "zh-TW/own_pickup";
+    EN_OWN_KICK = "en/own_kick";
+    EN_OWN_KICK_IN = "en/own_kick_in";
+    EN_OWN_KICK_KEEP = "en/own_kick_keep";
+    EN_OWN_PICKUP = "en/own_pickup";
+    /// Parts of the opening left unsaid when that mode's floor forbids them.
+    /// Empty for the owner's own voice: that mode may say the name.
+    ZH_OWN_KICK_LIMIT = "zh-TW/own_kick_limit";
+    ZH_OWN_KICK_LIMIT_NAME = "zh-TW/own_kick_limit_name";
+    ZH_OWN_KICK_LIMIT_HUMAN = "zh-TW/own_kick_limit_human";
+    ZH_OWN_KICK_LIMIT_BOTH = "zh-TW/own_kick_limit_both";
+    EN_OWN_KICK_LIMIT = "en/own_kick_limit";
+    EN_OWN_KICK_LIMIT_NAME = "en/own_kick_limit_name";
+    EN_OWN_KICK_LIMIT_HUMAN = "en/own_kick_limit_human";
+    EN_OWN_KICK_LIMIT_BOTH = "en/own_kick_limit_both";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
     ZH_OFF_TOPIC_GUARD = "zh-TW/off_topic_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
@@ -1223,14 +1243,315 @@ pub fn with_cantonese(prompt: &str, lang: Lang) -> String {
     insert_before_guard(&out, lang, &note)
 }
 
+/// A character that must not go into a name or a first line: a line break, a
+/// control, a brace or quote that could end the quoting, a direction mark. An
+/// apostrophe stays ("I'm", "Joe's").
+/// `U+200C` and `U+200D` stay: Persian, Indic and joined emoji need them.
+fn dropped_in_spoken(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '"' | '「' | '」' | '『' | '』' | '“' | '”' | '«' | '»' | '‹' | '›'
+                | '{' | '}'
+                | '\u{200B}' | '\u{200E}' | '\u{200F}'
+                | '\u{2028}' | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// The shop's name as it goes into a prompt: cleaned like the owner's, and
 /// without quote marks or unseen characters that could end the quoting.
+/// Joiners (`U+200C`, `U+200D`) stay.
 pub fn shop_label(name: &str) -> String {
-    let n: String = name
-        .chars()
-        .filter(|c| !matches!(c, '"' | '「' | '」' | '『' | '』' | '“' | '”' | '«' | '»' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
-        .collect();
+    let n: String = name.chars().filter(|c| !dropped_in_spoken(*c)).collect();
     prompt_name(&n)
+}
+
+/// How long a first line may be, in units. A visible character whose first
+/// code point is CJK, kana, hangul or fullwidth counts as 2; any other as 1.
+pub const OPENING_MAX_UNITS: usize = 120;
+/// Hard cap, in Unicode scalar values, before the unit cap.
+pub const OPENING_MAX_CHARS: usize = 1_920;
+
+/// One visible character (a grapheme) and its unit weight.
+fn opening_unit(grapheme: &str) -> u8 {
+    let c = grapheme.chars().next().unwrap_or('\0');
+    if is_wide_opening_char(c) { 2 } else { 1 }
+}
+
+fn is_wide_opening_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x11FF | 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19 | 0xFE30..=0xFE6F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6
+            | 0x20000..=0x3FFFD
+    ) || matches!(c, '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' | '\u{FF01}'..='\u{FF60}')
+}
+
+/// A letter, digit or emoji. Punctuation, joiners and other invisible marks
+/// are not speech. Letters cover every writing the page can type (Thai,
+/// Arabic, Hebrew, Devanagari, CJK, kana, hangul, Latin, Cyrillic, Greek).
+fn opening_speech(c: char) -> bool {
+    c.is_alphabetic() || c.is_numeric() || opening_emoji(c)
+}
+
+/// A pictograph. Broad on purpose: an emoji-only line must not be stored blank.
+/// A variation selector or joiner alone is not one.
+fn opening_emoji(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x231A | 0x231B | 0x23E9..=0x23F3 | 0x23F8..=0x23FA | 0x2600..=0x27BF
+            | 0x2B05..=0x2B07 | 0x2B1B | 0x2B1C | 0x2B50 | 0x2B55
+            | 0x3030 | 0x303D | 0x3297 | 0x3299
+            | 0x1F000..=0x1FAFF
+    )
+}
+
+/// `raw` as a first line may be stored and said: line breaks, controls, braces,
+/// quotes and direction marks gone; joiners kept; at most [OPENING_MAX_UNITS]
+/// and [OPENING_MAX_CHARS]. A grapheme is never cut in half. Only punctuation,
+/// joiners or other invisible marks: empty, the same as a blank field.
+pub fn clean_opening(raw: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let kept: String = raw.chars().filter(|c| !dropped_in_spoken(*c)).take(OPENING_MAX_CHARS).collect();
+    let mut out = String::new();
+    let mut units = 0usize;
+    let mut chars = 0usize;
+    for g in kept.graphemes(true) {
+        let n = g.chars().count();
+        let w = opening_unit(g) as usize;
+        if chars + n > OPENING_MAX_CHARS || units + w > OPENING_MAX_UNITS {
+            break;
+        }
+        out.push_str(g);
+        chars += n;
+        units += w;
+    }
+    let out = out.trim().to_string();
+    if out.chars().any(opening_speech) { out } else { String::new() }
+}
+
+/// Units of a cleaned line ([clean_opening]).
+pub fn opening_units(text: &str) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    text.graphemes(true).map(opening_unit).map(|w| w as usize).sum()
+}
+
+/// The call opens in another language than the setting's: a caller language,
+/// Cantonese, or a local hello. A region with no language of its own is not
+/// one (the opening stays the setting's). Shared by [kick_open_shop] and
+/// [kick_open_own].
+pub fn opening_other_language(
+    lang: Lang,
+    opening: Option<Lang>,
+    local: Option<&LocalHello>,
+) -> Option<String> {
+    match (opening.filter(|o| *o != lang), local) {
+        (None, Some(h)) if opening.is_none() => {
+            let name = match lang {
+                Lang::ZhTw => &h.name_tw,
+                Lang::ZhCn => &h.name_cn,
+                _ => &h.name_en,
+            };
+            Some(name.clone())
+        }
+        (Some(o), _) => Some(language_label(lang, o).into_owned()),
+        _ => None,
+    }
+}
+
+/// The part of the owner's line this mode's floor will not let be said.
+/// Shop mode: do not state the owner's name. Assistant style: do not claim
+/// to be a real person. The owner's own voice (not a shop, not an assistant)
+/// may say the name, so this is empty. Not a script, and not to be spoken.
+fn own_opening_limit(shop_on: bool, assistant: bool, zh: bool, ins: Lang) -> String {
+    if !shop_on && !assistant {
+        return String::new();
+    }
+    let text = |tw: &Text, en: &Text| if zh { zh_text(ins, tw.get().to_string()) } else { en.get().to_string() };
+    let what = match (shop_on, assistant) {
+        (true, true) => text(&ZH_OWN_KICK_LIMIT_BOTH, &EN_OWN_KICK_LIMIT_BOTH),
+        (true, false) => text(&ZH_OWN_KICK_LIMIT_NAME, &EN_OWN_KICK_LIMIT_NAME),
+        _ => text(&ZH_OWN_KICK_LIMIT_HUMAN, &EN_OWN_KICK_LIMIT_HUMAN),
+    };
+    crate::prompt_book::fill_in(&text(&ZH_OWN_KICK_LIMIT, &EN_OWN_KICK_LIMIT), &[("what", &what)])
+}
+
+/// The opening instruction when the owner wrote the first line. The line is
+/// inside quotation marks and named as words to say, never an instruction.
+/// It appears only here. `shop` is the shop's name when shop mode is on;
+/// `{keep}` is added only when that name is in the line. `{limit}` is added
+/// only when that mode's floor needs it.
+#[allow(clippy::too_many_arguments)]
+pub fn kick_open_own(
+    line: &str,
+    shop: &str,
+    shop_on: bool,
+    lang: Lang,
+    prompt_lang: Lang,
+    assistant: bool,
+    opening: Option<Lang>,
+    local: Option<&LocalHello>,
+    from_abroad: bool,
+    region: Option<Region>,
+) -> String {
+    let ins = match (opening, local) {
+        (None, None) => prompt_lang,
+        _ => lang,
+    };
+    // A region with no language of its own is the setting's language.
+    let _region = region;
+    let zh = zh_ins(ins);
+    let text = |tw: &Text, en: &Text| if zh { zh_text(ins, tw.get().to_string()) } else { en.get().to_string() };
+    let other = opening_other_language(lang, opening, local);
+    let template = if other.is_some() {
+        text(&ZH_OWN_KICK_IN, &EN_OWN_KICK_IN)
+    } else {
+        text(&ZH_OWN_KICK, &EN_OWN_KICK)
+    };
+    let keep = if !shop.is_empty() && line.contains(shop) {
+        crate::prompt_book::fill_in(&text(&ZH_OWN_KICK_KEEP, &EN_OWN_KICK_KEEP), &[("shop", &shop)])
+    } else {
+        String::new()
+    };
+    // A space only where English would otherwise glue two sentences. The
+    // same-language line already has the space in front of {limit}.
+    let mut limit = own_opening_limit(shop_on, assistant, zh, ins);
+    if !zh && !limit.is_empty() {
+        if other.is_some() && !keep.is_empty() && !limit.starts_with(' ') {
+            limit.insert(0, ' ');
+        }
+        if !limit.ends_with(' ') {
+            limit.push(' ');
+        }
+    }
+    let abroad = if from_abroad { pack(ins).kick_open_abroad.clone() } else { String::new() };
+    let language = if zh { zh_text(ins, "中文".to_string()) } else { locale::phrases(ins).name_en.to_string() };
+    let body = crate::prompt_book::fill_in(
+        &template,
+        &[
+            ("line", &line),
+            ("abroad", &abroad),
+            ("caller_language", &other.unwrap_or_default()),
+            ("language", &language),
+            ("keep", &keep),
+            ("limit", &limit),
+        ],
+    );
+    if zh { body } else { format!("{SYS}{body}") }
+}
+
+/// `prompt` with the 【接起來】 / [Picking up] section replaced by the note that
+/// the opening was already given, only when that section is there. A prompt
+/// without it is unchanged (unlike [with_section], which would put it first).
+pub fn replace_pickup_if_present(prompt: &str, lang: Lang) -> String {
+    let section = if zh_ins(lang) {
+        zh_text(lang, ZH_OWN_PICKUP.get().to_string())
+    } else {
+        EN_OWN_PICKUP.get().to_string()
+    };
+    let head = section.find(['】', ']']).map_or(section.as_str(), |i| {
+        &section[..i + if section[i..].starts_with(']') { 1 } else { '】'.len_utf8() }]
+    });
+    if !prompt.contains(head) {
+        return prompt.to_string();
+    }
+    with_section(prompt, &section)
+}
+
+/// [shop_opening_templates] for every core language, keyed by its code. The
+/// page uses the language on the form, which may not be saved yet. A language
+/// with no fixed line is left out.
+pub fn shop_opening_templates_by_lang() -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    for lang in crate::locale::CORE {
+        m.insert(lang.code().to_string(), shop_opening_templates(lang));
+    }
+    serde_json::Value::Object(m)
+}
+
+/// Templates for the settings page: `named` still has `{shop}`, `plain` is the
+/// line with no shop name. Empty: this language has no fixed line.
+pub fn shop_opening_templates(lang: Lang) -> serde_json::Value {
+    let pair = |assistant: bool, cantonese: bool| {
+        let named = shop_opening_line(lang, assistant, "{shop}", cantonese).unwrap_or_default();
+        let plain = shop_opening_line(lang, assistant, "", cantonese).unwrap_or_default();
+        serde_json::json!({ "named": named, "plain": plain })
+    };
+    serde_json::json!({
+        "persona": pair(false, false),
+        "assistant": pair(true, false),
+        "yue_persona": pair(false, true),
+        "yue_assistant": pair(true, true),
+    })
+}
+
+/// The AI / assistant words, by language, for the page's warning.
+pub fn opening_ai_words_json() -> serde_json::Value {
+    let words = &*crate::core_pack::words::opening_ai::AI_WORDS;
+    let mut m = serde_json::Map::new();
+    for (lang, list) in words.iter() {
+        m.insert((*lang).to_string(), serde_json::json!(list));
+    }
+    serde_json::Value::Object(m)
+}
+
+/// The shop's fixed first line in `lang`, with `shop` filled in, or the plain
+/// one when the name is empty. None: this language has no fixed line (the
+/// page shows an example and does not preview a blank field).
+pub fn shop_opening_line(lang: Lang, assistant: bool, shop: &str, cantonese: bool) -> Option<String> {
+    if cantonese && lang.is_zh() {
+        let t = match (assistant, shop.is_empty()) {
+            (false, false) => &ZH_SHOP_HELLO_CANTONESE,
+            (false, true) => &ZH_SHOP_HELLO_CANTONESE_PLAIN,
+            (true, false) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT,
+            (true, true) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT_PLAIN,
+        };
+        return Some(crate::prompt_book::fill_in(&t.get(), &[("shop", &shop)]));
+    }
+    shop_greeting(lang, assistant).map(|(named, plain)| {
+        let t = if shop.is_empty() { plain.get().to_string() } else { named.get().to_string() };
+        let t = if lang == Lang::ZhCn { to_cn(&t) } else { t };
+        crate::prompt_book::fill_in(&t, &[("shop", &shop)])
+    })
+}
+
+/// Whether `text` says the speaker is an AI or an assistant, in `lang`'s own
+/// words ([crate::core_pack::words::opening_ai]). A language with no list is
+/// never warned. Latin words match only at a letter boundary, so "ai" is not
+/// found inside "again".
+pub fn opening_mentions_ai(lang: Lang, text: &str) -> bool {
+    let code = lang.code();
+    let words = &*crate::core_pack::words::opening_ai::AI_WORDS;
+    let Some((_, list)) = words.iter().find(|(k, _)| *k == code) else {
+        return false;
+    };
+    list.iter().any(|w| opening_has_word(text, w))
+}
+
+fn opening_has_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let wide = word.chars().next().is_some_and(is_wide_opening_char);
+    if wide {
+        return text.contains(word);
+    }
+    let text_l = text.to_lowercase();
+    let word_l = word.to_lowercase();
+    let mut rest = text_l.as_str();
+    while let Some(i) = rest.find(&word_l) {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + word_l.len()..].chars().next();
+        let bound = |c: Option<char>| c.is_none_or(|c| !c.is_alphabetic());
+        if bound(before) && bound(after) {
+            return true;
+        }
+        rest = &rest[i + word_l.len()..];
+    }
+    false
 }
 
 /// `prompt`, a built-in one, of an answered call with shop mode on: who answers and
@@ -1381,13 +1702,9 @@ pub fn kick_open_shop(
     };
     let of_language = |l: Lang| greeting(l).map(example).or_else(|| spoken_hello(l).map(|h| after(&h))).unwrap_or_default();
 
-    let (other, sample) = match (opening.filter(|o| *o != lang), local) {
+    let other = opening_other_language(lang, opening, local);
+    let sample = match (opening.filter(|o| *o != lang), local) {
         (None, Some(h)) if opening.is_none() => {
-            let name = match ins {
-                Lang::ZhTw => &h.name_tw,
-                Lang::ZhCn => &h.name_cn,
-                _ => &h.name_en,
-            };
             let sample = if h.code == crate::gemini_live::CANTONESE_STT {
                 let t = match (assistant, shop.is_empty()) {
                     (false, false) => &ZH_SHOP_HELLO_CANTONESE,
@@ -1399,16 +1716,15 @@ pub fn kick_open_shop(
             } else {
                 after(&h.hello)
             };
-            (Some(name.clone()), sample)
+            sample
         }
-        (Some(o), _) => (Some(language_label(lang, o).into_owned()), of_language(o)),
+        (Some(o), _) => of_language(o),
         (None, _) => {
             let away = region.filter(|r| opening.is_none() && !crate::country_profile::is_home(*r, ins));
-            let sample = match away {
+            match away {
                 Some(r) => crate::country_profile::hello_in(r, ins).map(|h| after(&h)).unwrap_or_default(),
                 None => of_language(ins),
-            };
-            (None, sample)
+            }
         }
     };
     let named = if shop.is_empty() {
@@ -1422,9 +1738,10 @@ pub fn kick_open_shop(
         false if shop.is_empty() => text(&ZH_SHOP_KICK_ASK, &EN_SHOP_KICK_ASK),
         false => String::new(),
     };
-    let template = match other {
-        Some(_) => text(&ZH_SHOP_KICK_IN, &EN_SHOP_KICK_IN),
-        None => text(&ZH_SHOP_KICK, &EN_SHOP_KICK),
+    let template = if other.is_some() {
+        text(&ZH_SHOP_KICK_IN, &EN_SHOP_KICK_IN)
+    } else {
+        text(&ZH_SHOP_KICK, &EN_SHOP_KICK)
     };
     let language = if zh { zh_text(ins, "中文".to_string()) } else { locale::phrases(ins).name_en.to_string() };
     let abroad = if from_abroad { pack(ins).kick_open_abroad.clone() } else { String::new() };
@@ -1432,7 +1749,7 @@ pub fn kick_open_shop(
         &template,
         &[
             ("abroad", &abroad),
-            ("caller_language", &other.unwrap_or_default()),
+            ("caller_language", &other.as_deref().unwrap_or("")),
             ("language", &language),
             ("named", &named),
             ("assistant", &who),
