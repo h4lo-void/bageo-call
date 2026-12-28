@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::{header, Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -4419,7 +4419,7 @@ fn closures_json(state: &CallsState) -> Value {
     let file = crate::closures::path(state.task_store.root());
     let list: Vec<Value> = crate::closures::list(&file, chrono::Local::now().date_naive())
         .iter()
-        .map(|c| json!({"id": c.id, "from": c.from, "to": c.to, "pending": c.cancel.len()}))
+        .map(|c| json!({"id": c.id, "from": c.from, "to": c.to, "pending": c.cancel.len(), "reason": c.reason}))
         .collect();
     json!({"ok": true, "closures": list})
 }
@@ -4438,6 +4438,10 @@ struct NewClosure {
     /// Cancel what is booked on those days and tell the callers.
     #[serde(default)]
     cancel: bool,
+    /// Why, when the owner said. Absent: the new period has none, and no
+    /// period already saved loses the reason it has.
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -4471,7 +4475,7 @@ async fn closures_add(
     };
     let cancels = !cancel.is_empty();
     let file = crate::closures::path(state.task_store.root());
-    match crate::closures::add(&file, &new.from, &new.to, cancel, now.date()) {
+    match crate::closures::add_with_reason(&file, &new.from, &new.to, new.reason.as_deref(), cancel, now.date()) {
         Ok(Ok(_)) => {}
         Ok(Err(why)) => return api_error(StatusCode::BAD_REQUEST, why.code(), why.code()),
         Err(e) => {
@@ -4512,6 +4516,44 @@ async fn closures_end(
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved");
     }
     Json(closures_json(&state)).into_response()
+}
+
+/// `PUT {id, reason?}` sets why one period is off. No `reason` key: nothing is
+/// cleared (an old bookings page does not send this). `""` or `null` clears it.
+async fn closures_reason(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let Some(id) = v.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let Some(obj) = v.as_object() else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    if !obj.contains_key("reason") {
+        return Json(closures_json(&state)).into_response();
+    }
+    let raw = v.get("reason").and_then(Value::as_str).unwrap_or("");
+    let file = crate::closures::path(state.task_store.root());
+    match crate::closures::set_reason(&file, id, Some(raw), chrono::Local::now().date_naive()) {
+        Ok(true) => Json(closures_json(&state)).into_response(),
+        Ok(false) => api_error(StatusCode::NOT_FOUND, "not_found", "not found"),
+        Err(e) => {
+            tracing::warn!("time off not saved: {e}");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved")
+        }
+    }
 }
 
 /// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify|keep}`:
@@ -9534,7 +9576,8 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/appointments/{id}/retry-sms", post(appointment_retry_sms))
         .route("/api/appointments/{id}/{action}", post(appointment_change))
         .route("/api/bookings", get(bookings_list))
-        .route("/api/booking/closures", get(closures_list).post(closures_add).delete(closures_end))
+        .route("/api/booking/closures", get(closures_list).post(closures_add).put(closures_reason).delete(closures_end))
+        .merge(crate::book_http::router())
         .merge(crate::contacts::router())
         .merge(crate::errands::router())
         .merge(crate::backup::router())
