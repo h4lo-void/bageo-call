@@ -1016,6 +1016,21 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 #view-bookings .bo-free .bo-slot{display:inline-flex;align-items:center;min-height:48px;padding:0 10px;font-size:14px}
 /* a row of the settings home can be hidden */
 .beer .list.bgroup>button[hidden]{display:none}
+#faqMenu[hidden]{display:none}
+#sp-faq{padding-block-end:24px}
+#sp-faq .srow{height:auto;min-height:48px;white-space:normal}
+#sp-faq .srow .sl,#sp-faq .srow .sv{white-space:normal;overflow-wrap:anywhere}
+#sp-faq .faq-acts{display:flex;flex-wrap:wrap;gap:8px;margin-block:8px 16px}
+#sp-faq .faq-acts .btn{flex:1 1 8em;min-inline-size:0;min-block-size:48px;white-space:normal}
+#sp-faq input,#sp-faq textarea,#sp-faq select{font-size:16px;min-block-size:48px;inline-size:100%;min-inline-size:0}
+#sp-faq textarea{min-block-size:8em}
+#sp-faq input:focus,#sp-faq textarea:focus,#sp-faq select:focus{scroll-margin-block:28vh}
+#sp-faq .faq-times{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#sp-faq .faq-times input{inline-size:auto;min-inline-size:7em}
+#sp-faq .faq-foot{display:flex;flex-wrap:wrap;gap:8px;margin-block-start:16px}
+#sp-faq .faq-foot .btn{flex:1 1 8em;min-inline-size:0;min-block-size:48px;white-space:normal}
+#sp-faq .faq-mark{color:var(--on-surface-variant)}
+#faqUnder[hidden],#faqTop[hidden]{display:none}
 .beer .links>.link{--primary:var(--text);flex:1 1 auto;justify-content:center;min-inline-size:0;min-block-size:44px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:999px;background:var(--fill);color:var(--text);overflow-wrap:anywhere}
 .beer .links>.link:active{background:var(--fill2)}
 .beer .field.round,.beer .field.round>input{box-shadow:none}
@@ -1494,6 +1509,11 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
         <button type="button" class="srow" data-sub="prompt">
           <span class="sl" data-i18n="m_sg_about"></span><span class="smenu-dot" id="dotAbout" hidden></span>
           <span class="sv" id="subAbout"></span>
+          <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
+        </button>
+        <button type="button" class="srow" data-sub="faq" id="faqMenu" hidden>
+          <span class="sl" data-i18n="faq_title"></span>
+          <span class="sv" id="subFaq"></span>
           <svg class="ic flip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6 15.5 12l-6 6"/></svg>
         </button>
       </div>
@@ -2313,6 +2333,10 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           </div>
           <div class="help" id="bgVerStatus" aria-live="polite"></div>
         </div>
+      </div>
+      <div class="spage" id="sp-faq" data-sp="faq" hidden>
+        <div id="faqUnder" hidden></div>
+        <div id="faqTop"></div>
       </div>
     </form>
   </section>
@@ -3322,7 +3346,7 @@ function askToken() {
 // Requests give up after REQ_TIMEOUT_MS, except long jobs (backups, downloads, imports,
 // samples, test messages), which wait as long as they take.
 const REQ_TIMEOUT_MS = 10000;
-const LONG_API = /^\/(backup|voices|extras|packs|updates|ambience|contacts\/import|notify\/test|preview)(\/|\?|$)/;
+const LONG_API = /^\/(backup|voices|extras|packs|updates|ambience|contacts\/import|notify\/test|preview|faq\/import)(\/|\?|$)/;
 function isLongRequest(url) {
   const path = String(url || "");
   return path.startsWith(apiBase) && LONG_API.test(path.slice(apiBase.length));
@@ -3556,11 +3580,14 @@ const SUBPAGES = {
   data: "m_sg_data",
   adv: "m_sg_adv",
   errand: "tab_errands",
+  faq: "faq_title",
 };
 // Subpages with fields to save (data acts at once and has nothing to save).
 const SAVE_SUBPAGES = new Set(["basics", "imp", "answer", "prompt", "spam", "phone", "notify", "adv", "errand"]);
 let view = "calls";
 let settingsSub = "";
+let faqPath = [];
+let faqWant = "";
 
 function setHash(hash, replace) {
   if (location.hash.slice(1) === hash) return navigate(route);
@@ -3573,7 +3600,7 @@ function setHash(hash, replace) {
 // back reverses it; a tab enters slightly from its side. Each top screen comes back
 // where it was scrolled. Nothing moves when the phone asks for less motion.
 const scrollMem = {};
-const screenKey = () => view + (view === "calls" && detail.id ? "/call" : settingsSub ? "/" + settingsSub : "");
+const screenKey = () => view + (view === "calls" && detail.id ? "/call" : settingsSub ? "/" + settingsSub + (settingsSub === "faq" ? "/" + faqPath.join("/") : "") : "");
 const isSubScreen = () => (view === "calls" && !!detail.id) || (view === "settings" && !!settingsSub);
 const lessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 let navReady = false;
@@ -3668,7 +3695,7 @@ function renderHeader() {
     title = who ? who.name : c ? (num || t("hidden_number")) : t("d_label");
     isNumber = !who && !!num;
   } else if (inSubpage) {
-    title = t(SUBPAGES[settingsSub] || "tab_settings");
+    title = settingsSub === "faq" ? faqPageTitle() : t(SUBPAGES[settingsSub] || "tab_settings");
   }
   if (!sub) title = t("tab_" + view);
   // A number reads left to right in every language.
@@ -3796,6 +3823,7 @@ function showTab(name, sub) {
     }
     if (settingsSub === "adv") { loadHealth(); renderAdvPermsAndSims(); }
     if (settingsSub === "phone") apptCalRefresh();
+    if (settingsSub === "faq") faqEnter();
     // Calendars can change outside this page.
     else if (!settingsSub && S) renderSetMenuSummaries();
   }
@@ -3827,7 +3855,13 @@ function route() {
   boFrom = "";
   const parts = raw.split("/");
   const name = parts[0];
-  // An errand notice is errands/<id>/<question>. Other tabs keep a single part.
+  // An errand notice is errands/<id>/<question>. The question book keeps the rest of the path.
+  if (name === "settings" && parts[1] === "faq") {
+    faqWant = parts.slice(2).join("/");
+    showTab("settings", "faq");
+    return;
+  }
+  faqWant = "";
   const sub = name === "errands" ? parts.slice(1).join("/") : (parts[1] || "");
   if (name === "system") { showTab("settings", "adv"); return; }
   showTab(TABS.includes(name) ? name : "calls", sub || "");
@@ -3841,6 +3875,10 @@ $("tabBar").addEventListener("click", (e) => {
   backTo = "";
   // The tab already open: back to its top.
   if (b.dataset.tab === view && !isSubScreen()) { window.scrollTo({ top: 0, behavior: lessMotion() ? "auto" : "smooth" }); return; }
+  if (view === "settings" && settingsSub === "faq" && faqDirty()) {
+    faqConfirmLeave().then((ok) => { if (ok) setHash(b.dataset.tab); });
+    return;
+  }
   setHash(b.dataset.tab);
 });
 $("hdrErrandSet").addEventListener("click", () => {
@@ -3875,7 +3913,13 @@ $("setMenu").addEventListener("click", (e) => {
   haptic("tap");
   setHash("settings/" + b.dataset.sub);
 });
-function goBackOne() {
+async function goBackOne() {
+  if (view === "settings" && settingsSub === "faq" && faqPath.length) {
+    if (!(await faqConfirmLeave())) return;
+    const parent = faqParent(faqPath);
+    setHash("settings/faq" + (parent ? "/" + parent : ""));
+    return;
+  }
   if (view === "calls" && detail.id) setHash(boFrom || "calls");
   else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
   else if (view === "settings" && settingsSub) setHash("settings");
@@ -3883,10 +3927,7 @@ function goBackOne() {
 }
 $("appBack").addEventListener("click", () => {
   haptic("tap");
-  if (view === "calls" && detail.id) setHash(boFrom || "calls");
-  else if (view === "settings" && settingsSub && backTo) { const to = backTo; backTo = ""; setHash(to); }
-  else if (view === "settings" && settingsSub) setHash("settings");
-  else setHash("calls");
+  goBackOne();
 });
 $("hdrRefresh").addEventListener("click", () => {
   haptic("tap");
@@ -10631,6 +10672,7 @@ function renderSetMenuSummaries() {
 
   const ver = native.version_name || (health && health.version) || "";
   $("subAdv").textContent = !$("dotAdv").hidden ? t("sv_fix") : ver ? `v${ver}` : "";
+  faqMenuSummary();
 }
 
 function populate() {
@@ -10735,6 +10777,7 @@ async function loadSettings() {
     if (!qs.get("lang") && !store.get("pca.lang") && srv && srv !== lang) await chooseLang(srv, true);
     if (!exAutoOnce) { exAutoOnce = true; exLoadQuiet(); }
     if (!upAutoOnce) { upAutoOnce = true; upLoad(); }
+    faqProbe();
   } catch (e) {
     if (S) return;
     $("setLoading").hidden = true;
@@ -10743,6 +10786,8 @@ async function loadSettings() {
   }
 }
 $("setRetry").addEventListener("click", loadSettings);
+
+$("setForm").addEventListener("submit", (e) => { if (settingsSub === "faq") e.preventDefault(); });
 
 // Form auto-save event listeners
 form.addEventListener("change", (e) => {
@@ -12235,6 +12280,7 @@ $("exLangDlg").addEventListener("close", lpRender);
   // The screen below is the one going back lands on: a settings page opened from the calls home
   // or from AI errands (backTo) shows that tab, not the settings list. underTitle: that screen's big title.
   function pageTargets() {
+    if (view === "settings" && settingsSub === "faq" && faqPath.length) return { top: $("faqTop"), under: $("faqUnder"), underTitle: faqParentTitle(faqPath) };
     if (view === "settings" && settingsSub && backTo) return { top: $("setForm"), under: $("view-" + backTo), underTitle: t("tab_" + backTo) };
     if (view === "settings" && settingsSub) return { top: $("setForm"), under: $("setMenu"), underTitle: t("tab_settings") };
     if (view === "calls" && detail.id) return { top: $("detailView"), under: boFrom ? $("view-bookings") : $("callsHome"), underTitle: t("tab_" + (boFrom || "calls")) };
@@ -12443,6 +12489,10 @@ window.__bageoHandleBack = function () {
       setHash(boFrom || "calls");
       return true;
     }
+    if (view === "settings" && settingsSub === "faq" && faqPath.length) {
+      goBackOne();
+      return true;
+    }
     if (view === "settings" && settingsSub) {
       setHash(backTo === "bookings" ? backTo : "settings");
       return true;
@@ -12453,6 +12503,871 @@ window.__bageoHandleBack = function () {
     }
   } catch (_) {}
   return false;
+};
+
+// ---------------------------------------------------------------- Question book (phone only)
+let faqAvail = null;
+let faqData = null;
+let faqClosures = [];
+let faqSnap = "";
+let faqErr = "";
+let faqSeq = 0;
+let faqItemKind = "price";
+
+function faqCall(path, opts) {
+  if (typeof window.__faqFetch === "function") return window.__faqFetch(path, opts);
+  return api(path, opts);
+}
+function faqWritable() {
+  return !!(faqData && faqData.writable !== false && faqData.state !== "newer");
+}
+function faqOmitted() {
+  return (faqData && Array.isArray(faqData.omitted) ? faqData.omitted : []).map(String);
+}
+function faqShop() {
+  return typeof openingShopOn === "function" ? openingShopOn() : !!(S && S.shop_mode);
+}
+function faqLegacy() {
+  return typeof openingLegacy === "function" && openingLegacy();
+}
+function faqCalendarOn() {
+  return !!(S && S.appointment_mode === "confirm" && S.appointment_calendar);
+}
+function faqWeekday(day) {
+  try {
+    return new Intl.DateTimeFormat(loc(), { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, Number(day) || 1)));
+  } catch (_) { return String(day || ""); }
+}
+function faqLtr(text) {
+  return h("bdi", { dir: "ltr", text: String(text == null ? "" : text) });
+}
+function faqIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "ic flip");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", "M9.5 6 15.5 12l-6 6");
+  svg.append(p);
+  return svg;
+}
+function faqCap(el, max) {
+  if (!el.id) el.id = "faqf" + (++faqSeq);
+  GRAPHEME_CAPS.set(el.id, max);
+  return el;
+}
+function faqLines(raw, max) {
+  return String(raw || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, max);
+}
+function faqField(label, el, hint) {
+  const id = el.id || ("faqf" + (++faqSeq));
+  el.id = id;
+  const box = h("div", { class: "bfld" }, h("label", { for: id, text: label }), el);
+  if (hint) box.append(h("div", { class: "help", text: hint }));
+  return box;
+}
+function faqRow(label, summary, onclick) {
+  const btn = h("button", { type: "button", class: "srow", onclick }, h("span", { class: "sl", text: label }));
+  const sv = h("span", { class: "sv" });
+  if (summary) sv.append(summary.nodeType ? summary : h("span", { text: String(summary) }));
+  btn.append(sv, faqIcon());
+  return btn;
+}
+function faqBanner(kind, text, act) {
+  const b = h("div", { class: "banner" + (kind ? " " + kind : ""), role: kind === "bad" ? "alert" : "status" }, h("span", { class: "grow", text }));
+  if (act) b.append(h("span", { class: "banner-acts" }, act));
+  return b;
+}
+async function faqGo(path, force) {
+  haptic("tap");
+  if (!force && faqDirty() && !(await faqConfirmLeave())) return;
+  setHash("settings/faq" + (path ? "/" + path : ""));
+}
+function faqParent(path) {
+  const p = path || [];
+  if (p[0] === "hours" && p[1]) return "hours";
+  if (p[0] === "item") return "items/" + (p[2] === "qa" || faqItemKind === "qa" ? "qa" : "price");
+  if (p[0] === "import" && p[1]) return "import";
+  if (p.length) return "";
+  return "";
+}
+function faqParentTitle(path) {
+  const parent = faqParent(path);
+  if (!parent) return t("faq_title");
+  return faqTitleOf(parent.split("/"));
+}
+function faqPageTitle() {
+  return faqTitleOf(faqPath);
+}
+function faqTitleOf(path) {
+  const p = path || [];
+  if (!p.length) return t("faq_title");
+  if (p[0] === "hours" && p[1]) return faqWeekday(p[1]);
+  if (p[0] === "hours") return t("faq_hours");
+  if (p[0] === "rules") return t("faq_rules");
+  if (p[0] === "info") return t("faq_info");
+  if (p[0] === "items") return t(p[1] === "qa" ? "faq_qa" : "faq_prices");
+  if (p[0] === "item") return p[1] === "new" ? t("faq_add") : t(faqItemKind === "qa" ? "faq_question" : "faq_name");
+  if (p[0] === "refuse") return t("faq_refuse");
+  if (p[0] === "closures") return t("faq_closures");
+  if (p[0] === "import" && p[1] === "preview") return t("faq_confirm");
+  if (p[0] === "import") return t("faq_import");
+  if (p[0] === "export") return t("faq_export");
+  if (p[0] === "omitted") return t("faq_which_title");
+  return t("faq_title");
+}
+function faqMenuSync() {
+  const row = $("faqMenu");
+  if (row) row.hidden = faqAvail !== true;
+}
+function faqMenuSummary() {
+  const el = $("subFaq");
+  if (!el || faqAvail !== true || !faqData) return;
+  const n = ((faqData.items) || []).length + ((faqData.refuse) || []).length;
+  el.textContent = n ? t("faq_count", { n }) : "";
+}
+async function faqProbe() {
+  if (faqAvail === false) { faqMenuSync(); return; }
+  try {
+    const d = await faqCall("/faq?lang=" + encodeURIComponent(lang));
+    faqAvail = true;
+    if (!faqData) faqData = d;
+    faqMenuSync();
+    faqMenuSummary();
+  } catch (e) {
+    if (e && e.status === 404) { faqAvail = false; faqData = null; faqMenuSync(); }
+  }
+}
+async function faqConfirmLeave() {
+  if (!faqDirty()) return true;
+  const back = document.activeElement;
+  const ok = await ask({ title: t("faq_discard_title"), ok: t("faq_discard"), danger: true });
+  if (back && back.focus) { try { back.focus(); } catch (_) {} }
+  return !!ok;
+}
+function faqDirty() {
+  const top = $("faqTop");
+  if (!top || !faqSnap) return false;
+  return faqCapture(top) !== faqSnap;
+}
+function faqCapture(root) {
+  const bits = [];
+  (root || $("faqTop")).querySelectorAll("input, textarea, select").forEach((el) => {
+    if (el.type === "button" || el.type === "submit") return;
+    const on = el.type === "checkbox" || el.type === "radio" ? (el.checked ? "1" : "0") : el.value;
+    bits.push((el.id || (el.name + ":" + el.value)) + "=" + on);
+  });
+  return bits.join("\n");
+}
+function faqApply(text) {
+  const top = $("faqTop");
+  if (!top || text == null) return;
+  const map = new Map(String(text).split("\n").filter(Boolean).map((line) => {
+    const i = line.indexOf("=");
+    return [line.slice(0, i), line.slice(i + 1)];
+  }));
+  top.querySelectorAll("input, textarea, select").forEach((el) => {
+    const key = el.id || (el.name + ":" + el.value);
+    if (!map.has(key)) return;
+    const v = map.get(key);
+    if (el.type === "checkbox" || el.type === "radio") el.checked = v === "1";
+    else el.value = v;
+  });
+}
+function faqMarkSnap() {
+  const top = $("faqTop");
+  faqSnap = top ? faqCapture(top) : "";
+}
+function faqEnter() {
+  faqPath = faqWant ? String(faqWant).split("/").filter(Boolean) : [];
+  faqShow();
+}
+async function faqReload() {
+  const d = await faqCall("/faq?lang=" + encodeURIComponent(lang));
+  faqAvail = true;
+  faqData = d;
+  faqMenuSync();
+  return d;
+}
+async function faqShow() {
+  const seq = ++faqSeq;
+  if (faqAvail === false) { setHash("settings"); return; }
+  const top = $("faqTop");
+  if (top && !faqData) top.textContent = "";
+  try {
+    if (!faqData) await faqReload();
+    if (seq !== faqSeq) return;
+    if (!faqPath.length || faqPath[0] === "closures") {
+      try {
+        const off = await faqCall("/booking/closures");
+        if (seq === faqSeq) faqClosures = (off && off.closures) || [];
+      } catch (_) { if (seq === faqSeq) faqClosures = []; }
+    }
+  } catch (e) {
+    if (e && e.status === 404) { faqAvail = false; faqMenuSync(); setHash("settings"); return; }
+    if (top) {
+      clear(top).append(faqBanner("bad", t("faq_err_save")));
+    }
+    return;
+  }
+  if (seq !== faqSeq) return;
+  faqPaint();
+}
+function faqPaint() {
+  const top = $("faqTop");
+  const under = $("faqUnder");
+  if (!top) return;
+  clear(top);
+  faqRender(top, faqPath, true);
+  if (under) {
+    clear(under);
+    if (faqPath.length) faqRender(under, faqParent(faqPath).split("/").filter(Boolean), false);
+    under.hidden = true;
+  }
+  faqMarkSnap();
+  const alert = top.querySelector("[role=alert]");
+  const focus = alert || top.querySelector("h2, input, textarea, button");
+  if (focus) {
+    if (!focus.hasAttribute("tabindex") && focus.tagName === "H2") focus.tabIndex = -1;
+    try { focus.focus({ preventScroll: true }); } catch (_) {}
+  }
+}
+function faqRender(host, path, live) {
+  const p = path || [];
+  if (!p.length) faqHome(host, live);
+  else if (p[0] === "hours" && p[1]) faqDay(host, Number(p[1]), live);
+  else if (p[0] === "hours") faqHours(host, live);
+  else if (p[0] === "rules") faqRules(host, live);
+  else if (p[0] === "info") faqInfo(host, live);
+  else if (p[0] === "items") faqItems(host, p[1] === "qa" ? "qa" : "price", live);
+  else if (p[0] === "item") faqItem(host, p[1] || "new", p[2] || "", live);
+  else if (p[0] === "refuse") faqRefuse(host, live);
+  else if (p[0] === "closures") faqClosurePage(host, live);
+  else if (p[0] === "import" && p[1] === "preview") faqImportPreview(host, live);
+  else if (p[0] === "import") faqImport(host, live);
+  else if (p[0] === "export") faqExport(host, live);
+  else if (p[0] === "omitted") faqOmittedPage(host, live);
+  else faqHome(host, live);
+  if (live && faqErr) {
+    const box = h("div", { id: "faqErr", class: "banner bad", role: "alert" }, h("span", { class: "grow", text: faqErr }));
+    host.prepend(box);
+  }
+}
+function faqLock(host) {
+  if (faqWritable()) return;
+  host.querySelectorAll("input, textarea, select, button").forEach((el) => {
+    if (el.dataset.nav) return;
+    if (el.classList.contains("link") && el.dataset.allow) return;
+    el.disabled = true;
+  });
+}
+function faqStatus(host) {
+  if (faqData && faqData.state === "newer") host.append(faqBanner("warn", t("faq_err_newer")));
+  else if (faqData && faqData.state === "unreadable") host.append(faqBanner("warn", t("faq_unreadable")));
+  else if (!faqWritable()) host.append(faqBanner("warn", t("faq_readonly")));
+  if (faqLegacy()) host.append(faqBanner("warn", t("faq_unused")));
+  const n = faqOmitted().length;
+  if (n) {
+    host.append(faqBanner("warn", t("faq_omitted", { n }), h("button", {
+      type: "button", class: "link", dataset: { nav: "1", allow: "1" }, text: t("faq_see_which"),
+      onclick: () => faqGo("omitted"),
+    })));
+  }
+}
+function faqHome(host) {
+  faqStatus(host);
+  if (!faqShop() && !store.get("pca.faq.shopseen")) {
+    store.set("pca.faq.shopseen", "1");
+    host.append(faqBanner("", t("faq_shop_hint"), h("button", {
+      type: "button", class: "link", dataset: { nav: "1" }, text: t("faq_go_on"),
+      onclick: () => { haptic("tap"); setHash("settings/answer"); },
+    })));
+  }
+  const tools = h("div", { class: "faq-acts" });
+  faqHomeTools(tools);
+  if (tools.childNodes.length) host.append(tools);
+  const items = (faqData && faqData.items) || [];
+  const prices = items.filter((it) => it.kind === "price");
+  const qas = items.filter((it) => it.kind !== "price");
+  const expired = prices.filter((it) => it.expired).length;
+  const blocks = [];
+  const pushBlock = (label, summary, path) => blocks.push(faqRow(label, summary, () => faqGo(path)));
+  const hoursSum = faqHoursSummary();
+  const infoSum = faqInfoSummary();
+  const rulesSum = faqRulesSummary();
+  const offSum = faqNextClosure();
+  if (faqShop()) {
+    pushBlock(t("faq_hours"), hoursSum, "hours");
+    pushBlock(t("faq_closures"), offSum, "closures");
+    pushBlock(t("faq_rules"), rulesSum, "rules");
+    pushBlock(t("faq_info"), infoSum, "info");
+  }
+  pushBlock(t("faq_prices"), expired ? t("faq_count_exp", { n: prices.length, e: expired }) : t("faq_count", { n: prices.length }), "items/price");
+  pushBlock(t("faq_qa"), t("faq_q_count", { n: qas.length }), "items/qa");
+  pushBlock(t("faq_refuse"), t("faq_count", { n: ((faqData && faqData.refuse) || []).length }), "refuse");
+  host.append(h("div", { class: "list bgroup" }, ...blocks));
+  if (!faqShop()) {
+    const more = [];
+    const filled = [faqHoursFilled(), faqClosures.length, faqRulesFilled(), faqInfoFilled()].filter(Boolean).length;
+    more.push(faqRow(t("faq_hours"), hoursSum, () => faqGo("hours")));
+    more.push(faqRow(t("faq_closures"), offSum, () => faqGo("closures")));
+    more.push(faqRow(t("faq_rules"), rulesSum, () => faqGo("rules")));
+    more.push(faqRow(t("faq_info"), infoSum, () => faqGo("info")));
+    const sum = h("summary");
+    sum.append(faqIcon(), h("span", { text: t("faq_more") }));
+    if (filled) sum.append(h("span", { class: "faq-mark", text: " " + t("faq_filled", { n: filled }) }));
+    host.append(h("details", { class: "fold" }, sum, h("div", { class: "list bgroup" }, ...more)));
+  }
+  host.append(h("div", { class: "list bgroup" }, faqRow(t("faq_about"), "", () => { haptic("tap"); setHash("settings/prompt"); })));
+  const empty = !items.length && !((faqData && faqData.refuse) || []).length && !faqHoursFilled() && !faqInfoFilled();
+  if (empty) {
+    host.append(h("p", { text: t("faq_empty") }));
+    host.append(h("ol", {}, h("li", { text: t("faq_step1") }), h("li", { text: t("faq_step2") }), h("li", { text: t("faq_step3") })));
+  }
+}
+function faqHomeTools() {}
+function faqHoursFilled() {
+  const hours = (faqData && faqData.hours) || {};
+  if (String(hours.last_order || hours.holiday || hours.note || "").trim()) return true;
+  return ((hours.week) || []).some((d) => d && (d.closed || (d.periods && d.periods.length)));
+}
+function faqInfoFilled() {
+  const info = (faqData && faqData.info) || {};
+  return ["address", "parking", "payment", "returns"].some((k) => String(info[k] || "").trim()) || !!(S && String(S.about_parcel || "").trim());
+}
+function faqRulesFilled() {
+  const rules = (faqData && faqData.rules) || {};
+  return !!(String(rules.late_hold || rules.other || "").trim());
+}
+function faqHoursSummary() {
+  const week = ((faqData && faqData.hours && faqData.hours.week) || []).slice().sort((a, b) => a.day - b.day);
+  const open = week.filter((d) => d && !d.closed && d.periods && d.periods[0]);
+  if (!open.length) return week.some((d) => d && d.closed) ? t("faq_closed") : "";
+  const span = open[0].periods.map((p) => p[0] + "–" + p[1]).join(", ");
+  const node = h("span");
+  node.append(h("span", { text: faqWeekday(open[0].day) + " " }), faqLtr(span));
+  return node;
+}
+function faqInfoSummary() {
+  const info = (faqData && faqData.info) || {};
+  const bits = [];
+  if (String(info.address || "").trim()) bits.push(t("faq_address"));
+  if (String(info.parking || "").trim()) bits.push(t("faq_parking"));
+  if (String(info.payment || "").trim()) bits.push(t("faq_payment"));
+  return bits.join(t("list_sep") || ", ");
+}
+function faqRulesSummary() {
+  const rows = (S && S.appointment_hours) || [];
+  const first = rows[0];
+  if (!first || !first.from) return "";
+  const node = h("span");
+  node.append(faqLtr(first.from + "–" + first.to));
+  if (rows.length > 1) node.append(h("span", { text: " " + t("faq_more") }));
+  return node;
+}
+function faqNextClosure() {
+  const today = boIsoDay(new Date());
+  const next = (faqClosures || []).filter((c) => c && c.to >= today).sort((a, b) => a.from < b.from ? -1 : 1)[0];
+  if (!next) return "";
+  const when = next.from === next.to ? next.from : next.from + "–" + next.to;
+  const node = h("span");
+  node.append(faqLtr(when));
+  if (next.reason) node.append(h("span", { text: " " + next.reason }));
+  return node;
+}
+function faqDayRow(day) {
+  const week = ((faqData && faqData.hours && faqData.hours.week) || []);
+  const row = week.find((d) => Number(d.day) === day) || { day, closed: false, periods: [] };
+  const label = faqWeekday(day);
+  let sum;
+  if (row.closed) sum = t("faq_closed");
+  else if (row.periods && row.periods.length) {
+    sum = h("span");
+    sum.append(faqLtr(row.periods.map((p) => p[0] + "–" + p[1]).join(", ")));
+  } else sum = "";
+  return faqRow(label, sum, () => faqGo("hours/" + day));
+}
+function faqHours(host, live) {
+  faqStatus(host);
+  const list = h("div", { class: "list bgroup" });
+  for (let day = 1; day <= 7; day++) list.append(faqDayRow(day));
+  host.append(list);
+  const hours = (faqData && faqData.hours) || {};
+  const last = faqCap(h("input", { type: "text", id: "faqLast", dir: "auto", value: hours.last_order || "", disabled: !faqWritable() }), 80);
+  const note = faqCap(h("textarea", { id: "faqNote", dir: "auto", value: hours.note || "", disabled: !faqWritable() }), 300);
+  const holiday = String(hours.holiday || "");
+  const mode = !holiday ? "open" : holiday === t("faq_hol_closed") ? "closed" : "other";
+  const other = faqCap(h("input", { type: "text", id: "faqHolText", dir: "auto", value: mode === "other" ? holiday : "", disabled: !faqWritable() }), 80);
+  const radios = h("div", { class: "choice", role: "radiogroup", attr: { "aria-label": t("faq_holiday") } });
+  for (const [val, key] of [["open", "faq_hol_open"], ["closed", "faq_hol_closed"], ["other", "faq_hol_other"]]) {
+    radios.append(h("label", {}, h("input", { type: "radio", name: "faqHol", value: val, checked: mode === val, disabled: !faqWritable() }), h("span", {}, h("b", { text: t(key) }))));
+  }
+  host.append(h("div", { class: "bcard" },
+    faqField(t("faq_last_order"), last),
+    h("div", { class: "bfld" }, h("span", { class: "lbl", id: "faqHolLbl", text: t("faq_holiday") }), radios, other),
+    faqField(t("faq_note"), note)));
+  if (live && faqWritable()) host.append(faqSaveBar(() => faqSaveHours()));
+}
+async function faqSaveHours() {
+  const week = [];
+  for (let day = 1; day <= 7; day++) {
+    const prev = (((faqData && faqData.hours && faqData.hours.week) || []).find((d) => Number(d.day) === day)) || { day, closed: false, periods: [] };
+    week.push({ day, closed: !!prev.closed, periods: prev.periods || [] });
+  }
+  const hol = document.querySelector('input[name="faqHol"]:checked');
+  const mode = hol ? hol.value : "open";
+  const holiday = mode === "closed" ? t("faq_hol_closed") : mode === "other" ? $("faqHolText").value : "";
+  const body = { rev: Number(faqData.rev) || 0, hours: { week, last_order: $("faqLast").value, holiday, note: $("faqNote").value } };
+  const keep = faqCapture();
+  const d = await faqWrite("/faq/hours", body, keep);
+  if (!d) return;
+  faqData.hours = d.hours || body.hours;
+  faqData.rev = d.rev;
+  if (d.omitted) faqData.omitted = d.omitted;
+  faqErr = "";
+  toast(t("m_autosaved"));
+  faqMarkSnap();
+}
+function faqDay(host, day, live) {
+  if (!(day >= 1 && day <= 7)) { faqHome(host); return; }
+  const prev = (((faqData && faqData.hours && faqData.hours.week) || []).find((d) => Number(d.day) === day)) || { day, closed: false, periods: [] };
+  const closed = h("input", { type: "checkbox", id: "faqClosed", checked: !!prev.closed, disabled: !faqWritable() });
+  host.append(h("label", { class: "bsw" }, h("span", {}, h("b", { text: t("faq_closed") })), bswitch(closed)));
+  const periods = (prev.periods || []).slice(0, 2);
+  while (periods.length < 2) periods.push(["", ""]);
+  const box = h("div", { id: "faqPeriods" });
+  periods.forEach((p, i) => {
+    const from = h("input", { type: "time", id: "faqFrom" + i, value: p[0] || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("faq_period") + " " + t("f_appt_from") } });
+    const to = h("input", { type: "time", id: "faqTo" + i, value: p[1] || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("faq_period") + " " + t("f_appt_to") } });
+    box.append(h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("faq_period") + " " + (i + 1) }), h("span", { class: "faq-times", dir: "ltr" }, from, h("span", { class: "muted", text: "–" }), to)));
+  });
+  host.append(box);
+  const err = h("div", { class: "banner bad", id: "faqDayErr", role: "alert", hidden: true });
+  host.append(err);
+  if (live && faqWritable()) host.append(faqSaveBar(() => faqSaveDay(day)));
+}
+async function faqSaveDay(day) {
+  const err = $("faqDayErr");
+  const periods = [];
+  for (let i = 0; i < 2; i++) {
+    const from = $("faqFrom" + i).value;
+    const to = $("faqTo" + i).value;
+    if (!from && !to) continue;
+    if (!/^\d{2}:\d{2}$/.test(from) || !/^\d{2}:\d{2}$/.test(to)) {
+      err.hidden = false;
+      err.textContent = t("faq_err_time");
+      return;
+    }
+    periods.push([from, to]);
+  }
+  err.hidden = true;
+  const week = [];
+  for (let d = 1; d <= 7; d++) {
+    const prev = (((faqData && faqData.hours && faqData.hours.week) || []).find((x) => Number(x.day) === d)) || { day: d, closed: false, periods: [] };
+    if (d === day) week.push({ day, closed: $("faqClosed").checked, periods: $("faqClosed").checked ? [] : periods });
+    else week.push({ day: d, closed: !!prev.closed, periods: prev.periods || [] });
+  }
+  const hours = faqData.hours || {};
+  const body = { rev: Number(faqData.rev) || 0, hours: { week, last_order: hours.last_order || "", holiday: hours.holiday || "", note: hours.note || "" } };
+  const keep = faqCapture();
+  const saved = await faqWrite("/faq/hours", body, keep);
+  if (!saved) return;
+  faqData.hours = saved.hours || body.hours;
+  faqData.rev = saved.rev;
+  if (saved.omitted) faqData.omitted = saved.omitted;
+  faqErr = "";
+  toast(t("m_autosaved"));
+  faqGo("hours", true);
+}
+function faqRules(host, live) {
+  faqStatus(host);
+  if (!faqCalendarOn()) {
+    host.append(faqBanner("", t("faq_appt_off"), h("button", {
+      type: "button", class: "link", dataset: { nav: "1", allow: "1" }, text: t("faq_go_on"),
+      onclick: () => { haptic("tap"); setHash("settings/phone"); },
+    })));
+  } else {
+    const rows = Array.isArray(S.appointment_hours) ? S.appointment_hours : [];
+    const complex = rows.length > 2 || rows.some((r, i) => i && r.days !== (rows[0] && rows[0].days));
+    if (complex) host.append(faqBanner("", t("faq_hours_skip")));
+    else faqApptEditor(host, rows);
+    if (faqHoursDefault(rows)) host.append(h("p", { class: "help", text: t("faq_hours_default") }));
+    if (faqOutsideHours(rows)) host.append(faqBanner("warn", t("faq_outside")));
+  }
+  const rules = (faqData && faqData.rules) || {};
+  // appointment_cancel_notice_minutes belongs on another branch. The empty slot above late hold is where that field goes.
+  host.append(h("div", { id: "faqCancelNoticeSlot", hidden: true }));
+  const late = faqCap(h("input", { type: "text", id: "faqLate", dir: "auto", value: rules.late_hold || "", disabled: !faqWritable() }), 80);
+  const other = faqCap(h("textarea", { id: "faqOther", dir: "auto", value: rules.other || "", disabled: !faqWritable() }), 300);
+  host.append(h("div", { class: "bcard" }, faqField(t("faq_late"), late), faqField(t("faq_other_rules"), other)));
+  host.append(h("p", {}, h("button", { type: "button", class: "link", dataset: { nav: "1", allow: "1" }, text: t("faq_more_appt"), onclick: () => { haptic("tap"); setHash("settings/phone"); } })));
+  if (live && faqWritable()) host.append(faqSaveBar(() => faqSaveRules()));
+}
+function faqHoursDefault(rows) {
+  return rows.length === 1 && rows[0].days === "12345" && rows[0].from === "09:00" && rows[0].to === "15:00";
+}
+function faqApptEditor(host, rows) {
+  const days = String((rows[0] && rows[0].days) || "");
+  const box = h("div", { class: "bk-days", id: "faqApptDays", role: "group", attr: { "aria-label": t("f_appt_days") } });
+  for (let d = 1; d <= 7; d++) {
+    box.append(h("label", {}, h("input", { type: "checkbox", class: "ck", name: "faqDay" + d, value: String(d), checked: days.includes(String(d)), disabled: !faqWritable() }), h("span", { text: faqWeekday(d) })));
+  }
+  const slots = h("div", { id: "faqApptSlots" });
+  for (let i = 0; i < 2; i++) {
+    const row = rows[i] || {};
+    const from = h("input", { type: "time", id: "faqApptFrom" + i, value: row.from || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("f_appt_hours") + " " + t("f_appt_from") } });
+    const to = h("input", { type: "time", id: "faqApptTo" + i, value: row.to || "", dir: "ltr", disabled: !faqWritable(), attr: { "aria-label": t("f_appt_hours") + " " + t("f_appt_to") } });
+    slots.append(h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("f_appt_hours") + " " + (i + 1) }), h("span", { class: "faq-times", dir: "ltr" }, from, h("span", { class: "muted", text: "–" }), to)));
+  }
+  const len = h("input", { type: "number", id: "faqApptLen", min: "5", max: "480", step: "5", inputmode: "numeric", value: String(S.appointment_minutes || ""), disabled: !faqWritable() });
+  const gap = h("input", { type: "number", id: "faqApptGap", min: "0", max: "120", step: "5", inputmode: "numeric", value: String(S.appointment_buffer_minutes || 0), disabled: !faqWritable() });
+  const soon = h("input", { type: "number", id: "faqApptSoon", min: "0", max: "10080", step: "15", inputmode: "numeric", value: String(S.appointment_min_notice_minutes || 0), disabled: !faqWritable() });
+  const horizon = h("input", { type: "number", id: "faqApptHor", min: "1", max: "365", step: "1", inputmode: "numeric", value: String(S.appointment_horizon_days || 30), disabled: !faqWritable() });
+  host.append(h("div", { class: "bcard" },
+    h("div", { class: "bfld" }, h("span", { class: "lbl", text: t("f_appt_days") }), box),
+    slots,
+    faqField(t("f_appt_len"), len),
+    faqField(t("f_appt_buffer"), gap),
+    faqField(t("f_appt_notice"), soon),
+    faqField(t("f_appt_horizon"), horizon)));
+  if (faqSameHours() && faqWritable()) {
+    host.append(h("p", {}, h("button", { type: "button", class: "link", dataset: { allow: "1" }, text: t("faq_copy_hours"), onclick: faqCopyHours })));
+  }
+}
+function faqSameHours() {
+  const week = ((faqData && faqData.hours && faqData.hours.week) || []).filter((d) => d && !d.closed && d.periods && d.periods.length);
+  if (!week.length) return false;
+  const sig = JSON.stringify(week[0].periods);
+  return week.every((d) => JSON.stringify(d.periods) === sig);
+}
+function faqCopyHours() {
+  const week = ((faqData && faqData.hours && faqData.hours.week) || []).filter((d) => d && !d.closed && d.periods && d.periods[0]);
+  if (!week.length) return;
+  $("faqApptDays").querySelectorAll("input").forEach((el) => { el.checked = week.some((d) => String(d.day) === el.value); });
+  week[0].periods.slice(0, 2).forEach((p, i) => {
+    $("faqApptFrom" + i).value = p[0] || "";
+    $("faqApptTo" + i).value = p[1] || "";
+  });
+}
+function faqOutsideHours(rows) {
+  const week = (faqData && faqData.hours && faqData.hours.week) || [];
+  if (!week.length || !rows.length) return false;
+  return rows.some((r) => String(r.days || "").split("").some((ch) => {
+    const day = week.find((d) => String(d.day) === ch);
+    if (!day) return false;
+    if (day.closed) return true;
+    if (!day.periods || !day.periods.length || !r.from || !r.to) return false;
+    return !day.periods.some((p) => r.from >= p[0] && (r.to === "00:00" || r.to <= p[1]));
+  }));
+}
+function faqApptPatch() {
+  if (!faqCalendarOn() || !$("faqApptDays")) return null;
+  const days = Array.from($("faqApptDays").querySelectorAll("input:checked")).map((el) => el.value).sort().join("");
+  const slots = [];
+  for (let i = 0; i < 2; i++) {
+    const from = $("faqApptFrom" + i).value;
+    const to = $("faqApptTo" + i).value;
+    if (from && to) slots.push({ days, from, to });
+  }
+  return {
+    appointment_hours: slots,
+    appointment_minutes: Number($("faqApptLen").value) || 0,
+    appointment_buffer_minutes: Number($("faqApptGap").value) || 0,
+    appointment_min_notice_minutes: Number($("faqApptSoon").value) || 0,
+    appointment_horizon_days: Number($("faqApptHor").value) || 0,
+  };
+}
+async function faqSaveRules() {
+  const keep = faqCapture();
+  let setOk = true;
+  const patch = faqApptPatch();
+  if (patch) {
+    try { setOk = await savePatch(patch, true); } catch (_) { setOk = false; }
+  }
+  const body = { rev: Number(faqData.rev) || 0, rules: { late_hold: $("faqLate").value, other: $("faqOther").value } };
+  const d = await faqWrite("/faq/rules", body, keep);
+  if (!d) {
+    if (setOk === false) faqShowStay(t("faq_part_set"));
+    return;
+  }
+  faqData.rules = d.rules || body.rules;
+  faqData.rev = d.rev;
+  if (d.omitted) faqData.omitted = d.omitted;
+  faqErr = setOk === false ? t("faq_part_set") : "";
+  if (!faqErr) toast(t("m_autosaved"));
+  faqMarkSnap();
+  if (faqErr) faqPaint();
+}
+function faqInfo(host, live) {
+  faqStatus(host);
+  const info = (faqData && faqData.info) || {};
+  const address = faqCap(h("input", { type: "text", id: "faqAddr", dir: "auto", value: info.address || "", disabled: !faqWritable() }), 300);
+  const parking = faqCap(h("input", { type: "text", id: "faqPark", dir: "auto", value: info.parking || "", disabled: !faqWritable() }), 300);
+  const payment = faqCap(h("input", { type: "text", id: "faqPay", dir: "auto", value: info.payment || "", disabled: !faqWritable() }), 300);
+  const returns = faqCap(h("textarea", { id: "faqRet", dir: "auto", value: info.returns || "", disabled: !faqWritable() }), 300);
+  const parcel = faqCap(h("input", { type: "text", id: "faqParcel", dir: "auto", value: (S && S.about_parcel) || "", maxlength: 80 }), 80);
+  host.append(h("div", { class: "bcard" },
+    faqField(t("faq_address"), address, t("faq_addr_h")),
+    faqField(t("faq_parking"), parking),
+    faqField(t("faq_payment"), payment),
+    faqField(t("faq_returns"), returns),
+    faqField(t("ab_parcel"), parcel)));
+  if (live && faqWritable()) host.append(faqSaveBar(() => faqSaveInfo()));
+}
+async function faqSaveInfo() {
+  const keep = faqCapture();
+  let setOk = true;
+  try { setOk = await savePatch({ about_parcel: $("faqParcel").value }, true); } catch (_) { setOk = false; }
+  const body = { rev: Number(faqData.rev) || 0, info: { address: $("faqAddr").value, parking: $("faqPark").value, payment: $("faqPay").value, returns: $("faqRet").value } };
+  const d = await faqWrite("/faq/info", body, keep);
+  if (!d) {
+    if (!setOk) faqShowStay(t("faq_part_set"));
+    return;
+  }
+  faqData.info = d.info || body.info;
+  faqData.rev = d.rev;
+  if (d.omitted) faqData.omitted = d.omitted;
+  faqErr = setOk === false ? t("faq_part_set") : "";
+  if (!faqErr) toast(t("m_autosaved"));
+  faqMarkSnap();
+  if (faqErr) faqPaint();
+}
+function faqItemMark(it) {
+  const bits = [];
+  if (faqOmitted().includes(String(it.id)) || it.visible === false) bits.push(t("faq_unseen"));
+  if (it.expired) bits.push(t("faq_expired"));
+  if (it.contacts_only) bits.push(t("faq_contacts_mark"));
+  if (it.unsure) bits.push(t("faq_unsure"));
+  return bits.join(" · ");
+}
+function faqItems(host, kind) {
+  faqItemKind = kind;
+  faqStatus(host);
+  const items = ((faqData && faqData.items) || []).filter((it) => (kind === "qa" ? it.kind !== "price" : it.kind === "price"));
+  const list = h("div", { class: "list bgroup" });
+  if (!items.length) list.append(h("p", { class: "help", text: t("faq_empty") }));
+  for (const it of items) {
+    const sum = h("span");
+    const price = (it.prices || [])[0];
+    if (price) sum.append(faqLtr(price));
+    const mark = faqItemMark(it);
+    if (mark) sum.append(h("span", { class: "faq-mark", text: (price ? " · " : "") + mark }));
+    list.append(faqRow(it.name || it.id, sum.childNodes.length ? sum : "", () => { faqItemKind = it.kind === "qa" ? "qa" : "price"; faqGo("item/" + encodeURIComponent(it.id)); }));
+  }
+  host.append(list);
+  if (faqWritable()) host.append(h("p", {}, h("button", { type: "button", class: "btn", dataset: { nav: "1" }, text: t("faq_add"), onclick: () => faqGo("item/new/" + kind) })));
+}
+function faqItem(host, id, kindHint, live) {
+  const fresh = id === "new";
+  const found = fresh ? null : ((faqData && faqData.items) || []).find((it) => String(it.id) === decodeURIComponent(id));
+  if (!fresh && !found) {
+    host.append(faqBanner("bad", t("faq_err_save")));
+    return;
+  }
+  const it = found || { kind: kindHint === "qa" ? "qa" : "price", name: "", group: "", prices: [], addons: [], detail: "", from: null, until: null, contacts_only: false };
+  faqItemKind = it.kind === "qa" ? "qa" : "price";
+  const qa = faqItemKind === "qa";
+  const name = faqCap(h("input", { type: "text", id: "faqItemName", dir: "auto", value: it.name || "", disabled: !faqWritable(), attr: { placeholder: qa ? t("faq_qa_ph") } }), 80);
+  if (qa) name.placeholder = t("faq_qa_ph");
+  const group = faqCap(h("input", { type: "text", id: "faqItemGroup", dir: "auto", value: it.group || "", disabled: !faqWritable() }), 80);
+  const prices = h("textarea", { id: "faqItemPrices", dir: "ltr", value: (it.prices || []).join("\n"), disabled: !faqWritable() });
+  const addons = h("textarea", { id: "faqItemAddons", dir: "auto", value: (it.addons || []).join("\n"), disabled: !faqWritable() });
+  const detail = faqCap(h("textarea", { id: "faqItemDetail", dir: "auto", value: it.detail || "", disabled: !faqWritable() }), 300);
+  const from = h("input", { type: "date", id: "faqItemFrom", dir: "ltr", value: it.from || "", disabled: !faqWritable() });
+  const until = h("input", { type: "date", id: "faqItemUntil", dir: "ltr", value: it.until || "", disabled: !faqWritable() });
+  const only = h("input", { type: "checkbox", id: "faqItemOnly", checked: !!it.contacts_only, disabled: !faqWritable() });
+  host.append(h("div", { class: "bcard" },
+    faqField(qa ? t("faq_question") : t("faq_name"), name),
+    qa ? null : faqField(t("faq_group"), group),
+    qa ? null : faqField(t("faq_price_lines"), prices),
+    qa ? null : faqField(t("faq_addons"), addons),
+    faqField(qa ? t("faq_answer") : t("faq_detail"), detail)));
+  const more = h("details", { class: "fold" });
+  const sum = h("summary");
+  sum.append(faqIcon(), h("span", { text: t("faq_more") }));
+  more.append(sum, h("div", { class: "bcard" },
+    faqField(t("faq_from"), from),
+    faqField(t("faq_until"), until),
+    h("label", { class: "bsw" }, h("span", {}, h("b", { text: t("faq_contacts") })), bswitch(only))));
+  host.append(more);
+  const err = h("div", { id: "faqItemErr", class: "banner bad", role: "alert", hidden: true });
+  host.append(err);
+  if (live && faqWritable()) {
+    const bar = h("div", { class: "faq-foot" });
+    if (!fresh) bar.append(h("button", { type: "button", class: "btn danger", text: t("faq_delete"), attr: { "aria-label": t("faq_delete") + " " + (it.name || "") }, onclick: () => faqDeleteItem(it) }));
+    bar.append(h("button", { type: "button", class: "btn primary", text: t("faq_save"), onclick: () => faqSaveItem(fresh ? "" : it.id) }));
+    host.append(bar);
+  }
+  faqLock(host);
+}
+async function faqSaveItem(id) {
+  const err = $("faqItemErr");
+  const name = $("faqItemName").value.trim();
+  if (!name) { err.hidden = false; err.textContent = t("faq_err_name"); return; }
+  const from = $("faqItemFrom").value || null;
+  const until = $("faqItemUntil").value || null;
+  if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (until && !/^\d{4}-\d{2}-\d{2}$/.test(until))) {
+    err.hidden = false; err.textContent = t("faq_err_date"); return;
+  }
+  err.hidden = true;
+  const item = {
+    kind: faqItemKind === "qa" ? "qa" : "price",
+    name,
+    group: $("faqItemGroup") ? $("faqItemGroup").value : "",
+    prices: faqLines($("faqItemPrices") && $("faqItemPrices").value, 8),
+    addons: faqLines($("faqItemAddons") && $("faqItemAddons").value, 10),
+    detail: $("faqItemDetail").value,
+    from, until,
+    contacts_only: !!($("faqItemOnly") && $("faqItemOnly").checked),
+  };
+  if (id) item.id = id;
+  const keep = faqCapture();
+  const d = await faqWrite("/faq/items", { rev: Number(faqData.rev) || 0, item }, keep, "POST");
+  if (!d) return;
+  faqData.rev = d.rev;
+  if (d.omitted) faqData.omitted = d.omitted;
+  if (d.item) {
+    const items = faqData.items || (faqData.items = []);
+    const at = items.findIndex((it) => it.id === d.item.id);
+    if (at >= 0) items[at] = d.item; else items.push(d.item);
+  }
+  faqErr = "";
+  toast(t("m_autosaved"));
+  faqGo("items/" + (item.kind === "qa" ? "qa" : "price"), true);
+}
+async function faqDeleteItem(it) {
+  const back = document.activeElement;
+  const ok = await ask({ title: t("faq_del_title"), ok: t("faq_delete"), danger: true });
+  if (back && back.focus) { try { back.focus(); } catch (_) {} }
+  if (!ok) return;
+  const d = await faqWrite("/faq/items/" + encodeURIComponent(it.id), { rev: Number(faqData.rev) || 0 }, null, "DELETE");
+  if (!d) return;
+  faqData.rev = d.rev;
+  faqData.items = (faqData.items || []).filter((x) => x.id !== it.id);
+  faqErr = "";
+  faqGo("items/" + (it.kind === "qa" ? "qa" : "price"), true);
+}
+function faqRefuse(host, live) {
+  faqStatus(host);
+  const list = (faqData && faqData.refuse) || [];
+  const box = h("div", { id: "faqRefuseBox" });
+  list.forEach((text, i) => box.append(faqRefuseRow(text, i)));
+  host.append(box);
+  if (faqWritable()) {
+    host.append(h("p", {}, h("button", { type: "button", class: "btn", text: t("faq_refuse_add"), onclick: () => { $("faqRefuseBox").append(faqRefuseRow("", $("faqRefuseBox").children.length)); faqMarkSnap(); } })));
+    if (live) host.append(faqSaveBar(() => faqSaveRefuse()));
+  }
+}
+function faqRefuseRow(text, i) {
+  const input = faqCap(h("input", { type: "text", id: "faqRef" + i, dir: "auto", value: text || "", disabled: !faqWritable() }), 60);
+  const del = h("button", { type: "button", class: "btn sm", text: t("faq_delete"), disabled: !faqWritable(), attr: { "aria-label": t("faq_delete") + " " + (text || "") }, onclick: () => input.closest(".bfld").remove() });
+  return h("div", { class: "bfld" }, h("label", { for: input.id, text: t("faq_refuse") }), input, del);
+}
+async function faqSaveRefuse() {
+  const refuse = Array.from($("faqRefuseBox").querySelectorAll("input")).map((el) => el.value.trim()).filter(Boolean).slice(0, 20);
+  const keep = faqCapture();
+  const d = await faqWrite("/faq/refuse", { rev: Number(faqData.rev) || 0, refuse }, keep);
+  if (!d) return;
+  faqData.refuse = d.refuse || refuse;
+  faqData.rev = d.rev;
+  if (d.omitted) faqData.omitted = d.omitted;
+  faqErr = "";
+  toast(t("m_autosaved"));
+  faqMarkSnap();
+}
+function faqClosurePage(host) {
+  const today = boIsoDay(new Date());
+  const list = h("div", { class: "list bgroup", id: "faqOffList" });
+  for (const c of faqClosures || []) {
+    const when = c.from === c.to ? c.from : c.from + "–" + c.to;
+    const row = h("div", { class: "srow" });
+    const label = h("span", { class: "sl" });
+    label.append(faqLtr(when));
+    if (c.reason) label.append(h("span", { text: " " + c.reason }));
+    const past = c.to < today ? t("faq_expired") : "";
+    row.append(label, h("button", {
+      type: "button", class: "btn sm", text: t("faq_delete"),
+      attr: { "aria-label": t("faq_delete") + " " + when + (c.reason ? " " + c.reason : "") },
+      onclick: () => faqDeleteClosure(c.id),
+    }));
+    if (past) row.append(h("span", { class: "sv", text: past }));
+    list.append(row);
+  }
+  if (!(faqClosures || []).length) list.append(h("p", { class: "help", text: t("faq_empty") }));
+  host.append(list);
+  host.append(h("p", {}, h("button", { type: "button", class: "btn", text: t("faq_add_off"), onclick: () => { if (typeof boOffOpen === "function") boOffOpen(); } })));
+}
+async function faqDeleteClosure(id) {
+  try {
+    await faqCall("/booking/closures", jsonBody("DELETE", { id }));
+    faqClosures = faqClosures.filter((c) => c.id !== id);
+    faqPaint();
+  } catch (e) {
+    faqShowStay(t("faq_err_save"));
+  }
+}
+function faqOmittedPage(host) {
+  const ids = new Set(faqOmitted());
+  const list = h("div", { class: "list bgroup" });
+  for (const it of (faqData && faqData.items) || []) {
+    if (!ids.has(String(it.id)) && it.visible !== false) continue;
+    list.append(faqRow(it.name || it.id, t("faq_unseen"), () => faqGo("item/" + encodeURIComponent(it.id))));
+  }
+  if (!list.childNodes.length) list.append(h("p", { class: "help", text: t("faq_empty") }));
+  host.append(list);
+}
+function faqSaveBar(onclick) {
+  return h("div", { class: "faq-foot" }, h("button", { type: "button", class: "btn primary", text: t("faq_save"), onclick }));
+}
+function faqShowStay(text) {
+  faqErr = text;
+  const top = $("faqTop");
+  if (!top) return;
+  let box = $("faqErr");
+  if (!box) {
+    box = h("div", { id: "faqErr", class: "banner bad", role: "alert" });
+    top.prepend(box);
+  }
+  box.textContent = "";
+  box.append(h("span", { class: "grow", text }));
+}
+async function faqWrite(path, body, keep, method) {
+  try {
+    const d = await faqCall(path, jsonBody(method || "PUT", body));
+    faqErr = "";
+    return d;
+  } catch (e) {
+    const code = String((e && e.data && e.data.code) || "");
+    if (e && e.status === 409 && (code === "just_changed" || code === "newer" || code === "newer_text")) {
+      const typed = keep != null ? keep : faqCapture();
+      try {
+        const fresh = await faqCall("/faq?lang=" + encodeURIComponent(lang));
+        faqData = fresh;
+        if (e.data && e.data.rev != null && fresh.rev == null) faqData.rev = e.data.rev;
+      } catch (_) {
+        if (e.data && e.data.rev != null && faqData) faqData.rev = e.data.rev;
+      }
+      faqErr = code === "just_changed" ? t("faq_err_changed") : t("faq_err_newer");
+      if (code !== "just_changed") faqPaint();
+      faqApply(typed);
+      faqShowStay(faqErr);
+      return null;
+    }
+    const msg = code === "too_many" ? t("faq_err_many") : code === "bad_time" ? t("faq_err_time") : code === "bad_date" ? t("faq_err_date") : code === "not_found" ? t("faq_err_save") : t("faq_err_save");
+    faqShowStay(msg);
+    return null;
+  }
+}
+function faqImport() {}
+function faqImportPreview() {}
+function faqExport() {}
+window.__faqTest = {
+  get avail() { return faqAvail; },
+  get data() { return faqData; },
+  get path() { return faqPath.slice(); },
+  setData(d) { faqData = d; faqAvail = true; },
+  paint() { faqPaint(); },
+  text() { return ($("faqTop") && $("faqTop").textContent) || ""; },
 };
 
 // <!-- batch4:live -->

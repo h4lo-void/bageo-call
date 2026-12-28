@@ -10298,5 +10298,670 @@
     "where": "Bookings tab: the calendar did not take a change. English: The calendar didn't take it. Try again.",
     "who": "the owner",
     "placeholders": []
+  },
+  "faq_about": {
+    "where": "the phone question book. English: What the AI can say",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_add": {
+    "where": "the phone question book. English: Add one",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_add_off": {
+    "where": "the phone question book. English: Add time off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_added": {
+    "where": "the phone question book. English: {n} added",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_addons": {
+    "where": "the phone question book. English: Add-ons",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_addr_h": {
+    "where": "the phone question book. English: Callers can ask for this.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_address": {
+    "where": "the phone question book. English: Address",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_answer": {
+    "where": "the phone question book. English: Answer",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_appt_off": {
+    "where": "the phone question book. English: Booking is off. Times apply after you turn it on.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_back_edit": {
+    "where": "the phone question book. English: Back to edit",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_bad_lines": {
+    "where": "the phone question book. English: These lines don't make sense. Fix them, then save.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_cancel_notice": {
+    "where": "the phone question book. English: Notice to cancel",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_closed": {
+    "where": "the phone question book. English: Closed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_closures": {
+    "where": "the phone question book. English: Time off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_confirm": {
+    "where": "the phone question book. English: Check import",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_contacts": {
+    "where": "the phone question book. English: Contacts only",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_contacts_mark": {
+    "where": "the phone question book. English: Contacts only",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_copy": {
+    "where": "the phone question book. English: Copy",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_copy_hours": {
+    "where": "the phone question book. English: Use opening hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_count": {
+    "where": "the phone question book. English: {n} items",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_count_exp": {
+    "where": "the phone question book. English: {n} items · {e} expired",
+    "who": "the owner",
+    "placeholders": [
+      "e",
+      "n"
+    ]
+  },
+  "faq_del_title": {
+    "where": "the phone question book. English: Delete this?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_delete": {
+    "where": "the phone question book. English: Delete",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_delete_missing": {
+    "where": "the phone question book. English: Also delete those",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_deleted": {
+    "where": "the phone question book. English: {n} removed",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_detail": {
+    "where": "the phone question book. English: Details",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_discard": {
+    "where": "the phone question book. English: Discard",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_discard_title": {
+    "where": "the phone question book. English: Discard changes?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_empty": {
+    "where": "the phone question book. English: Nothing here yet",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_big": {
+    "where": "the phone question book. English: That file is too big. Make it smaller, then import.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_changed": {
+    "where": "the phone question book. English: This just changed. Preview it again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_date": {
+    "where": "the phone question book. English: Write the date as 2027-02-05.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_many": {
+    "where": "the phone question book. English: Too many. Nothing was saved.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_name": {
+    "where": "the phone question book. English: Add a name.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_newer": {
+    "where": "the phone question book. English: Update Bageo first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_save": {
+    "where": "the phone question book. English: Not saved. Try again.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_share": {
+    "where": "the phone question book. English: No app can take this. Copy it instead.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_text": {
+    "where": "the phone question book. English: Can't read that file. Use a plain text file.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_err_time": {
+    "where": "the phone question book. English: Write the time as 09:00.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_expired": {
+    "where": "the phone question book. English: Expired",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_export": {
+    "where": "the phone question book. English: Export",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_filled": {
+    "where": "the phone question book. English: {n} filled",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_fix": {
+    "where": "the phone question book. English: Fill in",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_format_newer": {
+    "where": "the phone question book. English: This text is newer than this Bageo. It wasn't saved.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_from": {
+    "where": "the phone question book. English: Start date",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_go_on": {
+    "where": "the phone question book. English: Turn on",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_go_see": {
+    "where": "the phone question book. English: See them",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_group": {
+    "where": "the phone question book. English: Group",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_guide": {
+    "where": "the phone question book. English: Note for the AI",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_hol_closed": {
+    "where": "the phone question book. English: Closed",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_hol_open": {
+    "where": "the phone question book. English: Open as usual",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_hol_other": {
+    "where": "the phone question book. English: Other",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_holiday": {
+    "where": "the phone question book. English: Public holidays",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_hours": {
+    "where": "the phone question book. English: Hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_hours_default": {
+    "where": "the phone question book. English: Currently the default Mon–Fri 09:00–15:00",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_hours_skip": {
+    "where": "the phone question book. English: These times are more complex",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_import": {
+    "where": "the phone question book. English: Import",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_import_hint": {
+    "where": "the phone question book. English: Paste the text from your AI, and check prices before saving.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_include_ct": {
+    "where": "the phone question book. English: Include contacts-only items",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_incomplete": {
+    "where": "the phone question book. English: This may be cut off. Check the last item.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_info": {
+    "where": "the phone question book. English: Basics",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_keep_n": {
+    "where": "the phone question book. English: {n} items not in the file will stay",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_last_order": {
+    "where": "the phone question book. English: Last order",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_late": {
+    "where": "the phone question book. English: How long to hold",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_line": {
+    "where": "the phone question book. English: Line {n}",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_modified": {
+    "where": "the phone question book. English: {n} changed",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_more": {
+    "where": "the phone question book. English: More",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_more_appt": {
+    "where": "the phone question book. English: More booking settings",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_name": {
+    "where": "the phone question book. English: Name",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_next": {
+    "where": "the phone question book. English: Next",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_next_off": {
+    "where": "the phone question book. English: Next {when}",
+    "who": "the owner",
+    "placeholders": [
+      "when"
+    ]
+  },
+  "faq_not_applied": {
+    "where": "the phone question book. English: These weren't applied",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_note": {
+    "where": "the phone question book. English: Note",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_nothing": {
+    "where": "the phone question book. English: Nothing to undo.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_off_add": {
+    "where": "the phone question book. English: Time off",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_omitted": {
+    "where": "the phone question book. English: {n} items the AI can't see",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_open_appt": {
+    "where": "the phone question book. English: Turn on booking",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_other_rules": {
+    "where": "the phone question book. English: Other rules",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_outside": {
+    "where": "the phone question book. English: Bookable times fall outside opening hours",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_parking": {
+    "where": "the phone question book. English: Parking",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_part_faq": {
+    "where": "the phone question book. English: Settings were saved. The question book was not.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_part_off": {
+    "where": "the phone question book. English: The question book was saved. Not all time off was added.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_part_set": {
+    "where": "the phone question book. English: The question book was saved. Settings were not.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_payment": {
+    "where": "the phone question book. English: Payment",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_pending_n": {
+    "where": "the phone question book. English: {n} bookings on these days",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_period": {
+    "where": "the phone question book. English: Time",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_pick": {
+    "where": "the phone question book. English: Choose a file",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_pick_cancel": {
+    "where": "the phone question book. English: File choice cancelled.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_price_chg": {
+    "where": "the phone question book. English: Price changes",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_price_lines": {
+    "where": "the phone question book. English: Prices, one per line",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_prices": {
+    "where": "the phone question book. English: Prices",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_q_count": {
+    "where": "the phone question book. English: {n} questions",
+    "who": "the owner",
+    "placeholders": [
+      "n"
+    ]
+  },
+  "faq_qa": {
+    "where": "the phone question book. English: Common questions",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_qa_ph": {
+    "where": "the phone question book. English: e.g. Where do we meet?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_question": {
+    "where": "the phone question book. English: Question",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_readonly": {
+    "where": "the phone question book. English: You can look, not change it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_reason": {
+    "where": "the phone question book. English: Reason",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_reason_ph": {
+    "where": "the phone question book. English: Optional",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_refuse": {
+    "where": "the phone question book. English: Won't answer",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_refuse_add": {
+    "where": "the phone question book. English: Add one",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_rejected": {
+    "where": "the phone question book. English: These settings can't be changed here",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_returns": {
+    "where": "the phone question book. English: Returns",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_rules": {
+    "where": "the phone question book. English: Booking rules",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_save": {
+    "where": "the phone question book. English: Save",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_save_file": {
+    "where": "the phone question book. English: Save file",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_save_in": {
+    "where": "the phone question book. English: Save",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_save_part": {
+    "where": "the phone question book. English: Save what is clear",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_see_all": {
+    "where": "the phone question book. English: See all",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_see_which": {
+    "where": "the phone question book. English: See which",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_set_chg": {
+    "where": "the phone question book. English: Settings that will change",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_share_body": {
+    "where": "the phone question book. English: This leaves your phone. Check who gets it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_share_go": {
+    "where": "the phone question book. English: Share",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_share_title": {
+    "where": "the phone question book. English: Share to another app?",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_shop_hint": {
+    "where": "the phone question book. English: Turn on shop mode if you run a shop.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_slow": {
+    "where": "the phone question book. English: This is long. Replies may be slower.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_step1": {
+    "where": "the phone question book. English: Give the note to an AI you use",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_step2": {
+    "where": "the phone question book. English: Add a menu, price list, or notes",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_step3": {
+    "where": "the phone question book. English: Paste the result back",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_title": {
+    "where": "the phone question book. English: Things people ask",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_to_public": {
+    "where": "the phone question book. English: Becomes public",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_undo": {
+    "where": "the phone question book. English: Undo this import",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_undo_kept": {
+    "where": "the phone question book. English: Changes you made since then were kept.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_unknown": {
+    "where": "the phone question book. English: Fields that weren't recognized",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_unreadable": {
+    "where": "the phone question book. English: This file can't be read. You can fill in a new one.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_unseen": {
+    "where": "the phone question book. English: AI can't see this",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_unsure": {
+    "where": "the phone question book. English: Price isn't clear",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_until": {
+    "where": "the phone question book. English: End date",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "faq_unused": {
+    "where": "the phone question book. English: The current answering mode doesn't use this.",
+    "who": "the owner",
+    "placeholders": []
   }
 }
