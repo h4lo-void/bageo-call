@@ -6093,13 +6093,24 @@ fn status_of(outcome: &str) -> &'static str {
     }
 }
 
+/// A commitment the owner still has to decide: they are asked first, an action
+/// is on the brief, or a quote was already handed over. Asking a price, with
+/// none of these, is not one — `only_asks` may still be unread.
+fn owner_must_decide(brief: &universal::UniversalBrief) -> bool {
+    brief.asks_first
+        || brief.allowed_actions.iter().any(|a| !a.trim().is_empty())
+        || brief.authority.may.iter().any(|a| !a.trim().is_empty())
+        || brief.commit_guard.quote_revision > 0
+        || brief.commit_guard.state != universal::CommitState::None
+}
+
 /// They named a price or said they would put it down, and left before the
 /// owner could decide: the question about it was still open, or their goodbye
 /// (or their hangup, `they_hung_up`) came before the AI had closed. Only the
 /// last two things they said count. Never for an errand that only asks, one
-/// the owner already decided, or a refusal.
+/// with nothing the owner has to decide, one already decided, or a refusal.
 fn quote_then_left(brief: &universal::UniversalBrief, dialogue: &str, decided: bool, left_asking: bool, they_hung_up: bool) -> bool {
-    if brief.only_asks || decided {
+    if brief.only_asks || decided || !owner_must_decide(brief) {
         return false;
     }
     let turns: Vec<(bool, &str)> = dialogue
@@ -10107,8 +10118,10 @@ mod tests {
     async fn a_quote_they_hung_up_on_is_not_written_as_booked() {
         let line = words(locale::notify_lang()).er_quote_left.clone();
         assert!(!line.contains("預訂") && !line.to_lowercase().contains("booked"), "{line}");
-        let plain = universal::prepare(None, "訂蛋糕", "訂蛋糕", "", "", "");
-        let asks = universal::UniversalBrief { only_asks: true, ..plain.clone() };
+        let mut plain = universal::prepare(None, "訂蛋糕", "訂蛋糕", "", "", "");
+        plain.asks_first = true;
+        let asks = universal::UniversalBrief { only_asks: true, asks_first: false, ..plain.clone() };
+        let just_price = universal::prepare(None, "問一下多少錢", "問一下多少錢", "", "", "");
         let mut handed = plain.clone();
         handed.commit_guard.quote_revision = 1;
         let left = |d: &str| quote_then_left(&plain, d, false, false, false);
@@ -10120,6 +10133,7 @@ mod tests {
         ] {
             assert!(left(quote_bye), "{quote_bye}");
             assert!(!quote_then_left(&asks, quote_bye, false, false, false), "only asks: {quote_bye}");
+            assert!(!quote_then_left(&just_price, quote_bye, false, false, false), "just the price: {quote_bye}");
             assert!(!quote_then_left(&plain, quote_bye, true, false, false), "already decided: {quote_bye}");
         }
         // No goodbye: only a hangup of theirs, as the call record says.
@@ -10152,7 +10166,9 @@ mod tests {
             assert_eq!(r.outcome, "need_owner", "{done}");
         }        let rig = Rig::new();
         let id = "e-quote-left";
-        rig.store.insert(Errand { id: id.into(), number: "0223456706".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, ..Default::default() });
+        let mut booking = universal::prepare(None, "訂兩盒", "訂兩盒", "", "", "");
+        booking.asks_first = true;
+        rig.store.insert(Errand { id: id.into(), number: "0223456706".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, brief: Some(booking), ..Default::default() });
         let hooks = rig.store.attach_call(id, "rec-quote");
         hooks.picked_up();
         let env = rig.env(vec![]);
@@ -14489,6 +14505,15 @@ mod moved_words {
                     assert_eq!(lists[stringify!($name)], export::entry(&$name), "{}", stringify!($name));
                     alone.insert(stringify!($name).to_string(), export::entry(&$name));
                 )+
+                for name in ["WILL_REGISTER", "WONT_TAKE"] {
+                    let got = match name {
+                        "WILL_REGISTER" => export::entry(&*words::errands::WILL_REGISTER),
+                        "WONT_TAKE" => export::entry(&*words::errands::WONT_TAKE),
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(lists[name], got, "{name}");
+                    alone.insert(name.to_string(), got);
+                }
                 assert_eq!(lists.len(), alone.len());
                 assert_eq!(export::render(&alone), file, "the file is the exporter's output");
             }

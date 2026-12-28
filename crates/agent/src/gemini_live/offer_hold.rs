@@ -834,6 +834,12 @@ mod tests {
             ("Ça fait 45 euros", "45 euros, livraison comprise", "45 euros, livraison non comprise"),
             ("Das macht 45 Euro", "45 Euro inklusive Versand", "45 Euro, Versand nicht enthalten"),
             ("São 45 euros", "45 euros com frete incluso", "45 euros, frete não incluído"),
+            ("المجموع ٤٥ جنيه", "٤٥ جنيه شامل رسوم الشحن", "٤٥ جنيه، الشحن غير شامل"),
+            ("รวม 80 บาท", "80 บาท รวมค่าส่งแล้ว", "80 บาท ไม่รวมค่าส่ง"),
+            ("Tổng cộng 80 đồng", "80 đồng đã gồm phí vận chuyển", "80 đồng, phí chưa bao gồm"),
+            ("Итого 80₽", "80₽ shipping включена", "80₽ shipping не включена"),
+            ("הסכום ₪80", "₪80 shipping כולל", "₪80 shipping לא כולל"),
+            ("कुल ₹80", "₹80 shipping शामिल", "₹80 shipping शामिल नहीं"),
         ] {
             let t0 = Instant::now();
             for (again, held) in [(included, false), (excluded, true)] {

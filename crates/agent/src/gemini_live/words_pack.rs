@@ -7,6 +7,10 @@
         }
     }
 
+    fn export_slice(words: &[&str]) -> serde_json::Value {
+        crate::core_pack::export::entry(&words)
+    }
+
     fn keep(
         lists: &BTreeMap<String, serde_json::Value>,
         alone: &mut BTreeMap<String, serde_json::Value>,
@@ -72,6 +76,18 @@
             same_slice(n.1, o.1);
         }
         keep(&lists, &mut alone, "LATIN_LANG_WORDS", &super::OLD_LATIN_LANG_WORDS);
+        // New lists, not replacements of an old constant: the file must still
+        // round-trip, and the pack must read what the file holds.
+        for name in ["ADD_CHARGE", "ALL_INCLUDED", "NOT_INCLUDED"] {
+            let got = match name {
+                "ADD_CHARGE" => export_slice(*crate::core_pack::words::gemini_live::ADD_CHARGE),
+                "ALL_INCLUDED" => export_slice(*crate::core_pack::words::gemini_live::ALL_INCLUDED),
+                "NOT_INCLUDED" => export_slice(*crate::core_pack::words::gemini_live::NOT_INCLUDED),
+                _ => unreachable!(),
+            };
+            assert_eq!(lists[name], got, "{name}");
+            alone.insert(name.to_string(), got);
+        }
         assert_eq!(lists.len(), alone.len());
         assert_eq!(crate::core_pack::export::render(&alone), file, "the file is the exporter's output");
     }
