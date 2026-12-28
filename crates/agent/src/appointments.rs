@@ -4457,6 +4457,8 @@ impl CallAppointments {
                 || !c.requests.is_empty()
                 || !c.unclear.is_empty()
                 || !c.notes.is_empty()
+                // Said yes to a change the model had not written yet: the words are that.
+                || !b.words.is_empty()
         };
         if came_to_something || self.in_flight.load(Ordering::SeqCst) > 0 {
             self.dropped.store(true, Ordering::SeqCst);

@@ -5,7 +5,7 @@
 //! still written, or right after its line dropped.
 
 use super::*;
-use crate::appointments::calendar_calls::{agree, exchange};
+use crate::appointments::calendar_calls::{agree, exchange, propose};
 use crate::summary_retry::Redo as _;
 use tokio::sync::Semaphore;
 
@@ -128,6 +128,18 @@ impl Drop for Redial {
 
 async fn manage(s: &appointments::ApptSession, args: Value) -> Value {
     s.run_tool(&appointments::ToolCall { name: appointments::MANAGE.into(), args, ..Default::default() }).await
+}
+
+/// Propose `start` again. If it is already standing, that is the answer; otherwise
+/// the caller says yes to the question.
+async fn again_if_asked(s: &appointments::ApptSession, start: &str, more: Value) {
+    let first = propose(s, start, more.clone()).await;
+    if first["ask_first"] == true || first["error"] == "confirm_first" {
+        exchange(s);
+        let mut more = more;
+        more["confirmed_by_caller"] = json!(true);
+        let _ = propose(s, start, more).await;
+    }
 }
 
 /// Asked for with the function, asked back, yes.
@@ -361,7 +373,8 @@ async fn a_line_that_dropped_keeps_what_was_agreed_before() {
                 let s = session().await;
                 slot.lock().await.as_mut().unwrap().set_appointments(s.book.clone());
                 match rest {
-                    "same" => drop(agree(&s, &on(2, 10)).await),
+                    // Already agreed before the drop: saying it again is not a first ask.
+                    "same" => again_if_asked(&s, &on(2, 10), json!({ "replaces_previous": false })).await,
                     "another" => drop(agree_with(&s, &on(3, 11), json!({ "title": "Color", "replaces_previous": false })).await),
                     "new time" => drop(agree_with(&s, &on(2, 13), json!({ "replaces_previous": true })).await),
                     _ => {}
