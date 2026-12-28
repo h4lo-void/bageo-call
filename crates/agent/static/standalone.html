@@ -2435,6 +2435,7 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
     <div id="boOffPick">
       <div class="bfld"><label for="boOffFrom" data-i18n="bo_timeoff_from"></label><input type="date" id="boOffFrom" required /></div>
       <div class="bfld"><label for="boOffTo" data-i18n="bo_timeoff_to"></label><input type="date" id="boOffTo" required /></div>
+      <div class="bfld"><label for="boOffReason" data-i18n="faq_reason"></label><input type="text" id="boOffReason" dir="auto" autocomplete="off" data-i18n-ph="faq_reason_ph" /></div>
     </div>
     <div id="boOffSee" hidden>
       <button type="button" class="link" id="boOffBack" data-i18n="back"></button>
@@ -3036,7 +3037,7 @@ function textLen(s) {
   return n;
 }
 // These fields stop at their limit in letters as a person counts them (as the server does), not in UTF-16 units: no maxlength.
-const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400], ["ctName", 80]]);
+const GRAPHEME_CAPS = new Map([["erTask", 1000], ["f-owner_status_text", 400], ["f-about_extra", 300], ["noteDlgText", 400], ["ctName", 80], ["boOffReason", 40]]);
 const GRAPHEME_CHARS_PER_UNIT = 16;
 function capGraphemes(el, max) {
   const v = el.value;
@@ -6332,10 +6333,14 @@ function boOffRender() {
       : c.from === c.to ? t("bo_timeoff_day", { day: boIso(boDate(c.from)) })
       : t("bo_timeoff_range", { from: boIso(boDate(c.from)), to: boIso(boDate(c.to)) });
     if (c.pending) text += " · " + t("bo_timeoff_pending", { n: c.pending });
+    const label = h("span", { class: "grow" });
+    label.append(h("span", { text }));
+    if (c.reason) label.append(h("span", { text: " · " + c.reason }));
+    const endLabel = t("bo_timeoff_end") + " " + text + (c.reason ? " " + c.reason : "");
     host.append(h("div", { class: "banner", role: "status" },
-      h("span", { class: "grow", text }),
+      label,
       h("span", { class: "banner-acts" },
-        h("button", { type: "button", class: "link", dataset: { off: c.id }, onclick: (e) => boOffEnd(c.id, e.currentTarget), text: t("bo_timeoff_end") }))));
+        h("button", { type: "button", class: "link", dataset: { off: c.id }, attr: { "aria-label": endLabel }, onclick: (e) => boOffEnd(c.id, e.currentTarget), text: t("bo_timeoff_end") }))));
   }
 }
 async function boOffEnd(id, btn) {
@@ -6383,6 +6388,7 @@ function boOffOpen() {
     el.min = el.value = boIsoDay(now);
     el.max = boIsoDay(last);
   }
+  if ($("boOffReason")) $("boOffReason").value = "";
   boOffSending = false;
   $("boOffOk").disabled = $("boOffNo").disabled = false;
   boOffStep(null);
@@ -6394,7 +6400,10 @@ async function boOffSend(cancel) {
   $("boOffOk").disabled = $("boOffNo").disabled = true;
   $("boOffErr").hidden = true;
   try {
-    const d = await api("/booking/closures", jsonBody("POST", { from: $("boOffFrom").value, to: $("boOffTo").value, cancel }));
+    const body = { from: $("boOffFrom").value, to: $("boOffTo").value, cancel };
+    const reason = faqClip($("boOffReason") && $("boOffReason").value, 40);
+    if (reason) body.reason = reason;
+    const d = await api("/booking/closures", jsonBody("POST", body));
     if (boData) boData.closures = d.closures || [];
     $("boOffDlg").close();
   } catch (e) {
@@ -6425,6 +6434,7 @@ $("boOffForm").addEventListener("submit", async (e) => {
   boOffStep(boOffOn(from.value, to.value));
 });
 $("boOffNo").addEventListener("click", () => { if (boOffSeen === null) $("boOffDlg").close(); else boOffSend(false); });
+$("boOffDlg").addEventListener("close", () => { if (view === "settings" && settingsSub === "faq") faqShow(); });
 $("boOffBack").addEventListener("click", () => boOffStep(null));
 // What telling the caller came to.
 function boNotice(n) {
@@ -13297,17 +13307,57 @@ function faqClosurePage(host) {
     label.append(faqLtr(when));
     if (c.reason) label.append(h("span", { text: " " + c.reason }));
     const past = c.to < today ? t("faq_expired") : "";
-    row.append(label, h("button", {
-      type: "button", class: "btn sm", text: t("faq_delete"),
-      attr: { "aria-label": t("faq_delete") + " " + when + (c.reason ? " " + c.reason : "") },
-      onclick: () => faqDeleteClosure(c.id),
-    }));
+    row.append(label,
+      h("button", {
+        type: "button", class: "btn sm", text: t("faq_reason"),
+        attr: { "aria-label": t("faq_reason") + " " + when + (c.reason ? " " + c.reason : "") },
+        onclick: () => faqEditReason(c),
+      }),
+      h("button", {
+        type: "button", class: "btn sm", text: t("faq_delete"),
+        attr: { "aria-label": t("faq_delete") + " " + when + (c.reason ? " " + c.reason : "") },
+        onclick: () => faqDeleteClosure(c.id),
+      }));
     if (past) row.append(h("span", { class: "sv", text: past }));
     list.append(row);
   }
   if (!(faqClosures || []).length) list.append(h("p", { class: "help", text: t("faq_empty") }));
   host.append(list);
   host.append(h("p", {}, h("button", { type: "button", class: "btn", text: t("faq_add_off"), onclick: () => { if (typeof boOffOpen === "function") boOffOpen(); } })));
+}
+function faqClip(s, max) {
+  const src = String(s || "");
+  textLen("");
+  let n = 0;
+  let out = "";
+  if (graphemes) {
+    for (const g of graphemes.segment(src)) {
+      if (n === max) break;
+      out += g.segment;
+      n++;
+    }
+  } else {
+    for (const ch of src) {
+      if (n === max) break;
+      out += ch;
+      n++;
+    }
+  }
+  return out.trim();
+}
+async function faqEditReason(c) {
+  const back = document.activeElement;
+  const v = await ask({ title: t("faq_reason"), label: t("faq_reason"), value: c.reason || "", maxLength: 80, placeholder: t("faq_reason_ph") });
+  if (back && back.focus) { try { back.focus(); } catch (_) {} }
+  if (v == null) return;
+  const reason = faqClip(v, 40);
+  try {
+    await faqCall("/booking/closures", jsonBody("PUT", { id: c.id, reason }));
+    c.reason = reason || null;
+    faqPaint();
+  } catch (_) {
+    faqShowStay(t("faq_err_save"));
+  }
 }
 async function faqDeleteClosure(id) {
   try {
