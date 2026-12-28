@@ -880,6 +880,7 @@
     "ph_to_normal": "Mudar para telefone normal",
     "ph_to_ai": "Voltar a IA para atender",
     "ph_switching": "Alternando…",
+    "ph_boot_wait": "O celular acabou de ligar. Aguarde.",
     "ph_to_normal_t": "Mudar “{name}” para telefone normal?",
     "ph_to_normal_b": "As ligações vão tocar. Você atende.",
     "ph_now_normal": "Agora é um telefone normal",

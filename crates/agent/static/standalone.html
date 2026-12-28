@@ -2752,6 +2752,7 @@ let native = {
   mode: "ai",
   ai_enabled: true,
   switching: false,
+  boot_wait: false,
   mode_error: "",
   mode_error_code: "",
   mode_error_arg: "",
@@ -2824,6 +2825,7 @@ window.__onBageoNativeState = function (st) {
   if (!st || typeof st !== "object") return;
   const prevAi = native.ai_enabled;
   const prevSwitching = native.switching;
+  const prevBoot = !!native.boot_wait;
   native = {
     ...native,
     ...st,
@@ -2833,7 +2835,16 @@ window.__onBageoNativeState = function (st) {
   };
   // A switch that ends: one light buzz when it went through; when it did not, the switch
   // slides back (renderHero) with a reject buzz and the reason under it (mode_error).
-  if (prevSwitching && !native.switching) {
+  // Leaving the just-booted wait is not that end: the hint goes away on its own, and a
+  // real switch that then starts keeps the ordinary buzz.
+  if (native.boot_wait) {
+    // still waiting
+  } else if (prevBoot && !native.switching) {
+    if (prevAi !== native.ai_enabled) {
+      haptic("confirm");
+      toast(t(native.ai_enabled ? "ph_now_ai" : "ph_now_normal"));
+    } else if (modeErrorText()) haptic("reject");
+  } else if (prevSwitching && !native.switching) {
     if (prevAi !== native.ai_enabled) {
       haptic("confirm");
       const stuck = native.ai_enabled && buildMissingChecks().some((x) => x.block);
@@ -4029,12 +4040,14 @@ function openExternal(url) {
 function renderHero() {
   const ai = !!native.ai_enabled;
   const sw = $("heroAiSwitch");
-  const blockers = ai && !native.switching ? buildMissingChecks().filter((x) => x.block) : [];
+  const waitingBoot = !!native.boot_wait;
+  const blockers = ai && !native.switching && !waitingBoot ? buildMissingChecks().filter((x) => x.block) : [];
   const warn = blockers.length > 0;
   $("heroCard").classList.toggle("ai-on", ai && !warn);
   $("heroCard").classList.toggle("ai-warn", warn);
-  if (!native.switching) sw.checked = ai;
-  sw.disabled = !!native.switching || !!native.call_busy;
+  // While the phone is still starting, the switch shows the mode the phone is actually in.
+  if (waitingBoot || !native.switching) sw.checked = ai;
+  sw.disabled = !!native.switching || !!native.call_busy || waitingBoot;
 
   // Only while it switches: the switch itself shows on or off. The indicator is made once and
   // left turning (made again on every update, it jumped back and looked frantic); when the
@@ -4054,8 +4067,9 @@ function renderHero() {
   }
 
   // The failure reason takes the place of the line under the title, so the card keeps its height.
-  const err = modeErrorText();
-  const desc = err ? err : t(warn ? "m_ai_warn_desc" : ai ? "m_ai_on_desc" : "m_ai_off_desc");
+  // Just after boot, that line is the wait hint instead (not an error, and not "Switching…").
+  const err = waitingBoot ? "" : modeErrorText();
+  const desc = waitingBoot ? t("ph_boot_wait") : (err ? err : t(warn ? "m_ai_warn_desc" : ai ? "m_ai_on_desc" : "m_ai_off_desc"));
   const de = $("heroDesc");
   de.classList.toggle("err", !!err);
   if (de.textContent && de.textContent !== desc && !lessMotion()) {
@@ -4072,7 +4086,7 @@ function renderHero() {
   const note = String(native.audio_fit_note || "");
   const fitKey = ["retest", "noted"].includes(note) ? "ph_fit_" + note
     : ["untested", "adjusted", "problem", "unsupported"].includes(fit) ? "ph_fit_" + fit : "";
-  const showFit = ai && !native.switching && !!fitKey;
+  const showFit = ai && !native.switching && !waitingBoot && !!fitKey;
   $("heroFit").textContent = showFit ? t(fitKey) : "";
   $("heroFit").hidden = !showFit;
 
@@ -4084,6 +4098,10 @@ function renderHero() {
 }
 
 $("heroAiSwitch").addEventListener("change", () => {
+  if (native.boot_wait || native.switching) {
+    $("heroAiSwitch").checked = !!native.ai_enabled;
+    return;
+  }
   const want = $("heroAiSwitch").checked;
   if (window.BageoAndroid && typeof window.BageoAndroid.setAiMode === "function") {
     native.switching = true;
