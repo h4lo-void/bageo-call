@@ -67,6 +67,8 @@ mod errands;
 mod tz_rules;
 mod extract;
 mod faq;
+#[path = "faq_http.rs"]
+mod book_http;
 mod flac;
 mod fulfill;
 mod gemini_live;

@@ -80,11 +80,11 @@ pub fn clean_text(s: &str) -> String {
     s.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect()
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     take_visible(clean_text(s).trim(), max)
 }
 
-fn clip_line(s: &str, max: usize) -> String {
+pub(crate) fn clip_line(s: &str, max: usize) -> String {
     let one: String = clean_text(s).split_whitespace().collect::<Vec<_>>().join(" ");
     take_visible(one.trim(), max)
 }

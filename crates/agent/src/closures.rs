@@ -183,6 +183,20 @@ pub fn remove(path: &Path, id: &str, today: NaiveDate) -> io::Result<()> {
     change(path, today, |kept| kept.closures.retain(|c| c.id != id))
 }
 
+/// Set why `id` is off. `reason` is cleaned ([clean_reason]); nothing left clears it.
+/// False: no such period. Other periods are left as they are.
+pub fn set_reason(path: &Path, id: &str, reason: Option<&str>, today: NaiveDate) -> io::Result<bool> {
+    let reason = reason.and_then(clean_reason);
+    let mut found = false;
+    change(path, today, |kept| {
+        if let Some(c) = kept.closures.iter_mut().find(|c| c.id == id) {
+            c.reason = reason.clone();
+            found = true;
+        }
+    })?;
+    Ok(found)
+}
+
 fn done(path: &Path, id: &str, task: &str, today: NaiveDate) -> io::Result<()> {
     change(path, today, |kept| {
         if let Some(c) = kept.closures.iter_mut().find(|c| c.id == id) {
@@ -418,6 +432,25 @@ mod tests {
         }
         assert!(add(&file, "2030-01-08", "2030-01-08", Vec::new(), today).unwrap().is_ok());
         assert_eq!(list(&file, today).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_later_add_without_a_reason_keeps_the_one_already_written() {
+        let dir = folder();
+        let file = path(&dir.join("tasks"));
+        let today = date("2030-01-07");
+        let first = add_with_reason(&file, "2030-01-08", "2030-01-09", Some("holiday"), Vec::new(), today).unwrap().unwrap();
+        assert_eq!(first.reason.as_deref(), Some("holiday"));
+        let second = add(&file, "2030-01-20", "2030-01-20", Vec::new(), today).unwrap().unwrap();
+        assert!(second.reason.is_none(), "an add that says nothing does not invent a reason");
+        let again = list(&file, today);
+        assert_eq!(again.iter().find(|c| c.id == first.id).unwrap().reason.as_deref(), Some("holiday"));
+        let long = "字".repeat(50);
+        assert!(set_reason(&file, &first.id, Some(&long), today).unwrap());
+        let kept = list(&file, today).into_iter().find(|c| c.id == first.id).unwrap();
+        assert_eq!(crate::faq::grapheme_len(kept.reason.as_deref().unwrap_or("")), crate::faq::REASON_MAX);
+        assert!(!set_reason(&file, "no-such", Some("x"), today).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
