@@ -870,10 +870,147 @@ use stall::{
 #[cfg(test)]
 use stall::{has_keyword, stall_keyword_weight};
 
+/// Openings this program puts on a turn it sends, and the language-note titles.
+/// ASCII is lower case: the search text is ASCII-lowercased, which keeps every
+/// byte where it was. A person does not say these on a phone. `system` or
+/// `instructions` alone are not here.
+const PROGRAM_PREFIX_MARKS: &[&str] = &[
+    "[system instruction",
+    "[system note",
+    "[caller speaks another language]",
+    "【系",
+    "【系統指令",
+    "【系统指令",
+    "【系統提示",
+    "【系统提示",
+    "【系統：",
+    "【系统：",
+    "【對方講別的語言】",
+    "【对方讲别的语言】",
+    "說的話】",
+    "说的话】",
+    "講的話】",
+    "讲的话】",
+    "現況】",
+    "现况】",
+    "caller said]",
+    "the caller]",
+    "other person]",
+];
+
+/// The headers as sent, lower case, so a transcript piece that is only part of
+/// one (the stream cuts a prefix in two) is still the leak. Not a word a person
+/// says: a piece counts only when it carries a bracket, the middle dot, the
+/// header's colon or its dash.
+const SENT_PREFIXES: &[&str] = &[
+    "[system instruction \u{2014} not something the caller said]",
+    "[system note \u{2014} not something the caller said]",
+    "[system note \u{2014} not said by the caller]",
+    "[system note, not said by the other person]",
+    "[system note, not said by the caller]",
+    "[system note]",
+    "[caller speaks another language]",
+    "【系統指令\u{00B7}不是對方說的話】",
+    "【系統指令\u{00B7}立刻開口\u{00B7}這不是來電者講的話】",
+    "【系統指令\u{00B7}補講現況】",
+    "【系統提示\u{00B7}不是對方說的話】",
+    "【系統：",
+    "【對方講別的語言】",
+    "【系统指令\u{00B7}不是对方说的话】",
+    "【系统指令\u{00B7}立刻开口\u{00B7}这不是来电者讲的话】",
+    "【系统指令\u{00B7}补讲现况】",
+    "【系统提示\u{00B7}不是对方说的话】",
+    "【系统：",
+    "【对方讲别的语言】",
+];
+
+fn header_punct(c: char) -> bool {
+    matches!(c, '[' | ']' | '【' | '】' | '\u{00B7}' | '：' | '\u{2014}')
+}
+
+/// `chunk` (already trimmed, ASCII-lowercased) is a cut piece of `header`: the
+/// whole piece, or the start of a longer piece that still begins with one.
+fn prefix_fragment(chunk: &str, header: &str) -> bool {
+    let n = chunk.chars().count();
+    if n < 2 {
+        return false;
+    }
+    let h = header.chars().count();
+    if n <= h && header.contains(chunk) && chunk.chars().any(header_punct) {
+        return true;
+    }
+    let header_chars: Vec<char> = header.chars().collect();
+    let chunk_chars: Vec<char> = chunk.chars().collect();
+    let mut i = 0;
+    while i < header_chars.len() && i < chunk_chars.len() && header_chars[i] == chunk_chars[i] {
+        i += 1;
+    }
+    if i >= 2 && chunk_chars[..i].iter().copied().any(header_punct) {
+        return true;
+    }
+    let max = header_chars.len().min(chunk_chars.len());
+    for len in (2..=max).rev() {
+        let suffix = &header_chars[header_chars.len() - len..];
+        if chunk_chars.starts_with(suffix) && suffix.iter().copied().any(header_punct) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A cut of a sent header that the mark list does not contain whole: the opening
+/// bracket with only the start of the title, or the closing bracket with the
+/// title's tail. Ordinary speech has neither bracket.
+fn cut_header_piece(chunk: &str) -> bool {
+    let chars: Vec<char> = chunk.chars().collect();
+    let n = chars.len();
+    if n < 2 {
+        return false;
+    }
+    if chars[0] == '[' || chars[0] == '【' {
+        let rest: String = chars[1..].iter().collect();
+        const OPEN: &[&str] = &[
+            "system instruction",
+            "system note",
+            "caller speaks another language",
+            "系",
+            "對方講別的語言",
+            "对方讲别的语言",
+        ];
+        if OPEN.iter().any(|o| rest.starts_with(o) || o.starts_with(rest.as_str())) {
+            return true;
+        }
+    }
+    if matches!(chars.last().copied(), Some(']' | '】')) {
+        const TAIL: &[&str] = &[
+            "caller", "note", "person", "language", "instruction", "said", "話", "话", "況", "况", "指令", "提示", "語言", "语言",
+        ];
+        if TAIL.iter().any(|w| chunk.contains(w)) {
+            return true;
+        }
+    }
+    // 【系統： / 【系统： cut after the bracket. Not 總統：, which does not start here.
+    chunk.starts_with("統：") || chunk.starts_with("统：")
+}
+
+/// Where a program prefix, or a piece of one, starts in ASCII-lowercased `lower`.
+fn program_prefix_at(lower: &str) -> Option<usize> {
+    let mark = PROGRAM_PREFIX_MARKS.iter().filter_map(|m| lower.find(m)).min();
+    if let Some(i) = mark {
+        return Some(i);
+    }
+    let trimmed = lower.trim();
+    if trimmed.chars().count() < 2 || !(SENT_PREFIXES.iter().any(|h| prefix_fragment(trimmed, h)) || cut_header_piece(trimmed)) {
+        return None;
+    }
+    Some(lower.len() - lower.trim_start().len())
+}
+
 /// Output transcript carrying the model's own instructions instead of what it
 /// said (seen with the extended-thinking model: narrator rules and the whole
 /// persona prompt after one spoken sentence). Kept out of the call transcript
-/// and the closing / bye logic.
+/// and the closing / bye logic. A prefix this program itself sent counts too,
+/// including when the transcript cuts that prefix in two.
 fn looks_like_leaked_internals(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     ["thinker", "narrat", "structure:", "thought token", "tool names"]
@@ -882,6 +1019,7 @@ fn looks_like_leaked_internals(text: &str) -> bool {
         || ["【你是誰】", "【講話的樣子】", "【底線", "【你是谁】", "【讲话的样子】", "【底线", "[Who you are]", "[How you talk]", "[Hard line"]
             .iter()
             .any(|m| text.contains(m))
+        || program_prefix_at(&lower).is_some()
 }
 
 /// The model's narration about the call instead of words to the caller (seen
@@ -894,6 +1032,10 @@ const OLD_NARRATION_MARKS: &[&str] = &[
     "user confirmed", "end_call", "function call", "tool call", "(system", "system note", "internal note",
     // A JSON object the model printed instead of speaking (seen: `{"camera_state": …}`).
     "{\"", "{ \"",
+    // Headers this program sends. A person does not say the brackets.
+    "[system instruction", "[system note", "[caller speaks another language]", "【系", "【系統指令", "【系统指令", "【系統提示",
+    "【系统提示", "【系統：", "【系统：", "【對方講別的語言】", "【对方讲别的语言】", "說的話】", "说的话】", "講的話】", "讲的话】", "現況】",
+    "现况】", "caller said]", "the caller]", "other person]",
 ];
 
 /// The model talking about "the user" in the third person. Said to a caller it
@@ -929,7 +1071,7 @@ fn narration_start(text: &str) -> Option<usize> {
     let openers = NARRATION_OPENERS
         .iter()
         .filter_map(|m| lower.match_indices(m).map(|(i, _)| i).find(|&i| opens_sentence(text, i)));
-    let at = marks.chain(openers).min()?;
+    let at = marks.chain(openers).chain(program_prefix_at(&lower)).min()?;
     Some(sentence_start(text, at))
 }
 
