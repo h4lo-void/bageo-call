@@ -13,6 +13,7 @@
 //! owner can decide goes to them in their language ([owner_question]), and
 //! their reply reaches the call without the limit ([owner_reply_for_live]).
 
+use unicode_normalization::UnicodeNormalization;
 use std::collections::HashSet;
 
 use chrono::TimeZone as _;
@@ -3476,14 +3477,14 @@ pub fn country_currency(country: &str) -> Option<String> {
 const MONEY_WORDS: &[&str] = &[
     "$", "¥", "￥", "元", "塊", "块", "圓", "圆", "dollar", "peso", "rupee", "rupia", "real", "reais", "franc", "franken", "krone", "kronor", "krona", "dinar", "dirham",
     "riyal", "rial", "pound", "libra", "دولار", "درهم", "ريال", "دينار", "جنيه", "रुपये", "रुपए", "रु", "預算", "预算", "budget", "presupuesto", "orçamento",
-    "予算", "예산", "ميزانية", "งบ", "बजट", "budżet",
+    "予算", "예산", "ميزانية", "งบ", "बजट", "budżet", "đồng", "vnđ", "руб", "שקל",
 ];
 
 /// `text` is about money: an amount, a currency or a budget, the amount
 /// written out too ("fifty dollars at most"). Words that count or weigh
 /// things as well ("塊", "pound") say nothing alone.
 fn names_money(text: &str) -> bool {
-    const OTHER_USES: &[&str] = &["$", "元", "塊", "块", "圓", "圆", "real", "reais", "pound", "libra", "रु"];
+    const OTHER_USES: &[&str] = &["$", "元", "塊", "块", "圓", "圆", "real", "reais", "pound", "libra", "रु", "đồng"];
     let low = text.to_lowercase();
     !money_mentions(text).is_empty()
         || CURRENCY_NAMES.iter().map(|(n, _)| *n).chain(MONEY_WORDS.iter().copied()).filter(|w| !OTHER_USES.contains(w)).any(|w| {
@@ -3536,7 +3537,9 @@ pub fn money_mentions(text: &str) -> Vec<String> {
         // The longest sign, word or ISO code (in capitals) next to it, in letters.
         let named = |s: &str, orig: &str, end: bool| -> Option<usize> {
             let (s, orig) = if end { (s.trim_end(), orig.trim_end()) } else { (s.trim_start(), orig.trim_start()) };
-            let hit = |w: &str| if end { s.ends_with(w) } else { s.starts_with(w) };
+            // "đồng" is also in "agree", "clock" and "colleague".
+            let other = !end && ["đồng ý", "đồng hồ", "đồng nghiệp"].iter().any(|w| s.starts_with(w));
+            let hit = |w: &str| if end { s.ends_with(w) } else { s.starts_with(w) && !(other && w == "đồng") };
             let words = CURRENCY_NAMES.iter().map(|(n, _)| n.to_lowercase()).chain(MONEY_WORDS.iter().map(|w| w.to_string()));
             let mut best = words.filter(|w| hit(w)).map(|w| w.chars().count()).max();
             let code = if end { orig.rsplit(|ch: char| !ch.is_ascii_alphabetic()).next() } else { orig.split(|ch: char| !ch.is_ascii_alphabetic()).next() };
@@ -3666,26 +3669,99 @@ pub fn names_charge(text: &str) -> bool {
     CHARGE_WORDS.iter().chain(TERM_WORDS[2]).any(|w| low.contains(w))
 }
 
+/// Said right before words of [without_no_charge], they turn them round ("沒辦法免運費").
+const CANNOT: &[&str] = &["不能", "不可以", "無法", "无法", "沒辦法", "没办法", "沒有辦法", "没有办法"];
+
+/// `text` in lower case without its words that say no charge comes on top
+/// ("不另收費用", "no extra charge"): they are no charge, whatever fee word
+/// they hold. What else it says stays.
+fn without_no_charge(text: &str) -> String {
+    // Composed: a letter typed with separate marks is the same word.
+    let mut low = text.nfc().collect::<String>().to_lowercase().replace('\u{2019}', "'");
+    let mut words: Vec<&str> = crate::core_pack::words::gemini_live::NO_ADD_CHARGE.to_vec();
+    // The longest first: "不另收費用" goes whole, not as "不另收" and a rest.
+    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
+    let edge = |next: Option<char>, end: Option<char>| next.is_none_or(|c| !c.is_alphanumeric() || unspaced(c) || end.is_some_and(unspaced));
+    for w in words {
+        let mut from = 0;
+        while let Some(at) = low[from..].find(w).map(|i| from + i) {
+            let end = at + w.len();
+            let before = &low[..at];
+            if edge(before.chars().next_back(), w.chars().next())
+                && edge(low[end..].chars().next(), w.chars().next_back())
+                && !CANNOT.iter().any(|no| before.ends_with(no))
+            {
+                low.replace_range(at..end, ", ");
+                from = at + 2;
+            } else {
+                from = end;
+            }
+        }
+    }
+    low
+}
+
 /// `text` names an extra charge on top of a price already heard: a fee word,
 /// or a word for adding on (nine core languages, plus Arabic, Thai,
 /// Vietnamese, Russian, Hebrew and Hindi). A restatement of the total
 /// ("那就 900 元") is none. Writings without spaces match inside the line;
 /// the others match as their own words, inflected forms included in the list.
+/// Saying that nothing comes on top is none either ([without_no_charge]).
 pub fn names_add_charge(text: &str) -> bool {
-    if names_charge(text) {
+    let low = without_no_charge(text);
+    if names_charge(&low) {
         return true;
     }
-    let low = text.to_lowercase();
     crate::core_pack::words::gemini_live::ADD_CHARGE.iter().any(|w| has_words(&low, &w.to_lowercase()))
+}
+
+/// Words before an "included" word that turn it round, up to three words back
+/// in the same clause ("livraison non comprise", "chưa bao gồm"). An
+/// apostrophe splits its word ("isn't" is "isn" "t").
+const DENIES: &[&str] = &[
+    "not", "no", "non", "never", "without", "isn", "aren", "wasn", "weren", "doesn", "don", "pas", "sans", "sin", "ni", "sem", "não", "nao", "nicht", "kein", "keine", "keinen", "ohne", "не", "без", "לא", "ללא", "בלי", "אינו", "אינה", "אינם", "ليس",
+    "ليست", "غير", "لا", "بدون", "không", "chưa", "chẳng", "नहीं", "बिना",
+];
+/// The same in Chinese, at most three characters before, and what only looks it.
+const DENIES_HAN: &[char] = &['不', '沒', '没', '未', '非', '無', '无'];
+const AGREES_HAN: &[&str] = &["沒錯", "没错", "沒問題", "没问题"];
+/// Japanese, Korean and Hindi turn it round after the word ("含まれません",
+/// "포함되지 않", "शामिल नहीं").
+const DENIES_AFTER: &[&str] = &["ません", "ない", "지 않", "지않", "안 됩", "안 돼", "안 되", "아니", "아닙", "아님", "नहीं"];
+
+/// One of the `included` words in `low` (lower case) is said not to be so.
+fn denies_included(low: &str, included: &[&str]) -> bool {
+    let joined = |s: &str| word_chars(s).into_iter().collect::<String>();
+    let mut low = low.to_string();
+    for yes in AGREES_HAN {
+        low = low.replace(yes, ", ");
+    }
+    let clauses = low.split(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '，' | '。' | '；' | '：' | '！' | '？' | '、' | '،' | '؛' | '।' | '\n'));
+    clauses.into_iter().any(|clause| {
+        let clause = joined(clause);
+        included.iter().map(|w| joined(w)).filter(|w| !w.is_empty()).any(|w| {
+            clause.match_indices(w.as_str()).any(|(at, _)| {
+                let (before, after) = (&clause[..at], &clause[at + w.len()..]);
+                let tail = |n: usize| before.chars().rev().take(n).collect::<Vec<_>>();
+                let near = before.split_whitespace().rev().take(3).any(|t| DENIES.iter().any(|no| joined(no) == t));
+                let han = tail(3).iter().any(|c| DENIES_HAN.contains(c));
+                // Thai "ไม่" has no space before what it denies.
+                let thai = tail(10).into_iter().rev().collect::<String>().contains(&joined("ไม่"));
+                let korean = ["불", "미", "안", "못"].iter().any(|no| before.trim_end().ends_with(no));
+                let next: String = after.chars().take(8).collect();
+                near || han || thai || korean || DENIES_AFTER.iter().any(|no| next.contains(&joined(no)))
+            })
+        })
+    })
 }
 
 /// `text` says what it names is already in the price ("含運費", "including
 /// shipping"), and nothing in it that is left out or comes on top.
 pub fn says_all_included(text: &str) -> bool {
-    let low = text.to_lowercase().replace('\u{2019}', "'");
+    let low = without_no_charge(text);
     let has = |list: &[&str]| list.iter().any(|w| has_words(&low, &w.to_lowercase()));
     use crate::core_pack::words::gemini_live::{ADD_CHARGE, ALL_INCLUDED, NOT_INCLUDED};
-    has(&ALL_INCLUDED) && !has(&NOT_INCLUDED) && !has(&ADD_CHARGE)
+    has(&ALL_INCLUDED) && !has(&NOT_INCLUDED) && !has(&ADD_CHARGE) && !denies_included(&low, &ALL_INCLUDED)
 }
 
 /// The currency of a [money_mentions] item: its code, or the word it has.

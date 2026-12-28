@@ -10090,17 +10090,19 @@ mod tests {
         // so the line is not held. One the owner is already looking at stays.
         let held = rig.on_call("e-ask-sixth");
         rig.store.arm_local_notice_wait();
-        for i in 0..ASKS_PER_CALL_MAX {
-            assert!(held.ask_send(&json!({"question": format!("待決 {i}？")}), Duration::from_secs(40)).is_ok(), "{i}");
-        }
+        // Kept, as a call keeps them while it waits: a dropped ticket ends its question.
+        let _held_tickets: Vec<AskTicket> = (0..ASKS_PER_CALL_MAX)
+            .map(|i| held.ask_send(&json!({"question": format!("待決 {i}？")}), Duration::from_secs(40)).expect("sent"))
+            .collect();
         assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_some());
         assert!(held.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
         assert!(rig.store.live().get("e-ask-sixth").unwrap().pending.is_none(), "an undelivered fifth is dropped");
         assert_eq!(say(&rig.store, "e-ask-sixth", "好", Some("q5")), Err("question_closed"));
         let seen = rig.on_call("e-ask-sixth-seen");
-        for i in 0..ASKS_PER_CALL_MAX {
-            assert!(seen.ask_send(&json!({"question": format!("已看 {i}？")}), Duration::from_secs(40)).is_ok(), "{i}");
-        }
+        // Kept, as a call keeps them while it waits: a dropped ticket ends its question.
+        let _seen_tickets: Vec<AskTicket> = (0..ASKS_PER_CALL_MAX)
+            .map(|i| seen.ask_send(&json!({"question": format!("已看 {i}？")}), Duration::from_secs(40)).expect("sent"))
+            .collect();
         rig.store.live_view("e-ask-sixth-seen", 0).unwrap();
         assert!(seen.ask_send(&json!({"question": "第六題？"}), Duration::from_secs(40)).is_err());
         assert_eq!(say(&rig.store, "e-ask-sixth-seen", "可以", Some("q5")), Ok(()), "a delivered fifth can still be answered");

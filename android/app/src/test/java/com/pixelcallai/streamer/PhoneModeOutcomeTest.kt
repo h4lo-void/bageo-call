@@ -136,4 +136,30 @@ class PhoneModeOutcomeTest {
         assertFalse(r.ok)
         assertEquals(PhoneModeManager.ERR_FAILED, r.error)
     }
+
+    @Test
+    fun the_start_up_check_also_releases_a_waiting_do_not_disturb() {
+        fun run(reported: Boolean, free: Boolean): List<String> {
+            val did = mutableListOf<String>()
+            startUpCheck(reported, { free }, { it() }, { did += "check" }, { did += "release" })
+            return did
+        }
+        // After the check, so the release sees no switch running.
+        assertEquals(listOf("check", "release"), run(reported = true, free = true))
+        // Another switch holds the phone: the release waits for it on its own.
+        assertEquals(listOf("release"), run(reported = true, free = false))
+        // No word from the module: a switch could not be made.
+        assertEquals(emptyList<String>(), run(reported = false, free = true))
+    }
+
+    @Test
+    fun the_owners_ringer_record_ends_when_the_phone_stays_or_returns_normal() {
+        assertTrue(ownerQuietOver(normal, runGoing = false))
+        // A switch to the AI that failed, the phone still normal.
+        val failed = resolveOutcome(ai, normal, ApplyLog("id6", ai, true, PhoneModeManager.ERR_DIALER), normal)
+        assertTrue(ownerQuietOver(failed.mode, runGoing = false))
+        // The script may still finish, or AI answering holds: kept.
+        assertFalse(ownerQuietOver(normal, runGoing = true))
+        assertFalse(ownerQuietOver(ai, runGoing = false))
+    }
 }
