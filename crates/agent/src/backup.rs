@@ -5004,7 +5004,9 @@ mod tests {
         assert!(crate::faq::holds_personal(&dest));
 
         let newer = state_at(&new_root);
-        std::fs::write(crate::faq::Store::new(&new_root).faq_path(), r#"{"version": 99, "rev": 1, "items": []}"#).unwrap();
+        let newer_path = crate::faq::Store::new(&new_root).faq_path();
+        std::fs::create_dir_all(newer_path.parent().unwrap()).unwrap();
+        std::fs::write(&newer_path, r#"{"version": 99, "rev": 1, "items": []}"#).unwrap();
         let (status, res) = call_export(&newer, json!({"items": ["settings"]})).await;
         assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")));
         let (name, bytes) = export_bytes(&newer, &["settings"]).await;
