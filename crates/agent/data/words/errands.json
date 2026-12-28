@@ -1026,30 +1026,6 @@
       "ton sesinden sonra"
     ]
   },
-  "YES": {
-    "type": "&[&str]",
-    "value": [
-      "有位",
-      "有空位",
-      "空いて",
-      "있어요",
-      "가능해요"
-    ]
-  },
-  "YES_WORDS": {
-    "type": "&[&str]",
-    "value": [
-      "oui",
-      "sí",
-      "yes",
-      "ja",
-      "sim",
-      "ok",
-      "okay",
-      "sure",
-      "claro"
-    ]
-  },
   "WILL_REGISTER": {
     "type": "&[&str]",
     "value": [
@@ -1185,6 +1161,30 @@
       "אזל",
       "नहीं ले रहे",
       "खत्म हो"
+    ]
+  },
+  "YES": {
+    "type": "&[&str]",
+    "value": [
+      "有位",
+      "有空位",
+      "空いて",
+      "있어요",
+      "가능해요"
+    ]
+  },
+  "YES_WORDS": {
+    "type": "&[&str]",
+    "value": [
+      "oui",
+      "sí",
+      "yes",
+      "ja",
+      "sim",
+      "ok",
+      "okay",
+      "sure",
+      "claro"
     ]
   }
 }
