@@ -2760,7 +2760,9 @@ async fn apply_pending(state: &CallsState, p: &Pending, ins: &Inspected, chosen:
     // An undo of the last import is of the book before the restore, whether the
     // backup brought one or not.
     if chosen.contains(&"settings") {
-        let _ = std::fs::remove_file(crate::faq::Store::new(&lay.data).undo_path());
+        let store = crate::faq::Store::new(&lay.data);
+        let _ = std::fs::remove_file(store.undo_path());
+        let _ = std::fs::remove_file(store.pending_undo_path());
     }
     prune(&before_dir, Kind::BeforeImport, BEFORE_IMPORT_KEEP);
     let warnings = p.warnings.clone();
@@ -2854,6 +2856,9 @@ async fn install(
         }
         if w.rel == "config/faq.json" {
             let store = crate::faq::Store::new(&lay.data);
+            if !store.faq_path().exists() {
+                created.push(store.faq_path());
+            }
             store.restore_replaced(&stage_path(stage, &w.rel)).with_context(|| format!("put back {}", w.rel))?;
             let _ = std::fs::remove_file(stage_path(stage, &w.rel));
             continue;
@@ -4982,6 +4987,34 @@ mod tests {
         roll_back(&st, &lay, &dir.join(&e.name), &[], seal.as_deref()).await;
         assert_eq!(faq_address(&root), "Before");
         assert_eq!(crate::call_snap::for_this_call().faq.book.info.address, "Before");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A restore that stops part way leaves no book from the backup on a phone
+    /// that had none, and a book that does not read does not stop the restore.
+    #[tokio::test]
+    async fn faq_from_a_backup_does_not_outlive_a_failed_restore_or_stop_one() {
+        let root = temp_root("faqnone");
+        let st = state_at(&root);
+        let lay = Layout::of(&st);
+        let store = crate::faq::Store::new(&root);
+        let (e, dir, seal) = make_before_import(&st, &lay).await.unwrap();
+        let stage = root.join("stage-test");
+        let want = [Wanted { item: "settings", rel: "config/faq.json".into(), entry: FileEntry { path: String::new(), size: 0, sha256: String::new() } }];
+        let put = |body: &str| {
+            let staged = stage_path(&stage, "config/faq.json");
+            std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+            std::fs::write(staged, body).unwrap();
+        };
+        put(r#"{"version": 1, "rev": 1, "info": {"address": "From the backup"}}"#);
+        let mut created = Vec::new();
+        install(&st, &lay, &stage, &want, &["settings"], SettingsWay::Mix, &mut created).await.unwrap();
+        assert_eq!(faq_address(&root), "From the backup");
+        roll_back(&st, &lay, &dir.join(&e.name), &created, seal.as_deref()).await;
+        assert!(!store.faq_path().exists());
+        put("not json");
+        install(&st, &lay, &stage, &want, &["settings"], SettingsWay::Mix, &mut Vec::new()).await.unwrap();
+        assert!(store.load().for_call().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

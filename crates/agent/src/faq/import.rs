@@ -69,6 +69,7 @@ pub struct ParsedHours {
     pub days: Vec<DayHours>,
     pub last_order: Option<String>,
     pub holiday: Option<String>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +213,9 @@ pub struct Preview {
     pub can_delete: bool,
     pub last_item: Option<String>,
     pub next: Faq,
+    /// New items over the item cap that fit once the missing ones are deleted.
+    /// They are in `not_applied` as `too_many`, which holds when nothing is deleted.
+    pub added_if_delete: Vec<Item>,
     pub delete_ids: Vec<String>,
     /// Item names marked contacts-only because the field was not a clear no.
     pub assumed_contacts: Vec<String>,
@@ -465,6 +469,15 @@ fn apply_field(cat: &Catalog, out: &mut Parsed, current: &mut Option<Item>, seq:
             let slot = if key == Field::LastOrder { &mut hours.last_order } else { &mut hours.holiday };
             *slot = Some(clip_line(value, SHORT_MAX));
         }
+        // The hours note is exported under the same word as an item's note, one line each.
+        Field::Detail if section == Section::Hours => {
+            let slot = out.hours.get_or_insert_with(ParsedHours::default).note.get_or_insert_with(String::new);
+            if !slot.is_empty() {
+                slot.push('\n');
+            }
+            slot.push_str(&value_kept);
+            *slot = clip(slot, NOTE_MAX);
+        }
         Field::RulesDays => out.rules.get_or_insert_with(ParsedRules::default).days = Some(cat.day_set(value)),
         Field::RulesSlots => {
             let slots = parse_periods(value);
@@ -620,8 +633,13 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
             next.refuse.push(item.clone());
         }
     }
+    let can_delete = !parsed.incomplete && !parsed.too_large && !parsed.format_newer && !parsed.changes_only;
+    let mut added_if_delete = Vec::new();
     if next.items.len() > MAX_ITEMS {
         let extra = next.items.split_off(MAX_ITEMS);
+        if can_delete {
+            added_if_delete = extra.iter().take(delete_ids.len()).cloned().collect();
+        }
         let dropped: std::collections::HashSet<_> = extra.iter().map(|i| i.id.clone()).collect();
         added.retain(|i| !dropped.contains(&i.id));
         modified.retain(|i| !dropped.contains(&i.id));
@@ -693,9 +711,10 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
         too_large: parsed.too_large,
         format_newer: parsed.format_newer,
         hours_skipped,
-        can_delete: !parsed.incomplete && !parsed.too_large && !parsed.format_newer && !parsed.changes_only,
+        can_delete,
         last_item: parsed.last_item.clone(),
         next,
+        added_if_delete,
         delete_ids,
         assumed_contacts: parsed.assumed_contacts.clone(),
     }
@@ -716,6 +735,9 @@ fn merge_hours(next: &mut Faq, parsed: &ParsedHours) {
     }
     if let Some(v) = parsed.holiday.as_deref().filter(|s| !s.is_empty()) {
         next.hours.holiday = v.to_string();
+    }
+    if let Some(v) = parsed.note.as_deref().filter(|s| !s.is_empty()) {
+        next.hours.note = v.to_string();
     }
 }
 
@@ -842,6 +864,10 @@ fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool
     let mut used = vec![false; next.items.len()];
     let mut price_changes = Vec::new();
     let matched = match_items(&next.items, incoming);
+    // A default export leaves contacts-only items out. Pasting it back must not
+    // offer to delete them, even with a new contacts-only item added to it. Only
+    // a file that lists one already here is a full export.
+    let full_export = incoming.iter().zip(&matched).any(|(new, at)| new.contacts_only && at.is_some_and(|i| next.items[i].contacts_only));
     for (item, idx) in incoming.iter().zip(matched) {
         if let Some(i) = idx {
             used[i] = true;
@@ -893,10 +919,7 @@ fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool
     }
     let mut deleted = Vec::new();
     let mut delete_ids = Vec::new();
-    // A default export leaves contacts-only items out. Pasting it back must not
-    // offer to delete them. A file that itself has a contacts-only item is a
-    // full export, and those missing from it can be deleted.
-    let full_export = incoming.iter().any(|i| i.contacts_only);
+
     let held_name = |name: &str| held.iter().any(|h| norm_match(h) == norm_match(name));
     for (i, item) in next.items.iter().enumerate() {
         if i < used.len() && !used[i] {
@@ -1046,10 +1069,12 @@ fn apply_locked(store: &Store, preview: &Preview, delete_missing: bool, expected
     let mut after = preview.next.clone();
     if delete_missing && preview.can_delete {
         after.items.retain(|item| !preview.delete_ids.iter().any(|id| id == &item.id));
+        after.items.extend(preview.added_if_delete.iter().cloned());
     }
     if after.items.len() > MAX_ITEMS || after.refuse.len() > REFUSE_MAX {
         return Err(SaveError::Rejected("too_many"));
     }
+    settle_pending(store, before.rev);
     after.id_seq = after.high_id();
     after.version = FILE_VERSION;
     after.rev = expected_rev;
@@ -1272,19 +1297,41 @@ pub fn undo(store: &Store, _current: &Faq, settings: &ImportSettings, closures: 
     undone
 }
 
+/// The pending file, if its import did reach the book: the book is past the
+/// `rev` the import started from.
+fn pending_undo(store: &Store, current: u64) -> Option<UndoSnapshot> {
+    let bytes = std::fs::read(store.pending_undo_path()).ok()?;
+    let pending: UndoSnapshot = serde_json::from_slice(&bytes).ok()?;
+    (current > pending.faq_before.rev).then_some(pending)
+}
+
+/// Call before every write of the book, with the `rev` it has now. A pending
+/// file left by a cut import becomes the undo file when that import reached the
+/// book, and goes when it did not. After the write the two look the same.
+pub(super) fn settle_pending(store: &Store, current: u64) {
+    let pending = store.pending_undo_path();
+    if !pending.exists() {
+        return;
+    }
+    if pending_undo(store, current).is_none() || std::fs::rename(&pending, store.undo_path()).is_err() {
+        let _ = std::fs::remove_file(&pending);
+    }
+}
+
+/// [undo] has an import to take back.
+pub fn undo_ready(store: &Store) -> bool {
+    super::with_write(|| read_undo(store).is_ok())
+}
+
 fn read_undo(store: &Store) -> Result<UndoSnapshot, SaveError> {
-    if let Ok(bytes) = std::fs::read(store.pending_undo_path()) {
-        if let Ok(pending) = serde_json::from_slice::<UndoSnapshot>(&bytes) {
-            let current = match store.load_locked() {
-                Loaded::Ready(faq) => faq.rev,
-                _ => 0,
-            };
-            // The book already moved: this pending file is the generation to undo.
-            // The previous undo file is an older import and must not be used.
-            if current != pending.faq_before.rev {
-                return Ok(pending);
-            }
-        }
+    let current = match store.load_locked() {
+        Loaded::Ready(faq) => faq.rev,
+        _ => 0,
+    };
+    // The book already moved: the pending file is the generation to undo. The
+    // previous undo file is an older import and must not be used.
+    if let Some(pending) = pending_undo(store, current) {
+        return Ok(pending);
     }
     let bytes = std::fs::read(store.undo_path()).map_err(|_| SaveError::Rejected("nothing"))?;
     serde_json::from_slice(&bytes).map_err(|_| SaveError::Rejected("nothing"))
@@ -1335,6 +1382,9 @@ pub fn export(faq: &Faq, opts: &ExportOpts<'_>) -> String {
         }
         push_field(&mut lines, lang, "hours.last_order", &faq.hours.last_order);
         push_field(&mut lines, lang, "hours.holiday", &faq.hours.holiday);
+        for line in faq.hours.note.lines() {
+            push_field(&mut lines, lang, "item.detail", line.trim());
+        }
         lines.push(String::new());
     }
     if !opts.closures.is_empty() {
@@ -1868,7 +1918,7 @@ impl Catalog {
                 "yes" => {
                     cat.yes.insert(n);
                 }
-                "no" => {
+                "no" | "no.alt" => {
                     cat.no.insert(n);
                 }
                 "to" => cat.tos.push(value.to_string()),
@@ -2297,8 +2347,8 @@ fn parse_date(raw: &str) -> Result<NaiveDate, ()> {
     if nums[0] >= 1000 {
         return date(nums[0], nums[1], nums[2]);
     }
-    // 116/9/30: a year that cannot be a month, and is not a day before a 4-digit year, is a ROC year.
-    if nums[0] > 12 && nums[0] < 1000 && nums[2] < 1000 {
+    // 116/9/30 is a ROC year. Two digits are not: 31.12.27 is a day first in much of Europe.
+    if (100..=199).contains(&nums[0]) && nums[2] < 1000 {
         let year = nums[0].checked_add(1911).ok_or(())?;
         return date(year, nums[1], nums[2]);
     }

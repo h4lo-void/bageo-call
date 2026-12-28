@@ -444,6 +444,7 @@ impl Store {
             }
             _ => {}
         }
+        import::settle_pending(self, expected_rev);
         let mut next = faq.clone();
         next.version = FILE_VERSION;
         next.id_seq = next.high_id();
@@ -465,13 +466,16 @@ impl Store {
                 Loaded::Ready(faq) => faq.rev,
                 _ => 0,
             };
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            let restored = value.get("rev").and_then(serde_json::Value::as_u64).unwrap_or(0);
-            if let Some(obj) = value.as_object_mut() {
-                obj.insert("rev".into(), serde_json::json!(restored.max(previous).saturating_add(1)));
+            // One that does not read goes in as it is, and the next read sets it
+            // aside. It does not stop the rest of the restore.
+            let mut body = bytes;
+            if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&body) {
+                let restored = value.get("rev").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("rev".into(), serde_json::json!(restored.max(previous).saturating_add(1)));
+                }
+                body = serde_json::to_vec_pretty(&value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             }
-            let body = serde_json::to_vec_pretty(&value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            let mut body = body;
             if !body.ends_with(b"\n") {
                 body.push(b'\n');
             }
@@ -817,7 +821,8 @@ fn info_text(faq: &Faq, spoken: &SpokenSettings, lang: Lang) -> Option<String> {
 }
 
 fn refuse_text(faq: &Faq, lang: Lang) -> Option<String> {
-    let rows: Vec<_> = faq.refuse.iter().filter_map(|r| speakable(r)).collect();
+    // A doubtful "??" line stays here: leaving it out would let the AI answer it.
+    let rows: Vec<_> = faq.refuse.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
     if rows.is_empty() {
         return None;
     }

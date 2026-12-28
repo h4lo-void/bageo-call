@@ -181,10 +181,7 @@ fn omitted_ids(state: &CallsState, faq: &Faq, lang: Lang) -> Vec<String> {
 }
 
 fn undo_ready(store: &Store) -> bool {
-    let reads = |path: &std::path::Path| {
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<crate::faq::import::UndoSnapshot>(&b).ok()).is_some()
-    };
-    reads(&store.pending_undo_path()) || reads(&store.undo_path())
+    crate::faq::import::undo_ready(store)
 }
 
 struct Shown {
@@ -753,6 +750,7 @@ fn preview_json(state: &CallsState, preview: &crate::faq::import::Preview) -> Va
         "ok": true,
         "saved": false,
         "added": items(&preview.added),
+        "added_if_delete": items(&preview.added_if_delete),
         "modified": items(&preview.modified),
         "deleted": items(&preview.deleted),
         "price_changes": preview.price_changes,

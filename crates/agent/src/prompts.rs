@@ -1577,38 +1577,82 @@ fn without_faq_in(prompt: &str, lang: Lang) -> Option<String> {
     Some(out)
 }
 
-/// Question-book data cannot close its fence or hide a tag in it. Angle
-/// brackets and invisible tag characters go. A hyphen, a mark on a letter,
-/// and the joiner that holds an emoji together stay.
+/// Question-book data cannot close its fence or hide text in it. Anything that
+/// reads as a `faq_data` tag goes, and so do invisible tag characters outside
+/// a flag. A lone angle bracket stays: "<5kg 100" and ">5kg 150" are prices.
 fn strip_faq_breakout(data: &str) -> String {
-    let mut rest = data;
-    let mut out = String::with_capacity(data.len());
-    let tags = ["<faq_data>", "</faq_data>", "<FAQ_DATA>", "</FAQ_DATA>"];
-    while !rest.is_empty() {
-        let hit = tags.iter().filter_map(|t| rest.to_ascii_lowercase().find(&t.to_ascii_lowercase()).map(|i| (i, *t))).min_by_key(|(i, _)| *i);
-        match hit {
-            Some((i, t)) if rest.is_char_boundary(i) && rest.is_char_boundary(i + t.len()) => {
-                out.push_str(&rest[..i]);
-                out.push(' ');
-                rest = &rest[i + t.len()..];
-            }
-            _ => {
-                out.push_str(rest);
-                break;
+    let mut chars = drop_hidden_tags(data);
+    // Taking a tag out can close up another one around it.
+    loop {
+        let mut out = Vec::with_capacity(chars.len());
+        let mut i = 0;
+        while i < chars.len() {
+            match faq_tag_len(&chars[i..]) {
+                Some(n) => {
+                    out.push(' ');
+                    i += n;
+                }
+                None => {
+                    out.push(chars[i]);
+                    i += 1;
+                }
             }
         }
+        if out.len() == chars.len() {
+            return out.into_iter().collect();
+        }
+        chars = out;
     }
-    out.chars()
-        .filter_map(|c| {
-            if matches!(c, '<' | '>' | '＜' | '＞') {
-                Some(' ')
-            } else if (0xE0000..=0xE007F).contains(&(c as u32)) {
-                None
-            } else {
-                Some(c)
+}
+
+/// How long the `faq_data` tag at the start of `chars` is, in any letter case or
+/// width, with anything but letters and digits between, closed or not.
+fn faq_tag_len(chars: &[char]) -> Option<usize> {
+    let angle = |c: char| matches!(c, '<' | '>' | '＜' | '＞');
+    if !matches!(chars.first(), Some('<' | '＜')) {
+        return None;
+    }
+    let mut name = "faqdata".chars().peekable();
+    let mut i = 1;
+    while let Some(&want) = name.peek() {
+        let c = *chars.get(i)?;
+        if angle(c) {
+            return None;
+        }
+        let narrow = if ('\u{FF01}'..='\u{FF5E}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c };
+        if narrow.is_alphanumeric() {
+            if narrow.to_ascii_lowercase() != want {
+                return None;
             }
-        })
-        .collect()
+            name.next();
+        }
+        i += 1;
+    }
+    let rest = chars[i..].iter().take_while(|c| !c.is_alphanumeric() && !angle(**c) && **c != '\n').count();
+    Some(if matches!(chars.get(i + rest), Some('>' | '＞')) { i + rest + 1 } else { i })
+}
+
+/// `data` without invisible tag characters. The flags of England, Scotland and
+/// Wales are a black flag followed by a few of them, and stay.
+fn drop_hidden_tags(data: &str) -> Vec<char> {
+    let tag = |c: &char| ('\u{E0000}'..='\u{E007F}').contains(c);
+    let chars: Vec<char> = data.chars().collect();
+    let mut out = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let run = chars[i..].iter().take_while(|c| tag(c)).count();
+        if run == 0 {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let code: String = chars[i..i + run].iter().filter_map(|c| char::from_u32(*c as u32 - 0xE0000)).collect();
+        if out.last() == Some(&'\u{1F3F4}') && matches!(code.as_str(), "gbeng\u{7F}" | "gbsct\u{7F}" | "gbwls\u{7F}") {
+            out.extend(&chars[i..i + run]);
+        }
+        i += run;
+    }
+    out
 }
 
 /// `prompt` of a call that has the owner's address in [with_faq]: the hard
