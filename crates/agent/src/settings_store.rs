@@ -7273,7 +7273,9 @@ mod tests {
     }
 
     /// With shop mode off the prompt and the opening are what they were before a
-    /// shop's phone had an identity of its own, to the letter.
+    /// shop's phone had an identity of its own, to the letter. The digest was that of then
+    /// until the language note stopped telling the model to translate the rules and say
+    /// them; that is the only text here that changed.
     #[test]
     fn with_shop_mode_off_nothing_that_goes_out_has_changed() {
         use crate::gemini_live::StallPrompt;
@@ -7298,7 +7300,7 @@ mod tests {
             }
         }
         let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(digest, "3d581e395fa2bde6dd6d1f28b58282b5ff9364116928081166bdfb2d63ddf87f");
+        assert_eq!(digest, "9dd2f4434a0d470685d34ce955bcde496d1a1325c4a5e7919190391e64afe06a");
     }
 
     /// A shop's caller does not know the owner: who answers and the first line are
