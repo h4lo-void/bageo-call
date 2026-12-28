@@ -2446,9 +2446,12 @@ async fn deadline_13_set_and_dropped_on_one_call() {
         if away {
             c.w.unplug().await;
         }
-        c.caller("對，取消，掰掰");
-        if !away {
-            assert_eq!(changes::manage(&c.s, "cancel", json!({})).await["status"], "withdrawn", "away={away}");
+        if away {
+            c.caller("對，取消，掰掰");
+        } else {
+            c.caller("還是取消好了。");
+            let v = changes::manage(&c.s, "cancel", json!({})).await;
+            assert_eq!(v["status"], "withdrawn", "away={away} {v}");
         }
         c.over().await;
         if away {
