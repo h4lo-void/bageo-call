@@ -480,6 +480,8 @@ object PhoneModeManager {
         }
         if (why == null) {
             Log.i(TAG, "start-up check: ${state.mode}, nothing to do")
+            // A failed switch whose end the app did not see leaves the record behind.
+            if (!state.pending) forgetOwnerQuiet(ctx, state.mode)
         } else if (!isPhoneIdle(ctx)) {
             Log.w(TAG, "start-up check: $why; a call is on, try again at the next start")
         } else {
@@ -594,6 +596,7 @@ object PhoneModeManager {
         }
         if (mode == Prefs.PHONE_MODE_NORMAL) {
             LocalAudioGuard(ctx).release()
+            forgetOwnerQuiet(ctx, mode)
         } else {
             CallAudioService.ensureArmed(ctx)
         }
@@ -667,7 +670,11 @@ object PhoneModeManager {
     private fun switchBlocking(ctx: Context, target: String, id: String, allowRetry: Boolean = false): Result {
         switchTarget = target
         try {
-            return switchBlockingInner(ctx, target, id, allowRetry)
+            val result = switchBlockingInner(ctx, target, id, allowRetry)
+            // A switch to the AI that failed can leave the record it saved on the way. A run
+            // still going may yet succeed: [followLateFinish] looks then.
+            if (target == Prefs.PHONE_MODE_AI && !result.ok) forgetOwnerQuiet(ctx, result.mode, scriptRunning(ctx))
+            return result
         } finally {
             switchTarget = null
         }
@@ -763,15 +770,22 @@ object PhoneModeManager {
         if (mode == Prefs.PHONE_MODE_NORMAL) {
             LocalAudioGuard(ctx).release()
             unmuteMicrophone(ctx)
-            if (BuildConfig.STANDALONE) {
-                Prefs.clearOwnerBeforeQuiet(ctx)
-                Prefs.setSilenceReleasePending(ctx, false)
-            }
+            forgetOwnerQuiet(ctx, mode)
         } else if (mode == Prefs.PHONE_MODE_AI) {
             DialerRoleHelper.ensureRoles(ctx)
             CallAudioService.ensureArmed(ctx)
         }
         notifyListeners(mode)
+    }
+
+    /**
+     * The owner's ringer record from before AI answering, and a Do Not Disturb release still
+     * waiting, are over once the phone is a normal phone ([ownerQuietOver]).
+     */
+    private fun forgetOwnerQuiet(ctx: Context, mode: String, runGoing: Boolean = false) {
+        if (!BuildConfig.STANDALONE || !ownerQuietOver(mode, runGoing)) return
+        Prefs.clearOwnerBeforeQuiet(ctx)
+        Prefs.setSilenceReleasePending(ctx, false)
     }
 
     /**
@@ -795,6 +809,7 @@ object PhoneModeManager {
                 Log.i(TAG, "late finish: the module's mode file says ${state.mode}")
                 adoptMode(ctx, state.mode)
             }
+            if (!busy.get()) forgetOwnerQuiet(ctx, state.mode)
             if (!busy.get()) publishResult(lateOutcome(target, before, state.log?.takeIf { it.id == id }, state.mode))
             return
         }
@@ -1254,6 +1269,13 @@ internal fun resyncAfterSwitch(
  */
 internal fun shouldSaveOwnerQuiet(hasRecord: Boolean, bageoMuting: Boolean, enteringFromNormal: Boolean): Boolean =
     enteringFromNormal && !hasRecord && !bageoMuting
+
+/**
+ * Whether the record saved on the way into AI answering is stale: the phone is a normal
+ * phone and no run of the module's script can still make it an AI phone ([runGoing]).
+ */
+internal fun ownerQuietOver(phoneMode: String, runGoing: Boolean): Boolean =
+    phoneMode == Prefs.PHONE_MODE_NORMAL && !runGoing
 
 /** The owner's Do Not Disturb was off when the filter was all or unknown. */
 internal fun ownerDndAllows(filter: Int, all: Int, unknown: Int): Boolean =
