@@ -66,8 +66,9 @@ chacha20poly1305 = { version = "0.10", default-features = false, features = ["al
 getrandom = "0.2"
 # Where the AI's voice was cut off, its words are cut between letters as written
 # (Unicode grapheme clusters): never between a letter and its vowel signs or tone marks.
-unicode-normalization = "0.1"
 unicode-segmentation = "1.12"
+# Prices heard in the call are compared with letters and accents in one written form (NFC).
+unicode-normalization = "0.1"
 # Scam keywords: one Aho-Corasick automaton per way the caller's words are read.
 cretula.workspace = true
 # Background sounds the owner uploads: MP3, WAV and FLAC only, decoded in pure
