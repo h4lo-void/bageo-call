@@ -5737,6 +5737,141 @@
         assert!(output.is_empty());
     }
 
+    /// The bracketed header a sent turn starts with, if it has one. A long note
+    /// that only closes at the end (【系統：…】) is not one header: the mark a
+    /// person would not say is the opening, not the whole note.
+    fn opening_header(text: &str) -> Option<String> {
+        let t = text.trim_start();
+        let chars: Vec<char> = t.chars().collect();
+        if chars.first() == Some(&'【') {
+            if t.starts_with("【系統：") || t.starts_with("【系统：") {
+                return Some(chars[..4].iter().collect());
+            }
+            if let Some(end) = chars.iter().position(|c| *c == '】') {
+                if end <= 40 {
+                    return Some(chars[..=end].iter().collect());
+                }
+            }
+            return None;
+        }
+        if chars.first() == Some(&'[') {
+            if let Some(end) = chars.iter().position(|c| *c == ']') {
+                if end <= 80 {
+                    return Some(chars[..=end].iter().collect());
+                }
+            }
+        }
+        None
+    }
+
+    fn text_of_turn(payload: &str) -> String {
+        serde_json::from_str::<Value>(payload)
+            .ok()
+            .and_then(|v| v.pointer("/clientContent/turns/0/parts/0/text").and_then(|t| t.as_str()).map(str::to_string))
+            .unwrap_or_else(|| payload.to_string())
+    }
+
+    fn split_chars(text: &str, at: usize) -> (String, String) {
+        let chars: Vec<char> = text.chars().collect();
+        let at = at.clamp(1, chars.len().saturating_sub(1));
+        (chars[..at].iter().collect(), chars[at..].iter().collect())
+    }
+
+    /// Headers the program actually sends ahead of a turn, plus the language-note titles.
+    fn sent_headers() -> Vec<String> {
+        use crate::locale::Lang;
+        use crate::prompts::{language_drift_note, language_switch_note, no_wait_note, no_wait_note_with, pack};
+        let mut texts = Vec::new();
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::De, Lang::Ko, Lang::Es, Lang::Fr, Lang::Pt] {
+            let p = pack(lang);
+            for text in [
+                p.kick_open_persona.as_str(),
+                p.kick_open_assistant.as_str(),
+                p.kick_open_persona_in.as_str(),
+                p.kick_wrap_up.as_str(),
+                p.kick_stall_keep.as_str(),
+                p.kick_resume.as_str(),
+                p.kick_idle.as_str(),
+                p.kick_ivr.as_str(),
+                p.kick_cold.as_str(),
+                p.history_note.as_str(),
+                p.auto_language_note.as_str(),
+            ] {
+                texts.push(text.to_string());
+            }
+            texts.push(language_switch_note(lang, Some(Lang::En), false, None));
+            texts.push(language_switch_note(lang, None, false, None));
+            texts.push(language_drift_note(lang, Lang::Ja, false, None));
+            texts.push(no_wait_note(lang));
+            texts.push(no_wait_note_with(lang, true));
+        }
+        texts.push(text_of_turn(&crate::errands::kick_client_content()));
+        texts.push(text_of_turn(&crate::errands::resume_client_content()));
+        texts.push(text_of_turn(&crate::errands::note_client_content(crate::errands::Note::Idle)));
+        texts.push(text_of_turn(&crate::errands::wrap_up_client_content()));
+        texts.push(text_of_turn(&crate::owner_note::client_content("the delivery moved to the side door", Lang::En, false)));
+        texts.push(text_of_turn(&super::kick::callback_kick_client_content()));
+        texts.push(text_of_turn(&super::kick::status_retry_kick_client_content("在開會")));
+        texts.push(super::kick::greets_kick_user_text_for(0, "在開會"));
+        let mut headers: Vec<String> = texts.iter().filter_map(|t| opening_header(t)).collect();
+        headers.sort();
+        headers.dedup();
+        headers
+    }
+
+    /// A program prefix, and each half when the transcript cuts it in two, is not speech.
+    fn prefix_is_blocked(text: &str) {
+        assert!(looks_like_leaked_internals(text), "{text}");
+        assert!(narration_start(text).is_some(), "{text}");
+    }
+
+    #[test]
+    fn a_sent_system_prefix_is_not_speech_even_when_the_transcript_cuts_it() {
+        use crate::core_pack::words::gemini_live::NARRATION_MARKS;
+        let headers = sent_headers();
+        assert!(headers.len() >= 8, "{headers:?}");
+        for needle in ["[System instruction", "【系統指令", "【系统指令", "【系統提示", "【对方讲别的语言", "[Caller speaks another language]"] {
+            assert!(headers.iter().any(|h| h.contains(needle)), "{needle} not among {headers:?}");
+        }
+        for header in &headers {
+            let lower = header.to_ascii_lowercase();
+            assert!(NARRATION_MARKS.iter().any(|m| lower.contains(m)), "words file misses {header}");
+            prefix_is_blocked(header);
+            prefix_is_blocked(&format!("{header}電話剛接起來"));
+            for at in [header.chars().count() / 2, 2] {
+                let (left, right) = split_chars(header, at);
+                prefix_is_blocked(&left);
+                prefix_is_blocked(&right);
+                prefix_is_blocked(&format!("{right}電話剛接起來"));
+            }
+        }
+    }
+
+    /// Ordinary lines, including ones that mention a system or instructions, are not dropped.
+    #[test]
+    fn ordinary_lines_in_the_nine_languages_are_not_dropped_as_a_system_prefix() {
+        use crate::locale::Lang;
+        let lines: &[(Lang, &[&str])] = &[
+            (Lang::ZhTw, &["請問你們的系統怎麼用？", "說明上的 instructions 我看不懂。", "好，謝謝，掰掰。", "他把說的話再講一次。"]),
+            (Lang::ZhCn, &["你们的系统出问题了，帮我看一下。", "请按说明操作。", "好的，谢谢，拜拜。", "系统这边我再确认。"]),
+            (Lang::En, &["The system is down, can you check it?", "Please follow the instructions on the screen.", "I need the instructions for the setup.", "Thanks, bye.", "Is the caller still on the line?", "I made a note of the time.", "What language should I use?"]),
+            (Lang::Ja, &["システムの調子はどうですか？", "説明書の通りにやります。", "はい、分かりました。失礼します。"]),
+            (Lang::Ko, &["시스템 문제가 있는 것 같아요.", "안내대로 하면 될까요?", "네, 알겠습니다. 감사합니다."]),
+            (Lang::Es, &["El sistema no funciona, ¿puede revisarlo?", "Siga las instrucciones de la pantalla.", "Gracias, hasta luego."]),
+            (Lang::Fr, &["Le système est en panne, vous pouvez vérifier ?", "Suivez les instructions à l'écran.", "Merci, au revoir."]),
+            (Lang::De, &["Das System ist ausgefallen, können Sie nachsehen?", "Bitte folgen Sie den Anweisungen.", "Danke, tschüss."]),
+            (Lang::Pt, &["O sistema está fora, pode verificar?", "Siga as instruções na tela.", "Obrigado, tchau."]),
+        ];
+        assert_eq!(lines.len(), crate::locale::CORE.len());
+        for (lang, said) in lines {
+            assert!(said.len() >= 3, "{lang:?}");
+            for line in *said {
+                assert!(!looks_like_leaked_internals(line), "{lang:?}: {line}");
+                assert_eq!(narration_start(line), None, "{lang:?}: {line}");
+            }
+        }
+    }
+
     #[test]
     fn carrier_intl_prompt_is_not_the_caller() {
         // Line voice inside the prompt's span counts as the prompt even when its
