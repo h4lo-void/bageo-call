@@ -2477,7 +2477,9 @@ async fn deadline_15_nothing_is_written_to_the_calendar() {
     c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw)), "好，沒問題。"]);
     changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await;
     c.over().await;
-    assert_eq!((c.w.cal.lock().unwrap().asked("move") - before, c.w.events()), (0, vec![old.clone()]));
+    // The guard must not outlive this: events locks the same calendar.
+    let moved = c.w.cal.lock().unwrap().asked("move") - before;
+    assert_eq!((moved, c.w.events()), (0, vec![old.clone()]));
 }
 
 /// The owner cancels and moves as before, whatever the deadline.

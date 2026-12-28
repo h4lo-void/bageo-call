@@ -1324,6 +1324,14 @@ fn too_late(rt: &RuntimeSettings, appt: &Appointment, asked: NaiveDateTime) -> b
     appt.here_span().is_some_and(|s| caller_timing(rt.appointment_cancel_notice_minutes, s.start, asked, None) == Timing::LateNotice)
 }
 
+impl ApptSession {
+    /// Set on this call, so the cancel deadline does not hold it (path 13).
+    fn set_on_this_call(&self, appt: &Appointment) -> bool {
+        let tag = appt.tag.as_str();
+        !tag.is_empty() && self.book.book().slots.iter().any(|s| s.appt.tag == tag)
+    }
+}
+
 /// The deadline as the prompt says it.
 fn notice_length(minutes: u32) -> String {
     let (n, unit) = match minutes {
@@ -4648,7 +4656,9 @@ impl CallAppointments {
             }
         }
         // Too late to be cancelled by itself: it goes to the owner now.
-        for p in list.iter().filter(|p| too_late(&cal.rt, &p.appt, cal.began)) {
+        // One set on this call is taken off anyway.
+        let own: Vec<String> = self.book().slots.iter().map(|s| s.appt.tag.clone()).filter(|t| !t.is_empty()).collect();
+        for p in list.iter().filter(|p| !own.contains(&p.appt.tag) && too_late(&cal.rt, &p.appt, cal.began)) {
             let asked = self.book().changes.asks.iter().any(|a| a.to.is_none() && a.task == p.task.id);
             if asked || planned.iter().any(|plan| plan.to.is_none() && plan.task == p.task.id) {
                 planned.retain(|plan| plan.to.is_some() || plan.task != p.task.id);
@@ -8289,7 +8299,8 @@ impl ApptSession {
     #[allow(clippy::too_many_arguments)]
     async fn cancel_prior(&self, cal: &CallCalendar, prior: &Prior, said: bool, yes: bool, sure: bool, dropped: &AtomicBool, talk: &Talk) -> Value {
         // Before asking whether to cancel it: that would be asked for nothing.
-        if too_late(&cal.rt, &prior.appt, cal.began) && !dropped.load(Ordering::SeqCst) {
+        // One set on this call is not a prior: the deadline does not hold it.
+        if !self.set_on_this_call(&prior.appt) && too_late(&cal.rt, &prior.appt, cal.began) && !dropped.load(Ordering::SeqCst) {
             self.want_cancel_late(cal, prior).await;
             let tell = format!("{}{}", self.past_deadline(cal, talk), self.others_named(prior, talk));
             return self.change_answer(json!({ "status": "owner_decides", "cancelled": false }), &prior.appt.start, tell, talk);
@@ -8345,7 +8356,7 @@ impl ApptSession {
     /// event is really gone.
     async fn take_off(&self, cal: &CallCalendar, prior: &Prior, stood: &str, after: bool) -> std::result::Result<(), Refusal> {
         let id = prior.task.id.as_str();
-        if too_late(&cal.rt, &prior.appt, cal.began) {
+        if !self.set_on_this_call(&prior.appt) && too_late(&cal.rt, &prior.appt, cal.began) {
             return Err(Refusal::LateNotice);
         }
         let done = if after { cal.owner().cancel_for_caller(id, None, stood).await } else { cal.owner().cancel_as(id, "caller", Some(Reply::None), false, Some(stood)).await };
