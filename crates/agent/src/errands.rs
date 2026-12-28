@@ -2347,13 +2347,7 @@ fn drop_saved_checklist(row: &mut Value) {
 fn scrub_saved_text(v: &mut Value, secrets: &[String]) {
     match v {
         Value::String(text) => {
-            *text = text.lines().map(|line| {
-                let folded = fold_private(line);
-                let contains_value = secrets.iter().any(|secret| {
-                    if secret.chars().count() >= 4 { folded.contains(secret) } else { folded == *secret }
-                });
-                if contains_value { "•••" } else { line }
-            }).collect::<Vec<_>>().join("\n");
+            *text = text.lines().map(|line| cover_secret(line, secrets)).collect::<Vec<_>>().join("\n");
         }
         Value::Array(items) => items.iter_mut().for_each(|v| scrub_saved_text(v, secrets)),
         Value::Object(fields) => {
@@ -2426,12 +2420,119 @@ pub fn backup_archive_copy(raw: &[u8]) -> Option<CopiedErrands> {
     copied_from(rows, true)
 }
 
+fn halfwidth(c: char) -> char {
+    if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c }
+}
+
+/// Folded alphanumeric text, and the original character index of each folded character.
+fn fold_with_origin(s: &str) -> (String, Vec<usize>) {
+    let mut folded = String::new();
+    let mut origin = Vec::new();
+    for (i, c) in s.chars().enumerate() {
+        let half = halfwidth(c);
+        if !half.is_alphanumeric() {
+            continue;
+        }
+        for lower in half.to_lowercase() {
+            folded.push(lower);
+            origin.push(i);
+        }
+    }
+    (folded, origin)
+}
+
 fn fold_private(s: &str) -> String {
-    s.chars()
-        .map(|c| if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c })
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    fold_with_origin(s).0
+}
+
+/// Cover a retired private value where it sits in `line`, leaving the other
+/// words. The value is matched after folding (fullwidth to halfwidth, spaces
+/// and marks dropped, lower case), then the original span that folded to it,
+/// including those spaces and marks, is covered. A span that cannot be mapped
+/// back covers the whole line. A value shorter than 4 folded characters matches
+/// only a line that folds to exactly that value.
+fn cover_secret(line: &str, secrets: &[String]) -> String {
+    let (folded, origin) = fold_with_origin(line);
+    let folded_chars: Vec<char> = folded.chars().collect();
+    if folded_chars.is_empty() || origin.len() != folded_chars.len() {
+        // Cannot map a match back onto the line: cover the line, as before.
+        return if holds_secret(&folded, secrets) { "•••".to_string() } else { line.to_string() };
+    }
+    let mut ranges = Vec::new();
+    for secret in secrets {
+        let needle: Vec<char> = secret.chars().collect();
+        let n = needle.len();
+        if n == 0 || n > folded_chars.len() {
+            continue;
+        }
+        if n < 4 {
+            if folded_chars == needle {
+                match span_of(&origin, 0, n) {
+                    Some(span) => ranges.push(span),
+                    None => return "•••".to_string(),
+                }
+            }
+            continue;
+        }
+        let mut i = 0;
+        while i + n <= folded_chars.len() {
+            if folded_chars[i..i + n] == needle[..] {
+                match span_of(&origin, i, n) {
+                    Some(span) => ranges.push(span),
+                    None => return "•••".to_string(),
+                }
+                i += n;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    if ranges.is_empty() {
+        return line.to_string();
+    }
+    ranges.sort();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut at = 0;
+    for (start, end) in merged {
+        if start < at || end > chars.len() || start >= end {
+            return "•••".to_string();
+        }
+        out.extend(chars[at..start].iter());
+        out.push_str("•••");
+        at = end;
+    }
+    out.extend(chars[at..].iter());
+    out
+}
+
+fn holds_secret(folded: &str, secrets: &[String]) -> bool {
+    secrets.iter().any(|secret| {
+        if secret.is_empty() {
+            false
+        } else if secret.chars().count() >= 4 {
+            folded.contains(secret.as_str())
+        } else {
+            folded == secret
+        }
+    })
+}
+
+fn span_of(origin: &[usize], from: usize, len: usize) -> Option<(usize, usize)> {
+    let slice = origin.get(from..from + len)?;
+    let start = *slice.iter().min()?;
+    let end = slice.iter().max()?.checked_add(1)?;
+    (start < end).then_some((start, end))
 }
 
 /// The errands (oldest first) and their live state.
@@ -8513,7 +8614,8 @@ mod tests {
         let e = store.get("old").unwrap();
         assert!(e.brief.is_none());
         assert_eq!(e.result.as_ref().unwrap().outcome, "done");
-        assert_eq!(e.result.as_ref().unwrap().summary, "Invoice confirmed\n•••");
+        // The other line stays. Only the value on this line is covered, not the words beside it.
+        assert_eq!(e.result.as_ref().unwrap().summary, "Invoice confirmed\nReference •••");
         assert_eq!(e.history[0].result.as_ref().unwrap().summary, "Nobody answered");
         let notes = crate::calls::CallNotes { dialogue: "SYNTH-ID-9K2".into(), model_checked: true, ..Default::default() };
         assert_eq!(dialogue_for_models(&store, "prior-record", true, &notes), None);
@@ -8547,6 +8649,34 @@ mod tests {
         assert!(!disk.contains("SYNTH-ID-4M8"), "still on disk after read: {disk}");
         assert!(!disk.contains("checklist"), "{disk}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, a line that contained a retired private value was
+    /// replaced entirely, so the request and the time on that line were lost.
+    /// This test failed: only the value should be covered.
+    #[test]
+    fn a_retired_private_value_is_covered_without_the_rest_of_the_line() {
+        let cover = |text: &str| {
+            let mut row = json!({
+                "id": "old", "status": "done", "task": text,
+                "checklist": {"items": [{"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH9K2", "norm": "SYNTH9K2"}}]}
+            });
+            drop_saved_checklist(&mut row);
+            row["task"].as_str().unwrap().to_string()
+        };
+        let kept = "問發票，參考號 •••，明天下午三點前回覆";
+        for form in ["SYNTH9K2", "SYNTH-9K2", "ＳＹＮＴＨ９Ｋ２", "SYNTH 9K2"] {
+            let line = format!("問發票，參考號 {form}，明天下午三點前回覆");
+            let got = cover(&line);
+            assert_eq!(got, kept, "{form}");
+            assert!(!got.contains(form), "{form} leaked: {got}");
+            assert!(!got.contains("SYNTH") && !got.contains("9K2") && !got.contains('Ｓ') && !got.contains('９'), "{got}");
+        }
+        assert_eq!(
+            cover("問發票，參考號 SYNTH9K2，再問一次 SYNTH9K2，明天下午三點前回覆"),
+            "問發票，參考號 •••，再問一次 •••，明天下午三點前回覆"
+        );
+        assert_eq!(cover("Ask about the invoice\n參考號 SYNTH-9K2，明天下午三點"), "Ask about the invoice\n參考號 •••，明天下午三點");
     }
 
     /// An errand from before briefs keeps the details its owner gave, without
