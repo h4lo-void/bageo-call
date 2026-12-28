@@ -12952,6 +12952,7 @@ async function faqSaveHours() {
 }
 function faqDay(host, day, live) {
   if (!(day >= 1 && day <= 7)) { faqHome(host); return; }
+  faqStatus(host);
   const prev = (((faqData && faqData.hours && faqData.hours.week) || []).find((d) => Number(d.day) === day)) || { day, closed: false, periods: [] };
   const closed = h("input", { type: "checkbox", id: "faqClosed", checked: !!prev.closed, disabled: !faqWritable() });
   host.append(h("label", { class: "bsw" }, h("span", {}, h("b", { text: t("faq_closed") })), bswitch(closed)));
@@ -13188,6 +13189,7 @@ function faqItem(host, id, kindHint, live) {
   }
   const it = found || { kind: kindHint === "qa" ? "qa" : "price", name: "", group: "", prices: [], addons: [], detail: "", from: null, until: null, contacts_only: false };
   faqItemKind = it.kind === "qa" ? "qa" : "price";
+  faqStatus(host);
   const qa = faqItemKind === "qa";
   const name = faqCap(h("input", { type: "text", id: "faqItemName", dir: "auto", value: it.name || "", disabled: !faqWritable(), attr: { placeholder: qa ? t("faq_qa_ph") : "" } }), 80);
   if (qa) name.placeholder = t("faq_qa_ph");
