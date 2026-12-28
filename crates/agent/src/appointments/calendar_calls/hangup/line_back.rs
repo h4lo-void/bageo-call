@@ -297,6 +297,168 @@ async fn deadline_wish_is_taken_back_after_the_line_dropped() {
     }
 }
 
+/// The call goes on, is another one, or is back after its line dropped.
+enum Line {
+    On(Call),
+    Back(Back),
+}
+
+impl Line {
+    fn call(&self) -> &Call {
+        match self {
+            Line::On(c) => c,
+            Line::Back(b) => &b.c,
+        }
+    }
+
+    fn ai(&self, line: &str) {
+        match self {
+            Line::On(c) => c.ai(line),
+            Line::Back(b) => b.ai(line),
+        }
+    }
+
+    fn caller(&self, line: &str) {
+        match self {
+            Line::On(c) => c.caller(line),
+            Line::Back(b) => b.caller(line),
+        }
+    }
+
+    async fn manage(&self, action: &str, mut args: Value) -> Value {
+        match self {
+            Line::On(c) => changes::manage(&c.s, action, args).await,
+            Line::Back(b) => {
+                args["action"] = json!(action);
+                b.run(MANAGE, args).await
+            }
+        }
+    }
+
+    /// The AI asks whether to move it to `to`; `yes`: they say so.
+    async fn asks_about(&self, to: &str, yes: bool) -> Value {
+        self.caller("那我想改時間。");
+        self.ai(&format!("要改到{}嗎？", say(to, Lang::ZhTw)));
+        if yes {
+            self.caller("好，沒問題。");
+            return self.manage("reschedule", json!({ "new_start": to, "confirmed_by_caller": true })).await;
+        }
+        self.manage("reschedule", json!({ "new_start": to })).await
+    }
+}
+
+/// They want it off after the deadline, and go on in every way there is, on that call, on
+/// another one or back after the drop: what the owner's page shows of it, the new time that
+/// waits, and what the owner was told, by title. Only one who leaves it as it is, or says
+/// yes to a new time, does not want it off any more.
+#[tokio::test]
+async fn deadline_wish_whatever_comes_after_it() {
+    let (at, to) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    const OFF: &str = "對方想取消";
+    const STAYS: &str = "已保留預約";
+    // (what they do after it, what the page shows, the new time that waits, the notices)
+    let rows: [(&str, &str, &str, &[&str]); 10] = [
+        ("nothing", OFF, "", &[OFF]),
+        ("keep", "", "", &[OFF, STAYS]),
+        ("keep, only said", "", "", &[OFF, STAYS]),
+        ("another time", OFF, "not confirmed", &[OFF]),
+        ("a taken time", OFF, "", &[OFF]),
+        ("a new time", "", "confirmed", &[OFF]),
+        ("another time, then off", OFF, "", &[OFF]),
+        ("a new time, then off", OFF, "", &[OFF, OFF]),
+        ("a new time, then only said off", OFF, "", &[OFF, OFF]),
+        ("keep, then off", OFF, "", &[OFF, STAYS, OFF]),
+    ];
+    let mut wrong = Vec::new();
+    for how in ["same call", "redial", "line back"] {
+        for (what, page, new, told) in rows {
+            let rt = with_deadline("direct", deadline(&at, true));
+            let c = rings(&at, "direct", deadline(&at, true)).await;
+            c.caller("我想取消預約。");
+            assert_eq!(changes::manage(&c.s, "cancel", json!({})).await["status"], "owner_decides");
+            c.ai("這要由主人決定，我會轉達。");
+            let mut tags = vec![c.s.tag.clone()];
+            let l = match how {
+                "same call" => Line::On(c),
+                "redial" => {
+                    c.over().await;
+                    Line::On(Call::new(c.w, &rt, Lang::ZhTw).await)
+                }
+                _ => Line::Back(Back::new(c, &rt).await),
+            };
+            tags.push(l.call().s.tag.clone());
+            tags.dedup();
+            match what {
+                "keep" | "keep, then off" => {
+                    l.caller("那算了，不要取消。");
+                    l.manage("keep", json!({})).await;
+                }
+                "keep, only said" => l.caller("那算了，不要取消。"),
+                "another time" | "another time, then off" => drop(l.asks_about(&to, false).await),
+                "a taken time" => {
+                    let end = to.replace("T11", "T12");
+                    l.call().w.cal.lock().unwrap().events.push(("somebody".into(), 77, to.clone(), end));
+                    let v = l.asks_about(&to, false).await;
+                    assert_eq!(v["error"], "not_available", "{how} {what}: {v}");
+                }
+                "a new time" | "a new time, then off" | "a new time, then only said off" => drop(l.asks_about(&to, true).await),
+                _ => {}
+            }
+            if what.ends_with("off") {
+                l.ai("好的。");
+                l.caller("還是幫我取消預約好了。");
+                if !what.contains("only said") {
+                    l.manage("cancel", json!({})).await;
+                }
+            }
+            let c = l.call();
+            c.over().await;
+            c.w.tasks_of(&c.s, CALLER).await;
+            let (rt, calls) = (later_rt(c, 0).await, c.w.calls());
+            let list = c.w.owner(&rt, &calls).bookings().await;
+            let b = row(&list, &c.prior().await.0).clone();
+            let shown = match (b["cancel_asked"].as_bool(), b["cancel_why"].as_str(), b["can"]["keep"].as_bool()) {
+                (Some(true), Some("late"), Some(true)) => OFF,
+                (Some(false), Some(""), Some(false)) => "",
+                _ => "neither",
+            };
+            let waits: Vec<&str> = list["bookings"].as_array().unwrap().iter().filter(|b| b["state"] == "change").map(|b| if b["time_unconfirmed"] == true { "not confirmed" } else { "confirmed" }).collect();
+            let got: Vec<String> = CHANGE_NOTICES.lock().unwrap().iter().filter(|(tag, ..)| tags.contains(tag)).map(|(_, title, _)| title.clone()).collect();
+            // On another call nothing is known of what they do not say to the AI's function.
+            let (page, told) = if (how, what) == ("redial", "keep, only said") { (OFF, &[OFF][..]) } else { (page, told) };
+            println!("{how} | {what} | page: {shown:?} | new time: {waits:?} | notices: {got:?}");
+            if (shown, waits.join("+").as_str()) != (page, new) || got != told || b["state"] != "booked" {
+                wrong.push(format!("{how} | {what}: page {shown:?}, new time {waits:?}, notices {got:?}, state {}", b["state"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same with no deadline, where the owner decides on each: the new time they went on to
+/// ask for is not lost to what they said first.
+#[tokio::test]
+async fn a_new_time_after_a_wish_to_cancel_waits_for_the_owner() {
+    let (at, to) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for off_again in [false, true] {
+        let c = rings(&at, "hold", 0).await;
+        c.caller("我想取消預約。");
+        assert_eq!(changes::manage(&c.s, "cancel", json!({})).await["status"], "confirm_first");
+        c.ai(&format!("要取消{}的預約嗎？", say(&at, Lang::ZhTw)));
+        let l = Line::On(c);
+        l.asks_about(&to, true).await;
+        if off_again {
+            l.ai("好的。");
+            l.caller("還是幫我取消預約好了。");
+        }
+        let c = l.call();
+        c.over().await;
+        c.w.tasks_of(&c.s, CALLER).await;
+        let a = c.prior().await.1;
+        assert_eq!((new_times(c).await.len(), a.cancel_asked), (usize::from(!off_again), off_again), "{a:?}");
+    }
+}
+
 /// One set in the part before the drop is taken off however close it is.
 #[tokio::test]
 async fn deadline_not_for_one_set_before_the_line_dropped() {
