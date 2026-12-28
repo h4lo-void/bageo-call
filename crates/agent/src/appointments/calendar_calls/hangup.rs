@@ -2442,13 +2442,18 @@ async fn deadline_13_set_and_dropped_on_one_call() {
     for away in [false, true] {
         let c = Call::new(world("rw").await, &with_deadline("direct", 43_200), Lang::ZhTw).await;
         c.books(&at).await;
+        assert_eq!(c.w.events(), vec![at.clone()], "away={away}");
         if away {
             c.w.unplug().await;
         }
-        c.goes(&["剛剛那個不要了，取消。"]);
-        changes::manage(&c.s, "cancel", json!({})).await;
+        c.caller("對，取消，掰掰");
+        if !away {
+            assert_eq!(changes::manage(&c.s, "cancel", json!({})).await["status"], "withdrawn", "away={away}");
+        }
         c.over().await;
         if away {
+            // The booking is not a task until the call is written down.
+            c.w.tasks_of(&c.s, CALLER).await;
             let (rt, calls) = (later_rt(&c, 43_200).await, c.w.calls());
             let _phone = reconnect(&c).await;
             c.w.owner(&rt, &calls).finish_left(&Client::new(), at_hour(12)).await;
