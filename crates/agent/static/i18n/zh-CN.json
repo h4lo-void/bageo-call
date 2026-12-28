@@ -2007,7 +2007,7 @@
     "faq_discard_title": "放弃更改？",
     "faq_empty": "还没有资料",
     "faq_err_big": "文件太大，请缩小后再导入。",
-    "faq_err_changed": "数据刚被改过，请重新预览。",
+    "faq_err_changed": "数据刚被改过，请核对后再保存。",
     "faq_err_date": "日期请写成 2027-02-05。",
     "faq_err_many": "已经太多，没存成。",
     "faq_err_name": "请填写名称。",

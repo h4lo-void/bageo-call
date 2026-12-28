@@ -2007,7 +2007,7 @@
     "faq_discard_title": "Discard changes?",
     "faq_empty": "Nothing here yet",
     "faq_err_big": "That file is too big. Make it smaller, then import.",
-    "faq_err_changed": "This just changed. Preview it again.",
+    "faq_err_changed": "This was just changed. Check it, then save.",
     "faq_err_date": "Write the date as 2027-02-05.",
     "faq_err_many": "Too many. Nothing was saved.",
     "faq_err_name": "Add a name.",

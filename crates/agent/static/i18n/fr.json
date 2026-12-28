@@ -2007,7 +2007,7 @@
     "faq_discard_title": "Abandonner les changements ?",
     "faq_empty": "Rien pour l'instant",
     "faq_err_big": "Fichier trop gros. Réduisez-le, puis importez.",
-    "faq_err_changed": "Cela vient de changer. Relisez l'aperçu.",
+    "faq_err_changed": "Cela vient de changer. Vérifiez, puis enregistrez.",
     "faq_err_date": "Écrivez la date ainsi : 2027-02-05.",
     "faq_err_many": "Trop d'éléments. Rien n'a été enregistré.",
     "faq_err_name": "Indiquez un nom.",

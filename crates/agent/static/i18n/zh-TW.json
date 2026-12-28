@@ -2007,7 +2007,7 @@
     "faq_discard_title": "放棄變更？",
     "faq_empty": "還沒有資料",
     "faq_err_big": "檔案太大，請縮小後再匯入。",
-    "faq_err_changed": "資料剛被改過，請重新預覽。",
+    "faq_err_changed": "資料剛被改過，請核對後再存。",
     "faq_err_date": "日期請寫成 2027-02-05。",
     "faq_err_many": "已經太多，沒存成。",
     "faq_err_name": "請填名稱。",
