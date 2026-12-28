@@ -475,8 +475,11 @@ object PhoneModeManager {
     ) {
         try {
             // A call that started on the way waits out, up to the same limit.
+            var tryId = id
             while (waitUntilBootSettled(ctx, epoch) != BootPoll.DROPPED && waitOutCall(ctx, epoch)) {
-                if (sendHeld(ctx, target, id, epoch, onDone) == HeldSend.OVER) return
+                if (sendHeld(ctx, target, tryId, epoch, onDone) == HeldSend.OVER) return
+                // A new id: the helper's last answer is not taken for this try's.
+                tryId = retryModeRequestId(isNoDndId(id))
                 pause(SYNC_POLL_MS)
             }
             dropHold(epoch)
