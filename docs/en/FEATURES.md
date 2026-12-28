@@ -90,6 +90,12 @@ If the phone calendar cannot be read, the AI takes a note and asks you; if it ca
 
 For an appointment that is not in the phone's calendar, after you accept you can *Add to calendar*. The first time it asks *Which calendar should it go in?*: *Add to Google Calendar*, *Add to Outlook.com*, *Add to Microsoft 365*, *Add to Apple Calendar*, *Add to Yahoo Calendar*, or *Download .ics*. The choice is remembered. Later, press *Change* to pick another. Bageo does not need your calendar account.
 
+**Things people ask.** Under Settings, You. Give *Note for the AI* to an AI you use, add a menu or notes, then *Import*. Check prices before you save. You can also *Add one* yourself.
+
+When you change phones, include *Settings* and *To do items and bookings* in the backup. The question book, hours and address are in *Settings*. Time off and saved bookings are in *To do items and bookings*.
+
+After an import or a restore, the new phone has a different calendar. Under Settings, *Appointments & calendar*, choose again which calendar to write to.
+
 ## Contacts
 
 *Contacts* lets Bageo recognise who is calling. You can import vCard, CSV, Excel and Word, and also a PDF or a photo of a card (photos and PDFs are read by Gemini). Each entry is shown to you before it is saved.
