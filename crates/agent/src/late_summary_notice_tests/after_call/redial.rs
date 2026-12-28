@@ -653,6 +653,56 @@ async fn two_hidden_callers_in_a_row_are_two_calls() {
     }
 }
 
+/// The line drops and the caller rings again within seconds, first without a number: a
+/// record of its own by the time that comes. The call before is over then, with its own
+/// words, summary and appointment, whether its connection is known to be gone or not, and
+/// the one going on is still found under the number.
+#[tokio::test]
+async fn a_number_that_comes_late_ends_the_call_before() {
+    for gone in [true, false] {
+        let w = world("rw").await;
+        let (url, _) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+        let (state, root) = state_with(&w, &url);
+        let first: ActiveCallSlot = Default::default();
+        ensure_active_call(&state, &first, PHONE, CALLER, 16_000, "active").await;
+        let s = w.call("hold").await;
+        let text = Arc::new(std::sync::Mutex::new(SAID.to_string()));
+        live_text::started(PHONE, &text);
+        let before = {
+            let mut slot = first.lock().await;
+            let call = slot.as_mut().unwrap();
+            call.set_ai_segment_active(true);
+            call.said_into(text.clone());
+            s.book.spoken_into(text.clone());
+            call.set_appointments(s.book.clone());
+            call.write_tts(&[1; 64_000]);
+            call.id.clone()
+        };
+        agree(&s, &on(2, 10)).await;
+        drop(s);
+        if gone {
+            let mut call = first.lock().await.take().unwrap();
+            call.left(text, true);
+            state.call_reattach.park(PHONE, CALLER, call).await;
+        }
+
+        let slot: ActiveCallSlot = Default::default();
+        assert_eq!(ensure_active_call(&state, &slot, PHONE, "", 16_000, "ringing").await, EnsureCall::Started, "gone={gone}");
+        let now = slot.lock().await.as_ref().unwrap().id.clone();
+        for _ in 0..2 {
+            assert_eq!(ensure_active_call(&state, &slot, PHONE, CALLER, 16_000, "active").await, EnsureCall::Existing, "gone={gone}");
+        }
+        until("the call before is read", async || state.calls.load_notes(&before).await.is_some() && !state.calls.wrapping_up()).await;
+        assert!(first.lock().await.is_none(), "gone={gone}");
+        assert_eq!(standing(&w).await, vec![(on(2, 10), "pending".to_string())], "gone={gone}");
+        let ended = async |id: &str| state.calls.get(id).await.unwrap().ended_at.is_some();
+        assert_eq!((ended(&before).await, ended(&now).await), (true, false), "gone={gone}");
+        assert!(state.call_reattach.take_parked_by_id(&before).await.is_none(), "gone={gone}: not once more");
+        assert_eq!(state.call_reattach.steal(PHONE, CALLER).await.map(|c| c.id.clone()), Some(now), "gone={gone}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
 /// Without a number the record still goes on where it is the same call: one that only rang
 /// so far, or one the AI placed itself. One with a number does as before.
 #[tokio::test]
