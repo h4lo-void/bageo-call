@@ -1929,7 +1929,7 @@ class StandaloneUi(private val activity: Activity) {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "text file details: ${e.message}")
+            Log.w(TAG, "text file details: ${e.javaClass.simpleName}")
         }
         val mime = try { activity.contentResolver.getType(uri) } catch (_: Exception) { null }
         val early = FaqBridge.pickCode(false, size, maxBytes, mime, name, false)
@@ -1940,7 +1940,7 @@ class StandaloneUi(private val activity: Activity) {
         } catch (_: TooLargeException) {
             return JSONObject().put("error", "too_large")
         } catch (e: Exception) {
-            Log.w(TAG, "text file read failed: ${e.message}")
+            Log.w(TAG, "text file read failed: ${e.javaClass.simpleName}")
             return JSONObject().put("error", "not_text")
         }
         val late = FaqBridge.pickCode(false, bytes.size.toLong(), maxBytes, mime, name, FaqBridge.hasNul(bytes))
