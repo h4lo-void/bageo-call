@@ -21,7 +21,7 @@ use crate::locale::Lang;
 pub mod import;
 
 pub use import::{
-    apply, diff, export, guide, guide_changes, guide_with_current, parse, plan_undo, undo, ExportOpts, ImportSettings, LineError,
+    apply, diff, export, finish_undo, guide, guide_changes, guide_with_current, parse, plan_undo, undo, ExportOpts, ImportSettings, LineError,
     NotApplied, Parsed, Preview, SettingChange, UndoPlan, UndoSnapshot,
 };
 
@@ -29,6 +29,9 @@ pub use import::{
 pub const FILE_NAME: &str = "faq.json";
 /// One undo of the last import. Not under `config/`, so a settings backup skips it.
 pub const UNDO_NAME: &str = "faq_undo.json";
+/// Written before an import changes the book. Replaces [UNDO_NAME] only after
+/// the import has finished, so a cut power does not undo the wrong generation.
+pub const UNDO_PENDING: &str = "faq_undo.pending.json";
 /// Format this program writes. A higher number is a newer program's file.
 pub const FILE_VERSION: u32 = 1;
 /// Spoken text, public and contacts-only together, in grapheme clusters.
@@ -61,6 +64,10 @@ pub(crate) fn with_write<T>(f: impl FnOnce() -> T) -> T {
 
 fn is_false(v: &bool) -> bool {
     !v
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 /// What a caller sees: one grapheme cluster, never cut between a base and its
@@ -231,6 +238,10 @@ pub struct Faq {
     pub items: Vec<Item>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refuse: Vec<String>,
+    /// Highest item number ever given (`iN`). Never goes down, so a deleted id
+    /// is not handed out again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id_seq: u64,
 }
 
 impl HoursBook {
@@ -268,7 +279,26 @@ impl Faq {
             info: Info::default(),
             items: Vec::new(),
             refuse: Vec::new(),
+            id_seq: 0,
         }
+    }
+
+    /// The highest `iN` already used, including ones no longer in the list.
+    pub fn high_id(&self) -> u64 {
+        let mut max = self.id_seq;
+        for item in &self.items {
+            if let Some(n) = item.id.strip_prefix('i').and_then(|s| s.parse().ok()) {
+                max = max.max(n);
+            }
+        }
+        max
+    }
+
+    /// The next item id. It is never one that was used before.
+    pub fn alloc_id(&mut self) -> String {
+        let n = self.high_id().saturating_add(1);
+        self.id_seq = n;
+        format!("i{n}")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -360,6 +390,10 @@ impl Store {
         self.root.join(UNDO_NAME)
     }
 
+    pub fn pending_undo_path(&self) -> PathBuf {
+        self.root.join(UNDO_PENDING)
+    }
+
     pub fn load(&self) -> Loaded {
         with_write(|| self.load_locked())
     }
@@ -374,7 +408,10 @@ impl Store {
         match peek(&bytes) {
             Peek::Newer(version) => Loaded::Newer { version },
             Peek::Ok => match serde_json::from_slice::<Faq>(&bytes) {
-                Ok(faq) if faq.version <= FILE_VERSION => Loaded::Ready(faq),
+                Ok(mut faq) if faq.version <= FILE_VERSION => {
+                    faq.id_seq = faq.high_id();
+                    Loaded::Ready(faq)
+                }
                 Ok(faq) => Loaded::Newer { version: faq.version },
                 Err(_) => {
                     quarantine(&path);
@@ -409,11 +446,40 @@ impl Store {
         }
         let mut next = faq.clone();
         next.version = FILE_VERSION;
+        next.id_seq = next.high_id();
         next.rev = expected_rev.saturating_add(1);
         next.updated_at = now_stamp();
         next.hours.week.retain(|d| (1..=7).contains(&d.day));
         write_faq(&self.faq_path(), &next)?;
         Ok(next)
+    }
+
+    /// A backup just replaced `config/faq.json` with `staged`. The saved `rev`
+    /// becomes one past both the book that was here and the one in the backup,
+    /// under the same lock as [Self::save]. The import undo is dropped: it
+    /// belongs to the book from before the restore.
+    pub fn restore_replaced(&self, staged: &Path) -> io::Result<()> {
+        let bytes = std::fs::read(staged)?;
+        with_write(|| {
+            let previous = match self.load_locked() {
+                Loaded::Ready(faq) => faq.rev,
+                _ => 0,
+            };
+            let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            let restored = value.get("rev").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("rev".into(), serde_json::json!(restored.max(previous).saturating_add(1)));
+            }
+            let body = serde_json::to_vec_pretty(&value).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            let mut body = body;
+            if !body.ends_with(b"\n") {
+                body.push(b'\n');
+            }
+            write_atomic(&self.faq_path(), &body)?;
+            let _ = std::fs::remove_file(self.undo_path());
+            let _ = std::fs::remove_file(self.pending_undo_path());
+            Ok(())
+        })
     }
 }
 

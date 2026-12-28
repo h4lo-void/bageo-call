@@ -113,6 +113,8 @@ pub struct ImportSettings {
     /// Characters already in the notes box, for the "may answer slowly" flag.
     pub knowledge_chars: usize,
     pub booking_on: bool,
+    /// Time off already on the phone. Import does not add a period that is already there.
+    pub closures: Vec<ClosureNote>,
 }
 
 impl ImportSettings {
@@ -127,6 +129,7 @@ impl ImportSettings {
             cancel_notice_minutes: 0,
             knowledge_chars: 0,
             booking_on: false,
+            closures: Vec::new(),
         }
     }
 }
@@ -542,10 +545,10 @@ fn apply_field(cat: &Catalog, out: &mut Parsed, current: &mut Option<Item>, seq:
                         }
                     }
                 }
-                Field::Valid => match parse_range(value, cat) {
-                    Ok((from, to)) => {
-                        item.from = Some(from.format("%Y-%m-%d").to_string());
-                        item.until = Some(to.format("%Y-%m-%d").to_string());
+                Field::Valid => match parse_valid(value, cat) {
+                    Ok((from, until)) => {
+                        item.from = from.map(|d| d.format("%Y-%m-%d").to_string());
+                        item.until = until.map(|d| d.format("%Y-%m-%d").to_string());
                     }
                     Err(()) => {
                         out.errors.push(LineError { line: line_no, kind: "bad_date", text: clip(value, 80) });
@@ -652,7 +655,11 @@ pub fn diff(cur: &Faq, settings: &ImportSettings, parsed: &Parsed, today: NaiveD
             });
             continue;
         }
-        closures_to_add.push(ClosureNote { from, to: raw.to, reason: raw.reason.clone() });
+        let reason = raw.reason.as_deref().and_then(crate::closures::clean_reason);
+        if closure_already(&settings.closures, raw.from, raw.to, from, today) {
+            continue;
+        }
+        closures_to_add.push(ClosureNote { from, to: raw.to, reason });
     }
     if closures_to_add.len() > crate::closures::MAX_PERIODS {
         for extra in closures_to_add.drain(crate::closures::MAX_PERIODS..) {
@@ -879,7 +886,7 @@ fn merge_items(next: &mut Faq, incoming: &[Item], saw_prices: bool, saw_qa: bool
             }
         } else {
             let mut fresh = item.clone();
-            fresh.id = next_id(&next.items, &added);
+            fresh.id = take_id(next, &added);
             added.push(fresh.clone());
             next.items.push(fresh);
         }
@@ -970,16 +977,30 @@ fn find_name(have: &[Item], used: &[bool], incoming: &[Item], matched: &[Option<
     candidates.into_iter().find(|i| norm_match(&have[*i].group).is_empty())
 }
 
-fn next_id(have: &[Item], added: &[Item]) -> String {
-    let mut max = 0u64;
-    for item in have.iter().chain(added) {
-        if let Some(rest) = item.id.strip_prefix('i') {
-            if let Ok(n) = rest.parse::<u64>() {
-                max = max.max(n);
-            }
+fn take_id(faq: &mut Faq, added: &[Item]) -> String {
+    let mut max = faq.high_id();
+    for item in added {
+        if let Some(n) = item.id.strip_prefix('i').and_then(|s| s.parse().ok()) {
+            max = max.max(n);
         }
     }
-    format!("i{}", max + 1)
+    let n = max.saturating_add(1);
+    faq.id_seq = n;
+    format!("i{n}")
+}
+
+/// An imported period that is already on the phone. An in-progress period, or
+/// one whose start was moved up to today, still counts.
+fn closure_already(have: &[ClosureNote], raw_from: NaiveDate, raw_to: NaiveDate, clamped: NaiveDate, today: NaiveDate) -> bool {
+    have.iter().any(|c| {
+        if c.to != raw_to {
+            return false;
+        }
+        if c.from == raw_from || c.from == clamped {
+            return true;
+        }
+        c.from <= today && raw_from <= c.from && clamped == today
+    })
 }
 
 fn spoken_from(settings: &ImportSettings) -> SpokenSettings {
@@ -1026,9 +1047,25 @@ fn apply_locked(store: &Store, preview: &Preview, delete_missing: bool, expected
     if delete_missing && preview.can_delete {
         after.items.retain(|item| !preview.delete_ids.iter().any(|id| id == &item.id));
     }
+    if after.items.len() > MAX_ITEMS || after.refuse.len() > REFUSE_MAX {
+        return Err(SaveError::Rejected("too_many"));
+    }
+    after.id_seq = after.high_id();
     after.version = FILE_VERSION;
     after.rev = expected_rev;
     let previous = std::fs::read(store.faq_path()).ok();
+    let mut snap = UndoSnapshot {
+        faq_before: before,
+        faq_after: after.clone(),
+        settings: preview.setting_changes.clone(),
+        closures: preview.closures_to_add.clone(),
+        state: "pending".into(),
+    };
+    // The before-state is on disk before the book changes. A cut here still has
+    // the previous undo file, so a later undo does not roll back the wrong import.
+    if let Err(e) = write_undo(&store.pending_undo_path(), &snap) {
+        return Err(SaveError::Io(e));
+    }
     let saved = {
         let mut writing = after.clone();
         writing.rev = expected_rev.saturating_add(1);
@@ -1036,19 +1073,27 @@ fn apply_locked(store: &Store, preview: &Preview, delete_missing: bool, expected
         let body = serde_json::to_vec_pretty(&writing).map_err(|e| SaveError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
         let mut body = body;
         body.push(b'\n');
-        write_atomic(&store.faq_path(), &body).map_err(SaveError::Io)?;
+        if let Err(e) = write_atomic(&store.faq_path(), &body) {
+            let _ = std::fs::remove_file(store.pending_undo_path());
+            return Err(SaveError::Io(e));
+        }
         writing
     };
-    let snap = UndoSnapshot {
-        faq_before: before,
-        faq_after: saved.clone(),
-        settings: preview.setting_changes.clone(),
-        closures: preview.closures_to_add.clone(),
-    };
-    if let Err(e) = write_undo(&store.undo_path(), &snap) {
+    snap.faq_after = saved.clone();
+    snap.state = "ready".into();
+    if let Err(e) = write_undo(&store.pending_undo_path(), &snap) {
         restore_bytes(&store.faq_path(), previous.as_deref());
+        let _ = std::fs::remove_file(store.pending_undo_path());
         return Err(SaveError::Io(e));
     }
+    // The previous undo stays until this file replaces it. If that replace fails,
+    // the book goes back and the pending file is dropped.
+    if let Err(e) = write_undo(&store.undo_path(), &snap) {
+        restore_bytes(&store.faq_path(), previous.as_deref());
+        let _ = std::fs::remove_file(store.pending_undo_path());
+        return Err(SaveError::Io(e));
+    }
+    let _ = std::fs::remove_file(store.pending_undo_path());
     Ok(snap)
 }
 
@@ -1075,6 +1120,9 @@ pub struct UndoSnapshot {
     pub faq_after: Faq,
     pub settings: Vec<SettingChange>,
     pub closures: Vec<ClosureNote>,
+    /// `pending` while the book is being written, `ready` once the snapshot can be used.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
 }
 
 /// Fields still equal to what the import wrote go back. A field changed since then stays.
@@ -1224,9 +1272,26 @@ pub fn undo(store: &Store, _current: &Faq, settings: &ImportSettings, closures: 
     undone
 }
 
-fn undo_locked(store: &Store, settings: &ImportSettings, closures: &[ClosureNote], expected_rev: u64) -> Result<UndoPlan, SaveError> {
+fn read_undo(store: &Store) -> Result<UndoSnapshot, SaveError> {
+    if let Ok(bytes) = std::fs::read(store.pending_undo_path()) {
+        if let Ok(pending) = serde_json::from_slice::<UndoSnapshot>(&bytes) {
+            let current = match store.load_locked() {
+                Loaded::Ready(faq) => faq.rev,
+                _ => 0,
+            };
+            // The book already moved: this pending file is the generation to undo.
+            // The previous undo file is an older import and must not be used.
+            if current != pending.faq_before.rev {
+                return Ok(pending);
+            }
+        }
+    }
     let bytes = std::fs::read(store.undo_path()).map_err(|_| SaveError::Rejected("nothing"))?;
-    let snap: UndoSnapshot = serde_json::from_slice(&bytes).map_err(|_| SaveError::Rejected("nothing"))?;
+    serde_json::from_slice(&bytes).map_err(|_| SaveError::Rejected("nothing"))
+}
+
+fn undo_locked(store: &Store, settings: &ImportSettings, closures: &[ClosureNote], expected_rev: u64) -> Result<UndoPlan, SaveError> {
+    let snap = read_undo(store)?;
     let current = match store.load_locked() {
         Loaded::Ready(faq) => faq,
         Loaded::Newer { version } => return Err(SaveError::Newer { version }),
@@ -1234,8 +1299,18 @@ fn undo_locked(store: &Store, settings: &ImportSettings, closures: &[ClosureNote
     };
     let plan = plan_undo(&snap, &current, settings, closures);
     store.save_locked(&plan.faq, expected_rev)?;
-    let _ = std::fs::remove_file(store.undo_path());
+    // The snapshot stays until settings and time off have been put back.
+    // [finish_undo] deletes it. A failed write-back can retry.
     Ok(plan)
+}
+
+/// Drop the import snapshot. Call only after settings and time off were put back.
+pub fn finish_undo(store: &Store) -> io::Result<()> {
+    super::with_write(|| {
+        let _ = std::fs::remove_file(store.undo_path());
+        let _ = std::fs::remove_file(store.pending_undo_path());
+        Ok(())
+    })
 }
 
 /// The same text shape the parser reads. Contacts-only items are left out unless asked.
@@ -1303,9 +1378,7 @@ pub fn export(faq: &Faq, opts: &ExportOpts<'_>) -> String {
                 lines.push(format!("{}: {addon}", label(lang, "item.addon")));
             }
             push_field(&mut lines, lang, "item.detail", &item.detail);
-            if let (Some(from), Some(until)) = (&item.from, &item.until) {
-                lines.push(format!("{}: {from} {} {until}", label(lang, "item.valid"), label(lang, "to")));
-            }
+            push_valid(&mut lines, lang, item.from.as_deref(), item.until.as_deref());
             if item.contacts_only {
                 lines.push(format!("{}: {}", label(lang, "item.contacts_only"), label(lang, "yes")));
             }
@@ -1317,7 +1390,12 @@ pub fn export(faq: &Faq, opts: &ExportOpts<'_>) -> String {
         lines.push(format!("[{}]", label(lang, "section.qa")));
         for item in qas {
             lines.push(format!("{}: {}", label(lang, "qa.q"), item.name));
+            push_field(&mut lines, lang, "item.group", &item.group);
             lines.push(format!("{}: {}", label(lang, "qa.a"), item.detail));
+            push_valid(&mut lines, lang, item.from.as_deref(), item.until.as_deref());
+            if item.contacts_only {
+                lines.push(format!("{}: {}", label(lang, "item.contacts_only"), label(lang, "yes")));
+            }
             lines.push(String::new());
         }
     }
@@ -1335,6 +1413,18 @@ pub fn export(faq: &Faq, opts: &ExportOpts<'_>) -> String {
 fn push_field(lines: &mut Vec<String>, lang: Lang, key: &str, value: &str) {
     if !value.is_empty() {
         lines.push(format!("{}: {value}", label(lang, key)));
+    }
+}
+
+/// One side, both sides, or neither. A single day (both equal) still uses the range form.
+fn push_valid(lines: &mut Vec<String>, lang: Lang, from: Option<&str>, until: Option<&str>) {
+    let to = label(lang, "to");
+    let key = label(lang, "item.valid");
+    match (from.filter(|s| !s.is_empty()), until.filter(|s| !s.is_empty())) {
+        (Some(from), Some(until)) => lines.push(format!("{key}: {from} {to} {until}")),
+        (Some(from), None) => lines.push(format!("{key}: {from} {to}")),
+        (None, Some(until)) => lines.push(format!("{key}: {to} {until}")),
+        (None, None) => {}
     }
 }
 
@@ -1540,6 +1630,7 @@ fn example(lang: Lang) -> String {
             updated_at: String::new(),
         }],
         refuse: vec!["wholesale cost".into()],
+        id_seq: 0,
     };
     let settings = ImportSettings::empty();
     let opts = ExportOpts { lang, include_contacts: false, settings: &settings, closures: &[] };
@@ -2240,6 +2331,35 @@ fn ymd_parts(s: &str, roc: bool) -> Result<NaiveDate, ()> {
 
 fn date(y: u32, m: u32, d: u32) -> Result<NaiveDate, ()> {
     NaiveDate::from_ymd_opt(y as i32, m, d).ok_or(())
+}
+
+/// Both sides, one side, or a single day (no separator: from and until are that day).
+fn parse_valid(value: &str, cat: &Catalog) -> Result<(Option<NaiveDate>, Option<NaiveDate>), ()> {
+    let folded = fold_digits(&strip_marks(value));
+    let trimmed = folded.trim();
+    let lower = trimmed.to_lowercase();
+    for word in &cat.tos {
+        let w = word.to_lowercase();
+        if lower == w {
+            return Err(());
+        }
+        if lower.starts_with(&w) && trimmed[w.len()..].starts_with(char::is_whitespace) {
+            let rest = trimmed[w.len()..].trim();
+            if !rest.is_empty() && !rest.to_lowercase().contains(&format!(" {w} ")) && split_range(rest, cat).1.is_none() {
+                return Ok((None, Some(parse_date(rest)?)));
+            }
+        }
+        let tail = format!(" {w}");
+        if lower.ends_with(&tail) {
+            let end = trimmed.len() - w.len();
+            let left = trimmed[..end].trim();
+            if !left.is_empty() && split_range(left, cat).1.is_none() {
+                return Ok((Some(parse_date(left)?), None));
+            }
+        }
+    }
+    let (from, to) = parse_range(value, cat)?;
+    Ok((Some(from), Some(to)))
 }
 
 fn parse_range(value: &str, cat: &Catalog) -> Result<(NaiveDate, NaiveDate), ()> {

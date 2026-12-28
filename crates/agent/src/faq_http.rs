@@ -164,6 +164,7 @@ fn import_settings(state: &CallsState) -> crate::faq::ImportSettings {
         cancel_notice_minutes: 0,
         knowledge_chars: crate::faq::grapheme_len(&rt.knowledge_notes),
         booking_on: rt.appointment_calendar && crate::appointments::Mode::parse(&rt.appointment_mode) != crate::appointments::Mode::Off,
+        closures: closure_notes(state),
     }
 }
 
@@ -180,10 +181,10 @@ fn omitted_ids(state: &CallsState, faq: &Faq, lang: Lang) -> Vec<String> {
 }
 
 fn undo_ready(store: &Store) -> bool {
-    std::fs::read(store.undo_path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<crate::faq::import::UndoSnapshot>(&b).ok())
-        .is_some()
+    let reads = |path: &std::path::Path| {
+        std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<crate::faq::import::UndoSnapshot>(&b).ok()).is_some()
+    };
+    reads(&store.pending_undo_path()) || reads(&store.undo_path())
 }
 
 struct Shown {
@@ -504,16 +505,31 @@ fn item_from(v: &Value, previous: Option<&Item>) -> Result<Item, Response> {
     })
 }
 
-fn next_id(items: &[Item]) -> String {
-    let mut max = 0u64;
-    for item in items {
-        if let Some(rest) = item.id.strip_prefix('i') {
-            if let Ok(n) = rest.parse::<u64>() {
-                max = max.max(n);
-            }
-        }
-    }
-    format!("i{}", max + 1)
+fn fingerprint(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn settings_fp(state: &CallsState) -> String {
+    let s = import_settings(state);
+    let mut lines: Vec<String> = s.hours.iter().map(|h| format!("h:{}:{}:{}", h.days, h.from, h.to)).collect();
+    lines.sort();
+    lines.push(format!("m:{}", s.minutes));
+    lines.push(format!("b:{}", s.buffer_minutes));
+    lines.push(format!("n:{}", s.min_notice_minutes));
+    lines.push(format!("z:{}", s.horizon_days));
+    lines.push(format!("p:{}", s.parcel));
+    lines.push(format!("c:{}", s.cancel_notice_minutes));
+    fingerprint(lines.join("\n").as_bytes())
+}
+
+fn closures_fp(state: &CallsState) -> String {
+    let mut lines: Vec<String> = closure_notes(state)
+        .iter()
+        .map(|c| format!("{}|{}|{}", c.from, c.to, c.reason.as_deref().unwrap_or("")))
+        .collect();
+    lines.sort();
+    fingerprint(lines.join("\n").as_bytes())
 }
 
 fn put_answer(state: &CallsState, faq: &Faq, block: &str, body: Value) -> Response {
@@ -656,7 +672,7 @@ async fn faq_item_save(
             *have = item.clone();
         }
     } else {
-        item.id = next_id(&faq.items);
+        item.id = faq.alloc_id();
         faq.items.push(item.clone());
     }
     match saved(&state, &store, &faq, rev) {
@@ -755,6 +771,9 @@ fn preview_json(state: &CallsState, preview: &crate::faq::import::Preview) -> Va
         "can_delete": preview.can_delete,
         "last_item": preview.last_item,
         "delete_ids": preview.delete_ids,
+        "assumed_contacts": preview.assumed_contacts,
+        "settings_fp": settings_fp(state),
+        "closures_fp": closures_fp(state),
     })
 }
 
@@ -840,12 +859,29 @@ fn write_settings(state: &CallsState, changes: &[SettingChange]) -> (Vec<String>
     }
 }
 
+fn closure_already(have: &[crate::faq::ClosureNote], note: &crate::faq::ClosureNote) -> bool {
+    let today = today();
+    have.iter().any(|c| {
+        if c.to != note.to {
+            return false;
+        }
+        if c.from == note.from {
+            return true;
+        }
+        c.from <= today && note.from == today && c.to >= today
+    })
+}
+
 fn add_closures(state: &CallsState, notes: &[crate::faq::ClosureNote]) -> (u32, u32) {
     let file = crate::closures::path(state.task_store.root());
     let day = today();
     let mut added = 0u32;
     let mut failed = 0u32;
+    let existing = closure_notes(state);
     for note in notes {
+        if closure_already(&existing, note) {
+            continue;
+        }
         let from = note.from.format("%Y-%m-%d").to_string();
         let to = note.to.format("%Y-%m-%d").to_string();
         match crate::closures::add_with_reason(&file, &from, &to, note.reason.as_deref(), Vec::new(), day) {
@@ -884,6 +920,15 @@ async fn faq_import_apply(
         return too_large();
     }
     let delete_missing = v.get("delete_missing").and_then(Value::as_bool).unwrap_or(false);
+    let (Some(settings_sent), Some(closures_sent)) = (
+        v.get("settings_fp").and_then(Value::as_str),
+        v.get("closures_fp").and_then(Value::as_str),
+    ) else {
+        return bad();
+    };
+    if settings_sent != settings_fp(&state) || closures_sent != closures_fp(&state) {
+        return api_error(StatusCode::CONFLICT, "stale_preview", "stale_preview");
+    }
     let store = store_of(&state);
     if let Err(r) = current_for_write(&store, rev) {
         return r;
@@ -927,11 +972,11 @@ fn remove_closures(state: &CallsState, notes: &[crate::faq::ClosureNote]) -> u32
     for note in notes {
         let from = note.from.format("%Y-%m-%d").to_string();
         let to = note.to.format("%Y-%m-%d").to_string();
-        let Some(id) = crate::closures::list(&file, NaiveDate::MIN)
-            .into_iter()
-            .find(|c| c.from == from && c.to == to && c.reason == note.reason)
-            .map(|c| c.id)
-        else {
+        let list = crate::closures::list(&file, NaiveDate::MIN);
+        let same = |c: &crate::closures::Closure| c.from == from && c.to == to && c.reason == note.reason;
+        // The period this import added has no cancellation list. Do not remove
+        // an older one that still has calls waiting to be told.
+        let Some(id) = list.iter().find(|c| same(c) && c.cancel.is_empty()).map(|c| c.id.clone()) else {
             continue;
         };
         if crate::closures::remove(&file, &id, day).is_ok() {
@@ -970,6 +1015,9 @@ async fn faq_import_undo(
     };
     let (settings_restored, settings_failed) = write_settings(&state, &plan.settings);
     let closures_removed = remove_closures(&state, &plan.closures_to_remove);
+    if settings_failed.is_empty() {
+        let _ = crate::faq::finish_undo(&store);
+    }
     let mut kept = plan.kept_manual;
     kept.extend(settings_failed);
     Json(json!({
@@ -1119,7 +1167,7 @@ mod tests {
         assert_eq!(v["saved"], false);
         assert!(v["added"].as_array().is_some_and(|a| !a.is_empty()), "{v}");
 
-        let (status, v) = call(&state, &base, true, "POST", "/api/faq/import/apply", true, true, serde_json::to_vec(&json!({"rev": 6, "text": text, "delete_missing": false})).unwrap()).await;
+        let (status, v) = call(&state, &base, true, "POST", "/api/faq/import/apply", true, true, serde_json::to_vec(&json!({"rev": 6, "text": text, "delete_missing": false, "settings_fp": v["settings_fp"], "closures_fp": v["closures_fp"]})).unwrap()).await;
         assert_eq!((status, v["faq_saved"].as_bool()), (200, Some(true)), "{v}");
         let rev = v["rev"].as_u64().unwrap();
 
@@ -1301,7 +1349,7 @@ mod tests {
         let (status, preview) = call(&state, &base, true, "POST", "/api/faq/import/preview", true, true, serde_json::to_vec(&json!({"text": text})).unwrap()).await;
         assert_eq!(status, 200, "{preview}");
         assert!(preview["setting_changes"].as_array().unwrap().iter().any(|c| c["key"] == "appointment_minutes" && c["old"] == 60 && c["new"] == 90), "{preview}");
-        let (status, applied) = call(&state, &base, true, "POST", "/api/faq/import/apply", true, true, serde_json::to_vec(&json!({"rev": 0, "text": text})).unwrap()).await;
+        let (status, applied) = call(&state, &base, true, "POST", "/api/faq/import/apply", true, true, serde_json::to_vec(&json!({"rev": 0, "text": text, "settings_fp": preview["settings_fp"], "closures_fp": preview["closures_fp"]})).unwrap()).await;
         assert_eq!(status, 200, "{applied}");
         let rev = applied["rev"].as_u64().unwrap();
         let snap = std::fs::read(store_of(&state).undo_path()).unwrap();
@@ -1320,6 +1368,38 @@ mod tests {
         assert_eq!(book.hours.last_order, "manual hold");
         assert!(book.items.iter().all(|i| i.name != "black tea"), "an item not edited since the import is put back");
         assert_eq!(state.settings_store.snapshot().appointment_minutes, 45);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn calls_http_apply_rejects_a_stale_settings_fingerprint() {
+        let dir = root("fp");
+        let state = state_of(&dir, "faq-test-pw");
+        let base = serve(state.clone()).await;
+        let text = "[Prices]\nItem: tea\nPrice: 40\n[End]";
+        let (status, preview) = call(&state, &base, true, "POST", "/api/faq/import/preview", true, true, serde_json::to_vec(&json!({"text": text})).unwrap()).await;
+        assert_eq!(status, 200, "{preview}");
+        assert!(preview["settings_fp"].as_str().is_some_and(|s| !s.is_empty()));
+        state.settings_store.apply_patch(&json!({"appointment_minutes": 15})).unwrap();
+        let body = json!({"rev": 0, "text": text, "settings_fp": preview["settings_fp"], "closures_fp": preview["closures_fp"]});
+        let (status, v) = call(&state, &base, true, "POST", "/api/faq/import/apply", true, true, serde_json::to_vec(&body).unwrap()).await;
+        assert_eq!((status, v["code"].as_str()), (409, Some("stale_preview")), "{v}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn calls_http_closure_reason_rejects_a_number() {
+        let dir = root("reason");
+        let state = state_of(&dir, "faq-test-pw");
+        let base = serve(state.clone()).await;
+        let file = crate::closures::path(state.task_store.root());
+        crate::closures::add(&file, "2027-04-01", "2027-04-02", Vec::new(), chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()).unwrap().unwrap();
+        let id = crate::closures::list(&file, chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap())[0].id.clone();
+        let body = json!({"id": id, "reason": 12});
+        let (status, v) = call(&state, &base, true, "PUT", "/api/booking/closures", true, true, serde_json::to_vec(&body).unwrap()).await;
+        assert_eq!(status, 400, "{v}");
+        let kept = crate::closures::list(&file, chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+        assert!(kept[0].reason.is_none(), "{:?}", kept[0].reason);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

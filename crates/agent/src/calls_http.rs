@@ -4544,7 +4544,12 @@ async fn closures_reason(
     if !obj.contains_key("reason") {
         return Json(closures_json(&state)).into_response();
     }
-    let raw = v.get("reason").and_then(Value::as_str).unwrap_or("");
+    let raw = match v.get("reason") {
+        Some(Value::Null) => "",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request"),
+        None => "",
+    };
     let file = crate::closures::path(state.task_store.root());
     match crate::closures::set_reason(&file, id, Some(raw), chrono::Local::now().date_naive()) {
         Ok(true) => Json(closures_json(&state)).into_response(),

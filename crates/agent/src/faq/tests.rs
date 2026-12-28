@@ -560,6 +560,7 @@ fn export_then_import_is_unchanged_in_each_language() {
         cancel_notice_minutes: 1440,
         knowledge_chars: 0,
         booking_on: true,
+        closures: Vec::new(),
     };
     let closures = [ClosureNote {
         from: NaiveDate::from_ymd_opt(2027, 2, 5).unwrap(),
@@ -1140,4 +1141,145 @@ fn faq_data_cannot_close_its_fence_or_override_the_hard_line() {
     assert!(zh.contains("不影響上面的底線"), "{zh}");
     assert!(!zh.contains("跟其他文字不一樣時以這裡為準"), "{zh}");
     assert_eq!(crate::prompts::without_faq(&prompt, Lang::En).as_deref(), Some("BASE"));
+}
+
+#[test]
+fn export_round_trip_keeps_private_qa_groups_and_one_sided_dates() {
+    let mut faq = Faq::empty();
+    faq.items.push(Item {
+        id: "i1".into(),
+        kind: Kind::Price,
+        group: "熱飲".into(),
+        name: "紅茶".into(),
+        prices: vec!["30".into()],
+        addons: vec![],
+        detail: String::new(),
+        from: Some("2027-05-01".into()),
+        until: None,
+        contacts_only: true,
+        updated_at: String::new(),
+    });
+    faq.items.push(Item {
+        id: "i2".into(),
+        kind: Kind::Qa,
+        group: "店內".into(),
+        name: "可以帶寵物嗎".into(),
+        prices: vec![],
+        addons: vec![],
+        detail: "可以".into(),
+        from: None,
+        until: Some("2027-09-30".into()),
+        contacts_only: true,
+        updated_at: String::new(),
+    });
+    faq.refuse.push("進貨價".into());
+    let closures = [ClosureNote {
+        from: NaiveDate::from_ymd_opt(2027, 2, 5).unwrap(),
+        to: NaiveDate::from_ymd_opt(2027, 2, 10).unwrap(),
+        reason: Some("春節".into()),
+    }];
+    let settings = ImportSettings { closures: closures.to_vec(), ..ImportSettings::empty() };
+    let text = export(&faq, &ExportOpts { lang: Lang::ZhTw, include_contacts: true, settings: &settings, closures: &closures });
+    assert!(text.contains("店內") && text.contains("只給聯絡人") && text.contains("2027-05-01") && text.contains("2027-09-30"), "{text}");
+    let parsed = parse(&text);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let empty = diff(&Faq::empty(), &ImportSettings::empty(), &parsed, today());
+    assert_eq!(empty.added.len(), 2);
+    let price = empty.next.items.iter().find(|i| i.name == "紅茶").unwrap();
+    assert!(price.contacts_only && price.group == "熱飲" && price.from.as_deref() == Some("2027-05-01") && price.until.is_none());
+    let qa = empty.next.items.iter().find(|i| i.kind == Kind::Qa).unwrap();
+    assert!(qa.contacts_only && qa.group == "店內" && qa.until.as_deref() == Some("2027-09-30") && qa.from.is_none());
+    assert_eq!(empty.next.refuse, ["進貨價"]);
+    assert_eq!(empty.closures_to_add.len(), 1);
+    let again = diff(&empty.next, &settings, &parse(&text), today());
+    assert_eq!(counts(&again), (0, 0, 0), "{:?}", again.delete_ids);
+    assert!(again.closures_to_add.is_empty(), "{:?}", again.closures_to_add);
+}
+
+#[test]
+fn closures_import_does_not_add_a_period_that_is_already_under_way() {
+    let today = NaiveDate::from_ymd_opt(2027, 2, 8).unwrap();
+    let existing = ClosureNote {
+        from: NaiveDate::from_ymd_opt(2027, 2, 5).unwrap(),
+        to: NaiveDate::from_ymd_opt(2027, 2, 10).unwrap(),
+        reason: Some("holiday".into()),
+    };
+    let text = "[Time off]\n2027-02-05 to 2027-02-10: holiday\n[End]";
+    let settings = ImportSettings { closures: vec![existing], ..ImportSettings::empty() };
+    let preview = diff(&Faq::empty(), &settings, &parse(text), today);
+    assert!(preview.closures_to_add.is_empty(), "{:?}", preview.closures_to_add);
+}
+
+#[test]
+fn apply_refuses_a_book_over_the_item_cap() {
+    let dir = root("cap-apply");
+    let store = Store::new(&dir);
+    let saved = store.save(&Faq::empty(), 0).unwrap();
+    let mut preview = diff(&saved, &ImportSettings::empty(), &parse("[End]"), today());
+    for n in 0..=MAX_ITEMS {
+        preview.next.items.push(named(&format!("i{n}"), "", &format!("n{n}"), "1", false, "x"));
+    }
+    let err = apply(&store, &preview, false, saved.rev).unwrap_err();
+    assert!(matches!(err, SaveError::Rejected("too_many")));
+    assert!(store.load().faq().unwrap().items.is_empty());
+    drop_root(&dir);
+}
+
+#[test]
+fn a_deleted_highest_id_is_not_given_out_again() {
+    let mut faq = Faq::empty();
+    faq.items.push(named("i3", "", "tea", "1", false, "x"));
+    faq.id_seq = faq.high_id();
+    faq.items.clear();
+    let id = faq.alloc_id();
+    assert_eq!(id, "i4");
+    assert_eq!(faq.id_seq, 4);
+}
+
+#[test]
+fn backup_restore_advances_the_book_rev_past_both_sides() {
+    let dir = root("restore-rev");
+    let store = Store::new(&dir);
+    let mut cur = Faq::empty();
+    cur.items.push(named("i1", "", "now", "1", false, "x"));
+    let saved = store.save(&cur, 0).unwrap();
+    let staged = dir.join("staged.json");
+    let old = json_book(saved.rev, "from-backup");
+    std::fs::write(&staged, old).unwrap();
+    store.restore_replaced(&staged).unwrap();
+    let loaded = store.load();
+    let loaded = loaded.faq().unwrap();
+    assert!(loaded.rev > saved.rev, "{}", loaded.rev);
+    assert_eq!(loaded.items[0].name, "from-backup");
+    drop_root(&dir);
+}
+
+#[test]
+fn an_import_closure_reason_is_cleaned_the_same_way_as_the_file() {
+    let text = "[Time off]\n2027-03-01 to 2027-03-02:  holiday \u{0007}\n[End]";
+    let preview = diff(&Faq::empty(), &ImportSettings::empty(), &parse(text), today());
+    let reason = preview.closures_to_add[0].reason.as_deref().unwrap();
+    assert_eq!(reason, crate::closures::clean_reason(" holiday \u{0007}").as_deref().unwrap());
+    assert!(!reason.contains('\u{0007}'));
+}
+
+#[test]
+fn the_undo_file_is_written_before_the_book_and_kept_until_finish() {
+    let dir = root("undo-order");
+    let store = Store::new(&dir);
+    let saved = store.save(&Faq::empty(), 0).unwrap();
+    let preview = diff(&saved, &ImportSettings::empty(), &parse("[Prices]\nItem: tea\nPrice: 40\n[End]"), today());
+    let snap = apply(&store, &preview, false, saved.rev).unwrap();
+    assert!(store.undo_path().is_file());
+    assert!(!store.pending_undo_path().exists());
+    let plan = undo(&store, &snap.faq_after, &ImportSettings::empty(), &[], snap.faq_after.rev).unwrap();
+    assert!(store.undo_path().is_file(), "settings write-back has not happened");
+    assert!(plan.faq.items.is_empty());
+    finish_undo(&store).unwrap();
+    assert!(!store.undo_path().exists());
+    drop_root(&dir);
+}
+
+fn json_book(rev: u64, name: &str) -> String {
+    format!(r#"{{"version":1,"rev":{rev},"items":[{{"id":"i9","kind":"price","name":"{name}","prices":["1"]}}]}}"#)
 }

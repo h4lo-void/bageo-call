@@ -2852,6 +2852,12 @@ async fn install(
         if w.rel == "config/settings.json" {
             continue;
         }
+        if w.rel == "config/faq.json" {
+            let store = crate::faq::Store::new(&lay.data);
+            store.restore_replaced(&stage_path(stage, &w.rel)).with_context(|| format!("put back {}", w.rel))?;
+            let _ = std::fs::remove_file(stage_path(stage, &w.rel));
+            continue;
+        }
         let target = lay.target(&w.rel).context("no place for a file of the backup")?;
         if !target.exists() {
             created.push(target.clone());
