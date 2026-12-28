@@ -1693,7 +1693,9 @@ fn faq_tag_len(chars: &[char]) -> Option<usize> {
             return None;
         }
         let narrow = if ('\u{FF01}'..='\u{FF5E}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c };
-        if narrow.is_alphanumeric() {
+        // The Hangul fillers count as letters but show nothing.
+        let blank = matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}');
+        if narrow.is_alphanumeric() && !blank {
             if narrow.to_ascii_lowercase() != want {
                 return None;
             }
