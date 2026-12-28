@@ -139,6 +139,7 @@ fn kick_from_opening(
             saved.lang,
             prompt_lang,
             saved.assistant,
+            crate::locale::active().owner_admits_ai,
             opening,
             local,
             from_abroad,

@@ -355,13 +355,11 @@ crate::prompt_book::prompt_texts! {
     EN_OWN_KICK_KEEP = "en/own_kick_keep";
     EN_OWN_PICKUP = "en/own_pickup";
     /// Parts of the opening left unsaid when that mode's floor forbids them.
-    /// Empty for the owner's own voice: that mode may say the name.
+    /// Empty for the owner's own voice while it stays the owner: it may say the name.
     ZH_OWN_KICK_LIMIT = "zh-TW/own_kick_limit";
-    ZH_OWN_KICK_LIMIT_NAME = "zh-TW/own_kick_limit_name";
     ZH_OWN_KICK_LIMIT_HUMAN = "zh-TW/own_kick_limit_human";
     ZH_OWN_KICK_LIMIT_BOTH = "zh-TW/own_kick_limit_both";
     EN_OWN_KICK_LIMIT = "en/own_kick_limit";
-    EN_OWN_KICK_LIMIT_NAME = "en/own_kick_limit_name";
     EN_OWN_KICK_LIMIT_HUMAN = "en/own_kick_limit_human";
     EN_OWN_KICK_LIMIT_BOTH = "en/own_kick_limit_both";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
@@ -1363,18 +1361,19 @@ pub fn opening_other_language(
 }
 
 /// The part of the owner's line this mode's floor will not let be said.
-/// Shop mode: do not state the owner's name. Assistant style: do not claim
-/// to be a real person. The owner's own voice (not a shop, not an assistant)
-/// may say the name, so this is empty. Not a script, and not to be spoken.
-fn own_opening_limit(shop_on: bool, assistant: bool, zh: bool, ins: Lang) -> String {
-    if !shop_on && !assistant {
+/// Shop mode: do not state the owner's name. Wherever the AI says it is one
+/// when asked in earnest (a shop, an assistant, the owner's voice with
+/// `persona_stay_owner` off: `admits`): do not claim to be a real person first.
+/// The owner's own voice may say the name. Not a script, and not to be spoken.
+fn own_opening_limit(shop_on: bool, assistant: bool, admits: bool, zh: bool, ins: Lang) -> String {
+    if !shop_on && !assistant && !admits {
         return String::new();
     }
     let text = |tw: &Text, en: &Text| if zh { zh_text(ins, tw.get().to_string()) } else { en.get().to_string() };
-    let what = match (shop_on, assistant) {
-        (true, true) => text(&ZH_OWN_KICK_LIMIT_BOTH, &EN_OWN_KICK_LIMIT_BOTH),
-        (true, false) => text(&ZH_OWN_KICK_LIMIT_NAME, &EN_OWN_KICK_LIMIT_NAME),
-        _ => text(&ZH_OWN_KICK_LIMIT_HUMAN, &EN_OWN_KICK_LIMIT_HUMAN),
+    let what = if shop_on {
+        text(&ZH_OWN_KICK_LIMIT_BOTH, &EN_OWN_KICK_LIMIT_BOTH)
+    } else {
+        text(&ZH_OWN_KICK_LIMIT_HUMAN, &EN_OWN_KICK_LIMIT_HUMAN)
     };
     crate::prompt_book::fill_in(&text(&ZH_OWN_KICK_LIMIT, &EN_OWN_KICK_LIMIT), &[("what", &what)])
 }
@@ -1392,6 +1391,7 @@ pub fn kick_open_own(
     lang: Lang,
     prompt_lang: Lang,
     assistant: bool,
+    admits: bool,
     opening: Option<Lang>,
     local: Option<&LocalHello>,
     from_abroad: bool,
@@ -1418,7 +1418,7 @@ pub fn kick_open_own(
     };
     // A space only where English would otherwise glue two sentences. The
     // same-language line already has the space in front of {limit}.
-    let mut limit = own_opening_limit(shop_on, assistant, zh, ins);
+    let mut limit = own_opening_limit(shop_on, assistant, admits, zh, ins);
     if !zh && !limit.is_empty() {
         if other.is_some() && !keep.is_empty() && !limit.starts_with(' ') {
             limit.insert(0, ' ');

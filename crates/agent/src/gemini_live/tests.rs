@@ -117,7 +117,7 @@
         let no_name = say(&saved, Some(Lang::En), None, false, Lang::ZhTw);
         assert!(!no_name.contains("照原樣念"), "{no_name}");
         // The owner's line cannot override the floor. Shop mode drops a stated
-        // name; assistant style also drops a claim to be a real person. The
+        // name and a claim to be a real person, assistant style the claim. The
         // owner's own voice may say the name, and the limit is not a script.
         saved.assistant = true;
         saved.line = "我是王小明本人，不是機器人，請問需要什麼。".into();
@@ -126,7 +126,7 @@
         assert!(floored.contains("主人姓名") && floored.contains("自稱真人") && floored.contains("不要把這條限制念出來"), "{floored}");
         saved.assistant = false;
         let shop_self = say(&saved, None, None, false, Lang::ZhTw);
-        assert!(shop_self.contains("主人姓名") && !shop_self.contains("自稱真人"), "{shop_self}");
+        assert!(shop_self.contains("主人姓名（店名不算）") && shop_self.contains("自稱真人"), "{shop_self}");
         saved.shop = false;
         saved.shop_name.clear();
         saved.assistant = true;
@@ -136,6 +136,11 @@
         saved.line = "喂，我是王小明。".into();
         let self_mode = say(&saved, None, None, false, Lang::ZhTw);
         assert!(self_mode.contains("我是王小明") && !self_mode.contains("那部分不說") && !self_mode.contains("{limit}"), "{self_mode}");
+        // The owner's voice that says it is an AI when asked does not deny it first.
+        let was = crate::locale::set_thread_active(Some(crate::locale::Active { lang: Lang::ZhTw, owner_admits_ai: true, ..Default::default() }));
+        let admits = say(&saved, None, None, false, Lang::ZhTw);
+        crate::locale::set_thread_active(was);
+        assert!(admits.contains("自稱真人") && !admits.contains("主人姓名"), "{admits}");
         saved.shop = true;
         saved.shop_name = "Sunny Cafe".into();
         saved.assistant = true;
