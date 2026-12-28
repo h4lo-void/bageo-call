@@ -55,6 +55,7 @@ pub(crate) async fn run_gemini_session_to_end(
     }
     // What the caller agrees to goes with this call's record.
     if let Some(book) = appointments {
+        book.spoken_into(gemini_transcript.clone());
         if let Some(_lease) = media_call_guard.lease_current().await {
             if let Some(c) = active_call.lock().await.as_mut() {
                 c.set_appointments(book);

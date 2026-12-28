@@ -7,6 +7,8 @@
 use super::*;
 use chrono::Weekday;
 
+mod line_back;
+
 /// Shop mode off, as most calls are; a caller may change what they have.
 fn usual(accept: &str) -> RuntimeSettings {
     let mut rt = settings(accept);
@@ -2357,5 +2359,48 @@ async fn an_unjudged_change_goes_with_its_own_call_only() {
         let before = told(&c).await;
         o.finish_left(&Client::new(), at_hour(12)).await;
         assert_eq!((new_times(&c).await.len(), told(&c).await - before, c.w.events()), (0, 0, vec![old.clone()]), "{what}");
+    }
+}
+
+/// Taken off, or given another time, only once they had hung up, and the program is
+/// stopped right after that: the start finds it that way, not as it was at the hang-up.
+#[tokio::test]
+async fn a_stop_right_after_what_was_left_is_done_brings_nothing_back() {
+    let (at, to) = (next(Weekday::Mon, 10), next(Weekday::Tue, 13));
+    for moved in [false, true] {
+        let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+        c.caller("我想約時間。");
+        c.books(&at).await;
+        c.ai("訂好了。還有別的事嗎？");
+        if moved {
+            c.caller("我想把剛剛那個改時間。");
+            check(&c.s, json!({ "start": to })).await;
+            c.ai(&format!("要改到{}嗎？", say(&to, Lang::ZhTw)));
+            c.caller("好，掰掰。");
+        } else {
+            c.caller("剛剛約的那個我要取消。");
+            c.ai(&format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw)));
+            c.caller("對，取消。");
+        }
+        let calls = c.w.calls();
+        let mut call = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+        call.set_appointments(c.s.book.clone());
+        let record = calls.finalize(call, "ended").await;
+        let mut early = EarlyTasks::default();
+        early.keep(&c.w.store, &calls, &record, c.s.book.outcome().as_ref()).await;
+        assert_eq!((c.w.store.list(0).await.len(), c.w.events()), (1, vec![at.clone()]), "moved={moved}");
+        let said = c.text.lock().unwrap().clone();
+        early.finish_agreed(&c.w.store, &calls, &record, &c.s.book, said).await;
+        let want = if moved { vec![to.clone()] } else { vec![] };
+        assert_eq!(c.w.events(), want, "moved={moved}");
+
+        let (store, calls) = (TaskStore::new(c.w.store.root().to_path_buf()), c.w.calls());
+        let tasks: Vec<String> = store.list(0).await.into_iter().filter_map(|t| t.appointment).map(|a| a.start).collect();
+        let mut found = Vec::new();
+        for (call, left, _) in calls.after_calls().await {
+            let stands = as_tasked(&store, &call.id, &left.appointment, left.tasks.is_some()).await;
+            found.extend(stands.iter().flat_map(|a| a.each()).map(|a| a.start));
+        }
+        assert_eq!((tasks, found), (want.clone(), want), "moved={moved}: (tasks, what the start reads)");
     }
 }
