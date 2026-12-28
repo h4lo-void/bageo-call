@@ -2177,19 +2177,178 @@ fn sim_matches(want_sub: Option<i64>, want_country: &str, sub_id: Option<i64>, c
     sub_ok && country_ok
 }
 
-#[derive(Deserialize, Default)]
-struct ErrandFile {
-    #[serde(default)]
-    #[serde(deserialize_with = "read_saved_errands")]
-    errands: Vec<Errand>,
+/// One record from a saved errands file, after retired private fields are removed.
+struct SavedRow {
+    errand: Option<Errand>,
+    /// Set when `errand` is None: the JSON, so a backup can keep the record.
+    raw: Option<Value>,
 }
 
-fn read_saved_errands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Errand>, D::Error> {
-    let mut rows = Vec::<Value>::deserialize(d)?;
-    for row in &mut rows {
-        drop_saved_checklist(row);
+/// The errands in `raw`. None: not JSON, or no `errands` array. The bool is
+/// true when a retired private value was removed from a record.
+fn saved_rows(raw: &[u8]) -> Option<(Vec<SavedRow>, bool)> {
+    let value: Value = serde_json::from_slice(raw).ok()?;
+    let rows = value.get("errands")?.as_array()?;
+    let mut stripped = false;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cleaned = row.clone();
+        drop_saved_checklist(&mut cleaned);
+        if cleaned != *row {
+            stripped = true;
+        }
+        match serde_json::from_value::<Errand>(cleaned.clone()) {
+            Ok(errand) => out.push(SavedRow { errand: Some(errand), raw: None }),
+            // The error can quote the record. It is not logged.
+            Err(_) => out.push(SavedRow { errand: None, raw: Some(cleaned) }),
+        }
     }
-    rows.into_iter().map(|row| serde_json::from_value(row).map_err(serde::de::Error::custom)).collect()
+    Some((out, stripped))
+}
+
+struct LoadedErrands {
+    errands: Vec<Errand>,
+    /// False: the file could not be read nor moved aside; nothing may be written over it.
+    writable: bool,
+    /// A retired private value was removed from a record that was read.
+    stripped: bool,
+    /// Records that did not read. A complete copy of the original was kept
+    /// beside it when this is greater than zero and `writable` is true. The
+    /// original stays in place until a later save replaces it.
+    skipped: usize,
+}
+
+/// Move `path` aside the way [`read_json`] does. True when it moved. `problem`
+/// must not quote a record.
+fn park_unreadable(path: &Path, problem: &str, empty: bool) -> bool {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let aside = path.with_file_name(format!("{stem}.unreadable-{}.json", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => {
+            if empty {
+                warn!("errands: {} {problem}; moved to {} and starting empty", path.display(), aside.display());
+            } else {
+                warn!("errands: {} {problem}; moved to {}", path.display(), aside.display());
+            }
+            true
+        }
+        Err(e) => {
+            warn!(
+                "errands: {} {problem} and could not be moved aside ({e}): nothing is saved until the file is fixed",
+                path.display()
+            );
+            false
+        }
+    }
+}
+
+/// The errands in `path`. A missing file is empty. A file that is not JSON, or
+/// has no errands array, is moved aside and starts empty ([`read_json`]). One
+/// record that does not read is left out and the others are kept. The original
+/// stays where it is: a complete copy is written beside it and synced first,
+/// and only then may a save replace it. Copying fails: nothing is written over
+/// it. A copy that is already there, with the same bytes, is not made again.
+fn load_errands(path: &Path) -> LoadedErrands {
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return LoadedErrands { errands: Vec::new(), writable: true, stripped: false, skipped: 0 };
+        }
+        Err(e) => {
+            let problem = format!("cannot be read ({e})");
+            let writable = park_unreadable(path, &problem, true);
+            return LoadedErrands { errands: Vec::new(), writable, stripped: false, skipped: 0 };
+        }
+        Ok(b) => b,
+    };
+    let Some((rows, stripped)) = saved_rows(&bytes) else {
+        let writable = park_unreadable(path, "is not an errands file", true);
+        return LoadedErrands { errands: Vec::new(), writable, stripped: false, skipped: 0 };
+    };
+    let skipped = rows.iter().filter(|r| r.errand.is_none()).count();
+    let errands = rows.into_iter().filter_map(|r| r.errand).collect();
+    if skipped > 0 {
+        let writable = copy_aside(path, &bytes, skipped);
+        return LoadedErrands { errands, writable, stripped, skipped };
+    }
+    LoadedErrands { errands, writable: true, stripped, skipped: 0 }
+}
+
+/// A finished copy of an errands file that could not be read whole. A name
+/// ending in `.tmp`, or a file whose bytes differ, is not one: a copy cut off
+/// by a power loss must not count.
+fn aside_matches(path: &Path, bytes: &[u8]) -> bool {
+    let Some(dir) = path.parent() else { return false };
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let prefix = format!("{stem}.unreadable-");
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|ent| {
+        let name = ent.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(&prefix) && name.ends_with(".json") && std::fs::read(ent.path()).ok().as_deref() == Some(bytes)
+    })
+}
+
+/// Copy `bytes` beside `path` and sync it, then rename it into place. Not a
+/// hard link: an app directory often refuses one. True when a complete copy
+/// is there (an existing one with the same bytes counts). False: nothing may
+/// be written over `path`.
+fn copy_aside(path: &Path, bytes: &[u8], skipped: usize) -> bool {
+    if aside_matches(path, bytes) {
+        warn!("errands: skipped {skipped} unreadable records; a copy is already kept aside");
+        return true;
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let stamp = format!("{}-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"), uuid::Uuid::new_v4().simple());
+    let tmp = path.with_file_name(format!(".{stem}.unreadable-{stamp}.tmp"));
+    let aside = path.with_file_name(format!("{stem}.unreadable-{stamp}.json"));
+    let copied = (|| -> std::io::Result<()> {
+        let mut f = crate::private_file::create_file(&tmp)?;
+        std::io::Write::write_all(&mut f, bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &aside)?;
+        Ok(())
+    })();
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&tmp);
+        warn!(
+            "errands: skipped {skipped} unreadable records in {} and the copy could not be kept ({e}): nothing is saved until the file is fixed",
+            path.display()
+        );
+        return false;
+    }
+    warn!("errands: skipped {skipped} unreadable records in {}; copied to {}", path.display(), aside.display());
+    true
+}
+
+/// Tests: the next `n` saves from [`ErrandStore::open`] fail, as a full disk would.
+#[cfg(test)]
+fn fail_open_saves(n: u32) {
+    FAIL_OPEN_SAVES.with(|c| c.set(n));
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_OPEN_SAVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn save_opened(path: &Path, body: &[u8]) -> anyhow::Result<()> {
+    #[cfg(test)]
+    {
+        let fail = FAIL_OPEN_SAVES.with(|c| {
+            let n = c.get();
+            if n > 0 {
+                c.set(n - 1);
+                true
+            } else {
+                false
+            }
+        });
+        if fail {
+            anyhow::bail!("disk full");
+        }
+    }
+    write_atomic(path, body)
 }
 
 /// Strip retired data before an errand enters the store or a backup.
@@ -2281,13 +2440,7 @@ fn drop_saved_checklist(row: &mut Value) {
 fn scrub_saved_text(v: &mut Value, secrets: &[String]) {
     match v {
         Value::String(text) => {
-            *text = text.lines().map(|line| {
-                let folded = fold_private(line);
-                let contains_value = secrets.iter().any(|secret| {
-                    if secret.chars().count() >= 4 { folded.contains(secret) } else { folded == *secret }
-                });
-                if contains_value { "•••" } else { line }
-            }).collect::<Vec<_>>().join("\n");
+            *text = text.lines().map(|line| cover_secret(line, secrets)).collect::<Vec<_>>().join("\n");
         }
         Value::Array(items) => items.iter_mut().for_each(|v| scrub_saved_text(v, secrets)),
         Value::Object(fields) => {
@@ -2310,18 +2463,187 @@ struct ErrandFileRef<'a> {
     errands: &'a [Errand],
 }
 
+/// Errands taken from a backup file.
+pub struct CopiedErrands {
+    pub bytes: Vec<u8>,
+    /// Records that did not read. Not their contents.
+    pub skipped: usize,
+}
+
+fn copied_from(rows: Vec<SavedRow>, keep_unreadable: bool) -> Option<CopiedErrands> {
+    let skipped = rows.iter().filter(|r| r.errand.is_none()).count();
+    let bytes = if keep_unreadable && skipped > 0 {
+        let mut mixed = Vec::with_capacity(rows.len());
+        for row in rows {
+            let value = match row.errand {
+                Some(errand) => serde_json::to_value(&errand).ok()?,
+                None => row.raw.unwrap_or(Value::Null),
+            };
+            mixed.push(value);
+        }
+        serde_json::to_vec_pretty(&json!({ "errands": mixed })).ok()?
+    } else {
+        let list: Vec<Errand> = rows.into_iter().filter_map(|row| row.errand).collect();
+        serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()?
+    };
+    Some(CopiedErrands { bytes, skipped })
+}
+
+/// Sanitized errands for a restore. None: not JSON, or no errands array. A
+/// record that does not read is left out of the bytes and counted in
+/// [`CopiedErrands::skipped`].
+pub fn backup_copy_counted(raw: &[u8]) -> Option<CopiedErrands> {
+    let (rows, _) = saved_rows(raw)?;
+    copied_from(rows, false)
+}
+
 /// Serialize the current errands format when reading or writing a backup.
+/// None: not JSON, or no errands array. A record that does not read is left out.
 pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
-    let list = serde_json::from_slice::<ErrandFile>(raw).ok()?.errands;
-    serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()
+    backup_copy_counted(raw).map(|copied| copied.bytes)
+}
+
+/// Bytes to put in a new backup. Readable records are sanitized. A record that
+/// does not read is kept as its JSON, with retired private fields removed when
+/// they can be seen, so the backup does not drop the owner's data. This does
+/// not write the file the bytes were read from. None: not JSON, or no errands
+/// array (the caller leaves that file out, as before).
+pub fn backup_archive_copy(raw: &[u8]) -> Option<CopiedErrands> {
+    let (rows, _) = saved_rows(raw)?;
+    copied_from(rows, true)
+}
+
+fn halfwidth(c: char) -> char {
+    if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c }
+}
+
+/// Folded alphanumeric text, and the original character index of each folded character.
+fn fold_with_origin(s: &str) -> (String, Vec<usize>) {
+    let mut folded = String::new();
+    let mut origin = Vec::new();
+    for (i, c) in s.chars().enumerate() {
+        let half = halfwidth(c);
+        if !half.is_alphanumeric() {
+            continue;
+        }
+        for lower in half.to_lowercase() {
+            folded.push(lower);
+            origin.push(i);
+        }
+    }
+    (folded, origin)
 }
 
 fn fold_private(s: &str) -> String {
-    s.chars()
-        .map(|c| if ('\u{ff01}'..='\u{ff5e}').contains(&c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c })
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    fold_with_origin(s).0
+}
+
+/// Cover a retired private value where it sits in `line`, leaving the other
+/// words. The value is matched after folding (fullwidth to halfwidth, spaces
+/// and marks dropped, lower case), then the original span that folded to it,
+/// including those spaces and marks, is covered. Overlapping matches are all
+/// found and merged, and a combining mark that follows the value is covered
+/// with it. A span that cannot be mapped back covers the whole line. A value
+/// shorter than 4 folded characters matches only a line that folds to exactly
+/// that value.
+fn cover_secret(line: &str, secrets: &[String]) -> String {
+    let (folded, origin) = fold_with_origin(line);
+    let folded_chars: Vec<char> = folded.chars().collect();
+    if folded_chars.is_empty() || origin.len() != folded_chars.len() {
+        // Cannot map a match back onto the line: cover the line, as before.
+        return if holds_secret(&folded, secrets) { "•••".to_string() } else { line.to_string() };
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut ranges = Vec::new();
+    for secret in secrets {
+        let needle: Vec<char> = secret.chars().collect();
+        let n = needle.len();
+        if n == 0 || n > folded_chars.len() {
+            continue;
+        }
+        if n < 4 {
+            if folded_chars == needle {
+                match span_of(&origin, 0, n) {
+                    Some((start, end)) => ranges.push((start, extend_marks(&chars, end))),
+                    None => return "•••".to_string(),
+                }
+            }
+            continue;
+        }
+        // Every start, including ones that overlap an earlier match. Skipping
+        // ahead by `n` leaves the tail of a value that overlaps itself.
+        let mut i = 0;
+        while i + n <= folded_chars.len() {
+            if folded_chars[i..i + n] == needle[..] {
+                match span_of(&origin, i, n) {
+                    Some((start, end)) => ranges.push((start, extend_marks(&chars, end))),
+                    None => return "•••".to_string(),
+                }
+            }
+            i += 1;
+        }
+    }
+    if ranges.is_empty() {
+        return line.to_string();
+    }
+    ranges.sort();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    for (start, end) in merged {
+        if start < at || end > chars.len() || start >= end {
+            return "•••".to_string();
+        }
+        out.extend(chars[at..start].iter());
+        out.push_str("•••");
+        at = end;
+    }
+    out.extend(chars[at..].iter());
+    out
+}
+
+fn holds_secret(folded: &str, secrets: &[String]) -> bool {
+    secrets.iter().any(|secret| {
+        if secret.is_empty() {
+            false
+        } else if secret.chars().count() >= 4 {
+            folded.contains(secret.as_str())
+        } else {
+            folded == secret
+        }
+    })
+}
+
+/// A combining mark after the matched value (a Thai tone, a diacritic) belongs
+/// to that value. Leaving it would keep a piece of the value on the line.
+fn extend_marks(chars: &[char], end: usize) -> usize {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let mut e = end;
+    while e < chars.len() {
+        let with = chars[..=e].iter().collect::<String>();
+        let without = chars[..e].iter().collect::<String>();
+        if with.graphemes(true).count() > without.graphemes(true).count() {
+            break;
+        }
+        e += 1;
+    }
+    e
+}
+
+fn span_of(origin: &[usize], from: usize, len: usize) -> Option<(usize, usize)> {
+    let slice = origin.get(from..from + len)?;
+    let start = *slice.iter().min()?;
+    let end = slice.iter().max()?.checked_add(1)?;
+    (start < end).then_some((start, end))
 }
 
 /// The errands (oldest first) and their live state.
@@ -2350,10 +2672,14 @@ impl ErrandStore {
     /// The errands in `path`. One that was still under way when the agent
     /// stopped is over: failed (`agent_restarted`), to be tried again by hand;
     /// a scheduled one still waits for its time, and a redialing one goes on.
-    /// An unreadable file is kept aside ([`read_json`]).
+    /// A file that is not errands is moved aside ([`load_errands`]). One record
+    /// that does not read is left out; a complete copy of the original is kept
+    /// beside it before any save. A retired private value removed on read is
+    /// written back once; a failed write does not stop startup.
     pub fn open(path: PathBuf, sims: Arc<SimBook>) -> Arc<Self> {
-        let (file, writable) = read_json::<ErrandFile>(&path, "errands");
-        let mut list = file.unwrap_or_default().errands;
+        let loaded = load_errands(&path);
+        let (writable, stripped, skipped) = (loaded.writable, loaded.stripped, loaded.skipped);
+        let mut list = loaded.errands;
         let w = words(locale::notify_lang());
         let mut stopped = 0;
         let mut resumed = 0;
@@ -2390,12 +2716,16 @@ impl ErrandStore {
             wake: tokio::sync::Notify::new(),
             local_notice_wait: AtomicBool::new(false),
         });
-        if stopped + resumed > 0 && store.writable {
+        // Also when a private value was removed, or unreadable records were
+        // copied aside: the file on disk must not keep the value. The copy is
+        // already synced, so a failed write leaves the original in place.
+        // A failed write does not stop startup.
+        if (stopped + resumed > 0 || stripped || skipped > 0) && store.writable {
             if stopped > 0 {
                 warn!("errands under way when the agent stopped: {stopped}, marked failed (agent_restarted)");
             }
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &store.guard() }).unwrap_or_default();
-            if let Err(e) = write_atomic(&store.path, &body) {
+            if let Err(e) = save_opened(&store.path, &body) {
                 warn!("errands not saved: {e:#}");
             }
         }
@@ -2420,8 +2750,8 @@ impl ErrandStore {
     /// `agent_restarted`; a scheduled one cancelled, `restored`): a restored
     /// errand never dials by itself. How many.
     pub fn reload(&self) -> usize {
-        let (file, _) = read_json::<ErrandFile>(&self.path, "errands");
-        let mut list = file.unwrap_or_default().errands;
+        let loaded = load_errands(&self.path);
+        let mut list = loaded.errands;
         let w = words(locale::notify_lang());
         let plan_w = plan::words(locale::notify_lang());
         let restored = plan_w.restored.as_ref();
@@ -2440,7 +2770,8 @@ impl ErrandStore {
             e.result = Some(Outcome { outcome: outcome.to_string(), summary: summary.to_string(), ..Default::default() });
         }
         let n = list.len();
-        if self.writable {
+        // A file that could not be moved aside is not written over, here or at start.
+        if self.writable && loaded.writable {
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).unwrap_or_default();
             if let Err(e) = write_atomic(&self.path, &body) {
                 warn!("errands not saved: {e:#}");
@@ -8531,7 +8862,8 @@ mod tests {
         let e = store.get("old").unwrap();
         assert!(e.brief.is_none());
         assert_eq!(e.result.as_ref().unwrap().outcome, "done");
-        assert_eq!(e.result.as_ref().unwrap().summary, "Invoice confirmed\n•••");
+        // The other line stays. Only the value on this line is covered, not the words beside it.
+        assert_eq!(e.result.as_ref().unwrap().summary, "Invoice confirmed\nReference •••");
         assert_eq!(e.history[0].result.as_ref().unwrap().summary, "Nobody answered");
         let notes = crate::calls::CallNotes { dialogue: "SYNTH-ID-9K2".into(), model_checked: true, ..Default::default() };
         assert_eq!(dialogue_for_models(&store, "prior-record", true, &notes), None);
@@ -8542,6 +8874,77 @@ mod tests {
         assert!(store.reload() == 1);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("SYNTH-ID-9K2"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Before this change, reading a file with a retired private value only
+    /// stripped it in memory. The value stayed on disk until the next change
+    /// wrote the file, so this test failed: after open, the file still contained
+    /// SYNTH-ID-4M8.
+    #[test]
+    fn a_retired_private_value_is_gone_from_disk_after_the_file_is_read() {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [{
+            "id": "old", "status": "done", "task": "Ask about the invoice",
+            "checklist": {"items": [{"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH-ID-4M8", "norm": "SYNTH-ID-4M8"}}]}
+        }]});
+        std::fs::write(&path, raw.to_string()).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("SYNTH-ID-4M8"), "the control: the file has it");
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        assert_eq!(store.get("old").map(|e| e.task), Some("Ask about the invoice".to_string()));
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!disk.contains("SYNTH-ID-4M8"), "still on disk after read: {disk}");
+        assert!(!disk.contains("checklist"), "{disk}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, a line that contained a retired private value was
+    /// replaced entirely, so the request and the time on that line were lost.
+    /// This test failed: only the value should be covered.
+    #[test]
+    fn a_retired_private_value_is_covered_without_the_rest_of_the_line() {
+        let cover = |text: &str| {
+            let mut row = json!({
+                "id": "old", "status": "done", "task": text,
+                "checklist": {"items": [{"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH9K2", "norm": "SYNTH9K2"}}]}
+            });
+            drop_saved_checklist(&mut row);
+            row["task"].as_str().unwrap().to_string()
+        };
+        let kept = "問發票，參考號 •••，明天下午三點前回覆";
+        for form in ["SYNTH9K2", "SYNTH-9K2", "ＳＹＮＴＨ９Ｋ２", "SYNTH 9K2"] {
+            let line = format!("問發票，參考號 {form}，明天下午三點前回覆");
+            let got = cover(&line);
+            assert_eq!(got, kept, "{form}");
+            assert!(!got.contains(form), "{form} leaked: {got}");
+            assert!(!got.contains("SYNTH") && !got.contains("9K2") && !got.contains('Ｓ') && !got.contains('９'), "{got}");
+        }
+        assert_eq!(
+            cover("問發票，參考號 SYNTH9K2，再問一次 SYNTH9K2，明天下午三點前回覆"),
+            "問發票，參考號 •••，再問一次 •••，明天下午三點前回覆"
+        );
+        assert_eq!(cover("Ask about the invoice\n參考號 SYNTH-9K2，明天下午三點"), "Ask about the invoice\n參考號 •••，明天下午三點");
+    }
+
+    /// Before this change, a value that overlapped itself was stepped over, so
+    /// `121212` became `•••12`. Overlapping values were the same. A tone mark
+    /// after the value was left on the line.
+    #[test]
+    fn a_private_value_that_overlaps_itself_is_covered_whole() {
+        let one = vec!["1212".to_string()];
+        let got = cover_secret("121212", &one);
+        assert_eq!(got, "•••");
+        assert!(!got.contains('1') && !got.contains('2'), "{got}");
+        let both = vec!["1212".to_string(), "2121".to_string()];
+        let got = cover_secret("x12121y", &both);
+        assert_eq!(got, "x•••y", "{got}");
+        assert!(!got.contains('1') && !got.contains('2'), "{got}");
+        let tone = '\u{0E48}';
+        let line = format!("問1212{tone}完");
+        let got = cover_secret(&line, &one);
+        assert_eq!(got, "問•••完", "{got}");
+        assert!(!got.contains(tone) && !got.contains('1') && !got.contains('2'), "{got}");
     }
 
     /// An errand from before briefs keeps the details its owner gave, without
@@ -9946,6 +10349,116 @@ mod tests {
         // The new files are written next to them.
         assert_eq!(ErrandStore::open(path, SimBook::in_memory()).get("e-new").map(|e| e.status), Some(DONE.to_string()));
         assert_eq!(SimBook::open(sims).of("pixel-1"), vec![(1, "tw".to_string())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, one record that did not read failed the whole file.
+    /// open moved it aside and loaded nothing, so this test failed: the two
+    /// readable errands were not in the store.
+    #[test]
+    fn an_unreadable_errand_is_skipped_and_the_file_is_kept_aside() {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [
+            {"id": "e-one", "task": "Ask the hours", "number": "0223456701", "status": "done", "name": "North Clinic"},
+            {"id": "bad-row", "task": "UNREADABLE-MARKER", "attempts": []},
+            {"id": "e-two", "task": "Book a table", "number": "0223456702", "status": "done", "name": "South Cafe"},
+        ]});
+        let original = serde_json::to_vec(&raw).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        let one = store.get("e-one").expect("the first errand");
+        let two = store.get("e-two").expect("the third errand");
+        assert_eq!((one.task.as_str(), one.number.as_str(), one.status.as_str(), one.name.as_str()), ("Ask the hours", "0223456701", "done", "North Clinic"));
+        assert_eq!((two.task.as_str(), two.number.as_str(), two.status.as_str(), two.name.as_str()), ("Book a table", "0223456702", "done", "South Cafe"));
+        assert!(store.get("bad-row").is_none());
+        assert_eq!(store.list().len(), 2);
+        let names: Vec<String> = std::fs::read_dir(&root).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let kept: Vec<String> = names.iter().filter(|n| n.starts_with("errands.unreadable-")).cloned().collect();
+        assert_eq!(kept.len(), 1, "{names:?}");
+        assert_eq!(std::fs::read(root.join(&kept[0])).unwrap(), original, "the original file, including the unreadable record, is kept aside");
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(disk.contains("e-one") && disk.contains("e-two") && !disk.contains("UNREADABLE-MARKER"), "{disk}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    struct ResetSaves;
+    impl Drop for ResetSaves {
+        fn drop(&mut self) {
+            fail_open_saves(0);
+        }
+    }
+
+    fn two_and_one_bad() -> (PathBuf, PathBuf, Vec<u8>) {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [
+            {"id": "e-one", "task": "Ask the hours", "number": "0223456701", "status": "done", "name": "North Clinic"},
+            {"id": "bad-row", "task": "UNREADABLE-MARKER", "attempts": []},
+            {"id": "e-two", "task": "Book a table", "number": "0223456702", "status": "done", "name": "South Cafe"},
+        ]});
+        let original = serde_json::to_vec(&raw).unwrap();
+        (root, path, original)
+    }
+
+    fn complete_copies(root: &std::path::Path, original: &[u8]) -> Vec<String> {
+        std::fs::read_dir(root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("errands.unreadable-") && n.ends_with(".json") && std::fs::read(root.join(n)).ok().as_deref() == Some(original))
+            .collect()
+    }
+
+    /// Before this change, the original was renamed away before the new file
+    /// was written. A failed write left no errands.json, so the next open
+    /// loaded nothing. This test failed: the second open had no errands.
+    #[test]
+    fn a_failed_save_keeps_the_readable_errands_for_the_next_open() {
+        let _reset = ResetSaves;
+        let (root, path, original) = two_and_one_bad();
+        std::fs::write(&path, &original).unwrap();
+        fail_open_saves(1);
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        assert_eq!(store.list().len(), 2);
+        assert_eq!(store.get("e-one").unwrap().task, "Ask the hours");
+        assert_eq!(std::fs::read(&path).unwrap(), original, "the failed save must not remove the original");
+        assert_eq!(complete_copies(&root, &original).len(), 1);
+        drop(store);
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        assert_eq!(store.get("e-one").unwrap().task, "Ask the hours");
+        assert_eq!(store.get("e-two").unwrap().number, "0223456702");
+        assert!(store.get("bad-row").is_none());
+        assert_eq!(complete_copies(&root, &original).len(), 1, "the second open must not make another copy");
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(disk.contains("e-one") && disk.contains("e-two") && !disk.contains("UNREADABLE-MARKER"), "{disk}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, each open that could not write still renamed the
+    /// file, so three starts left no original and more than one aside, or none
+    /// of the readable errands. A half-written copy must not count as the one
+    /// kept copy.
+    #[test]
+    fn three_failed_saves_keep_one_copy_of_the_original() {
+        let _reset = ResetSaves;
+        let (root, path, original) = two_and_one_bad();
+        std::fs::write(&path, &original).unwrap();
+        let half = root.join("errands.unreadable-half.json");
+        std::fs::write(&half, &original[..original.len() / 2]).unwrap();
+        let cut = root.join(".errands.unreadable-cut.tmp");
+        std::fs::write(&cut, &original[..original.len() / 2]).unwrap();
+        fail_open_saves(3);
+        for _ in 0..3 {
+            let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+            assert_eq!(store.list().len(), 2);
+            assert_eq!(store.get("e-two").unwrap().name, "South Cafe");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), original, "three failed saves leave the original in place");
+        assert_eq!(complete_copies(&root, &original).len(), 1, "one complete copy, not one per start");
+        assert_ne!(std::fs::read(&half).unwrap(), original, "the half file is not the kept copy");
         let _ = std::fs::remove_dir_all(&root);
     }
 
