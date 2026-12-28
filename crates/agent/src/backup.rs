@@ -2796,6 +2796,8 @@ fn extract(src: &Path, plain: bool, want: &[Wanted], stage: &Path) -> Result<(),
             let saved = crate::errands::backup_copy_counted(&raw)
                 .ok_or_else(|| Bad::Io(io::Error::new(io::ErrorKind::InvalidData, "invalid errands in backup")))?;
             if saved.skipped > 0 {
+                // The restore answer has no field for a count, only fixed notice
+                // keys. The count stays in the log; the records themselves do not.
                 warn!("backup: skipped {} unreadable errands", saved.skipped);
             }
             create_private(&to)?.write_all(&saved.bytes)?;
