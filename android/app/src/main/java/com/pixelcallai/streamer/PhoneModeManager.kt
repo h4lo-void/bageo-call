@@ -411,16 +411,20 @@ object PhoneModeManager {
      *
      * At boot this service starts before the module's helper, and the state file can
      * still be the one from before the reboot, so this first waits (on its own thread)
-     * for a state written since this boot.
+     * for a state written since this boot. A Do Not Disturb release still waiting
+     * ([releaseSilenceIfPending]) is asked for here too: its timer does not outlive the app.
      */
     fun syncFromRoot(context: Context, onUnreported: (ApplyLog) -> Unit) {
         val ctx = context.applicationContext
         appDir(ctx)
         Thread({
-            if (!waitForCurrentState(ctx)) {
-                Log.w(TAG, "start-up check skipped: no state from the Bageo module since boot")
-            } else if (busy.compareAndSet(false, true)) {
-                executor.execute {
+            val reported = waitForCurrentState(ctx)
+            if (!reported) Log.w(TAG, "start-up check skipped: no state from the Bageo module since boot")
+            startUpCheck(
+                moduleReported = reported,
+                claim = { busy.compareAndSet(false, true) },
+                execute = { run -> executor.execute { run() } },
+                check = {
                     val reapplied = try {
                         syncBlocking(ctx, onUnreported)
                     } catch (t: Throwable) {
@@ -430,8 +434,9 @@ object PhoneModeManager {
                         busy.set(false)
                     }
                     reapplied?.let(::publishResult)
-                }
-            }
+                },
+                releaseSilence = { mainHandler.post { releaseSilenceIfPending(ctx) } },
+            )
         }, "phone-mode-sync").apply { isDaemon = true }.start()
     }
 
@@ -479,8 +484,10 @@ object PhoneModeManager {
             Log.w(TAG, "start-up check: $why; a call is on, try again at the next start")
         } else {
             Log.i(TAG, "start-up check: $why; applying ${state.mode} again")
-            val r = switchBlocking(ctx, state.mode, newModeRequestId(ctx))
+            val id = newModeRequestId(ctx)
+            val r = switchBlocking(ctx, state.mode, id)
             if (r.ok) adoptMode(ctx, r.mode)
+            finishSilenceRelease(ctx, state.mode, id, r)
             Log.i(TAG, "start-up re-apply ok=${r.ok} error=${r.error} warning=${r.warning}")
             reapplied = r
         }
@@ -1131,6 +1138,29 @@ internal fun formatModeRequestId(noDnd: Boolean, suffix: String = UUID.randomUUI
  */
 internal fun retryModeRequestId(dailySound: Boolean, suffix: String = UUID.randomUUID().toString()): String =
     formatModeRequestId(dailySound, suffix)
+
+/**
+ * The order of [PhoneModeManager.syncFromRoot] once the wait for the module is over: [check]
+ * runs when no switch holds the phone ([claim]), then [releaseSilence] asks for a Do Not
+ * Disturb release still waiting; with a switch running it is asked for right away (it waits).
+ */
+internal fun startUpCheck(
+    moduleReported: Boolean,
+    claim: () -> Boolean,
+    execute: (() -> Unit) -> Unit,
+    check: () -> Unit,
+    releaseSilence: () -> Unit,
+) {
+    if (!moduleReported) return
+    if (!claim()) {
+        releaseSilence()
+        return
+    }
+    execute {
+        check()
+        releaseSilence()
+    }
+}
 
 /**
  * [PhoneModeManager.isPhoneIdle]: no call anywhere. Any sign of a call wins: Bageo sees

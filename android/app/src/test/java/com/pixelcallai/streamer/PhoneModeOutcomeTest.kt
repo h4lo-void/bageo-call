@@ -136,4 +136,19 @@ class PhoneModeOutcomeTest {
         assertFalse(r.ok)
         assertEquals(PhoneModeManager.ERR_FAILED, r.error)
     }
+
+    @Test
+    fun the_start_up_check_also_releases_a_waiting_do_not_disturb() {
+        fun run(reported: Boolean, free: Boolean): List<String> {
+            val did = mutableListOf<String>()
+            startUpCheck(reported, { free }, { it() }, { did += "check" }, { did += "release" })
+            return did
+        }
+        // After the check, so the release sees no switch running.
+        assertEquals(listOf("check", "release"), run(reported = true, free = true))
+        // Another switch holds the phone: the release waits for it on its own.
+        assertEquals(listOf("release"), run(reported = true, free = false))
+        // No word from the module: a switch could not be made.
+        assertEquals(emptyList<String>(), run(reported = false, free = true))
+    }
 }
