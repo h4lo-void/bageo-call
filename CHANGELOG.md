@@ -1,5 +1,11 @@
 # Unreleased
 
+## AI errands · AI 代打 · AI 代打
+
+- **A shop's price is no longer written a hundred times too high.** On an errand call the model was asked to turn the price into the smallest unit, and it multiplied what the shop said (yen, yuan) by a hundred. The amount is now the number they said; Bageo converts it.
+- **店家講的金額不再被放大一百倍。** 代打時，以前要模型自己把價錢換成最小單位，日圓和元會被乘上一百。現在照店家講的數字記，由程式換算。
+- **店家讲的金额不再被放大一百倍。** 代打时，以前要模型自己把价钱换成最小单位，日元和元会被乘上一百。现在照店家讲的数字记，由程序换算。
+
 ## Appointments · 行程預約 · 日程预约
 
 - **Check the phone calendar.** In the standalone phone app, *Booking calls* can look at your calendar during the call. It is off by default. By default a free time is only held until you accept; you can also have it, or only contacts, booked right away. There is a *Bookings* tab, time off, and reminder texts (off by default; they may cost money). See [Features](docs/en/FEATURES.md) and [Settings](docs/en/SETTINGS.md).

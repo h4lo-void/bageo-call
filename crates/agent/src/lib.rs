@@ -3858,6 +3858,11 @@ async fn handle_control_idle_ws(
                         // An appointment's call-back: its call on this phone, or its end.
                         appointment_callbacks(&state, &serial, Some(&parsed)).await;
                     }
+                    // The standalone app posted a question notice. An old app never
+                    // sends this; a mismatched or repeated id is ignored.
+                    "local_notice_shown" => {
+                        errands::note_phone_notice(&state.errands, &parsed);
+                    }
                     // Answer to `send_sms` (appointments: a text to the caller).
                     "send_sms_result" => {
                         state.control.handle_sms_result(&parsed).await;
@@ -9923,6 +9928,7 @@ fn ai_talk_tg_summary_now(
     let ai_silent = record.tts_bytes == 0;
     // What the call's record says it agreed to (read again from the call's book below).
     let recorded_appointment = record.appointment.clone();
+    let ended_by = record.ended_by.clone();
     let task_store = state.task_store.clone();
     let control = state.control.clone();
     let call_record = record.clone();
@@ -9944,6 +9950,7 @@ fn ai_talk_tg_summary_now(
                 book.settled(appointments::TOOL_WAIT).await;
                 // They said yes and were gone before the AI could set it.
                 if !(scam_call || ai_failed || ai_silent) {
+                    book.of_call(&call_id);
                     book.finish_agreed().await;
                     calls.keep_after_call(&call_id, book.outcome(), said_so_far(&live_transcript)).await;
                     book.keep_left_open(&caller_words(&live_transcript)).await;
@@ -9984,6 +9991,9 @@ fn ai_talk_tg_summary_now(
         // had done with them.
         let console = settings_store::effective_console_url(&eff);
         let owner = appointments::Owner { rt: &rt, console: &console, store: &task_store, calls: &calls, control: Some(control.as_ref()) };
+        if let Some(book) = appointment_book.as_ref().filter(|_| ai_failed && !scam_call) {
+            Box::pin(book.requests_not_done()).await;
+        }
         let mut prior = match &appointment_book {
             Some(book) => owner.settle_changes(book, &caller, &serial, sim.as_deref(), scam_call).await,
             None => appointments::PriorOutcome::default(),
@@ -10290,6 +10300,11 @@ fn ai_talk_tg_summary_now(
             }
         }
 
+        // One judged so only now, read again after a restart: nothing it left on an
+        // earlier appointment is done or made a new time of either.
+        let let_go = scam_call || ai_failed || ai_silent || says_sales || appointment_book.as_ref().is_some_and(|b| b.is_discarded());
+        let not_done = if let_go { Box::pin(owner.drop_unjudged(&call_id)).await } else { Vec::new() };
+
         // What the caller wanted, for a call that set nothing: kept for them after
         // all, or what was kept when they hung up let go.
         if let (Some(book), Some(wish), Some(check), false) = (&appointment_book, &wish, &wish_check, says_sales) {
@@ -10306,10 +10321,10 @@ fn ai_talk_tg_summary_now(
 
         // What is left to do is the program's to say, not read from the call: a
         // caller told "it is cancelled" with the event still there is no "nothing".
-        if !booking_results.is_empty() || wish_check.is_some() {
+        if !booking_results.is_empty() || wish_check.is_some() || !not_done.is_empty() {
             let set = (!late_sales).then(|| appointments::todo_line(appointment.as_ref(), &void_failed)).flatten();
             let gone = appointments::taken_off(told_to_summary.as_ref(), appointment.as_ref());
-            let todo: Vec<String> = set.into_iter().chain(prior.todo).chain(gone).collect();
+            let todo: Vec<String> = set.into_iter().chain(prior.todo).chain(not_done).chain(gone).collect();
             let note = prior.note.filter(|_| !late_sales);
             let lang = locale::notify_lang();
             let told = |text: &str, by_model: bool| {
@@ -10568,6 +10583,7 @@ fn ai_talk_tg_summary_now(
                 errands: Some(errand_store.as_ref()),
             };
             if errand_call {
+                errand_store.note_ended_by(task_id, ended_by.as_deref());
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
                 if let Some(summary) = errands::record_summary(&errand_store, task_id, &call_id, &notes.summary) {
                     let kept = calls
@@ -14172,6 +14188,26 @@ mod call_reattach_tests {
     fn reattach_window_is_short() {
         assert_eq!(CALL_REATTACH_WINDOW, Duration::from_secs(20));
         assert!(CALL_REATTACH_WINDOW <= INCOMING_NOTIFY_DEDUP_WINDOW);
+    }
+
+    /// The tail wait is long enough for a poor line, and still inside the
+    /// reconnect window. A redial in those seconds steals the parked call, so
+    /// the park timer finds nothing and does not settle its appointments again.
+    #[tokio::test]
+    async fn caller_tail_redial_within_four_seconds_keeps_the_same_call() {
+        assert!(crate::caller_tail::WAIT >= Duration::from_secs(4));
+        assert!(crate::caller_tail::RECORD_WAIT >= Duration::from_secs(5));
+        assert_eq!(crate::caller_tail::QUIET, Duration::from_millis(300));
+        assert!(CALL_REATTACH_WINDOW > crate::caller_tail::WAIT);
+        assert!(CALL_REATTACH_WINDOW > crate::caller_tail::RECORD_WAIT);
+        let store = temp_store().await;
+        let first = store.start("pixel-1", "0911111111", 16000, "active").await.unwrap();
+        let id = first.id.clone();
+        let registry = CallReattachRegistry::default();
+        registry.park("pixel-1", "0911111111", first).await;
+        let stolen = registry.steal("pixel-1", "0911111111").await.unwrap();
+        assert_eq!(stolen.id, id, "a redial within the tail wait reconnects the same call");
+        assert!(registry.take_parked_by_id(&id).await.is_none(), "stolen: the park timer does not settle it again");
     }
 
     /// Ring, pickup, reconnect, summary after the reconnect window: the call

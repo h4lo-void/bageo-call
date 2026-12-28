@@ -3441,6 +3441,151 @@ fn cc_text(v: &Value) -> String {
 /// The still-asking note, not the opening or a late answer.
 const STILL_ASKING_MARK: &str = "do not say it again on your own";
 
+/// Fifth question not delivered, sixth refused: the line opens and "還沒決定" plays.
+#[tokio::test]
+async fn replay_sixth_question_lets_an_undelivered_fifth_play() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("sixth-play", false);
+    let mut asked = gate_errand_notifications(&store);
+    let mut s = opened();
+    for i in 1..=5 {
+        s.push(Step::Send(ask_owner(&format!("c{i}"), &format!("Question {i}?"))));
+        if i > 1 {
+            s.push(Step::Await("toolResponse", i - 1));
+        }
+    }
+    s.push(Step::Send(ask_owner("c6", "Question 6?")));
+    s.push(Step::Pause(800));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(out_text("還沒決定")));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(3_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "sixth-play"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES).await, "the opening plays");
+    // Hold every notice: none of the five is delivered.
+    let mut held = Vec::new();
+    for _ in 0..5 {
+        if let Ok(Some(p)) = tokio::time::timeout(Duration::from_secs(8), asked.recv()).await {
+            held.push(p);
+        }
+    }
+    let played = wait_until(|| call.downlink.load(Ordering::Relaxed) >= GATE_OPENING_BYTES * 2).await;
+    let total = call.downlink.load(Ordering::Relaxed);
+    let (r, force) = call.hang_up().await;
+    drop(held);
+    let _ = std::fs::remove_dir_all(&root);
+    report("sixth_play", &fake, &r, force);
+    assert!(played, "還沒決定 plays after an undelivered fifth is dropped: downlink={total}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+
+/// Shop follow-up while a delivered question waits: one short reply, and not a second.
+#[tokio::test]
+async fn replay_errand_chase_reply_fires_once_after_a_follow_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-once", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Pause(20_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-once"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "the question was delivered");
+    assert!(wait_until(|| chase_notes(&fake, 0) == 1).await, "one short reply was asked for");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let n = chase_notes(&fake, 0);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("chase_once", &fake, &r, force);
+    assert_eq!(n, 1, "a second quiet stretch does not ask again");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
+/// Not delivered, no follow-up, the owner already answered, or the AI already spoke: no reply is asked for.
+#[tokio::test]
+async fn replay_errand_chase_reply_stays_quiet_unless_they_follow_up() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-held", false);
+    let mut asked = gate_errand_notifications(&store);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Pause(5_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-held"));
+    let _permit = tokio::time::timeout(WAIT, asked.recv()).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "not delivered");
+    let _ = call.hang_up().await;
+    drop(fake);
+    let _ = std::fs::remove_dir_all(&root);
+
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-wait", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(in_text("I will wait.")));
+    s.push(Step::Pause(8_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-wait"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "no follow-up");
+    let _ = call.hang_up().await;
+    drop(fake);
+    let _ = std::fs::remove_dir_all(&root);
+
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-spoke", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Send(model_audio(400)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(8_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-spoke"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "the AI already spoke");
+    let _ = call.hang_up().await;
+    drop(fake);
+    let _ = std::fs::remove_dir_all(&root);
+
+    reset_refused_flags();
+    let (root, store) = reach_errand("chase-answered", true);
+    let mut s = opened();
+    s.push(Step::Send(ask_owner("q1", "Is 7 pm fine?")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::Pause(1_500));
+    s.push(Step::Send(in_text("Can you hold that?")));
+    s.push(Step::Pause(8_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, "chase-answered"));
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    assert_eq!(crate::errands::say(&store, "chase-answered", "yes", Some("q1")), Ok(()));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(chase_notes(&fake, 0), 0, "owner already answered");
+    let _ = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+const CHASE_MARK: &str = "looking something up";
+
+fn chase_notes(fake: &Fake, conn: usize) -> usize {
+    fake.of(conn, "clientContent").iter().filter(|v| cc_text(v).contains(CHASE_MARK)).count()
+}
+
 fn still_asking_notes(fake: &Fake, conn: usize) -> usize {
     fake.of(conn, "clientContent").iter().filter(|v| cc_text(v).contains(STILL_ASKING_MARK)).count()
 }
@@ -8707,7 +8852,13 @@ async fn replay_change_cancels_after_the_callers_yes() {
         assert_eq!((f["response"]["status"].as_str(), f.get("scheduling")), (Some("cancelled"), None), "{f}");
         assert!(w.cal.lock().unwrap().events.is_empty());
         let out = w.prior_outcome(&book).await;
-        assert_eq!(out.todo.is_none(), told, "told={told}: {out:?}");
+        let todo = out.todo.unwrap_or_default();
+        let done = crate::appointments::done_nothing_to_do(crate::locale::notify_lang());
+        if told {
+            assert!(todo.contains(&done) && !todo.contains("沒有執行"), "told: {todo}");
+        } else {
+            assert!(todo.contains("對方取消了預約") && !todo.contains(&done), "unheard: {todo}");
+        }
         assert!(book.outcome().is_none());
     }
 }
@@ -8834,6 +8985,78 @@ async fn replay_change_left_open_is_told_once() {
         assert_eq!(w.cal.lock().unwrap().events.len(), usize::from(!listens));
         let todo = w.prior_outcome(&book).await.todo.unwrap_or_default();
         assert_eq!(todo.contains("對方要求取消，但沒有執行"), !listens, "{todo}");
+    }
+}
+
+/// Asking to move a booking, then looking up another time whose answer does not
+/// itself ask the caller, must not let the AI hang up. A goodbye still does.
+#[tokio::test]
+async fn replay_change_a_lookup_in_between_does_not_let_end_call() {
+    use crate::appointments::calendar_calls::on;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let end = |id: &str| Step::Send(tool_call(id, crate::end_call::NAME, json!({ "reason": "matter_done" })));
+    for bye in [false, true] {
+        let (old, other) = (on(2, 10), on(5, 11));
+        let w = rings_again(&old).await;
+        let (go, on_go) = tokio::sync::oneshot::channel();
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(in_text("Could you change the time of my appointment?")),
+            Step::Send(model_audio(200)),
+            Step::Send(tool_call("m1", crate::appointments::MANAGE, json!({
+                "action": "reschedule", "date": &old[..10], "new_start": on(4, 13), "confirmed_by_caller": false
+            }))),
+            Step::Await("toolResponse", 1),
+            Step::AwaitSignal(on_go),
+            Step::Send(tool_call("c1", crate::appointments::CHECK, json!({ "start": other }))),
+            Step::Await("toolResponse", 2),
+        ]);
+        let mut bye_done = None;
+        if bye {
+            let (synced, on_synced) = tokio::sync::oneshot::channel();
+            s.extend([Step::Send(in_text("Thanks, bye bye.")), Step::Sync(synced)]);
+            bye_done = Some(on_synced);
+        }
+        s.extend([end("e1"), Step::Await("toolResponse", 3)]);
+        if !bye {
+            s.extend([end("e2"), Step::Await("toolResponse", 4)]);
+        }
+        s.push(Step::Send(turn_complete()));
+        let fake = Fake::start(vec![s]).await;
+        let (call, _book) = change_call(&w).await;
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "bye={bye}");
+        let asked = &answer_of(&fake, 0)["response"];
+        assert!(asked["ask_first"] == true || asked["status"] == "confirm_first", "the move asks them back: {asked}");
+        // The lookup must not itself ask, or the old bug would not show.
+        w.cal.lock().unwrap().fail.insert("busy", "provider_error");
+        tokio::time::sleep(crate::end_call::MIN_TALK).await;
+        go.send(()).unwrap();
+        if let Some(done) = bye_done {
+            let _ = done.await;
+        }
+        assert!(wait_until(|| fake.count(0, "toolResponse") >= if bye { 3 } else { 4 }).await, "bye={bye}");
+        let looked = &answer_of(&fake, 1)["response"];
+        assert_ne!(looked["free"], true, "the lookup does not ask: {looked}");
+        assert!(looked.get("ask_first").is_none() || looked["ask_first"] == false, "{looked}");
+        assert!(looked["alternatives"].as_array().map(|a| a.is_empty()).unwrap_or(true), "{looked}");
+        assert!(looked["openings"].as_array().map(|a| a.is_empty()).unwrap_or(true), "{looked}");
+        if bye {
+            let (r, force) = call.end_within(Duration::from_secs(25)).await;
+            report("change_lookup_between_bye", &fake, &r, force);
+            assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "bye={bye}");
+            assert_eq!(answer_of(&fake, 2)["response"]["status"], "ending");
+        } else {
+            for n in [2, 3] {
+                let v = answer_of(&fake, n);
+                assert_eq!(
+                    (v["response"]["status"].as_str(), v["response"]["reason"].as_str()),
+                    (Some("not_ended"), Some("caller_not_asked")),
+                    "{v}"
+                );
+            }
+            call.hang_up().await;
+        }
     }
 }
 

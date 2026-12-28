@@ -968,8 +968,8 @@ body.subpage-open #toast,html.kb-up #toast{--b-snack-gap:0px}
 #view-bookings .bo-cal{flex:0 0 auto;min-width:48px;padding:0;color:var(--accent)}
 .bo-amber{color:#8a5000}
 :root[data-theme=dark] .bo-amber{color:#ffb951}
-.bo-decide{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin-top:10px}
-#view-bookings .bo-decide .btn{min-height:48px;padding-inline:8px;overflow-wrap:anywhere}
+.bo-decide{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#view-bookings .bo-decide .btn{min-height:48px;flex:1 1 9em;padding-inline:8px;overflow-wrap:anywhere}
 .bo-msg{margin-top:6px;font-size:14px}
 .bo-msg.bad,.bo-detail .bad{color:var(--red)}
 .bo-detail{margin-top:8px;font-size:14px;overflow-wrap:anywhere}
@@ -3790,7 +3790,11 @@ function showTab(name, sub) {
   }
 
   if (view === "contacts") loadContacts();
-  if (view === "errands") { loadErrands(); erRenderSimField(); }
+  if (view === "errands") {
+    erSeek = sub || "";
+    loadErrands();
+    erRenderSimField();
+  }
   if (view === "bookings") { if (sub) boSeek = sub; boRender(); loadAppts(); }
   boWatch();
   renderHeader();
@@ -3810,7 +3814,10 @@ function route() {
   }
   if (detail.id) closeDetail();
   boFrom = "";
-  const [name, sub] = raw.split("/");
+  const parts = raw.split("/");
+  const name = parts[0];
+  // An errand notice is errands/<id>/<question>. Other tabs keep a single part.
+  const sub = name === "errands" ? parts.slice(1).join("/") : (parts[1] || "");
   if (name === "system") { showTab("settings", "adv"); return; }
   showTab(TABS.includes(name) ? name : "calls", sub || "");
 }
@@ -6041,6 +6048,7 @@ const boOffDay = (b) => String(b.start || "").slice(0, 10);
 const boOffFailed = (b) => b.state === "cancelled" && !!(b.can && b.can.notify) && (!!b.off_untold || !!(boNotice(b.notice) || {}).bad
   && ((boData && boData.closures) || []).some((c) => boOffDay(b) >= c.from && boOffDay(b) <= c.to));
 function boGroup(b) {
+  if (b.can && b.can.keep) return "wait";
   if (BO_WAIT.includes(b.state) || boOffFailed(b)) return "wait";
   // Deleted in the calendar app: whether to tell the caller is still the owner's to say.
   // "Tell nobody" is an answer too.
@@ -6393,8 +6401,10 @@ function boFillWays(sel, b, pick) {
   }
   sel.value = pick;
 }
-function boButton(b, act, label, onclick, cls) {
-  return h("button", { type: "button", class: "btn " + (cls || ""), disabled: boBusy.has(b.id), dataset: { fk: act + ":" + b.id, act }, onclick, text: label });
+function boButton(b, act, label, onclick, cls, aria) {
+  const attrs = { type: "button", class: "btn " + (cls || ""), disabled: boBusy.has(b.id), dataset: { fk: act + ":" + b.id, act }, onclick, text: label };
+  if (aria) attrs.attr = { "aria-label": aria };
+  return h("button", attrs);
 }
 // At most one word, only when the booking needs a look: the weightiest one.
 function boTag(b) {
@@ -6407,6 +6417,8 @@ function boTag(b) {
     : b.state === "not_in_calendar" && boData.calendar !== "off" ? ["bo_st_not_in_cal", "bo-amber"]
     : b.state === "conflict" ? ["bo_st_conflict", "bo-amber"]
     : b.state === "expired" ? ["bo_st_expired", "bo-amber"]
+    : b.cancel_asked ? [b.cancel_why === "late" ? "bo_wants_cancel_late" : "bo_wants_cancel", "bo-amber"]
+    : b.taken_back ? ["bo_wants_cancel", "bo-amber"]
     : b.owner_changed ? ["bo_owner_changed", "bo-amber"]
     : b.state === "change" ? ["bo_st_change", "accent"]
     : b.state === "declined" ? ["d_appt_declined", ""]
@@ -6502,10 +6514,13 @@ function boRow(b, group) {
     : null;
   const row = h("div", { class: "call bo-row" + (boJust.has(b.id) ? " bo-new" : ""), dataset: { bo: b.id } },
     h("div", { class: "bo-line" }, head, cal));
-  if (group === "wait" && (can.accept || can.decline)) {
+  if (group === "wait" && (can.keep || can.accept || can.decline)) {
+    const named = (key) => t(key) + ", " + boIso(boShort(b.start));
     row.append(h("div", { class: "bo-decide" },
-      can.accept ? boButton(b, "accept", t("ap_confirm"), () => boDecide(b, "accept"), "primary") : null,
-      can.decline ? boButton(b, "decline", t("ap_decline"), () => boDecide(b, "decline")) : null));
+      can.keep ? boButton(b, "cancel", t("bo_cancel"), () => boAsk(b, "cancel"), "danger", named("bo_cancel")) : null,
+      can.keep ? boButton(b, "keep", t("bo_stays"), () => boAsk(b, "keep"), "primary", named("bo_stays")) : null,
+      !can.keep && can.accept ? boButton(b, "accept", t("ap_confirm"), () => boDecide(b, "accept"), "primary", named("ap_confirm")) : null,
+      !can.keep && can.decline ? boButton(b, "decline", t("ap_decline"), () => boDecide(b, "decline"), "", named("ap_decline")) : null));
   }
   if (boBusy.has(b.id)) row.append(h("p", { class: "bo-msg" }, h("span", { class: "spin sm" }), " " + t("ap_working")));
   else if (boNote.has(b.id)) row.append(h("p", { class: "bo-msg bad", role: "alert", text: boNote.get(b.id) }));
@@ -6622,7 +6637,7 @@ async function boAct(b, action, body) {
   else {
     boJust.add(id);
     setTimeout(() => boJust.delete(id), 1500);
-    const said = { accept: "ap_res_yes", decline: "ap_res_no", cancel: "er_st_cancelled" }[action];
+    const said = { accept: "ap_res_yes", decline: "ap_res_no", cancel: "er_st_cancelled", keep: "bo_kept" }[action];
     if (said) toast(t(said));
   }
   boRender();
@@ -6637,9 +6652,11 @@ let boSheet = null;
 function boAsk(b, action) {
   const d = $("boDlg");
   if (typeof d.showModal !== "function" || boBusy.has(b.id)) return;
+  // Beside "Keep", "leave it as it is" would say the same.
+  $("boDlgCancel").dataset.i18n = action === "keep" ? "close" : "bo_keep";
   applyI18n(d);
   boSheet = { b, action, sending: false };
-  const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell" }[action];
+  const title = { cancel: "bo_cancel_q", move: "er_move", restore: "bo_restore_q", notify: "bo_tell", keep: "bo_stays_q" }[action];
   $("boDlgTitle").textContent = t(title);
   const body = action === "cancel" && b.in_calendar && boData.calendar !== "off" ? t("bo_cancel_cal") : "";
   $("boDlgBody").textContent = body;
@@ -6648,7 +6665,7 @@ function boAsk(b, action) {
   $("boDlgStart").value = String(b.start || "").slice(0, 16);
   boFillWays($("boDlgWay"), b, boReplyPick(b));
   $("boDlgErr").hidden = true;
-  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bo_restore", notify: "bo_tell" }[action]);
+  $("boDlgOk").textContent = t({ cancel: "bo_cancel", move: "er_move", restore: "bo_restore", notify: "bo_tell", keep: "bo_stays" }[action]);
   $("boDlgOk").className = "btn " + (action === "cancel" ? "danger" : "primary");
   $("boDlgOk").disabled = false;
   d.showModal();
@@ -7043,6 +7060,8 @@ let erIdTouched = false;
 let erPre = null;
 let erFormLang = "";
 let erTicks = 0;
+let erSeek = "";
+const erAnswered = new Set();
 
 const erOpen = (e) => ER_OPEN.includes(e.status);
 const erPath = (id, tail) => "/" + encodeURIComponent(id) + (tail || "");
@@ -7084,6 +7103,7 @@ async function loadErrands() {
     er.error = e.message;
   }
   renderErrands();
+  if (erSeek && er.state === "ok") erOpenSought();
 }
 
 // The phone's call link is up (always in AI answering; in normal-phone mode while the app is
@@ -7689,7 +7709,7 @@ function errandCard(e) {
 function erLiveState(id) {
   let st = erLive.get(id);
   if (!st) {
-    st = { after: 0, lines: [], question: null, answered: "", watching: false, inflight: false, status: "", box: null, els: null, lang: "", qShown: "", stick: true, top: 0, reload: "" };
+    st = { after: 0, lines: [], question: null, answered: "", watching: false, inflight: false, polled: null, status: "", box: null, els: null, lang: "", qShown: "", stick: true, top: 0, reload: "" };
     erLive.set(id, st);
   }
   return st;
@@ -7794,15 +7814,62 @@ async function erSay(id, text, qid, btn) {
   } catch (e) { if (e.status !== 401) toast(erErrText(e), true); return false; }
   finally { if (btn) btn.disabled = false; }
 }
+function erQuestionOver(q) {
+  const end = new Date((q && q.expires_at) || "").getTime();
+  return !isNaN(end) && end <= Date.now();
+}
+async function erOpenSought() {
+  if (!erSeek) return;
+  const slash = erSeek.indexOf("/");
+  const id = slash < 0 ? erSeek : erSeek.slice(0, slash);
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) { erSeek = ""; return; }
+  const card = erCards.get(id);
+  if (!card) return;
+  const seek = erSeek;
+  const st = erLiveState(id);
+  // A read already on its way may be older than the question the notice names.
+  if (st.inflight) await st.polled;
+  const read = await erPoll(id);
+  if (erSeek !== seek) return;
+  const q = card.el.querySelector(".er-q");
+  const target = q && !q.hidden ? q : card.el;
+  erSeek = "";
+  // The notice's question is answered, timed out or replaced by a later one.
+  const qid = slash < 0 ? "" : seek.slice(slash + 1);
+  const over = !!qid && read && !(st.question && st.question.id === qid && st.answered !== qid && !erQuestionOver(st.question));
+  if (over) toast(t("er_q_over"), true);
+  requestAnimationFrame(() => {
+    target.scrollIntoView({ block: "center" });
+    // A later question is not the one the tap meant: no cursor in its box.
+    const focus = !over && q && q.querySelector("input,button");
+    if (focus) focus.focus({ preventScroll: true });
+  });
+}
 async function erAnswer(id, qid, text, btn) {
-  if (!(await erSay(id, text, qid, btn))) return;
+  const key = id + "\n" + qid;
+  if (erAnswered.has(key)) return;
   const st = erLive.get(id);
+  const q = st && st.question;
+  if (q && q.id === qid && erQuestionOver(q)) {
+    erAnswered.add(key);
+    toast(t("er_q_over"), true);
+    if (st.els) erTickQ(st);
+    return;
+  }
+  erAnswered.add(key);
+  if (!(await erSay(id, text, qid, btn))) { erAnswered.delete(key); return; }
   if (st) { st.answered = qid; if (st.els) erRenderQ(id, st); }
 }
+// True when the live state was read just now.
 async function erPoll(id) {
   const st = erLive.get(id);
-  if (!st || st.inflight) return;
+  if (!st || st.inflight) return false;
   st.inflight = true;
+  st.polled = erPollOnce(id, st);
+  try { return await st.polled; }
+  finally { st.inflight = false; }
+}
+async function erPollOnce(id, st) {
   try {
     const d = await api("/errands" + erPath(id, "/live?after=" + st.after));
     if (erLive.get(id) !== st) return;
@@ -7821,8 +7888,8 @@ async function erPoll(id) {
     }
     const e = er.list.find((x) => x.id === id);
     if (d.status && e && d.status !== e.status && st.reload !== d.status) { st.reload = d.status; loadErrands(); }
-  } catch (_) {}
-  finally { st.inflight = false; }
+    return true;
+  } catch (_) { return false; }
 }
 function erBdiFill(key, vars) {
   const raw = t(key);
@@ -13434,6 +13501,13 @@ window.__bageoHandleBack = function () {
     const name = TABS.includes(tab) ? tab : "calls";
     document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch (_) {} });
     backTo = "";
+    // A question notice passes the question as a third argument. Bookings stay on the line below.
+    const q = arguments[2];
+    if (name === "errands" && typeof item === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(item)) {
+      const qok = typeof q === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(q);
+      setHash(qok ? name + "/" + item + "/" + q : name + "/" + item);
+      return;
+    }
     setHash(name === "bookings" && item ? name + "/" + item : name);
   };
 

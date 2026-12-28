@@ -1684,8 +1684,15 @@ fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointment
     let p = locale::words(lang);
     // The program writes the "to do" only of what is left for the owner.
     let left = results.iter().any(|r| {
-        matches!(r.fact, BookingFact::Booked | BookingFact::Kept | BookingFact::Noted | BookingFact::NotDeleted)
-            || r.unheard
+        matches!(
+            r.fact,
+            BookingFact::Booked
+                | BookingFact::Kept
+                | BookingFact::Noted
+                | BookingFact::NotDeleted
+                | BookingFact::Moved
+                | BookingFact::Withdrawn
+        ) || r.unheard
             || (r.fact == BookingFact::Untouched && (r.cancel_asked || !r.other.is_empty()))
     });
     // Only appointments from before the call, and nothing the program knows was
@@ -2716,6 +2723,13 @@ mod tests {
         let wanted = crate::appointments::BookingResult { other: "12/30（週三）10:00".into(), ..old() };
         let got = add_booking_results_in(Lang::ZhTw, &input, &[moved.clone(), wanted]);
         assert!(got.contains("由程式填"), "{got}");
+        // Heard on the call (not unheard): the program still fills the to-do, and
+        // anything else the caller left goes in the matter line.
+        for fact in [BookingFact::Withdrawn, BookingFact::Moved] {
+            let heard = result(fact, "12/29（週二）14:00");
+            let got = add_booking_results_in(Lang::ZhTw, &input, &[heard]);
+            assert!(got.contains("由程式填") && got.contains("事情"), "{fact:?}: {got}");
+        }
         assert!(got.contains("- 12/29（週二）14:00：之前就約好的，對方改到這個時間，已經改好；原本是 12/28（週一）10:00；對方可能沒聽到結果\n"), "{got}");
         assert!(got.contains("；對方想改到 12/30（週三）10:00，但沒有改成\n"), "{got}");
         let got = add_booking_results_in(Lang::Fr, &input, &[moved]);
@@ -2737,6 +2751,10 @@ mod tests {
             assert_eq!(last, format!("{}{}12/28 10:00", p.s_todo, p.sep), "{got}");
             assert!(got.starts_with(said.lines().next().unwrap()) && !got.contains("不用") && !got.contains("none") && !got.contains("沒有"), "{got}");
         }
+        // A finished change replaces the model's ask. Other words they left stay in the matter line.
+        let left = "對方：Alex\n事情：時間已改好，另外請回電說地址改了\nAI 回覆：好\n要處理：請主人確認改期";
+        let got = with_todo(Lang::ZhTw, left, "12/29 14:00 (對方改了預約時間) 已完成，不用處理", true);
+        assert!(got.contains("請回電說地址改了") && got.contains("已完成，不用處理") && !got.contains("請主人確認"), "{got}");
         // A stand-in's own line says where to find the call: it stays.
         let p = locale::words(Lang::En);
         let stand_in = format!("{}{}\"Hello\"\n{}{}see the console", p.s_matter, p.sep, p.s_todo, p.sep);

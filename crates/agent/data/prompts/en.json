@@ -847,6 +847,7 @@
     "appointments_callback_answer_moved": "The appointment{about} is now on {when}. Make clear that the time has changed, and say the new day and time in full.",
     "appointments_callback_answer_kept": "The change does not work out: {owner} cannot make it at {when}. The appointment{about} stays as it was, on {earlier}. Say both, so no one takes the change as made.",
     "appointments_callback_answer_restored": "The appointment on {when}{about} goes ahead after all, as first agreed. If they had heard that it was cancelled, that no longer holds.",
+    "appointments_callback_answer_stays": "The appointment on {when}{about} stays as booked. They had asked to cancel it, or had taken back what they said; that request is set aside and the time stands. Do not say it was cancelled, and do not say a cancelled appointment is restored.",
     "appointments_callback_script": [
       "You are making a short phone call for {owner}. Earlier this person called and asked to meet at {when}{about}; {owner} has decided, and you are calling them back with the answer.",
       "Who is calling: {who}.{contact}",

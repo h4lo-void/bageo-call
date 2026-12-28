@@ -455,6 +455,47 @@ object Prefs {
 
     fun setStandaloneDailySound(ctx: Context, enabled: Boolean) {
         sp(ctx).edit().putBoolean(KEY_STANDALONE_DAILY_SOUND, enabled).apply()
+        if (enabled) PhoneModeManager.onDailySoundEnabled(ctx) else PhoneModeManager.onDailySoundDisabled(ctx)
+    }
+
+    private const val KEY_SILENCE_RELEASE_PENDING = "SILENCE_RELEASE_PENDING"
+    private const val KEY_OWNER_RINGER_BEFORE_AI = "OWNER_RINGER_BEFORE_AI"
+    private const val KEY_OWNER_DND_ALLOWS_BEFORE_AI = "OWNER_DND_ALLOWS_BEFORE_AI"
+
+    /**
+     * The owner turned "Do Not Disturb while AI answers" off, but the module's Do Not
+     * Disturb has not been released yet (a call was up, or a switch had not finished).
+     */
+    fun isSilenceReleasePending(ctx: Context): Boolean =
+        sp(ctx).getBoolean(KEY_SILENCE_RELEASE_PENDING, false)
+
+    fun setSilenceReleasePending(ctx: Context, pending: Boolean) {
+        sp(ctx).edit().putBoolean(KEY_SILENCE_RELEASE_PENDING, pending).apply()
+    }
+
+    /** A ringer mode saved before AI answering silenced the phone; null when none was saved. */
+    fun ownerRingerBeforeAi(ctx: Context): Int? =
+        if (sp(ctx).contains(KEY_OWNER_RINGER_BEFORE_AI)) sp(ctx).getInt(KEY_OWNER_RINGER_BEFORE_AI, -1) else null
+
+    fun ownerDndAllowsBeforeAi(ctx: Context): Boolean =
+        sp(ctx).getBoolean(KEY_OWNER_DND_ALLOWS_BEFORE_AI, true)
+
+    fun hasOwnerBeforeQuiet(ctx: Context): Boolean = sp(ctx).contains(KEY_OWNER_RINGER_BEFORE_AI)
+
+    /** First record only. Not a setting the owner sees. */
+    fun saveOwnerBeforeQuiet(ctx: Context, ringerMode: Int, dndAllowsCall: Boolean) {
+        if (hasOwnerBeforeQuiet(ctx)) return
+        sp(ctx).edit()
+            .putInt(KEY_OWNER_RINGER_BEFORE_AI, ringerMode)
+            .putBoolean(KEY_OWNER_DND_ALLOWS_BEFORE_AI, dndAllowsCall)
+            .apply()
+    }
+
+    fun clearOwnerBeforeQuiet(ctx: Context) {
+        sp(ctx).edit()
+            .remove(KEY_OWNER_RINGER_BEFORE_AI)
+            .remove(KEY_OWNER_DND_ALLOWS_BEFORE_AI)
+            .apply()
     }
 
     /** Standalone edition: keep pinned "AI 正在幫你接電話" notification visible when idle (default true). */

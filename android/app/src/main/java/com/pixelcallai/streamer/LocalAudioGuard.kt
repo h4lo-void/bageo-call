@@ -424,6 +424,9 @@ private class LocalAudioGuardCoordinator(context: Context) {
         val callInProgress = callSeen || (forceCallMute && !dailySound)
         if (dailySound && !callSeen) {
             // Daily Sound mode keeps idle ringtone, notification, media, and alarm audio untouched.
+            // Armed earlier in the silent AI mode: forget the saved zeros so a later restore
+            // cannot put Bageo's silence back after the owner turned it off.
+            if (armed && !armedDaily) releaseKeepingVolumesBlocking()
             return
         }
         var firstArm = false

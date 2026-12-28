@@ -3,6 +3,7 @@
 
 package com.pixelcallai.streamer
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -131,6 +132,8 @@ object PhoneModeManager {
     private const val SCRIPT_START_MS = 10_000L
     private const val SCRIPT_MAX_MS = 90_000L
     private const val RETRY_DELAY_MS = 15_000L
+    /** Look again soon after a call or a switch, until Bageo's Do Not Disturb can be released. */
+    private const val SILENCE_RELEASE_DELAY_MS = 1_500L
     /** The module's helper starts about this long after boot at the latest. */
     private const val BOOT_GRACE_MS = 180_000L
     private const val POLL_MS = 400L
@@ -169,10 +172,70 @@ object PhoneModeManager {
     private var lastResult: Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var retryRunnable: Runnable? = null
+    private var silenceReleaseRunnable: Runnable? = null
 
     private fun clearRetry() {
         retryRunnable?.let { mainHandler.removeCallbacks(it) }
         retryRunnable = null
+    }
+
+    private fun clearSilenceReleaseSchedule() {
+        silenceReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
+        silenceReleaseRunnable = null
+    }
+
+    /**
+     * "Do Not Disturb while AI answers" was turned off. The preference is already saved.
+     * If a call is up or a switch is running, the module's Do Not Disturb stays until this
+     * applies again; until then alerts must not treat it as the owner's.
+     */
+    fun onDailySoundEnabled(context: Context) {
+        if (!BuildConfig.STANDALONE) return
+        val ctx = context.applicationContext
+        if (!Prefs.isAiCallEnabled(ctx)) return
+        Prefs.setSilenceReleasePending(ctx, true)
+        if (silenceReleaseNeeded(true, dailySoundNow = true, couldNotApply = isSwitching() || !isPhoneIdle(ctx))) {
+            scheduleSilenceRelease(ctx)
+        }
+    }
+
+    /** Silence was turned back on: nothing is waiting to release Do Not Disturb. */
+    fun onDailySoundDisabled(context: Context) {
+        if (!BuildConfig.STANDALONE) return
+        clearSilenceReleaseSchedule()
+        Prefs.setSilenceReleasePending(context.applicationContext, false)
+    }
+
+    /**
+     * Apply the daily-sound AI mode (the `app-nodnd-` request) once the phone is idle and
+     * no switch is running, so Bageo's Do Not Disturb actually goes off. Waits and looks
+     * again while a call or a switch is still in the way.
+     */
+    fun releaseSilenceIfPending(context: Context) {
+        if (!BuildConfig.STANDALONE) return
+        val ctx = context.applicationContext
+        if (!Prefs.isSilenceReleasePending(ctx)) return
+        if (!Prefs.isAiCallEnabled(ctx) || !Prefs.isStandaloneDailySound(ctx)) {
+            Prefs.setSilenceReleasePending(ctx, false)
+            return
+        }
+        if (isSwitching() || !isPhoneIdle(ctx)) {
+            scheduleSilenceRelease(ctx)
+            return
+        }
+        Log.i(TAG, "releasing Do Not Disturb left on by AI answering")
+        requestSwitch(ctx, Prefs.PHONE_MODE_AI, callBusy = false, id = newModeRequestId(ctx)) {}
+    }
+
+    private fun scheduleSilenceRelease(ctx: Context) {
+        val app = ctx.applicationContext
+        clearSilenceReleaseSchedule()
+        val task = Runnable {
+            silenceReleaseRunnable = null
+            releaseSilenceIfPending(app)
+        }
+        silenceReleaseRunnable = task
+        mainHandler.postDelayed(task, SILENCE_RELEASE_DELAY_MS)
     }
 
     private fun scheduleRetry(ctx: Context, target: String) {
@@ -303,6 +366,13 @@ object PhoneModeManager {
         }
         if (refused != null) {
             Log.i(TAG, "switch to $target refused: $refused")
+            if (BuildConfig.STANDALONE && target == Prefs.PHONE_MODE_AI &&
+                (refused == ERR_IN_CALL || refused == ERR_BUSY) &&
+                (isNoDndId(runId) || Prefs.isStandaloneDailySound(ctx))
+            ) {
+                Prefs.setSilenceReleasePending(ctx, true)
+                scheduleSilenceRelease(ctx)
+            }
             val result = Result(false, current, refused)
             publishResult(result)
             onDone(result)
@@ -317,6 +387,7 @@ object PhoneModeManager {
             } finally {
                 busy.set(false)
             }
+            finishSilenceRelease(ctx, target, runId, result)
             Log.i(
                 TAG,
                 "switch to $target id=$runId ok=${result.ok} mode=${result.mode} error=${result.error} warning=${result.warning}",
@@ -340,16 +411,20 @@ object PhoneModeManager {
      *
      * At boot this service starts before the module's helper, and the state file can
      * still be the one from before the reboot, so this first waits (on its own thread)
-     * for a state written since this boot.
+     * for a state written since this boot. A Do Not Disturb release still waiting
+     * ([releaseSilenceIfPending]) is asked for here too: its timer does not outlive the app.
      */
     fun syncFromRoot(context: Context, onUnreported: (ApplyLog) -> Unit) {
         val ctx = context.applicationContext
         appDir(ctx)
         Thread({
-            if (!waitForCurrentState(ctx)) {
-                Log.w(TAG, "start-up check skipped: no state from the Bageo module since boot")
-            } else if (busy.compareAndSet(false, true)) {
-                executor.execute {
+            val reported = waitForCurrentState(ctx)
+            if (!reported) Log.w(TAG, "start-up check skipped: no state from the Bageo module since boot")
+            startUpCheck(
+                moduleReported = reported,
+                claim = { busy.compareAndSet(false, true) },
+                execute = { run -> executor.execute { run() } },
+                check = {
                     val reapplied = try {
                         syncBlocking(ctx, onUnreported)
                     } catch (t: Throwable) {
@@ -359,8 +434,9 @@ object PhoneModeManager {
                         busy.set(false)
                     }
                     reapplied?.let(::publishResult)
-                }
-            }
+                },
+                releaseSilence = { mainHandler.post { releaseSilenceIfPending(ctx) } },
+            )
         }, "phone-mode-sync").apply { isDaemon = true }.start()
     }
 
@@ -404,12 +480,16 @@ object PhoneModeManager {
         }
         if (why == null) {
             Log.i(TAG, "start-up check: ${state.mode}, nothing to do")
+            // A failed switch whose end the app did not see leaves the record behind.
+            if (!state.pending) forgetOwnerQuiet(ctx, state.mode)
         } else if (!isPhoneIdle(ctx)) {
             Log.w(TAG, "start-up check: $why; a call is on, try again at the next start")
         } else {
             Log.i(TAG, "start-up check: $why; applying ${state.mode} again")
-            val r = switchBlocking(ctx, state.mode, newModeRequestId(ctx))
+            val id = newModeRequestId(ctx)
+            val r = switchBlocking(ctx, state.mode, id)
             if (r.ok) adoptMode(ctx, r.mode)
+            finishSilenceRelease(ctx, state.mode, id, r)
             Log.i(TAG, "start-up re-apply ok=${r.ok} error=${r.error} warning=${r.warning}")
             reapplied = r
         }
@@ -516,6 +596,7 @@ object PhoneModeManager {
         }
         if (mode == Prefs.PHONE_MODE_NORMAL) {
             LocalAudioGuard(ctx).release()
+            forgetOwnerQuiet(ctx, mode)
         } else {
             CallAudioService.ensureArmed(ctx)
         }
@@ -589,7 +670,11 @@ object PhoneModeManager {
     private fun switchBlocking(ctx: Context, target: String, id: String, allowRetry: Boolean = false): Result {
         switchTarget = target
         try {
-            return switchBlockingInner(ctx, target, id, allowRetry)
+            val result = switchBlockingInner(ctx, target, id, allowRetry)
+            // A switch to the AI that failed can leave the record it saved on the way. A run
+            // still going may yet succeed: [followLateFinish] looks then.
+            if (target == Prefs.PHONE_MODE_AI && !result.ok) forgetOwnerQuiet(ctx, result.mode, scriptRunning(ctx))
+            return result
         } finally {
             switchTarget = null
         }
@@ -599,7 +684,10 @@ object PhoneModeManager {
         val before = Prefs.phoneMode(ctx)
         if (!isPhoneIdle(ctx)) return Result(false, before, ERR_IN_CALL)
         if (scriptRunning(ctx)) return Result(false, before, ERR_BUSY)
-        if (target == Prefs.PHONE_MODE_AI && before == Prefs.PHONE_MODE_NORMAL) saveNormalVolumes(ctx)
+        if (target == Prefs.PHONE_MODE_AI && before == Prefs.PHONE_MODE_NORMAL) {
+            saveNormalVolumes(ctx)
+            saveOwnerQuietIfOwners(ctx)
+        }
         val noDnd = isNoDndId(id)
         // A switch to AI in Daily Sound gets them too: when the phone leaves the silent AI
         // mode for Daily Sound, the script turns the ring and notification volumes back on.
@@ -682,11 +770,22 @@ object PhoneModeManager {
         if (mode == Prefs.PHONE_MODE_NORMAL) {
             LocalAudioGuard(ctx).release()
             unmuteMicrophone(ctx)
+            forgetOwnerQuiet(ctx, mode)
         } else if (mode == Prefs.PHONE_MODE_AI) {
             DialerRoleHelper.ensureRoles(ctx)
             CallAudioService.ensureArmed(ctx)
         }
         notifyListeners(mode)
+    }
+
+    /**
+     * The owner's ringer record from before AI answering, and a Do Not Disturb release still
+     * waiting, are over once the phone is a normal phone ([ownerQuietOver]).
+     */
+    private fun forgetOwnerQuiet(ctx: Context, mode: String, runGoing: Boolean = false) {
+        if (!BuildConfig.STANDALONE || !ownerQuietOver(mode, runGoing)) return
+        Prefs.clearOwnerBeforeQuiet(ctx)
+        Prefs.setSilenceReleasePending(ctx, false)
     }
 
     /**
@@ -710,6 +809,7 @@ object PhoneModeManager {
                 Log.i(TAG, "late finish: the module's mode file says ${state.mode}")
                 adoptMode(ctx, state.mode)
             }
+            if (!busy.get()) forgetOwnerQuiet(ctx, state.mode)
             if (!busy.get()) publishResult(lateOutcome(target, before, state.log?.takeIf { it.id == id }, state.mode))
             return
         }
@@ -896,6 +996,74 @@ object PhoneModeManager {
     fun savedNormalVolume(ctx: Context, key: String): Int? = readSavedVolumes(ctx)[key]
 
     /**
+     * The phone is still a normal phone: remember the owner's ringer and Do Not Disturb
+     * before the script silences them. A later ordinary hand-back follows this, not the
+     * silence Bageo sets. Nothing is saved while Bageo already has the volumes down.
+     */
+    private fun saveOwnerQuietIfOwners(ctx: Context) {
+        if (!BuildConfig.STANDALONE) return
+        if (!shouldSaveOwnerQuiet(
+                Prefs.hasOwnerBeforeQuiet(ctx),
+                LocalAudioGuard(ctx).isMutingNow(),
+                enteringFromNormal = true,
+            )
+        ) {
+            return
+        }
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        val ringer = try {
+            am.ringerMode
+        } catch (_: Exception) {
+            return
+        }
+        val filter = try {
+            ctx.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
+                ?: NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        } catch (_: Exception) {
+            NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        }
+        Prefs.saveOwnerBeforeQuiet(
+            ctx,
+            ringer,
+            ownerDndAllows(
+                filter,
+                NotificationManager.INTERRUPTION_FILTER_ALL,
+                NotificationManager.INTERRUPTION_FILTER_UNKNOWN,
+            ),
+        )
+    }
+
+    /**
+     * A switch to AI ended. A daily-sound apply that worked has released Bageo's Do Not
+     * Disturb; forget the guard's saved zeros so they are not written back. A switch that
+     * did not release it, while the owner already asked for daily sound, is tried again
+     * once the phone is idle. A Do Not Disturb the script cannot turn off is not retried.
+     */
+    private fun finishSilenceRelease(ctx: Context, target: String, id: String, result: Result) {
+        if (!BuildConfig.STANDALONE || target != Prefs.PHONE_MODE_AI) return
+        val released = result.ok && isNoDndId(id)
+        if (released) {
+            Prefs.setSilenceReleasePending(ctx, false)
+            LocalAudioGuard(ctx).settleForDailySound()
+            return
+        }
+        if (result.error == ERR_DND) return
+        // A switch that was not the daily-sound apply still has to be followed by one.
+        // A daily-sound apply that lost the race with a call is tried again. Other
+        // failures (the module is not running) are not retried in a loop.
+        val retryThis = !isNoDndId(id) || result.error == ERR_IN_CALL || result.error == ERR_BUSY
+        if (retryThis && resyncAfterSwitch(
+                Prefs.isAiCallEnabled(ctx),
+                Prefs.isStandaloneDailySound(ctx),
+                appliedNoDnd = false,
+                releasePending = Prefs.isSilenceReleasePending(ctx),
+            )
+        ) {
+            scheduleSilenceRelease(ctx)
+        }
+    }
+
+    /**
      * `files/mode/normal_audio`: one `key=value` line per stream. Saved only while the
      * phone really is a normal phone (the module's mode file says so) and Bageo has
      * nothing turned down: the earpiece Bageo keeps at its lowest during AI calls must
@@ -987,6 +1155,29 @@ internal fun retryModeRequestId(dailySound: Boolean, suffix: String = UUID.rando
     formatModeRequestId(dailySound, suffix)
 
 /**
+ * The order of [PhoneModeManager.syncFromRoot] once the wait for the module is over: [check]
+ * runs when no switch holds the phone ([claim]), then [releaseSilence] asks for a Do Not
+ * Disturb release still waiting; with a switch running it is asked for right away (it waits).
+ */
+internal fun startUpCheck(
+    moduleReported: Boolean,
+    claim: () -> Boolean,
+    execute: (() -> Unit) -> Unit,
+    check: () -> Unit,
+    releaseSilence: () -> Unit,
+) {
+    if (!moduleReported) return
+    if (!claim()) {
+        releaseSilence()
+        return
+    }
+    execute {
+        check()
+        releaseSilence()
+    }
+}
+
+/**
  * [PhoneModeManager.isPhoneIdle]: no call anywhere. Any sign of a call wins: Bageo sees
  * one, Telecom has one, or TelephonyManager does not say IDLE. Only when TelephonyManager
  * cannot be read does the audio mode decide (in a call or ringing = busy).
@@ -1045,6 +1236,50 @@ internal fun decideModeFix(appMode: String, moduleMode: String?, bageoIsPhoneApp
 /** Daily Sound requests (`nodnd-`, `app-nodnd-`), as apply_mode.sh reads the id. */
 internal fun isNoDndId(id: String): Boolean =
     id.startsWith("nodnd-") || id.startsWith("${PhoneModeManager.LOCAL_ID_PREFIX}nodnd-")
+
+/**
+ * Whether an alert should treat the phone's silence as Bageo's, not the owner's.
+ * [silenceReleasePending]: the owner turned "Do Not Disturb while AI answers" off, but
+ * the release has not finished (a call is up, or a switch has not ended).
+ */
+internal fun aiQuietForAlert(aiEnabled: Boolean, dailySound: Boolean, silenceReleasePending: Boolean): Boolean =
+    aiEnabled && (!dailySound || silenceReleasePending)
+
+/**
+ * Turning daily sound on could not apply now (a call is up, or a switch is running), so
+ * a later apply must release Bageo's Do Not Disturb.
+ */
+internal fun silenceReleaseNeeded(aiEnabled: Boolean, dailySoundNow: Boolean, couldNotApply: Boolean): Boolean =
+    aiEnabled && dailySoundNow && couldNotApply
+
+/**
+ * After a switch ends, apply daily sound again when the release is still pending and
+ * this apply did not already skip Do Not Disturb.
+ */
+internal fun resyncAfterSwitch(
+    aiEnabled: Boolean,
+    dailySoundNow: Boolean,
+    appliedNoDnd: Boolean,
+    releasePending: Boolean,
+): Boolean = aiEnabled && dailySoundNow && releasePending && !appliedNoDnd
+
+/**
+ * Save the owner's ringer and Do Not Disturb only while entering AI answering from a
+ * normal phone, and never over a record or while Bageo already has the volumes down.
+ */
+internal fun shouldSaveOwnerQuiet(hasRecord: Boolean, bageoMuting: Boolean, enteringFromNormal: Boolean): Boolean =
+    enteringFromNormal && !hasRecord && !bageoMuting
+
+/**
+ * Whether the record saved on the way into AI answering is stale: the phone is a normal
+ * phone and no run of the module's script can still make it an AI phone ([runGoing]).
+ */
+internal fun ownerQuietOver(phoneMode: String, runGoing: Boolean): Boolean =
+    phoneMode == Prefs.PHONE_MODE_NORMAL && !runGoing
+
+/** The owner's Do Not Disturb was off when the filter was all or unknown. */
+internal fun ownerDndAllows(filter: Int, all: Int, unknown: Int): Boolean =
+    filter == all || filter == unknown
 
 /**
  * One normal-mode volume for the script. A current value counts only when

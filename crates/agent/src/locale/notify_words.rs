@@ -40,6 +40,9 @@ pub struct Words {
     pub n_errand_ask_question: String,
     pub n_errand_ask_options: String,
     pub n_errand_ask_link: String,
+    /// Appended to an errand result when they quoted a price and hung up
+    /// before it was settled. Not a confirmation that it was booked.
+    pub er_quote_left: String,
     pub n_blocked: String,
     pub n_voicemail: String,
     pub n_number: String,
@@ -196,6 +199,7 @@ pub struct Words {
     pub ap_sms_offline: String,
     pub ap_sms_timeout: String,
     pub ap_sms_code: String,
+    pub ap_done_nothing: String,
     pub ap_sms_hi_owner: String,
     pub ap_sms_hi: String,
     pub ap_sms_hi_shop: String,
@@ -222,6 +226,8 @@ pub struct Words {
     pub ap_cancel: String,
     pub ap_cancelled: String,
     pub ap_restored: String,
+    /// The owner kept an appointment the caller wanted cancelled.
+    pub ap_stays: String,
     pub ap_moved: String,
     /// The caller wants another time; `{}` = the one it has.
     pub ap_change_from: String,
@@ -251,6 +257,8 @@ pub struct Words {
     /// `{new}` = the time that does not work, `{old}` = the one that stands.
     pub ap_sms_kept: String,
     pub ap_sms_restored: String,
+    /// The phone was offline too long to do what the caller agreed; the owner decides.
+    pub ap_offline_long: String,
     // Lines of the call record, notifications and the note for the summary
     // model that were written in Chinese and English only.
     /// A number with its contact's name in a title; `{number}`, `{name}`.
@@ -489,15 +497,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "fc0117f3467b41208e521251f209d9ec0eae0d87822716f67d9920e28963072c", 247),
-        ("zh-TW", "745e36c1864c89e33f987b8db1117305981df4763f0a9ebdbcb89d6054219232", 247),
-        ("zh-CN", "d077c14707801dd3b7a081ba72998ef15a98b76f6139c20b07087739a5748368", 247),
-        ("ja", "59080a7d52e5367e97cc1a34b77a76736759c06680c0e546bd550303fd65be88", 247),
-        ("ko", "21330b140342e1f07c4fb9d483a3ce03f28d77f7d0c344097b86c1b5eb439a02", 247),
-        ("es", "159c50f8d980f3f8e4f4eb6a76f22df3c39addc14a2df9f2c8b1d423c3cd0ce6", 247),
-        ("fr", "47d57a3a5640d234c45d923be404e694f12ced9eee3c64bb526fcb06d016a300", 247),
-        ("de", "8126435a2f42882eef807a171d57f96cf3660d23e39eb93af11b33dd7257975f", 247),
-        ("pt", "c8c378c913f484b45b8207a9217b20f9fa5fdc0cf2a53790417a1d11a45e175d", 247),
+        ("en", "9f04f7184fc1798a78097776671a89f599ee1b94df816186ae18eb37cd4218eb", 251),
+        ("zh-TW", "0e12158f34befaa4e708dabc05b3ee02fdbe397a7954fa802b50c451e052778e", 251),
+        ("zh-CN", "86dcff7a9bbab5494cc4af48189c8d3a8f632e3cf44af331889cf51ab1dddc3f", 251),
+        ("ja", "ad79fe43b47ee1ec8b2de0e5d5c061c03e724f126f5bae4ce4681c38927e6dfd", 251),
+        ("ko", "0d4188ba2cf81b9c214f760230b9735a00cad0ac8c5864f64369f6413e38777e", 251),
+        ("es", "9de75da61549a4e8488c4bc3f41d5c40cb4040aa6cdcfaa1504dc775cb16c9a6", 251),
+        ("fr", "0cbe6d9ed7ee45e2d55e6251af0188f30f3475ab07feef72778b9d47bd2983e8", 251),
+        ("de", "62f3322ef43ce5442d0bbb095320c0886bfa70cf7d29074a35998871481c53a4", 251),
+        ("pt", "95a92c1cec4a1b34a81b9f3e8a12650e82bcf1abfc8259e509dd6c0442673bd9", 251),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");
