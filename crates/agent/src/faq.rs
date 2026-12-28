@@ -479,10 +479,10 @@ impl Store {
             if !body.ends_with(b"\n") {
                 body.push(b'\n');
             }
-            write_atomic(&self.faq_path(), &body)?;
+            // Before the write: a cut after it must not leave an undo that looks current.
             let _ = std::fs::remove_file(self.undo_path());
             let _ = std::fs::remove_file(self.pending_undo_path());
-            Ok(())
+            write_atomic(&self.faq_path(), &body)
         })
     }
 }

@@ -1313,8 +1313,12 @@ pub(super) fn settle_pending(store: &Store, current: u64) {
     if !pending.exists() {
         return;
     }
-    if pending_undo(store, current).is_none() || std::fs::rename(&pending, store.undo_path()).is_err() {
+    if pending_undo(store, current).is_none() {
         let _ = std::fs::remove_file(&pending);
+    } else if std::fs::rename(&pending, store.undo_path()).is_err() {
+        // No undo is better than the one of an older import.
+        let _ = std::fs::remove_file(&pending);
+        let _ = std::fs::remove_file(store.undo_path());
     }
 }
 
