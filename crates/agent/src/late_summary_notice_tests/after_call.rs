@@ -594,6 +594,130 @@ async fn an_event_moved_before_the_call_is_read_is_not_deleted() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Stopped right after the hang-up, and started without the phone there yet: the owner
+/// deletes the call while that is waited for, and the program is stopped once more. What
+/// was agreed to is there all the same, also after any number of starts.
+#[tokio::test]
+async fn a_booking_outlives_its_call_deleted_between_two_stops() {
+    for mode in ["hold", "direct"] {
+        for reading in [false, true] {
+            let name = format!("{mode} reading={reading}");
+            let mut w = world("rw").await;
+            let (silent, asked) = silent_service().await;
+            let (mut state, root) = state_with(&w, &silent);
+            let s = w.call(mode).await;
+            let starts = agreed(&s, 2).await;
+            let record = ended(&state, &s, &[], None).await;
+            let run = if reading {
+                being_read(&state, &s, &record, &asked).await
+            } else {
+                w.reg.unregister_client_sink(PHONE, &w.phone.sink).await;
+                w.reg.set_calendar(PHONE, None).await;
+                let run = tokio::runtime::Runtime::new().unwrap();
+                state.calls = CallStore::new(state.calls.root().to_path_buf(), true, false);
+                let again = state.clone();
+                run.spawn(async move { recover_interrupted_calls(&again) });
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                run
+            };
+            drop(s);
+            assert_eq!(state.calls.delete_call(&record.id).await, Ok(true), "{name}");
+            w.store.delete_by_call_ids(&std::collections::HashSet::from([record.id.clone()])).await;
+            run.shutdown_background();
+            w.reg.register_client(PHONE.to_string(), w.phone.sink.clone()).await;
+            w.reg.set_calendar(PHONE, Some(crate::phone_calendar::Capability::ReadWrite)).await;
+            let status = if mode == "hold" { "pending" } else { "booked" };
+            let want: Vec<_> = starts.iter().map(|s| (s.clone(), status.to_string())).collect();
+            for _ in 0..2 {
+                anew(&mut state, &mut w, &silent);
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                assert_eq!((standing(&w).await, events(&w)), (want.clone(), if mode == "direct" { 2 } else { 0 }), "{name}");
+            }
+            assert_eq!(left_on_disk(&state), 0, "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
+/// A channel that keeps what it gets; until it is let, it answers nothing.
+async fn channel(answers: bool) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    let got: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let kept = got.clone();
+    let app = axum::Router::new().fallback(move |body: String| {
+        kept.lock().unwrap().push(body);
+        async move {
+            if !answers {
+                std::future::pending::<()>().await;
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, got)
+}
+
+/// The notes are written and the program is stopped before the notice of the summary is
+/// out: the next start sends it, once, before the cards of what was agreed to, and the
+/// call is not read again. One that went out is not sent again. A call that is deleted
+/// by then is told of no more.
+#[tokio::test]
+async fn a_stop_before_the_summary_is_told_of_neither_loses_nor_doubles_it() {
+    for booked in [true, false] {
+        for how in ["not out", "out", "deleted"] {
+            let name = format!("booked={booked} {how}");
+            let mut w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(WRITTEN.to_string()); 2]).await;
+            let (mut state, root) = state_with(&w, &url);
+            let (stuck, tried) = channel(how == "out").await;
+            state.settings.notify_webhook_url = stuck;
+            let s = w.call("hold").await;
+            if booked {
+                agreed(&s, 1).await;
+            }
+            let record = ended(&state, &s, &[], None).await;
+            let run = tokio::runtime::Runtime::new().unwrap();
+            {
+                let (state, record, book) = (state.clone(), record.clone(), s.book.clone());
+                run.spawn(async move {
+                    let said = Arc::new(std::sync::Mutex::new(SAID.to_string()));
+                    ai_talk_tg_summary_now(&state, &record, said, Some(book), call_snap::for_this_call());
+                });
+            }
+            drop(s);
+            let summaries = |got: &Arc<std::sync::Mutex<Vec<String>>>| got.lock().unwrap().iter().filter(|m| m.contains("後天早上十點想開會")).count();
+            for _ in 0..200 {
+                if summaries(&tried) > 0 && (how != "out" || !state.calls.wrapping_up()) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(summaries(&tried), 1, "{name}: it is being sent");
+            run.shutdown_background();
+            if how == "deleted" {
+                assert_eq!(state.calls.delete_call(&record.id).await, Ok(true), "{name}");
+            }
+            let read = asked.lock().unwrap().len();
+            let (works, got) = channel(true).await;
+            state.settings.notify_webhook_url = works;
+            for _ in 0..2 {
+                anew(&mut state, &mut w, &url);
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                assert_eq!(summaries(&got), usize::from(how == "not out"), "{name}: {:?}", got.lock().unwrap());
+            }
+            assert_eq!(asked.lock().unwrap().len(), read, "{name}: not read again");
+            if booked && how != "deleted" {
+                assert_eq!(told(&w).await, vec![1], "{name}: the booking is told of once");
+            }
+            if how == "not out" {
+                assert!(got.lock().unwrap()[0].contains("後天早上十點想開會"), "{name}: first");
+            }
+            assert_eq!(left_on_disk(&state), 0, "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
 /// What is kept of the ends of calls, by folder.
 fn left_on_disk(state: &AppState) -> usize {
     std::fs::read_dir(state.calls.root().join(".recording")).into_iter().flatten().count()

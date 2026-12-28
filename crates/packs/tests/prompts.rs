@@ -243,6 +243,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "appointments_cal_tell_kept",
                 "appointments_cal_tell_free_agreed",
                 "appointments_cal_tell_change",
+                "appointments_cal_tell_change_late",
                 "appointments_cal_tell_booked",
                 "appointments_cal_ask_back",
                 "appointments_cal_unfinished_note",

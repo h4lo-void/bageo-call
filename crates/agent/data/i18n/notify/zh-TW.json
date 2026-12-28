@@ -167,6 +167,7 @@
     "ap_offline_long": "手機離線太久，等你決定。",
     "ap_wants_cancel": "對方想取消",
     "ap_late_cancel": "{who} {when}，已過取消期限，等你決定。",
+    "ap_late_kept": "{who} {when}，對方又說照舊。",
     "ap_late_why": "已過取消期限，等你決定。",
     "ap_said_in_time": "對方在期限前就說了，等你決定。",
     "n_named_number": "{number}（{name}）",

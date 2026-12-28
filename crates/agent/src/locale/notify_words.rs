@@ -263,6 +263,8 @@ pub struct Words {
     pub ap_wants_cancel: String,
     /// `{who}`, `{when}`: they asked after the deadline, so the owner decides.
     pub ap_late_cancel: String,
+    /// `{who}`, `{when}`: they had asked that, and leave it as it is after all.
+    pub ap_late_kept: String,
     /// Why a new time waits: asked after the deadline.
     pub ap_late_why: String,
     /// Agreed before the deadline and not done by itself; the owner decides.
@@ -505,15 +507,15 @@ mod tests {
     /// ones for appointments in the phone's calendar. Update the hashes here
     /// when changing the files.
     const GOLDEN: [(&str, &str, usize); 9] = [
-        ("en", "402d0ee114b44b17aca3ae012f60af53c75d965cd644fb03a27fdab05050669b", 255),
-        ("zh-TW", "35a196f38fd13dad357504a77307fe72db63855f110477ec234ba1efc0df8dc6", 255),
-        ("zh-CN", "2d3f56b1c0449f4aaeb655111f48a3a63124bac2a45e322c3a13fa19bcd1ed00", 255),
-        ("ja", "1e5e060195568c19185ca77c7289ede0ea723e5fa991ce3be0ef4f852b77f03a", 255),
-        ("ko", "b8b4f040f0fcf5e3df8f433588a1b8a8eb6d52685aebc0ceb305b48840410193", 255),
-        ("es", "b1530bc9452ff6ddc19dee3fa51ed4b8a19ef0b9678585e18683d8bfb712d1d2", 255),
-        ("fr", "a0cde27f0de56522916c9ab05decc616fc3de129175b6254b0eb3f9bb23abd86", 255),
-        ("de", "209dc06f2ac33e94556aa61fa412c11f0eb38eeca2f0608a3b668029eec27df0", 255),
-        ("pt", "9341fb9d75d831c3561c7ecc5b93a88351a90459d79c935bf7c689f57fcc18e4", 255),
+        ("en", "72f6d0fdb6d8d5705302162955bd7a522cdd147156ba33b42747d256feb6ba3d", 256),
+        ("zh-TW", "d2bce3ef38879556bf094200efb84451ec72a146c3ccfe141e487f7015549ecc", 256),
+        ("zh-CN", "c7309e0891b5ebf4451c94d3755744dcbb8b8a82fa9ab2e81dbe404253cb6237", 256),
+        ("ja", "3efebe0936d5cb6f81a38d16f861ef48a96bb785ef4ee1dc7f1c0732c87a92cb", 256),
+        ("ko", "b0acfa8f6b3abfa1e50838ea0ba2490627e78f6a529c0d023f5b67d9a727975b", 256),
+        ("es", "91056fbefdf7bbfade9e0fc2303eb1609ff0dee8ad8cf9471c057233c51596fc", 256),
+        ("fr", "145e6326645c2b69118054a9ffc3f0aed217cf6ead7e33febbee139cbee7a82e", 256),
+        ("de", "58087ab2ef7c69eca4d506e270f180725b98998d634b07d43f2892af2a653a17", 256),
+        ("pt", "dd19c09924dba30c82fdb5674ff712cc89316894ddaaf013ac434eabb33d7272", 256),
     ];
 
     const META: &str = include_str!("../../data/i18n/notify/_meta.json");

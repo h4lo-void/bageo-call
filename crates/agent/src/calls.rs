@@ -2469,6 +2469,23 @@ pub struct AfterCall {
     /// or because the program was about to end.
     #[serde(default)]
     pub tasks: Option<Vec<String>>,
+    /// `read`, and the owner is still to be told of the summary too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<SummaryNotice>,
+}
+
+/// The summary of a call as the owner is to be told of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SummaryNotice {
+    /// For the owner's channels. Empty: it went out, or none is set.
+    #[serde(default)]
+    pub body: String,
+    /// It was the AI's own call-back with an appointment's answer.
+    #[serde(default)]
+    pub callback: bool,
+    /// For the phone's own app; None: shown, or there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<serde_json::Value>,
 }
 
 /// The end of a call is being seen to (summary, tasks, notices) as long as this
@@ -2605,8 +2622,8 @@ impl CallStore {
             let was = read_after_call(&dir);
             let kept = match change(was.clone()).filter(|_| !deleted.contains(&file)) {
                 Some(new) => {
+                    crate::private_file::create_dir_private(&dir)?;
                     if let Some(words) = words {
-                        crate::private_file::create_dir_private(&dir)?;
                         write_transcript(&dir, &words);
                     }
                     if was.as_ref() == Some(&new) {
@@ -2637,7 +2654,7 @@ impl CallStore {
             let had = was.as_ref().map(|w| w.appointment.each()).unwrap_or_default();
             // One said yes to since, or moved since, has no task yet.
             let all_had = appointment.each().iter().all(|a| had.iter().any(|h| h.same_as(a) && (&h.start, &h.end) == (&a.start, &a.end)));
-            Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks).filter(|_| all_had) })
+            Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks).filter(|_| all_had), notice: None })
         };
         self.change_after_call(id, Some(words), change).await;
     }
@@ -2651,12 +2668,18 @@ impl CallStore {
     /// [`Self::after_call_tasks`], and `agreed` is what those are of by now: both at once,
     /// so a start never finds tasks beside what was agreed to before them.
     pub async fn after_call_as_tasked(&self, id: &str, agreed: crate::appointments::Appointment, tasks: Vec<String>) {
-        self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { appointment: agreed, read: false, tasks: Some(tasks) } })).await;
+        self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { appointment: agreed, read: false, tasks: Some(tasks), notice: None } })).await;
     }
 
     /// Call `id` was read and has its tasks; the owner is still to be told of `tasks`.
     pub async fn after_call_read(&self, id: &str, appointment: &crate::appointments::Appointment, tasks: Vec<String>) {
-        let new = (!tasks.is_empty()).then(|| AfterCall { appointment: appointment.clone(), read: true, tasks: Some(tasks) });
+        self.after_call_to_tell(id, appointment, tasks, SummaryNotice::default()).await;
+    }
+
+    /// [`Self::after_call_read`], and before those of `notice`.
+    pub async fn after_call_to_tell(&self, id: &str, appointment: &crate::appointments::Appointment, tasks: Vec<String>, notice: SummaryNotice) {
+        let notice = Some(notice).filter(|n| !n.body.is_empty() || n.local.is_some());
+        let new = (!tasks.is_empty() || notice.is_some()).then(|| AfterCall { appointment: appointment.clone(), read: true, tasks: Some(tasks), notice });
         self.change_after_call(id, None, |_| new).await;
     }
 

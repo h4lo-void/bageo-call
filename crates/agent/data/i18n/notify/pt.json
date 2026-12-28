@@ -167,6 +167,7 @@
     "ap_offline_long": "O telefone ficou offline tempo demais. Aguardando sua decisão.",
     "ap_wants_cancel": "Quer cancelar",
     "ap_late_cancel": "{who} {when}: o prazo para cancelar já passou. Aguardando sua decisão.",
+    "ap_late_kept": "{who} {when}: decidiu manter o compromisso.",
     "ap_late_why": "O prazo para cancelar já passou. Aguardando sua decisão.",
     "ap_said_in_time": "Avisou antes do prazo. Aguardando sua decisão.",
     "n_named_number": "{number} ({name})",

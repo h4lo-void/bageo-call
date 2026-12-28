@@ -167,6 +167,7 @@
     "ap_offline_long": "The phone was offline too long. Waiting for you.",
     "ap_wants_cancel": "They want to cancel",
     "ap_late_cancel": "{who} {when}: past the cancellation deadline. Waiting for you.",
+    "ap_late_kept": "{who} {when}: they now want to keep it.",
     "ap_late_why": "Past the cancellation deadline. Waiting for you.",
     "ap_said_in_time": "They said so before the deadline. Waiting for you.",
     "n_named_number": "{number} ({name})",

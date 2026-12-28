@@ -167,6 +167,7 @@
     "ap_offline_long": "スマホが長くオフラインでした。判断を待っています。",
     "ap_wants_cancel": "相手がキャンセル希望",
     "ap_late_cancel": "{who} {when}：キャンセル期限を過ぎています。判断を待っています。",
+    "ap_late_kept": "{who} {when}：やはりそのままでよいとのことです。",
     "ap_late_why": "キャンセル期限を過ぎています。判断を待っています。",
     "ap_said_in_time": "相手は期限前に伝えていました。判断を待っています。",
     "n_named_number": "{number}（{name}）",

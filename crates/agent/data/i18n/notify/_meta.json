@@ -165,6 +165,7 @@
   "ap_offline_long": {"where": "notice when the phone was offline too long to do what the caller agreed", "who": "the owner", "placeholders": []},
   "ap_wants_cancel": {"where": "title of the notice when a caller wants a booking cancelled and it is left to the owner", "who": "the owner", "placeholders": []},
   "ap_late_cancel": {"where": "notice: a caller asked to cancel after the cancellation deadline", "who": "the owner", "placeholders": ["{who}", "{when}"]},
+  "ap_late_kept": {"where": "notice: a caller who had asked to cancel after the cancellation deadline leaves the booking as it is", "who": "the owner", "placeholders": ["{who}", "{when}"]},
   "ap_late_why": {"where": "why a new time waits: asked after the cancellation deadline", "who": "the owner", "placeholders": []},
   "ap_said_in_time": {"where": "notice: agreed before the deadline and not done by itself in time", "who": "the owner", "placeholders": []},
   "n_named_number": {"where": "number and contact name in the title of a notification", "who": "the owner", "placeholders": ["{number}","{name}"], "same_ok": true},
