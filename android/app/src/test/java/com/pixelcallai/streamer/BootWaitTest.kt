@@ -4,58 +4,95 @@
 package com.pixelcallai.streamer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A switch right after boot waits for the helper, then finishes or shows the mode
- * the phone already has. The wait limits stay the ones the start-up check already uses.
+ * Boot-wait decisions. A switch must not become harder than the ordinary request:
+ * a skewed clock, a missing module, or the end of the wait still sends that request.
  */
 class BootWaitTest {
-    private val ai = Prefs.PHONE_MODE_AI
-    private val normal = Prefs.PHONE_MODE_NORMAL
     private val waitLimit = PhoneModeManager.SYNC_WAIT_MS
-    private val grace = PhoneModeManager.BOOT_GRACE_MS
+    private val slack = PhoneModeManager.SAME_BOOT_SLACK_SEC
 
     @Test
     fun the_boot_wait_limits_are_unchanged() {
         assertEquals(300_000L, waitLimit)
-        assertEquals(180_000L, grace)
+        assertEquals(180_000L, PhoneModeManager.BOOT_GRACE_MS)
+        assertEquals(30L, slack)
     }
 
     @Test
-    fun a_switch_right_after_boot_is_held_and_a_second_press_does_not_start_another() {
-        // Helper has not reported since this boot, still inside the existing window.
-        assertEquals(BootSwitch.HOLD, decideBootSwitch(false, 90_000L, waitLimit))
-        assertEquals(BootPress.HOLD, decideBootPress(false, false, 90_000L, waitLimit))
-        // One hold is already going: another press must not start a second switch.
-        assertEquals(BootPress.IGNORE, decideBootPress(true, false, 90_000L, waitLimit))
-        assertEquals(BootPress.IGNORE, decideBootPress(true, true, 1_000L, waitLimit))
+    fun a_state_file_more_than_30_seconds_before_boot_still_sends() {
+        // The file's wall time is 60s before this boot (more than the 30s slack). Its
+        // uptime still fits this boot: the clock moved, the helper is already up.
+        // Waiting, then failing without a request, is harder than the old switch.
+        val bootSec = 1_700_000_000L
+        val updated = bootSec - 60
+        val uptime = 15L
+        val elapsed = 40L
+        assertTrue(updated < bootSec - slack)
+        assertFalse(stateLooksCurrent(updated, uptime, bootSec, slack))
+        assertTrue(stateUptimeFitsThisBoot(uptime, elapsed, slack))
+        assertEquals(
+            BootReadiness.SEND,
+            decideBootReadiness(
+                hasCurrentState = false,
+                skewedThisBoot = true,
+                moduleOk = true,
+                elapsedMs = elapsed * 1000,
+                waitLimitMs = waitLimit,
+            ),
+        )
+        // A previous boot that was up for hours is not this case: keep waiting.
+        assertFalse(stateUptimeFitsThisBoot(10_000L, elapsed, slack))
+        assertEquals(
+            BootReadiness.WAIT,
+            decideBootReadiness(false, skewedThisBoot = false, moduleOk = true, 40_000L, waitLimit),
+        )
     }
 
     @Test
-    fun a_ready_phone_shows_the_mode_it_already_has_or_runs_the_switch() {
-        // A state written since this boot: the ordinary switch, even early after boot.
-        assertEquals(BootSwitch.PROCEED, decideBootSwitch(true, 0L, waitLimit))
-        assertEquals(BootSwitch.PROCEED, decideBootSwitch(true, 90_000L, waitLimit))
-        assertEquals(BootPress.PROCEED, decideBootPress(false, true, 90_000L, waitLimit))
-        // Already in the mode that was asked for: show that, do not run the script again.
-        assertEquals(BootResume.RESTORE, decideBootResume(ai, ai))
-        assertEquals(BootResume.RESTORE, decideBootResume(normal, normal))
-        // Otherwise complete the switch that was asked for.
-        assertEquals(BootResume.COMPLETE, decideBootResume(ai, normal))
-        assertEquals(BootResume.COMPLETE, decideBootResume(normal, ai))
+    fun the_wait_limit_still_sends_the_ordinary_request() {
+        assertEquals(
+            BootReadiness.SEND,
+            decideBootReadiness(false, false, moduleOk = true, waitLimit, waitLimit),
+        )
     }
 
     @Test
-    fun a_boot_wait_that_runs_out_uses_the_existing_failure() {
-        assertEquals(BootSwitch.GIVE_UP, decideBootSwitch(false, waitLimit, waitLimit))
-        assertEquals(BootSwitch.GIVE_UP, decideBootSwitch(false, waitLimit + 1, waitLimit))
-        assertEquals(BootPress.GIVE_UP, decideBootPress(false, false, waitLimit, waitLimit))
-        // Past the grace the missed pickup already reports "module not running".
-        assertEquals(PhoneModeManager.ERR_NO_ROOT, bootGiveUpError(waitLimit, grace))
-        // Inside the grace it is still the existing "busy" result, not a new one.
-        assertEquals(PhoneModeManager.ERR_BUSY, bootGiveUpError(grace - 1, grace))
-        // A state that has arrived is never a give-up, even after the window.
-        assertEquals(BootSwitch.PROCEED, decideBootSwitch(true, waitLimit + 5_000L, waitLimit))
+    fun a_newer_owner_switch_drops_the_held_target_a_silence_release_does_not() {
+        val held = 3
+        val afterOwner = nextOwnerEpoch(held, ownerChoice = true)
+        assertEquals(HeldSwitch.DROP, heldSwitchAfter(held, afterOwner))
+        // Do Not Disturb re-apply is not an owner choice: the held target stays.
+        val afterRelease = nextOwnerEpoch(held, ownerChoice = false)
+        assertEquals(held, afterRelease)
+        assertEquals(HeldSwitch.KEEP, heldSwitchAfter(held, afterRelease))
+    }
+
+    @Test
+    fun leaving_ai_mode_ends_the_dialer_wait_without_an_error() {
+        assertEquals(DialerWatch.STOP, decideDialerWatch(isDefault = false, aiEnabled = false, switchingToNormal = false))
+        assertEquals(DialerWatch.STOP, decideDialerWatch(isDefault = false, aiEnabled = true, switchingToNormal = true))
+        assertEquals(DialerWatch.WAIT, decideDialerWatch(isDefault = false, aiEnabled = true, switchingToNormal = false))
+        assertEquals(DialerWatch.DONE, decideDialerWatch(isDefault = true, aiEnabled = true, switchingToNormal = false))
+    }
+
+    @Test
+    fun a_call_during_the_boot_wait_is_not_an_immediate_in_call_failure() {
+        assertEquals(BootCall.KEEP_WAITING, decideCallDuringBootWait(inCall = true, elapsedMs = 90_000L, limitMs = waitLimit))
+        assertEquals(BootCall.SEND, decideCallDuringBootWait(inCall = false, elapsedMs = 90_000L, limitMs = waitLimit))
+        // The same limit still ends the wait; it does not grow.
+        assertEquals(BootCall.SEND, decideCallDuringBootWait(inCall = true, elapsedMs = waitLimit, limitMs = waitLimit))
+    }
+
+    @Test
+    fun a_missing_module_does_not_wait() {
+        assertEquals(
+            BootReadiness.SEND,
+            decideBootReadiness(false, false, moduleOk = false, elapsedMs = 5_000L, waitLimitMs = waitLimit),
+        )
     }
 }

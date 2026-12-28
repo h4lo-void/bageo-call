@@ -4104,9 +4104,16 @@ $("heroAiSwitch").addEventListener("change", () => {
   }
   const want = $("heroAiSwitch").checked;
   if (window.BageoAndroid && typeof window.BageoAndroid.setAiMode === "function") {
-    native.switching = true;
+    let kind = "go";
+    try { kind = window.BageoAndroid.setAiMode(want) || "go"; } catch (_) {}
+    if (kind === "boot") {
+      native.boot_wait = true;
+      native.switching = false;
+    } else {
+      native.switching = true;
+      native.boot_wait = false;
+    }
     renderHero();
-    window.BageoAndroid.setAiMode(want);
   }
 });
 $("heroDialBtn").addEventListener("click", () => openNativePhone(""));

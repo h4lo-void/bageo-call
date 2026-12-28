@@ -1253,23 +1253,26 @@ class StandaloneUi(private val activity: Activity) {
             }
         }
 
+        /**
+         * `"boot"` when the phone is still starting: the page shows the wait at once, not
+         * "Switching…". `"go"` for an ordinary switch.
+         */
         @JavascriptInterface
-        fun setAiMode(enable: Boolean) {
-            activity.runOnUiThread {
-                performHaptic("toggle")
-                Prefs.markManualModeSwitch(activity)
-                if (enable) {
-                    if (!hasRequiredPerms()) {
-                        pendingAutoAiAfterPerms = true
-                        requestMissingRuntimePermissions()
-                        pushNativeState()
-                        return@runOnUiThread
-                    }
-                    startModeSwitch(Prefs.PHONE_MODE_AI)
-                } else {
-                    startModeSwitch(Prefs.PHONE_MODE_NORMAL)
+        fun setAiMode(enable: Boolean): String {
+            if (enable && !hasRequiredPerms()) {
+                activity.runOnUiThread {
+                    performHaptic("toggle")
+                    Prefs.markManualModeSwitch(activity)
+                    pendingAutoAiAfterPerms = true
+                    requestMissingRuntimePermissions()
+                    pushNativeState()
                 }
+                return "go"
             }
+            Prefs.markManualModeSwitch(activity)
+            activity.runOnUiThread { performHaptic("toggle") }
+            val waiting = startModeSwitch(if (enable) Prefs.PHONE_MODE_AI else Prefs.PHONE_MODE_NORMAL)
+            return if (waiting) "boot" else "go"
         }
 
         @JavascriptInterface
@@ -1717,8 +1720,8 @@ class StandaloneUi(private val activity: Activity) {
         }, "bageo-contacts-sync").start()
     }
 
-    private fun startModeSwitch(target: String) {
-        PhoneModeManager.requestSwitchAfterBoot(
+    private fun startModeSwitch(target: String): Boolean {
+        val waiting = PhoneModeManager.requestSwitchAfterBoot(
             activity,
             target,
             callBusy = !PhoneModeManager.isPhoneIdle(activity),
@@ -1741,6 +1744,7 @@ class StandaloneUi(private val activity: Activity) {
             }
         }
         pushNativeState()
+        return waiting
     }
 
     private fun ringIsOn(): Boolean = try {

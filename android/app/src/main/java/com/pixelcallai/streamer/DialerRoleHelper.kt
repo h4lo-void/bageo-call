@@ -61,7 +61,10 @@ object DialerRoleHelper {
             return true
         }
         synchronized(rootLock) {
-            if (!tryRootRoles(context)) return false
+            // A switch to a normal phone started on the way. That is not "the phone app
+            // never settled": reporting false here made the screen wait and then show a
+            // dialer error for a switch the owner had already cancelled.
+            if (!tryRootRoles(context)) return true
             suspendCompetingDialerUi(context)
         }
         if (isDefaultDialer(context)) {
