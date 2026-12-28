@@ -237,3 +237,78 @@ async fn without_a_calendar_or_a_number_the_ai_is_told_nothing() {
         new.book.discard();
     }
 }
+/// They rang in time, and the line dropped until just past the deadline: it is the first
+/// part of the call that counts, whether or not that had come to anything.
+#[tokio::test]
+async fn deadline_counts_from_before_the_line_dropped() {
+    let at = next(Weekday::Mon, 10);
+    let minutes = deadline(&at, true) + 1;
+    let earlier = || Some(chrono::Local::now().naive_local() - chrono::Duration::minutes(5));
+    for dropped in [true, false] {
+        let c = rings(&at, "direct", minutes).await;
+        let b = if dropped {
+            c.s.book.book().began = earlier();
+            c.caller("我想取消預約。");
+            Back::new(c, &with_deadline("direct", minutes)).await
+        } else {
+            Back { c, talk: StdMutex::default() }
+        };
+        b.caller("我要取消預約。");
+        b.ai(&format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw)));
+        b.caller("對，取消。");
+        let v = b.run(MANAGE, json!({ "action": "cancel", "confirmed_by_caller": true })).await;
+        assert_eq!(v["status"], if dropped { "cancelled" } else { "owner_decides" }, "{v}");
+        b.c.over().await;
+        assert_eq!(b.c.w.events().is_empty(), dropped);
+    }
+    // Nothing had been said yet: the sessions share only the call.
+    let w = world("rw").await;
+    let calls = w.calls();
+    let (old, new) = (w.call("direct").await, w.call("direct").await);
+    old.book.book().began = earlier();
+    let mut call = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+    call.set_appointments(old.book.clone());
+    call.line_back();
+    call.set_appointments(new.book.clone());
+    assert!(!new.book.goes_on());
+    assert_eq!(new.began(), old.began());
+}
+
+/// Told that they want it off after the deadline, the owner reads nothing of it any more
+/// once the caller, back after the drop, leaves it as it was: said to the model or only said.
+#[tokio::test]
+async fn deadline_wish_is_taken_back_after_the_line_dropped() {
+    let at = next(Weekday::Mon, 10);
+    for tool in [true, false] {
+        let minutes = deadline(&at, true);
+        let c = rings(&at, "direct", minutes).await;
+        c.caller("我想取消預約。");
+        assert_eq!(changes::manage(&c.s, "cancel", json!({})).await["status"], "owner_decides");
+        assert_eq!(marked(&c.prior().await.1), (true, "late"));
+        let b = Back::new(c, &with_deadline("direct", minutes)).await;
+        b.ai("您的預約要取消嗎？");
+        b.caller("那算了，不要取消。");
+        if tool {
+            b.run(MANAGE, json!({ "action": "keep" })).await;
+            assert_eq!(marked(&b.c.prior().await.1), (false, ""), "at once");
+        }
+        b.c.over().await;
+        assert_eq!((marked(&b.c.prior().await.1), b.c.w.events()), ((false, ""), vec![at.clone()]), "tool={tool}");
+    }
+}
+
+/// One set in the part before the drop is taken off however close it is.
+#[tokio::test]
+async fn deadline_not_for_one_set_before_the_line_dropped() {
+    let at = next(Weekday::Tue, 10);
+    let rt = with_deadline("direct", 43_200);
+    let c = Call::new(world("rw").await, &rt, Lang::ZhTw).await;
+    c.caller("我想約時間。");
+    c.books(&at).await;
+    let b = Back::new(c, &rt).await;
+    b.caller("剛剛約的那個我要取消。");
+    b.ai(&format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw)));
+    b.caller("對，取消。");
+    b.c.over().await;
+    assert!(b.c.w.events().is_empty() && b.standing().is_empty());
+}

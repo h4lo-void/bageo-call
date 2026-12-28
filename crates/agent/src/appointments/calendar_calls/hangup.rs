@@ -2423,10 +2423,12 @@ fn with_deadline(accept: &str, minutes: u32) -> RuntimeSettings {
     rt
 }
 
-/// Someone whose appointment is at `at` rings, with a deadline of `minutes`.
+/// Someone whose appointment is at `at` rings, with a deadline of `minutes`. They made it
+/// a day ago: one just made is not held to the deadline.
 async fn rings(at: &str, accept: &str, minutes: u32) -> Call {
     let w = world("rw").await;
-    w.had("direct", at, "Alex").await;
+    let had = w.had("direct", at, "Alex").await;
+    w.store.made_ago(&had.id, 24 * 60).await;
     Call::new(w, &with_deadline(accept, minutes), Lang::ZhTw).await
 }
 
@@ -2792,6 +2794,106 @@ async fn deadline_15_nothing_is_written_to_the_calendar() {
     assert_eq!((moved, c.w.events()), (0, vec![old.clone()]));
 }
 
+/// Made nine minutes before they ring again, it can be taken off and moved; eleven minutes
+/// before, the deadline holds it. Accepted by the owner meanwhile, it is as just made.
+#[tokio::test]
+async fn deadline_not_for_one_just_made() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for made in ["direct", "hold", "accepted"] {
+        for (minutes, late) in [(9, false), (11, true)] {
+            for what in ["cancel", "move"] {
+                let name = format!("{made} {minutes} {what}");
+                let w = world("rw").await;
+                let had = w.had(if made == "direct" { "direct" } else { "hold" }, &old, "Alex").await;
+                if made == "accepted" {
+                    let (rt, calls) = (usual("hold"), w.calls());
+                    w.owner(&rt, &calls).decide(&had.id, true, Some(Reply::None), None).await.unwrap();
+                }
+                w.store.made_ago(&had.id, minutes).await;
+                let c = Call::new(w, &with_deadline("direct", deadline(&old, true)), Lang::ZhTw).await;
+                if what == "cancel" {
+                    c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(&old, Lang::ZhTw)), "對，取消。"]);
+                    let v = changes::manage(&c.s, "cancel", json!({ "confirmed_by_caller": true })).await;
+                    let a = c.w.appt(&had.id).await;
+                    assert_eq!(v["status"], if late { "owner_decides" } else { "cancelled" }, "{name}: {v}");
+                    assert_eq!((a.status == DECLINED, marked(&a)), if late { (false, (true, "late")) } else { (true, (false, "")) }, "{name}: {a:?}");
+                } else {
+                    c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw)), "好，沒問題。"]);
+                    let v = changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await;
+                    let past = v["tell_caller"].as_str().unwrap().contains("deadline");
+                    assert_eq!(past, late, "{name}: {v}");
+                    // One the owner has not accepted yet waits for them at any time.
+                    let moved = if made == "hold" { None } else { Some(if late { &old } else { &new }) };
+                    if let Some(at) = moved {
+                        assert_eq!(c.w.events(), vec![at.clone()], "{name}: {v}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same where only a summary that comes later shows that they wanted it off.
+#[tokio::test]
+async fn deadline_not_for_one_just_made_by_a_late_summary() {
+    let at = next(Weekday::Mon, 10);
+    for (minutes, late) in [(9, false), (11, true)] {
+        let c = rings(&at, "direct", 0).await;
+        let id = patched(&c, |a| a.cancel_asked = true).await;
+        c.w.store.made_ago(&id, minutes).await;
+        let calls = c.w.calls();
+        let call = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+        let call = calls.finalize(call, "ended").await;
+        let rt = later_rt(&c, deadline(&at, true)).await;
+        let wish = crate::summary::BookingWish { wants: "unclear".into(), cancels: at.clone(), ..Default::default() };
+        let check = crate::summary::BookingCheck { ended: chrono::Local::now().naive_local(), cancel: vec![at.clone()], ..Default::default() };
+        let link = CalendarLink { phone: c.w.reg.calendar_capability(PHONE).await, port: c.w.reg.clone(), store: c.w.store.clone(), calls: c.w.calls(), http: Client::new() };
+        c.w.owner(&rt, &calls).settle_wish(&Client::new(), &link, &call, "", &wish, &check).await;
+        assert_eq!((c.w.events().is_empty(), c.prior().await.1.cancel_why == "late"), (!late, late), "{minutes}");
+    }
+}
+
+/// Once the owner has moved it, here or in the calendar, brought it back, or accepted a new
+/// time for an older one, it is not one the caller has just made.
+#[tokio::test]
+async fn deadline_holds_one_the_owner_has_set_since() {
+    let (first, second) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for how in ["moved", "moved in the calendar", "and the caller told", "restored", "a new time accepted"] {
+        let w = world("rw").await;
+        let had = w.had("direct", &first, "Alex").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let o = w.owner(&rt, &calls);
+        match how {
+            "moved" => assert!(o.move_to(&had.id, &second, Some(Reply::None), false).await.unwrap().is_ok()),
+            "moved in the calendar" | "and the caller told" => {
+                w.cal.lock().unwrap().owner_moves(&second, &second.replace("T11", "T12"));
+                o.follow_calendar().await;
+                if how == "and the caller told" {
+                    assert!(o.notify(&had.id, Reply::Sms).await.unwrap().is_ok());
+                    assert!(!w.appt(&had.id).await.owner_changed);
+                }
+            }
+            "restored" => {
+                assert!(o.cancel(&had.id, "owner", Some(Reply::None)).await.unwrap().is_ok());
+                assert!(o.restore(&had.id, Some(Reply::None), false).await.unwrap().is_ok());
+            }
+            _ => {
+                w.store.made_ago(&had.id, 24 * 60).await;
+                let s = w.call_again("hold").await;
+                agree_move(&s, &first, &second).await;
+                let new = w.tasks_of(&s, CALLER).await.remove(0);
+                s.book.close();
+                o.decide(&new.id, true, Some(Reply::None), None).await.unwrap();
+            }
+        }
+        let at = if how == "restored" { &first } else { &second };
+        assert_eq!(w.events(), vec![at.clone()], "{how}");
+        let c = Call::new(w, &with_deadline("direct", deadline(at, true)), Lang::ZhTw).await;
+        c.caller("我想取消預約。");
+        let v = changes::manage(&c.s, "cancel", json!({})).await;
+        assert_eq!((v["status"].as_str(), c.w.events()), (Some("owner_decides"), vec![at.clone()]), "{how}: {v}");
+    }
+}
 /// The owner cancels and moves as before, whatever the deadline.
 #[tokio::test]
 async fn the_owner_is_not_held_to_the_deadline() {

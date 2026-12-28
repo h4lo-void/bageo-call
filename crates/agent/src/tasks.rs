@@ -166,6 +166,14 @@ impl TaskStore {
         Self::new_in(root, None)
     }
 
+    /// Task `id` was made `minutes` ago.
+    #[cfg(test)]
+    pub(crate) async fn made_ago(&self, id: &str, minutes: i64) {
+        let mut idx = self.index.lock().await;
+        let task = idx.tasks.iter_mut().find(|t| t.id == id).unwrap();
+        task.created_at = (Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339();
+    }
+
     /// Take one task out, as if it had never been here.
     #[cfg(test)]
     pub(crate) async fn forget(&self, id: &str) {

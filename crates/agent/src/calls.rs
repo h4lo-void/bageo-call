@@ -465,8 +465,12 @@ impl ActiveCall {
     /// The call's appointment book (its Live session writes, the record reads at the end).
     /// After the line had dropped it goes on with what the one before it had come to.
     pub fn set_appointments(&mut self, book: Arc<crate::appointments::CallAppointments>) {
-        if let Some(old) = self.appointments.take().filter(|old| old.goes_on()) {
-            book.go_on_from(&old);
+        if let Some(old) = self.appointments.take() {
+            if old.goes_on() {
+                book.go_on_from(&old);
+            } else {
+                book.began_with(&old);
+            }
         }
         self.appointments = Some(book);
     }

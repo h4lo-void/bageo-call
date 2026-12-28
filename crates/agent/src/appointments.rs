@@ -1328,17 +1328,39 @@ fn caller_timing(notice_min: u32, start: NaiveDateTime, asked: NaiveDateTime, la
 /// [`Appointment::auto_error`] of a new time asked for after the deadline.
 const PAST_DEADLINE: &str = "late_notice";
 
+/// Up to this many minutes after its caller made it an appointment may be taken off or
+/// moved whatever the deadline says.
+const JUST_MADE_MINUTES: i64 = 10;
+
+/// `appt`, the one of `task`, was made by its caller just before the call that began at
+/// `asked`. Not one the owner has set anew since ([`Appointment::owner_set`]), nor a new
+/// time of an older one that the owner accepted.
+fn just_made(task: &TaskRecord, appt: &Appointment, asked: NaiveDateTime) -> bool {
+    let near = |made: NaiveDateTime| (asked - made).abs() <= Span::minutes(JUST_MADE_MINUTES);
+    !task.call_id.is_empty() && !appt.owner_set && appt.change_from.is_empty() && local_of(&task.created_at).is_some_and(near)
+}
+
+/// The owner's deadline in minutes, as it holds `appt` on the call that began at `asked`;
+/// 0: it does not.
+fn notice_for(rt: &RuntimeSettings, task: &TaskRecord, appt: &Appointment, asked: NaiveDateTime) -> u32 {
+    if just_made(task, appt, asked) { 0 } else { rt.appointment_cancel_notice_minutes }
+}
+
 /// The owner's deadline for cancelling or changing `appt` had passed when the
 /// call of `asked` began.
-fn too_late(rt: &RuntimeSettings, appt: &Appointment, asked: NaiveDateTime) -> bool {
-    appt.here_span().is_some_and(|s| caller_timing(rt.appointment_cancel_notice_minutes, s.start, asked, None) == Timing::LateNotice)
+fn too_late(rt: &RuntimeSettings, task: &TaskRecord, appt: &Appointment, asked: NaiveDateTime) -> bool {
+    appt.here_span().is_some_and(|s| caller_timing(notice_for(rt, task, appt, asked), s.start, asked, None) == Timing::LateNotice)
 }
 
 impl ApptSession {
-    /// Set on this call, so the cancel deadline does not hold it (path 13).
-    fn set_on_this_call(&self, appt: &Appointment) -> bool {
-        let tag = appt.tag.as_str();
-        !tag.is_empty() && self.book.book().slots.iter().any(|s| s.appt.tag == tag)
+    /// When the call began: what the deadline is counted from.
+    fn began(&self) -> NaiveDateTime {
+        self.book.book().began.unwrap_or_else(|| self.now().naive_local())
+    }
+
+    /// [`too_late`] on this call. Never for one set on it, its line dropped since or not.
+    fn past_notice(&self, cal: &CallCalendar, prior: &Prior) -> bool {
+        !self.book.owns(&prior.appt) && too_late(&cal.rt, &prior.task, &prior.appt, self.began())
     }
 }
 
@@ -1659,6 +1681,10 @@ pub struct Appointment {
     /// one. Until the caller is told.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_changed: bool,
+    /// The owner has moved it, here or in the calendar, or taken it on again after it was
+    /// cancelled: from then on it is not one its caller has just made ([`just_made`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_set: bool,
     /// What the caller left a word about ("ten minutes late").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub caller_notes: Vec<String>,
@@ -2619,6 +2645,9 @@ struct Book {
     closed: bool,
     /// The id of that record ([`CallAppointments::of_call`]).
     call_id: String,
+    /// When the call began, its first part where the line dropped since
+    /// ([`CallAppointments::began_with`]).
+    began: Option<NaiveDateTime>,
     /// `stall_review` explicitly judged the live dialogue an ordinary call
     /// (not sales / scam): protects its appointments from the keyword-only
     /// post-call fallback when the summary service is unreachable.
@@ -4546,6 +4575,7 @@ impl CallAppointments {
                 || !c.requests.is_empty()
                 || !c.unclear.is_empty()
                 || !c.notes.is_empty()
+                || !c.late.is_empty()
                 // Said yes to a change the model had not written yet: the words are that.
                 || !b.words.is_empty()
         };
@@ -4589,6 +4619,13 @@ impl CallAppointments {
         }
     }
 
+    /// The same call as that of `old`: it began when that did.
+    pub fn began_with(&self, old: &Self) {
+        let began = old.book().began;
+        let mut b = self.book();
+        b.began = began.or(b.began);
+    }
+
     /// This is the book of the session that goes on with the call of `old`, whose line
     /// had dropped: all that was agreed to, changed and asked for is this one's now, as
     /// if there had been one session. A calendar write still on its way is waited for,
@@ -4598,6 +4635,7 @@ impl CallAppointments {
             return;
         }
         self.dropped.store(true, Ordering::SeqCst);
+        self.began_with(old);
         {
             let mut before = old.before.lock().unwrap_or_else(|e| e.into_inner()).clone();
             before.extend(old.spoken_into.get().or(old.transcript.get()).cloned());
@@ -4649,7 +4687,7 @@ impl CallAppointments {
         (b.sim_country, b.sim_sub_id) = (new.sim_country.or(b.sim_country.take()), new.sim_sub_id.or(b.sim_sub_id));
         (b.everyday, b.follows_changes, b.closed) = (new.everyday, new.follows_changes, new.closed);
         (b.talk, b.talk_before, b.tags_before) = (new.talk, new.talk_before, new.tags_before);
-        (b.turn_seen, b.unworded) = (new.turn_seen, new.unworded);
+        (b.turn_seen, b.unworded, b.began) = (new.turn_seen, new.unworded, new.began);
         if !new.call_id.is_empty() {
             b.call_id = new.call_id;
         }
@@ -4694,6 +4732,7 @@ impl CallAppointments {
         c.words.extend(new.changes.words);
         c.unclear.extend(new.changes.unclear);
         c.notes.extend(new.changes.notes);
+        c.late.extend(new.changes.late);
         c.stood.extend(new.changes.stood);
         c.made += new.changes.made;
         c.unnamed |= new.changes.unnamed;
@@ -4958,8 +4997,7 @@ impl CallAppointments {
         }
         // Too late to be cancelled by itself: it goes to the owner now.
         // One set on this call is taken off anyway.
-        let own: Vec<String> = self.book().slots.iter().map(|s| s.appt.tag.clone()).filter(|t| !t.is_empty()).collect();
-        for p in list.iter().filter(|p| !own.contains(&p.appt.tag) && too_late(&cal.rt, &p.appt, cal.began)) {
+        for p in list.iter().filter(|p| s.past_notice(cal, p)) {
             let asked = self.book().changes.asks.iter().any(|a| a.to.is_none() && a.task == p.task.id);
             if asked || planned.iter().any(|plan| plan.to.is_none() && plan.task == p.task.id) {
                 planned.retain(|plan| plan.to.is_some() || plan.task != p.task.id);
@@ -6069,8 +6107,6 @@ struct CallCalendar {
     http: Client,
     /// The settings when the call began.
     rt: Arc<RuntimeSettings>,
-    /// When the call began: what the deadline for changes is counted from.
-    began: NaiveDateTime,
     /// [`caller_may_change`].
     changes: bool,
     desk: Arc<Desk>,
@@ -6388,7 +6424,6 @@ impl ApptSession {
             calls: link.calls.clone(),
             http: link.http.clone(),
             rt: Arc::new(rt.clone()),
-            began: self.now().naive_local(),
             changes: caller_may_change(rt, link.phone, &self.caller_id, self.region(serial).as_deref(), &desk),
             desk,
             serial: serial.to_string(),
@@ -6402,6 +6437,7 @@ impl ApptSession {
         {
             let mut b = self.book.book();
             (b.everyday, b.follows_changes) = (self.everyday, self.changes_bookings());
+            b.began = Some(self.now().naive_local());
         }
         let own = Self { book: CallAppointments::new(), ..self.clone() };
         let _ = self.book.after.set(AfterCall(Box::new(own)));
@@ -7957,7 +7993,7 @@ impl ApptSession {
         }
         let mut appt = hung_up_at(span, self.mode, why);
         prior.changed_by(&mut appt);
-        if too_late(&cal.rt, &prior.appt, cal.began) && why != NOT_AGREED {
+        if self.past_notice(cal, prior) && why != NOT_AGREED {
             appt.auto_error = PAST_DEADLINE.to_string();
         }
         // Until the summary says that they wanted it.
@@ -8653,7 +8689,7 @@ impl ApptSession {
     async fn cancel_prior(&self, cal: &CallCalendar, prior: &Prior, said: bool, yes: bool, sure: bool, dropped: &AtomicBool, talk: &Talk) -> Value {
         // Before asking whether to cancel it: that would be asked for nothing.
         // One set on this call is not a prior: the deadline does not hold it.
-        if !self.set_on_this_call(&prior.appt) && too_late(&cal.rt, &prior.appt, cal.began) && !dropped.load(Ordering::SeqCst) {
+        if self.past_notice(cal, prior) && !dropped.load(Ordering::SeqCst) {
             self.want_cancel_late(cal, prior).await;
             let tell = format!("{}{}", self.past_deadline(cal, talk), self.others_named(prior, talk));
             return self.change_answer(json!({ "status": "owner_decides", "cancelled": false }), &prior.appt.start, tell, talk);
@@ -8709,7 +8745,7 @@ impl ApptSession {
     /// event is really gone.
     async fn take_off(&self, cal: &CallCalendar, prior: &Prior, stood: &str, after: bool) -> std::result::Result<(), Refusal> {
         let id = prior.task.id.as_str();
-        if !self.set_on_this_call(&prior.appt) && too_late(&cal.rt, &prior.appt, cal.began) {
+        if self.past_notice(cal, prior) {
             return Err(Refusal::LateNotice);
         }
         let done = if after {
@@ -8895,7 +8931,7 @@ impl ApptSession {
             talk: *talk,
         };
         // Too late to be moved by itself: the new time waits for the owner.
-        let direct = if too_late(&cal.rt, &prior.appt, cal.began) {
+        let direct = if self.past_notice(cal, prior) {
             Err(PAST_DEADLINE)
         } else if !prior.appt.stands() {
             Err("not_accepted_yet")
@@ -9003,7 +9039,7 @@ impl ApptSession {
         appt.replaces = desk_tag(&prior.task, &prior.appt);
         appt.change_from = prior.appt.start.clone();
         appt.time_unconfirmed = !p.confirmed;
-        let late = too_late(&cal.rt, &prior.appt, cal.began);
+        let late = self.past_notice(cal, prior);
         if late {
             appt.auto_error = PAST_DEADLINE.to_string();
             self.forget_late(cal, id).await;
@@ -14203,7 +14239,7 @@ fn follow(appt: &mut Appointment, found: &EventStatus) {
                 appt.zone = found.zone.clone();
             }
             appt.take_offset(span.start, found.utc_offset);
-            appt.owner_changed = true;
+            (appt.owner_changed, appt.owner_set) = (true, true);
         }
         // The record is from before zones were kept: the event has it.
         EventState::Same if appt.utc_offset.is_none() && !found.zone.is_empty() => {
@@ -14983,7 +15019,7 @@ impl<'a> Owner<'a> {
         appt.write_error = if placed || waits { String::new() } else { why.to_string() };
         appt.cancelled.clear();
         appt.was.clear();
-        appt.owner_changed = false;
+        (appt.owner_changed, appt.owner_set) = (false, true);
         (appt.off_day, appt.tell_later) = (false, false);
         appt.left_to_do.clear();
         match reach {
@@ -15111,6 +15147,7 @@ impl<'a> Owner<'a> {
         appt.write_error = if placed { String::new() } else { why.to_string() };
         appt.hold_until = if placed || matches!(reach, Reach::Off) { String::new() } else { stamp(to.start) };
         let by_caller = for_caller.is_some();
+        appt.owner_set |= !by_caller;
         if by_caller {
             let lang = locale::notify_lang();
             push_note(&mut appt, &OWNER_MOVED_FROM.fill(lang, &[("when", &when_text(lang, &from.start))]));
@@ -15552,11 +15589,9 @@ impl<'a> Owner<'a> {
             let mut s = ApptSession::for_call(self.rt, &call.caller_id)?;
             s.set_line(call.sim_country.clone(), call.sim_sub_id);
             s.use_calendar(self.rt, &call.serial, link);
-            if let Some(cal) = &mut s.calendar {
-                cal.began = asked;
-            }
+            s.book.book().began = Some(asked);
             if let Some(cal) = &s.calendar {
-                let timing = p.appt.here_span().map(|span| caller_timing(self.rt.appointment_cancel_notice_minutes, span.start, asked, Some((now, hung))));
+                let timing = p.appt.here_span().map(|span| caller_timing(notice_for(self.rt, &p.task, &p.appt, asked), span.start, asked, Some((now, hung))));
                 match timing {
                     Some(Timing::LateNotice) => s.want_cancel_late(cal, p).await,
                     Some(Timing::TooClose) => self.too_close_after(http, &p.task.id).await,
@@ -15629,7 +15664,7 @@ impl<'a> Owner<'a> {
                 except.tags.extend(of_call.iter().filter(|(_, a)| a.loose(everyday)).map(|(_, a)| a.tag.clone()));
                 let rules = prior.map_or(rules.clone(), |p| p.rules(&rules));
                 let mut appt = s.hung_up_later(rules.slot(at), &except, true, now).await;
-                if prior.is_some_and(|p| too_late(self.rt, &p.appt, asked)) {
+                if prior.is_some_and(|p| too_late(self.rt, &p.task, &p.appt, asked)) {
                     appt.auto_error = PAST_DEADLINE.to_string();
                 }
                 appt.parted = check.everyday.as_ref().is_some_and(|e| e.parted);
