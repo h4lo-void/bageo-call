@@ -11623,6 +11623,57 @@ mod tests {
         assert!(!busy_message("Şu an meşgulüz, biraz sonra arar mısınız?"));
     }
 
+    /// Tone phrases a recording says and a person who picked up does not.
+    /// Hiragana 「あと」 and Korean 「신호음」 were missed; the other core
+    /// languages are checked for the same kind of gap. A short word a shop
+    /// might say (発信音, signal, tone, 留言) is not added on its own.
+    #[test]
+    fn voicemail_tone_phrases_match_recordings_and_not_a_person() {
+        for recording in [
+            "発信音のあとにお名前を",
+            "ピーという音のあとにお話しください",
+            "ピーッという音の後にメッセージをどうぞ",
+            "録音が終わりましたら電話をお切りください",
+            "신호음 후에 녹음해 주세요",
+            "신호음이 울린 후에 메시지를 남겨 주세요",
+            "请在嘀声后留言",
+            "請在滴聲後留言",
+            "请在信号音后留言",
+            "At the tone, please record your message.",
+            "At the beep please leave your name.",
+            "Después de oír la señal puede colgar.",
+            "Después del bip, hable.",
+            "Sprechen Sie nach dem Ton.",
+            "Após o bipe, fale o seu nome.",
+        ] {
+            assert!(voicemail_message(recording), "expected voicemail: {recording}");
+        }
+        // Two lines a person who answered would say, in each core language.
+        // None of these is a recording, and hanging up here would cut the shop off.
+        for human in [
+            "Good afternoon, Riverside Bistro, how may I help you?",
+            "Tonight at seven is fully booked, but eight thirty is still open.",
+            "您好，鼎泰豐，請問幾位？",
+            "今晚七點已經滿了，八點半還有位子，要幫您留嗎？",
+            "您好，海底捞，请问几位用餐？",
+            "今晚七点已经订满了，八点还有空位。",
+            "お電話ありがとうございます。桜寿司でございます。",
+            "今夜七時は満席ですが、八時ならご案内できます。",
+            "안녕하세요, 한식당입니다. 무엇을 도와드릴까요?",
+            "오늘 저녁 일곱 시는 만석이고, 여덟 시는 가능합니다.",
+            "Buenas tardes, restaurante La Plaza, ¿en qué puedo ayudarle?",
+            "A las siete estamos completos, pero a las ocho tenemos mesa.",
+            "Bonjour, restaurant Le Jardin, je vous écoute.",
+            "À dix-neuf heures c'est complet, mais vingt heures est possible.",
+            "Guten Tag, Restaurant Zur Post, was kann ich für Sie tun?",
+            "Um neunzehn Uhr ist alles belegt, um zwanzig Uhr hätte ich noch einen Tisch.",
+            "Boa tarde, restaurante da praça, em que posso ajudar?",
+            "Às sete está lotado, mas às oito temos mesa.",
+        ] {
+            assert!(!voicemail_message(human), "false positive voicemail: {human}");
+        }
+    }
+
     #[test]
     fn italian_voicemail_carrier_and_busy_wording() {
         for vm in [
@@ -14145,15 +14196,19 @@ mod moved_words {
         "嘟聲後留言", "嘟声后留言", "嗶聲", "哔声", "嘟聲", "嘟声", "語音信箱", "语音信箱", "留言信箱",
         "自動語音信箱", "自动语音信箱", "轉入語音", "转入语音", "無法接聽，請", "无法接听，请",
         "提示音後", "提示音后", "提示音之後", "提示音之后", "信號聲後", "信号声后", "嗶一聲", "哔一声", "後留低口訊", "後留低口信",
+        "嘀聲後", "嘀声后", "滴聲後", "滴声后", "信號音後", "信号音后",
         // en
         "voicemail", "voice mail", "leave a message", "leave your message", "after the tone", "after the beep",
+        "at the tone, please", "at the tone please", "at the beep, please", "at the beep please",
         // ja
-        "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "ピーという音の後",
+        "留守番電話", "留守電", "メッセージをどうぞ", "発信音の後", "発信音のあと", "ピーという音の後", "ピーという音のあと",
+        "ピーッという音の後", "ピーッという音のあと", "録音が終わりましたら",
         // ko
-        "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리",
+        "음성 사서함", "음성사서함", "메시지를 남겨", "메시지를 남기", "삐 소리", "신호음 후에", "신호음이 울린 후",
         // es
         "buzón de voz", "buzon de voz", "contestador automático", "contestador automatico", "deje su mensaje", "deja tu mensaje",
         "después del tono", "despues del tono", "después de la señal", "despues de la senal",
+        "después de oír la señal", "despues de oir la senal", "después del bip", "despues del bip",
         // fr
         "messagerie vocale", "boîte vocale", "boite vocale", "sur le répondeur", "sur le repondeur",
         "laissez votre message", "laissez un message", "après le bip", "apres le bip", "après le signal sonore",
@@ -14162,9 +14217,11 @@ mod moved_words {
         "hier ist die mailbox", "die mailbox von", "mailbox von", "nachrichten in der mailbox",
         "ihre mailbox", "meine mailbox", "auf meine mailbox", "auf die mailbox",
         "anrufbeantworter", "hinterlassen sie eine nachricht", "nachricht hinterlassen", "nach dem signalton", "nach dem piepton",
+        "sprechen sie nach dem ton",
         // pt
         "caixa postal", "correio de voz", "atendedor automático", "atendedor automatico",
         "deixe sua mensagem", "deixe a sua mensagem", "após o sinal", "apos o sinal", "depois do sinal",
+        "após o bipe", "apos o bipe", "depois do bipe",
         // it
         "segreteria telefonica", "casella vocale", "lasciare un messaggio", "lasci un messaggio", "lascia un messaggio",
         "dopo il segnale", "dopo il bip", "dopo il tono",
