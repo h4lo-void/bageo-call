@@ -8426,6 +8426,62 @@ async fn replay_calendar_picked_up_after_midnight_counts_from_the_new_day() {
     }
 }
 
+/// The line dropped and this session goes on with the call: the AI is told what the part
+/// it did not hear came to, once, and is asked for nothing by that. Before the opening
+/// or, where that is known only later, in the pause after it: the caller has not spoken.
+#[tokio::test]
+async fn replay_calendar_line_back_tells_the_ai_what_was_agreed() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    for early in [true, false] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let old = w.call("direct").await;
+        crate::appointments::calendar_calls::agree(&old, &start).await;
+        old.book.line_dropped();
+        let session = w.call("direct").await;
+        let book = session.book.clone();
+        let mut s = opened();
+        if early {
+            book.go_on_from(&old.book);
+            s[2] = Step::Await("clientContent", 2);
+        }
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(in_text("Please cancel the one we just made.")),
+            Step::Send(tool_call("p1", crate::appointments::PROPOSE, json!({ "start": start, "withdraw": true, "confirmed_by_caller": true }))),
+            Step::Await("toolResponse", 1),
+            Step::Send(model_audio(400)),
+            Step::Send(turn_complete()),
+        ]);
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { persona: true, appointments: Some(session), ..Opts::default() });
+        if !early {
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(fake.count(0, "clientContent"), 1, "the opening only");
+            book.go_on_from(&old.book);
+        }
+        assert!(wait_until(|| fake.count(0, "clientContent") == 2).await, "early={early}: the AI is told");
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "early={early}: the opening plays");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+        let (r, force) = call.hang_up().await;
+        report("calendar_line_back", &fake, &r, force);
+        let sent = fake.of(0, "clientContent");
+        let text = |c: &Value| c["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap_or_default().to_string();
+        let told: Vec<usize> = (0..sent.len()).filter(|i| text(&sent[*i]).contains("The line dropped")).collect();
+        assert_eq!(told, vec![usize::from(!early)], "early={early}: once, before the caller speaks");
+        let note = &sent[told[0]];
+        assert_eq!(note["clientContent"]["turnComplete"], false, "{note}");
+        assert!(text(note).contains(&start) && text(note).contains("booked"), "{note}");
+        let answer = answer_of(&fake, 0);
+        assert_eq!(answer["response"]["status"], "withdrawn", "{answer}");
+        assert!(w.cal.lock().unwrap().events.is_empty());
+    }
+}
+
 fn check_free(start: &str) -> Vec<Step> {
     let mut s = opened();
     s.push(Step::Await("realtimeInput.activityEnd", 1));

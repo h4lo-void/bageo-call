@@ -181,6 +181,16 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CAL_TELL_KEPT = "en/appointments_cal_tell_kept";
     EN_APPOINTMENTS_CAL_ASK_BACK = "en/appointments_cal_ask_back";
     EN_APPOINTMENTS_CAL_UNFINISHED_NOTE = "en/appointments_cal_unfinished_note";
+    /// What the AI is told when it goes on with a call whose line had dropped, and one line
+    /// for each time that came up before that ([`ApptSession::line_back_note`]).
+    EN_APPOINTMENTS_CAL_LINE_BACK_NOTE = "en/appointments_cal_line_back_note";
+    EN_APPOINTMENTS_CAL_LINE_BACK_BOOKED = "en/appointments_cal_line_back_booked";
+    EN_APPOINTMENTS_CAL_LINE_BACK_WAITS = "en/appointments_cal_line_back_waits";
+    EN_APPOINTMENTS_CAL_LINE_BACK_UNCONFIRMED = "en/appointments_cal_line_back_unconfirmed";
+    EN_APPOINTMENTS_CAL_LINE_BACK_NEW_TIME = "en/appointments_cal_line_back_new_time";
+    EN_APPOINTMENTS_CAL_LINE_BACK_MOVED = "en/appointments_cal_line_back_moved";
+    EN_APPOINTMENTS_CAL_LINE_BACK_OFF = "en/appointments_cal_line_back_off";
+    EN_APPOINTMENTS_CAL_LINE_BACK_CANCEL_OPEN = "en/appointments_cal_line_back_cancel_open";
     /// A date and time as it is said.
     ZH_APPOINTMENTS_CAL_SAY_TIME = "zh-TW/appointments_cal_say_time";
     JA_APPOINTMENTS_CAL_SAY_TIME = "ja/appointments_cal_say_time";
@@ -2538,6 +2548,8 @@ pub struct CallAppointments {
     before: std::sync::Mutex<Vec<Arc<std::sync::Mutex<String>>>>,
     /// The line dropped, and the same caller is back on the same record.
     dropped: AtomicBool,
+    /// What the call had come to by then is all in here ([`Self::take_over`]).
+    taken_over: AtomicBool,
 }
 
 /// The call's [`ApptSession`] with a book of nobody's (its own holds this).
@@ -4512,15 +4524,24 @@ impl CallAppointments {
         self.dropped.load(Ordering::SeqCst)
     }
 
-    /// The words of the call from before its line dropped; `now`: where they go since.
-    pub fn words_before(&self, now: &Arc<std::sync::Mutex<String>>) -> Vec<Arc<std::sync::Mutex<String>>> {
-        if !self.goes_on() {
-            return Vec::new();
+    /// The words of the call, part by part in the order they were said: each time its line
+    /// dropped another one began. `given` are those its end came with: of the last part, or
+    /// of one before it (every drop has a wait of its own, and the first to run out ends the
+    /// call).
+    pub fn parts(&self, given: &Arc<std::sync::Mutex<String>>) -> Vec<Arc<std::sync::Mutex<String>>> {
+        let mut all: Vec<Arc<std::sync::Mutex<String>>> = Vec::new();
+        if self.goes_on() {
+            let before = self.before.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            for t in before.iter().chain(self.spoken_into.get().or(self.transcript.get())) {
+                if !all.iter().any(|a| Arc::ptr_eq(a, t)) {
+                    all.push(t.clone());
+                }
+            }
         }
-        let mut all = self.before.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        // No session has taken this over: its own words are the ones from before.
-        all.extend(self.spoken_into.get().or(self.transcript.get()).cloned());
-        all.retain(|t| !Arc::ptr_eq(t, now));
+        // Of a part no session had.
+        if !all.iter().any(|a| Arc::ptr_eq(a, given)) {
+            all.push(given.clone());
+        }
         all
     }
 
@@ -4651,6 +4672,13 @@ impl CallAppointments {
         if nothing_kept {
             self.discard();
         }
+        self.taken_over.store(true, Ordering::SeqCst);
+    }
+
+    /// The session of this goes on with a call whose line had dropped, and what that had
+    /// come to is known: the AI can be told ([`ApptSession::line_back_note`]).
+    pub fn came_back(&self) -> bool {
+        self.taken_over.load(Ordering::SeqCst)
     }
 
     /// `a` is one this call set itself, not one from before it.
@@ -6739,6 +6767,53 @@ impl ApptSession {
             (false, _) => &EN_APPOINTMENTS_PROMPT_NOTE_BODY,
         };
         note_of(body, rule, self.reply, &self.active(), now.naive_local(), &now.format("%:z").to_string())
+    }
+
+    /// The line had dropped and this session goes on with the call: for the AI, which did
+    /// not hear the part before, the times that came of it and how each stands now. Only
+    /// what this call set or changed. None: nothing did, no calendar is looked at, the
+    /// number is hidden, or the call was judged sales / scam.
+    pub fn line_back_note(&self) -> Option<String> {
+        let number = self.calendar.as_ref().and_then(|cal| self.number(cal));
+        if number.is_none() || !self.book.came_back() || self.book.is_discarded() {
+            return None;
+        }
+        let set = self.book.as_they_stand();
+        let b = self.book.book();
+        let lang = self.say_lang(&b.talk);
+        let line = |text: &crate::prompt_book::Text, start: &str, from: &str| {
+            format!("- {}", text.fill(&[("when", &say_stamp(start, lang)), ("start", &start), ("from", &say_stamp(from, lang))]))
+        };
+        let mut lines: Vec<String> = Vec::new();
+        for a in &set {
+            let how = if a.cancel_asked || !a.taken_back.is_empty() {
+                &EN_APPOINTMENTS_CAL_LINE_BACK_CANCEL_OPEN
+            } else if booked_now(a) {
+                &EN_APPOINTMENTS_CAL_LINE_BACK_BOOKED
+            } else if a.time_unconfirmed {
+                &EN_APPOINTMENTS_CAL_LINE_BACK_UNCONFIRMED
+            } else if !a.change_from.is_empty() {
+                &EN_APPOINTMENTS_CAL_LINE_BACK_NEW_TIME
+            } else {
+                &EN_APPOINTMENTS_CAL_LINE_BACK_WAITS
+            };
+            lines.push(line(how, &a.start, &a.change_from));
+        }
+        for (start, _) in b.withdrawn.iter().filter(|(start, _)| !set.iter().any(|a| a.start == *start)) {
+            lines.push(line(&EN_APPOINTMENTS_CAL_LINE_BACK_OFF, start, ""));
+        }
+        let c = &b.changes;
+        for (i, d) in c.done.iter().enumerate().filter(|(i, d)| !c.done[i + 1..].iter().any(|later| later.task == d.task)) {
+            // Moved twice, it was where the first move took it from.
+            let from = c.done[..i].iter().find(|first| first.task == d.task).map_or(&d.start, |first| &first.start);
+            lines.push(match &d.to {
+                Some((to, _)) => line(&EN_APPOINTMENTS_CAL_LINE_BACK_MOVED, to, from),
+                None => line(&EN_APPOINTMENTS_CAL_LINE_BACK_OFF, &d.start, ""),
+            });
+        }
+        let still_asked = |a: &&Ask| a.to.is_none() && !c.done.iter().any(|d| d.task == a.task);
+        lines.extend(c.asks.iter().filter(still_asked).map(|a| line(&EN_APPOINTMENTS_CAL_LINE_BACK_CANCEL_OPEN, &a.start, "")));
+        (!lines.is_empty()).then(|| EN_APPOINTMENTS_CAL_LINE_BACK_NOTE.fill(&[("list", &lines.join("\n"))]))
     }
 
     fn active(&self) -> locale::Active {
@@ -13004,9 +13079,20 @@ impl EarlyTasks {
         }
         let made = self.put(store, call, agreed.as_ref()).await;
         // One more than its number may have got none: a start after a stop sees to it.
-        if agreed.is_some_and(|a| a.each().len() == made.len()) {
-            calls.after_call_tasks(&call.id, made.into_iter().map(|t| t.id).collect()).await;
+        if let Some(agreed) = agreed.filter(|a| a.each().len() == made.len()) {
+            calls.after_call_as_tasked(&call.id, agreed, made.into_iter().map(|t| t.id).collect()).await;
         }
+    }
+
+    /// What they had said yes to and was not done when they hung up is done now
+    /// ([`CallAppointments::finish_agreed`]), and the tasks have it at once, before anything
+    /// else is waited for: a start after a stop goes by them ([`as_tasked`]). The tasks
+    /// first: with none left, nothing of the call would say that one is not wanted.
+    pub async fn finish_agreed(&mut self, store: &TaskStore, calls: &CallStore, call: &CallRecord, book: &Arc<CallAppointments>, words: String) {
+        book.finish_agreed().await;
+        let agreed = book.outcome();
+        self.keep(store, calls, call, agreed.as_ref()).await;
+        calls.keep_after_call(&call.id, agreed, words).await;
     }
 
     pub fn ids(&self) -> Vec<String> {

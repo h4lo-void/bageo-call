@@ -173,3 +173,67 @@ async fn a_write_under_way_when_the_line_drops_is_waited_for() {
     b.c.s.book.settled(TOOL_WAIT).await;
     assert_eq!(b.standing(), vec![at]);
 }
+
+/// The new session has not heard the part before: it is told what came of it, that nobody
+/// said this to it, and nothing of anybody else's.
+#[tokio::test]
+async fn the_ai_is_told_what_the_part_before_came_to() {
+    let (at, theirs) = (next(Weekday::Tue, 10), next(Weekday::Wed, 11));
+    for (mode, stands) in [("direct", "booked"), ("hold", "still to be accepted")] {
+        let (w, rt) = (world("rw").await, usual(mode));
+        let other = w.call_with(&settings("direct"), "0912000002").await;
+        agree(&other, &theirs).await;
+        let c = Call::new(w, &rt, Lang::ZhTw).await;
+        assert_eq!(c.s.line_back_note(), None, "{mode}: nothing dropped");
+        c.caller("我想約時間。");
+        c.ai(&format!("請問是要約{}嗎？", say(&at, Lang::ZhTw)));
+        c.caller("對，沒錯。");
+        propose(&c.s, &at, json!({ "confirmed_by_caller": true, "replaces_previous": false })).await;
+        let b = Back::new(c, &rt).await;
+        let note = b.c.s.line_back_note().unwrap();
+        let line = note.lines().find(|l| l.contains(&at)).unwrap_or_else(|| panic!("{mode}: {note}"));
+        assert!(line.contains(stands) && line.contains(&say(&at, Lang::ZhTw)), "{mode}: {line}");
+        assert!(note.starts_with("[System note, not said by the caller]") && note.contains("never read it out"), "{note}");
+        assert!(!note.contains(&theirs) && !note.contains("0912"), "{mode}: {note}");
+        // Taken off since, it says that.
+        b.caller("剛剛約的那個我要取消。");
+        b.ai(&format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw)));
+        b.caller("對，取消。");
+        let v = b.run(PROPOSE, json!({ "start": at, "withdraw": true, "confirmed_by_caller": true })).await;
+        assert_eq!(v["status"], "withdrawn", "{v}");
+        let note = b.c.s.line_back_note().unwrap();
+        assert!(note.lines().any(|l| l.contains(&at) && l.contains("cancelled")) && !note.contains(stands), "{mode}: {note}");
+        b.c.s.book.discard();
+        assert_eq!(b.c.s.line_back_note(), None, "{mode}: a sales / scam call");
+    }
+}
+
+/// What was done with an appointment from before the call is told too.
+#[tokio::test]
+async fn the_ai_is_told_of_changes_made_before_the_drop() {
+    let (at, to) = (next(Weekday::Tue, 10), next(Weekday::Wed, 11));
+    let c = Call::again(&at, Lang::ZhTw).await;
+    c.goes(&["我想改時間。", &format!("請問是要改到{}，對嗎？", say(&to, Lang::ZhTw)), "對，沒錯。"]);
+    let v = changes::manage(&c.s, "reschedule", json!({ "new_start": to, "confirmed_by_caller": true })).await;
+    assert_eq!(v["status"], "moved", "{v}");
+    let b = Back::new(c, &usual("direct")).await;
+    let note = b.c.s.line_back_note().unwrap();
+    assert!(note.lines().any(|l| l.contains(&to) && l.contains(&say(&at, Lang::ZhTw)) && l.contains("moved")), "{note}");
+}
+
+/// No calendar, or no number: there is no note.
+#[tokio::test]
+async fn without_a_calendar_or_a_number_the_ai_is_told_nothing() {
+    let at = next(Weekday::Tue, 10);
+    let w = world("rw").await;
+    for (caller, calendar) in [(CALLER, true), (CALLER, false), ("", true)] {
+        let session = async || if calendar { w.call_with(&settings("hold"), caller).await } else { ApptSession::for_call(&settings("hold"), caller).unwrap() };
+        let old = session().await;
+        agree(&old, &at).await;
+        old.book.line_dropped();
+        let new = session().await;
+        new.book.go_on_from(&old.book);
+        assert_eq!(new.line_back_note().is_some(), calendar && !caller.is_empty(), "{caller} {calendar}");
+        new.book.discard();
+    }
+}

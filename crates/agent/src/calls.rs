@@ -117,6 +117,10 @@ pub struct CallRecord {
     /// Why Bageo ended it, when it did and said ([`crate::ended_by::why`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_why: Option<String>,
+    /// The line dropped, the same caller was back at once, and the call went on with what
+    /// it had come to ([`ActiveCall::line_back`]): that stands whoever answered after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub went_on: bool,
 }
 
 /// How a call was judged as sales / scam during the call.
@@ -388,6 +392,8 @@ pub struct ActiveCall {
     scam: Option<ScamJudgement>,
     /// Who ended it and why ([`crate::ended_by`]), set as it ends.
     ended_by: Option<(&'static str, Option<&'static str>)>,
+    /// [`CallRecord::went_on`].
+    went_on: bool,
     /// The data the call reads ([`crate::call_snap`]): taken when its record
     /// started, or the ring prewarm's when it adopts that session; kept through
     /// a reconnect and handed to the summary.
@@ -464,6 +470,7 @@ impl ActiveCall {
     pub fn line_back(&mut self) {
         if let Some(book) = &self.appointments {
             book.line_dropped();
+            self.went_on |= book.goes_on();
         }
     }
 
@@ -2591,8 +2598,8 @@ impl CallStore {
         };
         let change = |was: Option<AfterCall>| {
             let had = was.as_ref().map(|w| w.appointment.each()).unwrap_or_default();
-            // One said yes to since has no task yet.
-            let all_had = appointment.each().iter().all(|a| had.iter().any(|h| h.same_as(a)));
+            // One said yes to since, or moved since, has no task yet.
+            let all_had = appointment.each().iter().all(|a| had.iter().any(|h| h.same_as(a) && (&h.start, &h.end) == (&a.start, &a.end)));
             Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks).filter(|_| all_had) })
         };
         self.change_after_call(id, Some(words), change).await;
@@ -2602,6 +2609,12 @@ impl CallStore {
     pub async fn after_call_tasks(&self, id: &str, tasks: Vec<String>) {
         // Nothing is there any more: its end was seen to meanwhile.
         self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { tasks: Some(tasks), ..w } })).await;
+    }
+
+    /// [`Self::after_call_tasks`], and `agreed` is what those are of by now: both at once,
+    /// so a start never finds tasks beside what was agreed to before them.
+    pub async fn after_call_as_tasked(&self, id: &str, agreed: crate::appointments::Appointment, tasks: Vec<String>) {
+        self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { appointment: agreed, read: false, tasks: Some(tasks) } })).await;
     }
 
     /// Call `id` was read and has its tasks; the owner is still to be told of `tasks`.
@@ -3053,6 +3066,7 @@ impl CallStore {
                 call.phone_model = rec.phone_model.clone();
             }
             call.scam = rec.scam.clone();
+            call.went_on = rec.went_on;
             // In progress again (the call list and /live show it so).
             rec.status = "active".to_string();
             rec.ended_at = None;
@@ -3149,6 +3163,7 @@ impl CallStore {
             phone_model: crate::notify::device_model(&crate::canonical_device_serial(serial)).or_else(|| crate::notify::device_model(serial)),
             scam: None,
             ended_by: None,
+            went_on: false,
             snap: crate::call_snap::for_this_call(),
             errand_calls: self.errand_calls.clone(),
         }
@@ -3806,6 +3821,7 @@ impl ActiveCall {
             scam_feedback: None,
             ended_by: self.ended_by.map(|(by, _)| by.to_string()),
             ended_why: self.ended_by.and_then(|(_, why)| why).map(str::to_string),
+            went_on: self.went_on,
         }
     }
 }
@@ -4219,6 +4235,7 @@ mod tests {
             phone_model: None,
             scam: None,
             ended_by: None,
+            went_on: false,
             snap: crate::call_snap::for_this_call(),
             errand_calls: Arc::default(),
         }
@@ -5155,6 +5172,7 @@ mod tests {
             scam_feedback: None,
             ended_by: None,
             ended_why: None,
+            went_on: false,
         };
         let mut transcripts = std::collections::HashMap::new();
         transcripts.insert("abc".into(), "請回撥明天開會".into());

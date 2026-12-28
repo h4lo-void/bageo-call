@@ -414,6 +414,227 @@ async fn a_line_that_dropped_keeps_what_was_agreed_before() {
     }
 }
 
+/// Notes mode does not look at the calendar. The task is still there before the
+/// summary, nobody is told yet, and the summary does not make a second one.
+#[tokio::test]
+async fn a_notes_call_has_its_one_task_before_the_summary() {
+    let w = world("rw").await;
+    let (url, asked, go) = held_service(vec![Some(WRITTEN)]).await;
+    let (state, root) = state_with(&w, &url);
+    state.settings_store.apply_patch(&json!({ "appointment_sms": true, "appointment_calendar": false, "appointment_accept": "hold" })).unwrap();
+    let mut off = settings("hold");
+    off.appointment_calendar = false;
+    let s = appointments::ApptSession::for_call(&off, CALLER).unwrap();
+    agree(&s, &on(2, 10)).await;
+    let record = ended(&state, &s, &[], None).await;
+    ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(SAID.to_string())), Some(s.book.clone()), call_snap::for_this_call());
+    until("the summary is asked for", async || *asked.lock().unwrap() == 1).await;
+    // One lock at a time: a guard lives to the end of its statement.
+    let counts = || {
+        let cal = w.cal.lock().unwrap();
+        (cal.texts.len(), cal.events.len())
+    };
+    let want = vec![(on(2, 10), "pending".to_string())];
+    assert_eq!((standing(&w).await, told(&w).await), (want.clone(), vec![0]));
+    assert_eq!(counts(), (0, 0));
+    go.add_permits(1);
+    until("the notes", async || state.calls.load_notes(&record.id).await.is_some()).await;
+    until("all is seen to", async || !state.calls.wrapping_up()).await;
+    assert_eq!((standing(&w).await, told(&w).await), (want, vec![1]));
+    assert_eq!(counts(), (0, 0));
+    assert!(state.calls.load_notes(&record.id).await.unwrap().appointment.is_some());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The line of `slot`'s call drops, and `caller` is back on the same record at once.
+async fn back_at_once(state: &AppState, slot: ActiveCallSlot, caller: &str) -> ActiveCallSlot {
+    let call = slot.lock().await.take().unwrap();
+    state.call_reattach.park(PHONE, caller, call).await;
+    let slot: ActiveCallSlot = Default::default();
+    assert_eq!(ensure_active_call(state, &slot, PHONE, caller, 16_000, "active").await, EnsureCall::Reattached);
+    slot
+}
+
+/// `s` is the session of `slot`'s call from now on.
+async fn answers(slot: &ActiveCallSlot, s: &appointments::ApptSession) {
+    slot.lock().await.as_mut().unwrap().set_appointments(s.book.clone());
+}
+
+/// Agreed on before the drop, the AI failed after it, and the program is started anew
+/// before the end is read, the call deleted by then or not: it stands, and the owner
+/// is told of it once.
+#[tokio::test]
+async fn what_was_agreed_before_the_drop_outlives_a_failed_ai_and_a_start() {
+    for mode in ["hold", "direct"] {
+        for how in ["start", "stop", "deleted"] {
+            let name = format!("{mode} {how}");
+            let mut w = world("rw").await;
+            let (url, _) = summary_service(vec![Some(WRITTEN.to_string()); 2]).await;
+            let (mut state, root) = state_with(&w, &url);
+            let slot: ActiveCallSlot = Default::default();
+            assert_eq!(ensure_active_call(&state, &slot, PHONE, CALLER, 16_000, "active").await, EnsureCall::Started);
+            let s = w.call(mode).await;
+            answers(&slot, &s).await;
+            agree(&s, &on(2, 10)).await;
+            s.book.follow(Arc::new(std::sync::Mutex::new(SAID.to_string())));
+            let slot = back_at_once(&state, slot, CALLER).await;
+            let again = w.call(mode).await;
+            answers(&slot, &again).await;
+            live_text::started(PHONE, &Arc::new(std::sync::Mutex::new("對方：喂？\n".to_string())));
+            let mut call = slot.lock().await.take().unwrap();
+            call.push_event("persona_ai_fail_hangup");
+            let record = state.calls.finalize(call, "ended").await;
+            drop((s, again));
+            let status = if mode == "hold" { "pending" } else { "booked" };
+            let want = vec![(on(2, 10), status.to_string())];
+            if how == "stop" {
+                keep_calls_for_restart(&state).await;
+                assert_eq!(standing(&w).await, want, "{name}: before the end");
+            }
+            if how == "deleted" {
+                w.reg.unregister_client_sink(PHONE, &w.phone.sink).await;
+                w.reg.set_calendar(PHONE, None).await;
+                anew(&mut state, &mut w, &url);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert_eq!(state.calls.delete_call(&record.id).await, Ok(true), "{name}");
+                w.store.delete_by_call_ids(&std::collections::HashSet::from([record.id.clone()])).await;
+                w.reg.register_client(PHONE.to_string(), w.phone.sink.clone()).await;
+                w.reg.set_calendar(PHONE, Some(crate::phone_calendar::Capability::ReadWrite)).await;
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            } else {
+                anew(&mut state, &mut w, &url);
+                let notes = noted(&state, &record.id).await.unwrap_or_else(|| panic!("{name}: no notes after the start"));
+                assert!(!notes.summary.contains("自動取消預約"), "{name}: {}", notes.summary);
+            }
+            assert_eq!((standing(&w).await, told(&w).await), (want, vec![1]), "{name}");
+            assert_eq!(events(&w), usize::from(mode == "direct"), "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}
+
+/// A new time for an appointment from before the call, agreed on before the drop: the AI
+/// failing after it does not make that a wish that was not done.
+#[tokio::test]
+async fn a_new_time_agreed_on_before_the_drop_stands_when_the_ai_fails() {
+    let w = world("rw").await;
+    let had = w.had("direct", &on(4, 10), "Alex").await;
+    let (url, _) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+    let (state, root) = state_with(&w, &url);
+    let slot: ActiveCallSlot = Default::default();
+    ensure_active_call(&state, &slot, PHONE, CALLER, 16_000, "active").await;
+    let s = w.call_again("hold").await;
+    answers(&slot, &s).await;
+    agree_move(&s, &on(4, 10), &on(5, 11)).await;
+    let slot = back_at_once(&state, slot, CALLER).await;
+    let again = w.call_again("hold").await;
+    answers(&slot, &again).await;
+    let mut call = slot.lock().await.take().unwrap();
+    call.push_event("persona_ai_fail_hangup");
+    let mut record = state.calls.finalize(call, "ended").await;
+    record.tts_bytes = 1;
+    let now = Arc::new(std::sync::Mutex::new("對方：喂？\n".to_string()));
+    ai_talk_tg_summary_now(&state, &record, now, Some(again.book.clone()), call_snap::for_this_call());
+    until("the notes", async || state.calls.load_notes(&record.id).await.is_some()).await;
+    until("all is seen to", async || !state.calls.wrapping_up()).await;
+    assert_eq!(standing(&w).await, vec![(on(4, 10), "booked".to_string()), (on(5, 11), "pending".to_string())]);
+    let a = w.store.get(&had.id).await.unwrap().appointment.unwrap();
+    assert!(a.caller_notes.is_empty(), "{:?}", a.caller_notes);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Whoever rings without a number may be anybody: the record goes on, the appointments of
+/// the one before do not.
+#[tokio::test]
+async fn a_hidden_number_back_at_once_gets_nobodys_appointments() {
+    for caller in ["", CALLER] {
+        let w = world("rw").await;
+        let (state, root) = state_with(&w, "");
+        let slot: ActiveCallSlot = Default::default();
+        assert_eq!(ensure_active_call(&state, &slot, PHONE, caller, 16_000, "active").await, EnsureCall::Started);
+        let s = w.call_with(&settings("hold"), caller).await;
+        answers(&slot, &s).await;
+        s.book.spoken_into(Arc::new(std::sync::Mutex::new(SAID.to_string())));
+        agree(&s, &on(2, 10)).await;
+        assert_eq!(s.book.outcomes().len(), 1);
+        let slot = back_at_once(&state, slot, caller).await;
+        let again = w.call_with(&settings("hold"), caller).await;
+        answers(&slot, &again).await;
+        let known = !caller.is_empty();
+        assert_eq!((again.book.goes_on(), again.book.outcomes().len()), (known, usize::from(known)), "{caller}");
+        assert_eq!(again.book.parts(&Arc::default()).len(), 1 + usize::from(known), "{caller}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// The line drops twice within the wait for the first drop, so the end may come with the
+/// words of any of the parts: they read in the order they were said, each once.
+#[tokio::test]
+async fn the_words_of_a_call_that_dropped_twice_stay_in_order() {
+    let parts = [
+        ("我想約時間剪頭髮", "接聽：喂，你好\n對方：我想約時間剪頭髮\n接聽：好，幫您記下了\n"),
+        ("我還想問停車", "接聽：喂？\n對方：剛剛斷線了，我還想問停車\n接聽：門口可以停\n"),
+        ("又斷了", "接聽：喂？\n對方：又斷了，先這樣，掰掰\n"),
+    ];
+    // (sessions that answered, the part whose words the end comes with)
+    for (sessions, given) in [(2, 0), (2, 1), (2, 2), (3, 0), (3, 1), (3, 2)] {
+        let name = format!("sessions={sessions} given={given}");
+        let w = world("rw").await;
+        let (url, asked) = summary_service(vec![Some(WRITTEN.to_string())]).await;
+        let (state, root) = state_with(&w, &url);
+        let texts = parts.map(|(_, said)| Arc::new(std::sync::Mutex::new(said.to_string())));
+        let mut slot: ActiveCallSlot = Default::default();
+        ensure_active_call(&state, &slot, PHONE, CALLER, 16_000, "active").await;
+        for (n, text) in texts.iter().enumerate() {
+            if n > 0 {
+                slot = back_at_once(&state, slot, CALLER).await;
+            }
+            if n < sessions {
+                let s = w.call("hold").await;
+                s.book.spoken_into(text.clone());
+                answers(&slot, &s).await;
+                if n == 0 {
+                    agree(&s, &on(2, 10)).await;
+                }
+            }
+        }
+        let call = slot.lock().await.take().unwrap();
+        let book = call.appointment_book();
+        let mut record = state.calls.finalize(call, "ended").await;
+        record.tts_bytes = 1;
+        ai_talk_tg_summary_now(&state, &record, texts[given].clone(), book, call_snap::for_this_call());
+        until("the notes", async || state.calls.load_notes(&record.id).await.is_some()).await;
+        until("all is seen to", async || !state.calls.wrapping_up()).await;
+        let sent = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+        let dialogue = state.calls.load_notes(&record.id).await.unwrap().dialogue;
+        let spoken = &parts[..sessions.max(given + 1)];
+        for text in [&sent, &dialogue] {
+            let at: Vec<_> = spoken.iter().map(|(words, _)| text.find(words)).collect();
+            assert!(at.iter().all(Option::is_some) && at.is_sorted(), "{name}: {at:?} {text}");
+            assert!(spoken.iter().all(|(words, _)| dialogue.matches(words).count() == 1), "{name}: {dialogue}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// A time changed since its task was made is one that has no task yet.
+#[tokio::test]
+async fn a_task_of_another_time_does_not_count_for_what_was_agreed() {
+    let w = world("rw").await;
+    let (state, root) = state_with(&w, "");
+    let s = w.call("hold").await;
+    agreed(&s, 1).await;
+    let record = ended(&state, &s, &[], None).await;
+    let agreed = record.appointment.clone().unwrap();
+    state.calls.after_call_tasks(&record.id, vec!["task".into()]).await;
+    for (start, has) in [(agreed.start.clone(), true), (on(2, 13), false)] {
+        let now = appointments::Appointment { start: start.clone(), ..agreed.clone() };
+        state.calls.keep_after_call(&record.id, Some(now), SAID.into()).await;
+        assert_eq!(state.calls.after_calls().await[0].1.tasks.is_some(), has, "{start}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A line that dropped before anything was agreed on: as before, each part by itself.
 #[tokio::test]
 async fn a_line_that_dropped_with_nothing_agreed_starts_over() {

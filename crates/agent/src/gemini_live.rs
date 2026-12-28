@@ -7018,6 +7018,12 @@ pub async fn run_session(
             Err(e) => warn!("Gemini Live new day note failed serial={serial}: {e:#}"),
         }
     }
+    // The line had dropped and this session goes on with the call: the AI is told what the
+    // part it did not hear came to, here or, as with the day, in the pause after the opening.
+    let mut line_back_told = false;
+    if let Some(a) = appt.as_ref().filter(|a| a.book.came_back() && (!greets_kicked || warm_opening_done)) {
+        line_back_told = tell_line_back(&mut sink, a, |note| note, serial).await;
+    }
 
     // Cold path (or warm without kick yet): force first greets after audio is open.
     if !greets_kicked {
@@ -7431,6 +7437,7 @@ pub async fn run_session(
     let mut appt_late: std::collections::VecDeque<crate::appointments::LateAnswer> = std::collections::VecDeque::new();
     let mut appt_late_retry_at: Option<tokio::time::Instant> = None;
     let mut appt_unfinished_retry_at: Option<tokio::time::Instant> = None;
+    let mut line_back_retry_at: Option<tokio::time::Instant> = None;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
     let mut appt_told: Vec<(String, u64)> = Vec::new();
@@ -8157,6 +8164,8 @@ pub async fn run_session(
                         if errand_queue && errand_restate_sent {
                             errand_restate_owed = true;
                         }
+                        // Nor has it what the call had come to before its line dropped.
+                        line_back_told = false;
                         turn_audio.turn_over();
                         out_tx_turn.clear();
                         mute_model_audio = false;
@@ -9287,6 +9296,26 @@ pub async fn run_session(
             lang_notes
                 .flush(&mut sink, serial, switch_note_lang, cantonese, call_region, &mut call_language, can_tell_now)
                 .await;
+        }
+        // The part of the call from before its line dropped, when the AI could not be told
+        // of it before the opening, or is on a new socket: context only, between its turns
+        // and before the caller speaks where that is possible.
+        if !line_back_told
+            && !stall_on
+            && (turns_done > 0 || warm_opening_done || rotations > 0)
+            && !model_generating
+            && !ai_turn_open
+            && !model_turn_pending
+            && !activity_open
+            && !goodbye_pending
+            && tool_open.is_empty()
+            && ivr_since.is_none()
+            && line_back_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
+        {
+            if let Some(a) = appt.as_ref().filter(|a| a.book.came_back()) {
+                line_back_told = tell_line_back(&mut sink, a, |note| in_spoken_language(note, Some(call_language.spoken())), serial).await;
+                line_back_retry_at = (!line_back_told).then(|| tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+            }
         }
         // What the owner told the AI from the phone (live_feed): in the first
         // pause, a turn the AI speaks now — once its own turn has played out
@@ -13089,6 +13118,26 @@ fn talk_now(ai: u64, ai_at_last_caller_turn: u64, caller_turns: u64, caller_talk
         caller: caller_turns + u64::from(caller_talking),
         // A language without wording of its own: English, said in theirs.
         lang: Some(call.lang().unwrap_or(crate::locale::Lang::En)),
+    }
+}
+
+/// This session goes on with a call whose line had dropped: the AI is told what the part it
+/// did not hear came to ([`crate::appointments::ApptSession::line_back_note`]), as a note
+/// that asks for no reply; `worded` adds the call's language. True: told, or nothing to tell.
+async fn tell_line_back(sink: &mut LiveSink, a: &crate::appointments::ApptSession, worded: impl Fn(String) -> String, serial: &str) -> bool {
+    let Some(note) = a.line_back_note() else {
+        return true;
+    };
+    let payload = worded(crate::stall_script::client_note(&note));
+    match send_text_before_deadline(sink, payload, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini line back note send").await {
+        Ok(()) => {
+            info!("Gemini Live told of the part of the call before the line dropped serial={serial} times={}", note.lines().count().saturating_sub(2));
+            true
+        }
+        Err(e) => {
+            warn!("Gemini Live line back note failed serial={serial}: {e:#}");
+            false
+        }
     }
 }
 
