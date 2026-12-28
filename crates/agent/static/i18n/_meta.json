@@ -9677,6 +9677,21 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_appt_cancel_notice": {
+    "where": "Settings, bookings: how far ahead a caller must cancel or change. Shown only while callers may change theirs. English: Cancel ahead",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cancel_none": {
+    "where": "Settings, bookings: the cancel-ahead choice that means no deadline. English: No limit",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_appt_cancel_unit": {
+    "where": "Settings, bookings: the name of the hours-or-days menu beside Cancel ahead, for the screen reader. English: Unit",
+    "who": "the owner",
+    "placeholders": []
+  },
   "f_appt_calendars": {
     "where": "a label or sentence in the console. English: Calendars",
     "who": "the owner",
