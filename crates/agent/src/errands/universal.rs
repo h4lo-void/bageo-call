@@ -743,6 +743,14 @@ pub fn iso_currency(code: &str) -> Option<String> {
     ISO_4217.binary_search(&up.as_str()).ok().map(|_| up)
 }
 
+/// The currency a model's `currency` field names: a code, or the word or sign
+/// of the dong, the rouble, the shekel or the real, which it may hand over as
+/// they were said. "US$" and "dollars" are still asked about.
+fn currency_of_field(said: &str) -> Option<String> {
+    let word = said.trim().to_lowercase();
+    iso_currency(said).or_else(|| currency_named(&word).filter(|_| WHOLE_WORDS.contains(&word.as_str()) || matches!(word.as_str(), "₫" | "₽" | "₪")))
+}
+
 /// Digits after the point of a currency's minor unit.
 pub fn minor_exponent(code: &str) -> u32 {
     match code {
@@ -1463,7 +1471,7 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
     }
     let mut checked: Option<(i64, String)> = None;
     if has_amount {
-        let Some(cur) = p.currency.as_deref().filter(|_| p.currency_explicit).and_then(iso_currency) else {
+        let Some(cur) = p.currency.as_deref().filter(|_| p.currency_explicit).and_then(currency_of_field) else {
             return ProposalVerdict::ClarifyWithCallee(Clarify::Currency);
         };
         match program_total(p) {
@@ -2047,7 +2055,7 @@ impl CheckedQuote {
 
 fn checked_quote(lines: &[&str], q: &Value) -> Option<CheckedQuote> {
     let (line, words) = evidence(lines, Some(q), Side::Callee)?;
-    let currency = q.get("currency").and_then(Value::as_str).and_then(iso_currency);
+    let currency = q.get("currency").and_then(Value::as_str).and_then(currency_of_field);
     let price = |k: &str| q.get(k).and_then(|v| minor_of(v, currency.as_deref().unwrap_or_default()));
     let p = Proposal {
         total_minor: price("total"),
@@ -2754,7 +2762,11 @@ fn amount_mark_end(text: &[char], after: usize) -> usize {
         .filter(|name| {
             let key = name.to_lowercase();
             lower.strip_prefix(&key).is_some_and(|rest| {
-                !name.ends_with(|c: char| c.is_ascii_alphabetic()) || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+                if WHOLE_WORDS.contains(name) {
+                    !rest.starts_with(char::is_alphanumeric)
+                } else {
+                    !name.ends_with(|c: char| c.is_ascii_alphabetic()) || !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+                }
             })
         })
         .map(|name| start + name.chars().count())
@@ -3381,8 +3393,29 @@ const CURRENCY_NAMES: &[(&str, &str)] = &[
     ("₽", "RUB"), ("₴", "UAH"), ("₦", "NGN"), ("円", "JPY"), ("원", "KRW"), ("美元", "USD"), ("美金", "USD"), ("日元", "JPY"), ("日圓", "JPY"), ("日幣", "JPY"),
     ("日币", "JPY"), ("韓元", "KRW"), ("韩元", "KRW"), ("人民幣", "CNY"), ("人民币", "CNY"), ("港幣", "HKD"), ("港币", "HKD"), ("台幣", "TWD"), ("台币", "TWD"),
     ("歐元", "EUR"), ("欧元", "EUR"), ("英鎊", "GBP"), ("英镑", "GBP"), ("泰銖", "THB"), ("泰铢", "THB"), ("บาท", "THB"), ("euro", "EUR"), ("yen", "JPY"),
-    ("يورو", "EUR"), ("यूरो", "EUR"),
+    ("يورو", "EUR"), ("यूरो", "EUR"), ("reais", "BRL"), ("đồng", "VND"), ("vnđ", "VND"),
+    ("руб", "RUB"), ("рубль", "RUB"), ("рубля", "RUB"), ("рубли", "RUB"), ("рублей", "RUB"), ("рублю", "RUB"), ("рублям", "RUB"), ("рублем", "RUB"), ("рублём", "RUB"), ("рублями", "RUB"), ("рублях", "RUB"),
+    ("שקל", "ILS"), ("שקלים", "ILS"), ("ש״ח", "ILS"), ("ש\"ח", "ILS"),
 ];
+
+/// Names of [CURRENCY_NAMES] that are none inside another word ("рубашка",
+/// the weight "משקל").
+const WHOLE_WORDS: &[&str] = &[
+    "reais", "đồng", "vnđ", "руб", "рубль", "рубля", "рубли", "рублей", "рублю", "рублям", "рублем", "рублём", "рублями", "рублях", "שקל", "שקלים", "ש״ח", "ש\"ח",
+];
+/// "đồng" in these is no money: to agree, a clock, a colleague, a uniform, a contract…
+const DONG_WORDS: &[&str] = &[
+    "đồng ý", "đồng hồ", "đồng nghiệp", "đồng phục", "đồng bào", "đồng hành", "đồng đội", "đồng thời", "đồng chí", "đồng hương", "đồng loại", "đồng minh", "đồng bằng", "đồng tình", "đồng cảm", "đồng lòng", "đồng nhất", "đồng dạng", "đồng bộ",
+    "hợp đồng", "cộng đồng", "hội đồng",
+];
+
+/// `low` (lower case) has the currency `name` of [WHOLE_WORDS] as a word.
+fn has_currency_word(low: &str, name: &str) -> bool {
+    if name != "đồng" {
+        return has_words(low, name);
+    }
+    has_words(&DONG_WORDS.iter().fold(low.to_string(), |s, w| s.replace(w, ", ")), name)
+}
 
 /// The one currency `source` names (an ISO code in capitals, or a sign or
 /// word only one currency has); None when it names none or two.
@@ -3390,7 +3423,9 @@ fn currency_named(source: &str) -> Option<String> {
     let mut found: Vec<String> = Vec::new();
     let low = source.to_lowercase();
     for (name, code) in CURRENCY_NAMES {
-        let hit = if name.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        let hit = if WHOLE_WORDS.contains(name) {
+            has_currency_word(&low, name)
+        } else if name.chars().all(|ch| ch.is_ascii_alphabetic()) {
             has_words(source, name) || low.contains(&format!("{name}s"))
         } else if name.ends_with('$') && name.len() > 1 {
             // "US$" is not "S$": a dollar with letters before it is the one they spell.
@@ -3477,7 +3512,7 @@ pub fn country_currency(country: &str) -> Option<String> {
 const MONEY_WORDS: &[&str] = &[
     "$", "¥", "￥", "元", "塊", "块", "圓", "圆", "dollar", "peso", "rupee", "rupia", "real", "reais", "franc", "franken", "krone", "kronor", "krona", "dinar", "dirham",
     "riyal", "rial", "pound", "libra", "دولار", "درهم", "ريال", "دينار", "جنيه", "रुपये", "रुपए", "रु", "預算", "预算", "budget", "presupuesto", "orçamento",
-    "予算", "예산", "ميزانية", "งบ", "बजट", "budżet", "đồng", "vnđ", "руб", "שקל",
+    "予算", "예산", "ميزانية", "งบ", "बजट", "budżet",
 ];
 
 /// `text` is about money: an amount, a currency or a budget, the amount
@@ -3491,7 +3526,13 @@ fn names_money(text: &str) -> bool {
             let w = w.to_lowercase();
             // A name with a sign in it is that name with its sign: as words, "A$"
             // was the "a" of "a bag", "C$" the "c" of "c'est", "AU$" the "au" of "au revoir".
-            if w.chars().all(|c| c.is_ascii_alphabetic()) { has_words(&low, &w) || has_words(&low, &format!("{w}s")) } else { low.contains(&w) }
+            if WHOLE_WORDS.contains(&w.as_str()) {
+                has_currency_word(&low, &w)
+            } else if w.chars().all(|c| c.is_ascii_alphabetic()) {
+                has_words(&low, &w) || has_words(&low, &format!("{w}s"))
+            } else {
+                low.contains(&w)
+            }
         })
 }
 
@@ -3537,9 +3578,20 @@ pub fn money_mentions(text: &str) -> Vec<String> {
         // The longest sign, word or ISO code (in capitals) next to it, in letters.
         let named = |s: &str, orig: &str, end: bool| -> Option<usize> {
             let (s, orig) = if end { (s.trim_end(), orig.trim_end()) } else { (s.trim_start(), orig.trim_start()) };
-            // "đồng" is also in "agree", "clock" and "colleague".
-            let other = !end && ["đồng ý", "đồng hồ", "đồng nghiệp"].iter().any(|w| s.starts_with(w));
-            let hit = |w: &str| if end { s.ends_with(w) } else { s.starts_with(w) && !(other && w == "đồng") };
+            // [WHOLE_WORDS] end where the word does, read past the window; "đồng"
+            // only follows its number.
+            let hit = |w: &str| {
+                if !WHOLE_WORDS.contains(&w) {
+                    return if end { s.ends_with(w) } else { s.starts_with(w) };
+                }
+                if end {
+                    w != "đồng" && s.strip_suffix(w).is_some_and(|r| !r.ends_with(char::is_alphanumeric))
+                } else {
+                    let rest: String = low[j..(j + 24).min(low.len())].iter().collect();
+                    let rest = rest.trim_start();
+                    rest.strip_prefix(w).is_some_and(|r| !r.starts_with(char::is_alphanumeric)) && !(w == "đồng" && DONG_WORDS.iter().any(|d| rest.starts_with(d)))
+                }
+            };
             let words = CURRENCY_NAMES.iter().map(|(n, _)| n.to_lowercase()).chain(MONEY_WORDS.iter().map(|w| w.to_string()));
             let mut best = words.filter(|w| hit(w)).map(|w| w.chars().count()).max();
             let code = if end { orig.rsplit(|ch: char| !ch.is_ascii_alphabetic()).next() } else { orig.split(|ch: char| !ch.is_ascii_alphabetic()).next() };
@@ -3715,46 +3767,75 @@ pub fn names_add_charge(text: &str) -> bool {
     crate::core_pack::words::gemini_live::ADD_CHARGE.iter().any(|w| has_words(&low, &w.to_lowercase()))
 }
 
-/// Words before an "included" word that turn it round, up to three words back
-/// in the same clause ("livraison non comprise", "chưa bao gồm"). An
-/// apostrophe splits its word ("isn't" is "isn" "t").
+/// Words that deny the "included" after them ("livraison non comprise",
+/// "chưa bao gồm"). An apostrophe splits its word ("isn't" is "isn" "t").
 const DENIES: &[&str] = &[
     "not", "no", "non", "never", "without", "isn", "aren", "wasn", "weren", "doesn", "don", "pas", "sans", "sin", "ni", "sem", "não", "nao", "nicht", "kein", "keine", "keinen", "ohne", "не", "без", "לא", "ללא", "בלי", "אינו", "אינה", "אינם", "ليس",
     "ليست", "غير", "لا", "بدون", "không", "chưa", "chẳng", "नहीं", "बिना",
 ];
-/// The same in Chinese, at most three characters before, and what only looks it.
+/// The only words, beside those of a charge ([CHARGE_WORDS]), that may stand
+/// between such a word and what it denies ("is not yet included", "nicht mit
+/// inbegriffen"). Any other means it denied something else ("no problem,
+/// shipping included").
+const BETWEEN: &[&str] = &[
+    "t", "s", "est", "is", "are", "was", "were", "be", "been", "being", "yet", "actually", "necessarily", "really", "completely", "the", "in", "price", "frais", "port", "de", "le", "la", "les", "dans", "prix", "encore", "toujours", "forcément", "être",
+    "está", "esta", "están", "estan", "va", "van", "ha", "sido", "todavía", "aún", "en", "el", "precio", "estão", "ainda", "o", "foi", "ist", "sind", "war", "mit", "im", "preis", "noch", "в", "стоимость", "цену", "был", "была", "было", "были", "có", "được", "là",
+];
+/// The same in Chinese: right before, but for the words of [HAN_BETWEEN].
 const DENIES_HAN: &[char] = &['不', '沒', '没', '未', '非', '無', '无'];
-const AGREES_HAN: &[&str] = &["沒錯", "没错", "沒問題", "没问题"];
-/// Japanese, Korean and Hindi turn it round after the word ("含まれません",
-/// "포함되지 않", "शामिल नहीं").
-const DENIES_AFTER: &[&str] = &["ません", "ない", "지 않", "지않", "안 됩", "안 돼", "안 되", "아니", "아닙", "아님", "नहीं"];
+const HAN_BETWEEN: &[char] = &['有', '會', '会', '被', '是', '在', '內', '内', '都', '算'];
+/// Japanese, Korean and Hindi deny after the word: these right after it, no
+/// word of its own between ("込みで問題ない" denies no "込み").
+const JA_DENIES: &[&str] = &[
+    "ではない", "ではありません", "ではございません", "ではなく", "じゃない", "じゃありません", "じゃなく", "でない", "でなく", "ません", "ない", "ず", "ておりません", "ておらず", "ていません", "ていない", "てはいません", "てはおりません", "てない", "にはなりません", "にはならない", "とはなりません",
+];
+const JA_BETWEEN: &[&str] = &["の価格", "の値段", "の金額", "の料金"];
+const KO_DENIES: &[&str] = &["아니", "아닙", "아님", "안됩", "안돼", "안됨", "안되", "안해", "안했", "지않", "지는않", "되지않", "되지는않", "되진않", "되어있지않", "되어있지는않", "돼있지않", "하지않"];
+const KO_BETWEEN: &[&str] = &["이", "은", "는", "도", "가"];
+const HI_DENIES: &[&str] = &["नहीं"];
+const HI_BETWEEN: &[&str] = &["है", "हैं", "किया गया"];
 
-/// One of the `included` words in `low` (lower case) is said not to be so.
+/// One of the `included` words in `low` (lower case) is itself denied.
 fn denies_included(low: &str, included: &[&str]) -> bool {
     let joined = |s: &str| word_chars(s).into_iter().collect::<String>();
-    let mut low = low.to_string();
-    for yes in AGREES_HAN {
-        low = low.replace(yes, ", ");
-    }
+    // Without spaces or the marks [word_chars] makes spaces of.
+    let compact = |s: &str| word_chars(s).into_iter().filter(|c| *c != ' ').collect::<String>();
+    let denied_after = |after: &str, between: &[&str], denies: &[&str]| {
+        let after = compact(after);
+        let rest = between.iter().find_map(|w| after.strip_prefix(&compact(w))).unwrap_or(&after);
+        denies.iter().any(|no| rest.starts_with(&compact(no)) || after.starts_with(&compact(no)))
+    };
+    let denied_before = |before: &str| {
+        let word = before
+            .split_whitespace()
+            .rev()
+            .take(6)
+            .find(|t| DENIES.iter().any(|no| joined(no) == *t) || !BETWEEN.iter().chain(CHARGE_WORDS).any(|w| joined(w) == *t));
+        let spaced = word.is_some_and(|t| DENIES.iter().any(|no| joined(no) == t));
+        let han = before.trim_end().trim_end_matches(HAN_BETWEEN).ends_with(DENIES_HAN);
+        // Thai "ไม่" has no space before what it denies.
+        let mut thai = compact(before);
+        for w in ["ได้", "ใช่", "ถูก", "มี"] {
+            if let Some(cut) = thai.strip_suffix(&compact(w)) {
+                thai = cut.to_string();
+            }
+        }
+        // "불포함", "미포함" are one word; "안" and "못" stand before it.
+        let korean = ["불", "미"].iter().any(|no| before.strip_suffix(no).is_some_and(|r| r.is_empty() || r.ends_with(' ')))
+            || matches!(before.split_whitespace().next_back(), Some("안" | "못"));
+        spaced || han || thai.ends_with(&compact("ไม่")) || korean
+    };
     let clauses = low.split(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | '，' | '。' | '；' | '：' | '！' | '？' | '、' | '،' | '؛' | '।' | '\n'));
     clauses.into_iter().any(|clause| {
         let clause = joined(clause);
         included.iter().map(|w| joined(w)).filter(|w| !w.is_empty()).any(|w| {
             clause.match_indices(w.as_str()).any(|(at, _)| {
                 let (before, after) = (&clause[..at], &clause[at + w.len()..]);
-                let tail = |n: usize| before.chars().rev().take(n).collect::<Vec<_>>();
-                let near = before.split_whitespace().rev().take(3).any(|t| DENIES.iter().any(|no| joined(no) == t));
-                let han = tail(3).iter().any(|c| DENIES_HAN.contains(c));
-                // Thai "ไม่" has no space before what it denies.
-                let thai = tail(10).into_iter().rev().collect::<String>().contains(&joined("ไม่"));
-                let korean = ["불", "미", "안", "못"].iter().any(|no| before.trim_end().ends_with(no));
-                let next: String = after.chars().take(8).collect();
-                near || han || thai || korean || DENIES_AFTER.iter().any(|no| next.contains(&joined(no)))
+                denied_before(before) || denied_after(after, JA_BETWEEN, JA_DENIES) || denied_after(after, KO_BETWEEN, KO_DENIES) || denied_after(after, HI_BETWEEN, HI_DENIES)
             })
         })
     })
 }
-
 /// `text` says what it names is already in the price ("含運費", "including
 /// shipping"), and nothing in it that is left out or comes on top.
 pub fn says_all_included(text: &str) -> bool {
@@ -3792,7 +3873,8 @@ fn grouped(digits: &str) -> String {
 /// [money_mentions] for words whose lower case is longer: the numbers alone.
 fn money_mentions_plain(text: &str) -> Vec<String> {
     let low = text.to_lowercase();
-    if MONEY_WORDS.iter().any(|w| low.contains(w)) || CURRENCY_NAMES.iter().any(|(n, _)| low.contains(&n.to_lowercase())) {
+    let named = |n: &str| if WHOLE_WORDS.contains(&n) { has_currency_word(&low, n) } else { low.contains(&n.to_lowercase()) };
+    if MONEY_WORDS.iter().any(|w| low.contains(w)) || CURRENCY_NAMES.iter().any(|(n, _)| named(n)) {
         let c: Vec<char> = text.chars().collect();
         let mut out = Vec::new();
         let mut i = 0;
@@ -4280,7 +4362,7 @@ pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
     let ask = OwnerAsk {
         why: OwnerWhy::NotAuthorized,
         total_minor: program_total(p).ok().flatten(),
-        currency: p.currency.as_deref().and_then(iso_currency).unwrap_or_default(),
+        currency: p.currency.as_deref().and_then(currency_of_field).unwrap_or_default(),
         limit_id: String::new(),
         missing: Vec::new(),
     };
@@ -4695,6 +4777,111 @@ mod tests {
         }
     }
 
+    /// Only a word that denies "included" itself takes it back, not one that
+    /// denies something else in the same breath.
+    #[test]
+    fn only_a_denial_of_included_takes_it_back() {
+        let mut wrong = Vec::new();
+        for said in [
+            "4500円、送料込みで問題ない",
+            "4500円です、送料込みなので大丈夫ですし問題ありません",
+            "45,000원, 배송비 포함, 문제 아닙니다",
+            "45,000원 배송비 포함 문제 아닙니다",
+            "45,000원 배송비 포함 문제없습니다",
+            "$45 no problem shipping included",
+            "45 euros no hay problema envío incluido",
+            "45 euros pas de souci livraison comprise",
+            "45 Euro kein Problem inklusive Versand",
+            "45 euros sem problema frete incluído",
+            "80₽ без проблем доставка включена",
+            "80 đồng không vấn đề đã bao gồm",
+            "總共 80 元沒問題含運費",
+        ] {
+            if !says_all_included(said) {
+                wrong.push(format!("included, read as not: {said}"));
+            }
+        }
+        for said in [
+            "45 euros, livraison non comprise",
+            "45 euros, la livraison n'est pas encore comprise",
+            "45 Euro, Versand nicht inbegriffen",
+            "45 Euro, Versand ist nicht mit inbegriffen",
+            "$45, shipping not included",
+            "$45, shipping isn't yet included",
+            "$45, no shipping included",
+            "45 euros, el envío no está incluido",
+            "45 euros, o frete não está incluso",
+            "80 元，運費沒有包含",
+            "80 元，运费未包含在内",
+            "4500円、送料込みではない",
+            "4500円、送料込みじゃないです",
+            "4500円、送料込みではございません",
+            "4500円、送料は含まれてはいません",
+            "4500円、送料込みの価格ではありません",
+            "45,000원, 배송비 포함 안 됨",
+            "45,000원, 배송비는 포함되지 않습니다",
+            "45,000원, 배송비 포함이 아닙니다",
+            "45,000원, 배송비 미포함",
+            "80 บาท ยังไม่ได้รวมค่าส่ง",
+            "80 đồng, phí vận chuyển chưa có bao gồm",
+            "₹80 shipping शामिल है नहीं",
+        ] {
+            if says_all_included(said) {
+                wrong.push(format!("not included, read as included: {said}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// "руб", "שקל" and "đồng" are money only as words of their own, and each
+    /// names its currency.
+    #[test]
+    fn currency_words_are_whole_words_with_their_currency() {
+        let mut wrong = Vec::new();
+        for said in [
+            "5 рубашек", "новая рубашка за 5", "рубеж 5", "המשקל כבד 5", "משקל 5", "5 משקלים",
+            "5 đồng phục", "5 đồng bào", "5 đồng hành", "5 đồng đội", "3 đồng ý kiến", "2 đồng hồ", "2 đồng nghiệp", "hợp đồng 5 năm",
+        ] {
+            if !money_mentions(said).is_empty() || currency_named(said).is_some() {
+                wrong.push(format!("no money: {said}: {:?} {:?}", money_mentions(said), currency_named(said)));
+            }
+        }
+        for said in ["рубашка", "המשקל כבד", "tôi đồng ý"] {
+            if names_new_price(said, &[]) {
+                wrong.push(format!("no price: {said}"));
+            }
+        }
+        for (said, code) in [
+            ("500 đồng", "VND"), ("500 vnđ", "VND"), ("500 ₫", "VND"), ("80 руб.", "RUB"), ("80 рубль", "RUB"), ("80 рубля", "RUB"), ("80 рублей", "RUB"), ("80 рублях", "RUB"), ("80 ₽", "RUB"),
+            ("80 שקל", "ILS"), ("80 שקלים", "ILS"), ("80 ש״ח", "ILS"), ("80 ₪", "ILS"), ("50 reais", "BRL"),
+        ] {
+            if money_mentions(said).is_empty() || currency_named(said).as_deref() != Some(code) {
+                wrong.push(format!("{code}: {said}: {:?} {:?}", money_mentions(said), currency_named(said)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The owner's limit of 500000 VND against a price said in "đồng".
+    #[test]
+    fn a_limit_in_dong_holds_a_price_said_in_dong() {
+        let _on = testing::may_decide();
+        let reply = json!({"limits": [{"kind": "money", "source": "tối đa 500000 đồng", "amount": "500000", "currency": "VND", "scope": "total", "strict": false}], "actions": [], "public_task": ""}).to_string();
+        let terms = parse_terms(&reply, "Đặt hai hộp, tối đa 500000 đồng", "US").unwrap();
+        let mut b = gift(false);
+        b.limits[0].kind = terms.limits[0].kind.clone();
+        let quoted = |total: i64| {
+            let p = Proposal::from_tool_args(&json!({"total": total, "currency": "đồng"}), "p1", 3, 1);
+            let mut o = offer(p.total_minor, "");
+            o.currency = p.currency;
+            o.currency_explicit = true;
+            evaluate_proposal(&b, &o)
+        };
+        assert_eq!(quoted(450000), ProposalVerdict::Allow { total_minor: Some(450000) });
+        let over = quoted(550000);
+        assert_eq!(why(&over), Some(OwnerWhy::OverLimit), "{over:?}");
+    }
+
     #[test]
     fn iso_list_is_sorted_and_known_codes_read() {
         assert!(ISO_4217.windows(2).all(|w| w[0] < w[1]));
@@ -5101,7 +5288,7 @@ mod tests {
             // The model left the code out: the words after the number still name another money.
             ("Pide dos cajas, máximo 900 pesos mexicanos", "máximo 900 pesos mexicanos", "900", "", "US", ("", 90000)),
             ("訂兩盒，最多 45 加幣", "最多 45 加幣", "45", "", "US", ("", 4500)),
-            ("Đặt hai hộp, tối đa 500 đồng", "tối đa 500 đồng", "500", "", "US", ("", 50000)),
+            ("Đặt hai hộp, tối đa 500 đồng", "tối đa 500 đồng", "500", "", "US", ("VND", 500)),
             // A word the local currency goes by, whatever the model made of it.
             ("訂兩盒，最多 300 元", "最多 300 元", "300", "CNY", "TW", ("TWD", 30000)),
             ("訂兩盒，最多 200 巴西雷亞爾", "最多 200 巴西雷亞爾", "200", "BRL", "BR", ("BRL", 20000)),
