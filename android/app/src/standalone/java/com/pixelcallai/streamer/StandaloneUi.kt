@@ -152,6 +152,12 @@ class StandaloneUi(private val activity: Activity) {
         }
     }
 
+    private val holdListener = Runnable {
+        activity.runOnUiThread {
+            if (!activity.isDestroyed) pushNativeState()
+        }
+    }
+
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (activity.isDestroyed) return
@@ -266,6 +272,7 @@ class StandaloneUi(private val activity: Activity) {
         PhoneModeManager.reconcileLocalMirror(activity)
         PhoneModeManager.addListener(modeListener)
         PhoneModeManager.addResultListener(resultListener)
+        PhoneModeManager.addHoldListener(holdListener)
         if (Prefs.isAiCallEnabled(activity) && hasRequiredPerms()) {
             val screeningHeld =
                 activity.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
@@ -288,6 +295,7 @@ class StandaloneUi(private val activity: Activity) {
     fun onPause() {
         PhoneModeManager.removeListener(modeListener)
         PhoneModeManager.removeResultListener(resultListener)
+        PhoneModeManager.removeHoldListener(holdListener)
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(backPollRunnable)
     }
@@ -978,6 +986,7 @@ class StandaloneUi(private val activity: Activity) {
             .put("mode", mode)
             .put("ai_enabled", ai)
             .put("switching", switching)
+            .put("boot_wait", PhoneModeManager.isBootHolding())
             .put("mode_error", errText)
             .put("mode_error_code", errCode)
             .put("mode_error_arg", errArg)
@@ -1709,7 +1718,7 @@ class StandaloneUi(private val activity: Activity) {
     }
 
     private fun startModeSwitch(target: String) {
-        PhoneModeManager.requestSwitch(
+        PhoneModeManager.requestSwitchAfterBoot(
             activity,
             target,
             callBusy = !PhoneModeManager.isPhoneIdle(activity),
@@ -1717,8 +1726,15 @@ class StandaloneUi(private val activity: Activity) {
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 if (result.ok && result.mode == Prefs.PHONE_MODE_AI && hasRequiredPerms()) {
-                    DialerRoleHelper.ensureRoles(activity)
+                    val settled = DialerRoleHelper.ensureRoles(activity)
                     CallAudioService.ensureArmed(activity)
+                    if (!settled && PhoneModeManager.withinBootWindow()) {
+                        PhoneModeManager.watchDialerAfterBoot(activity) {
+                            activity.runOnUiThread {
+                                if (!activity.isDestroyed) pushNativeState()
+                            }
+                        }
+                    }
                 }
                 pushNativeState()
                 refreshSoon()

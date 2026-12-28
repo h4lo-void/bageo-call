@@ -44,26 +44,32 @@ object DialerRoleHelper {
         }
     }
 
-    fun ensureRoles(context: Context) {
+    /**
+     * True when this app is the default phone app, or when it should not take that role.
+     * False when the role commands ran but the phone app has not settled yet: right after
+     * boot that only used to be a log line, so the screen can say the phone is still starting.
+     */
+    fun ensureRoles(context: Context): Boolean {
         if (!Prefs.isAiCallEnabled(context)) {
             Log.i(TAG, "normal phone mode: leave the phone app alone")
-            return
+            return true
         }
         // The app's copy still says AI while the script makes the phone a normal phone:
         // taking the phone app role back now would fight that script.
         if (!PhoneModeManager.mayTakePhoneRoles(context)) {
             Log.i(TAG, "switching to (or already) a normal phone: leave the phone app alone")
-            return
+            return true
         }
         synchronized(rootLock) {
-            if (!tryRootRoles(context)) return
+            if (!tryRootRoles(context)) return false
             suspendCompetingDialerUi(context)
         }
         if (isDefaultDialer(context)) {
             Log.i(TAG, "already default dialer")
-            return
+            return true
         }
         Log.w(TAG, "not default dialer yet; root/role may still settle")
+        return false
     }
 
     /** Held while [ensureRoles] runs its root commands. */
