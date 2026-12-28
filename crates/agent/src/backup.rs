@@ -3853,8 +3853,10 @@ mod tests {
     #[test]
     fn a_backup_of_the_errands_keeps_no_detail_given_only_for_one_errand() {
         let (ra, rb) = (temp_root("errand-private-a"), temp_root("errand-private-b"));
-        std::fs::write(ra.join("errands.json"), serde_json::to_vec(&errand_with_private_details()).unwrap()).unwrap();
+        // Opening the store now writes a retired private value off the disk.
+        // This test is about the backup, so the file is written after that.
         let a = state_at(&ra);
+        std::fs::write(ra.join("errands.json"), serde_json::to_vec(&errand_with_private_details()).unwrap()).unwrap();
         let disk = std::fs::read_to_string(ra.join("errands.json")).unwrap();
         assert!(disk.contains("SYNTH-ID-9K2") && disk.contains("1990-01-02"), "the control: the saved errand has them");
         let out = ra.join("errands-backup.zip");
@@ -3866,6 +3868,7 @@ mod tests {
             assert!(!has(&all, private), "{private} is in the backup");
         }
         assert!(has(&all, "e-bkp") && !has(&all, "checklist"), "the errand stays in the backup");
+        assert!(std::fs::read_to_string(ra.join("errands.json")).unwrap().contains("SYNTH-ID-9K2"), "the backup does not rewrite the source");
 
         let mut z = ZipIn::open(File::open(&out).unwrap()).unwrap();
         let name = z.entries.keys().find(|n| n.ends_with("errands.json")).cloned().expect("errands.json in the backup");
@@ -3993,8 +3996,10 @@ mod tests {
         body["errands"][1]["task"] = json!("keep UNREADABLE-MARKER");
         let path = root.join("errands.json");
         let original = serde_json::to_vec(&body).unwrap();
-        std::fs::write(&path, &original).unwrap();
+        // Opening the store would set the unreadable record aside and rewrite
+        // the readable ones. The backup itself must not do that.
         let state = state_at(&root);
+        std::fs::write(&path, &original).unwrap();
         let out = root.join("keep.zip");
         let held = write_backup(&Layout::of(&state), b"{}", File::create(&out).unwrap(), Kind::Export, &["errands"], Local::now()).unwrap();
         assert_eq!(held, ["errands"]);
