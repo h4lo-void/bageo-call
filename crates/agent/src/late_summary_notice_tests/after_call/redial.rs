@@ -446,6 +446,40 @@ async fn a_notes_call_has_its_one_task_before_the_summary() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The AI's own call, a call-back or an errand, that agreed to a time makes no task before
+/// it is read. Stopped by then, the start finds the time all the same, and tells of it.
+#[tokio::test]
+async fn a_time_agreed_on_a_call_of_the_ais_own_outlives_a_stop() {
+    let mut wrong = Vec::new();
+    for (mode, status) in [("hold", "pending"), ("direct", "booked")] {
+        for events_of_call in [&["ai_callback"][..], &["ai_callback", "ai_errand"]] {
+            let name = format!("{mode} {events_of_call:?}");
+            let mut w = world("rw").await;
+            let (silent, asked) = silent_service().await;
+            let (url, _) = summary_service(vec![Some(WRITTEN.to_string()); 2]).await;
+            let (mut state, root) = state_with(&w, &silent);
+            let s = w.call(mode).await;
+            agreed(&s, 1).await;
+            let record = ended(&state, &s, events_of_call, None).await;
+            if events_of_call.contains(&errands::ERRAND_EVENT) {
+                // Without its errand the words of one go to no model.
+                state.errands.insert(errands::Errand { id: "errand".into(), number: CALLER.into(), record_id: record.id.clone(), ..Default::default() });
+            }
+            being_read(&state, &s, &record, &asked).await.shutdown_background();
+            drop(s);
+            assert!(w.store.list(0).await.is_empty(), "{name}: none before it is read");
+            anew(&mut state, &mut w, &url);
+            assert!(noted(&state, &record.id).await.is_some(), "{name}: no notes after the start");
+            let now = (standing(&w).await, told(&w).await, events(&w));
+            if now != (vec![(on(2, 10), status.to_string())], vec![1], usize::from(mode == "direct")) {
+                wrong.push(format!("{name}: (tasks, told, events) {now:?}"));
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The line of `slot`'s call drops, and `caller` is back on the same record at once.
 async fn back_at_once(state: &AppState, slot: ActiveCallSlot, caller: &str) -> ActiveCallSlot {
     let call = slot.lock().await.take().unwrap();

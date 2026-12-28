@@ -10036,7 +10036,13 @@ fn ai_talk_tg_summary_with(
                 // They said yes and were gone before the AI could set it.
                 if !(scam_call || ai_missed || ai_silent) {
                     book.of_call(&call_id);
-                    early.finish_agreed(&task_store, &calls, &call_record, book, said_so_far(&live_transcript)).await;
+                    if books {
+                        early.finish_agreed(&task_store, &calls, &call_record, book, said_so_far(&live_transcript)).await;
+                    } else {
+                        // No task before it is read, and none noted as made.
+                        book.finish_agreed().await;
+                        calls.keep_after_call(&call_id, book.outcome(), said_so_far(&live_transcript)).await;
+                    }
                     book.keep_left_open(&caller_words(&live_transcript)).await;
                 }
                 // A time sent back for the caller's yes that they hung up on is kept, marked unconfirmed.
