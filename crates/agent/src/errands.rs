@@ -2164,19 +2164,98 @@ fn sim_matches(want_sub: Option<i64>, want_country: &str, sub_id: Option<i64>, c
     sub_ok && country_ok
 }
 
-#[derive(Deserialize, Default)]
-struct ErrandFile {
-    #[serde(default)]
-    #[serde(deserialize_with = "read_saved_errands")]
-    errands: Vec<Errand>,
+/// One record from a saved errands file, after retired private fields are removed.
+struct SavedRow {
+    errand: Option<Errand>,
+    /// Set when `errand` is None: the JSON, so a backup can keep the record.
+    raw: Option<Value>,
 }
 
-fn read_saved_errands<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Errand>, D::Error> {
-    let mut rows = Vec::<Value>::deserialize(d)?;
-    for row in &mut rows {
-        drop_saved_checklist(row);
+/// The errands in `raw`. None: not JSON, or no `errands` array. The bool is
+/// true when a retired private value was removed from a record.
+fn saved_rows(raw: &[u8]) -> Option<(Vec<SavedRow>, bool)> {
+    let value: Value = serde_json::from_slice(raw).ok()?;
+    let rows = value.get("errands")?.as_array()?;
+    let mut stripped = false;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cleaned = row.clone();
+        drop_saved_checklist(&mut cleaned);
+        if cleaned != *row {
+            stripped = true;
+        }
+        match serde_json::from_value::<Errand>(cleaned.clone()) {
+            Ok(errand) => out.push(SavedRow { errand: Some(errand), raw: None }),
+            // The error can quote the record. It is not logged.
+            Err(_) => out.push(SavedRow { errand: None, raw: Some(cleaned) }),
+        }
     }
-    rows.into_iter().map(|row| serde_json::from_value(row).map_err(serde::de::Error::custom)).collect()
+    Some((out, stripped))
+}
+
+struct LoadedErrands {
+    errands: Vec<Errand>,
+    /// False: the file could not be read nor moved aside; nothing may be written over it.
+    writable: bool,
+    /// A retired private value was removed from a record that was read.
+    stripped: bool,
+    /// Records that did not read. The original file was moved aside when this
+    /// is greater than zero and `writable` is true.
+    skipped: usize,
+}
+
+/// Move `path` aside the way [`read_json`] does. True when it moved. `problem`
+/// must not quote a record.
+fn park_unreadable(path: &Path, problem: &str, empty: bool) -> bool {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let aside = path.with_file_name(format!("{stem}.unreadable-{}.json", chrono::Utc::now().format("%Y%m%d-%H%M%S")));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => {
+            if empty {
+                warn!("errands: {} {problem}; moved to {} and starting empty", path.display(), aside.display());
+            } else {
+                warn!("errands: {} {problem}; moved to {}", path.display(), aside.display());
+            }
+            true
+        }
+        Err(e) => {
+            warn!(
+                "errands: {} {problem} and could not be moved aside ({e}): nothing is saved until the file is fixed",
+                path.display()
+            );
+            false
+        }
+    }
+}
+
+/// The errands in `path`. A missing file is empty. A file that is not JSON, or
+/// has no errands array, is moved aside and starts empty ([`read_json`]). One
+/// record that does not read is left out, the others are kept, and the original
+/// file is moved aside first so a later save cannot overwrite that record.
+fn load_errands(path: &Path) -> LoadedErrands {
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return LoadedErrands { errands: Vec::new(), writable: true, stripped: false, skipped: 0 };
+        }
+        Err(e) => {
+            let problem = format!("cannot be read ({e})");
+            let writable = park_unreadable(path, &problem, true);
+            return LoadedErrands { errands: Vec::new(), writable, stripped: false, skipped: 0 };
+        }
+        Ok(b) => b,
+    };
+    let Some((rows, stripped)) = saved_rows(&bytes) else {
+        let writable = park_unreadable(path, "is not an errands file", true);
+        return LoadedErrands { errands: Vec::new(), writable, stripped: false, skipped: 0 };
+    };
+    let skipped = rows.iter().filter(|r| r.errand.is_none()).count();
+    let errands = rows.into_iter().filter_map(|r| r.errand).collect();
+    if skipped > 0 {
+        let problem = format!("skipped {skipped} unreadable records");
+        let writable = park_unreadable(path, &problem, false);
+        return LoadedErrands { errands, writable, stripped, skipped };
+    }
+    LoadedErrands { errands, writable: true, stripped, skipped: 0 }
 }
 
 /// Strip retired data before an errand enters the store or a backup.
@@ -2297,10 +2376,54 @@ struct ErrandFileRef<'a> {
     errands: &'a [Errand],
 }
 
+/// Errands taken from a backup file.
+pub struct CopiedErrands {
+    pub bytes: Vec<u8>,
+    /// Records that did not read. Not their contents.
+    pub skipped: usize,
+}
+
+fn copied_from(rows: Vec<SavedRow>, keep_unreadable: bool) -> Option<CopiedErrands> {
+    let skipped = rows.iter().filter(|r| r.errand.is_none()).count();
+    let bytes = if keep_unreadable && skipped > 0 {
+        let mut mixed = Vec::with_capacity(rows.len());
+        for row in rows {
+            let value = match row.errand {
+                Some(errand) => serde_json::to_value(&errand).ok()?,
+                None => row.raw.unwrap_or(Value::Null),
+            };
+            mixed.push(value);
+        }
+        serde_json::to_vec_pretty(&json!({ "errands": mixed })).ok()?
+    } else {
+        let list: Vec<Errand> = rows.into_iter().filter_map(|row| row.errand).collect();
+        serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()?
+    };
+    Some(CopiedErrands { bytes, skipped })
+}
+
+/// Sanitized errands for a restore. None: not JSON, or no errands array. A
+/// record that does not read is left out of the bytes and counted in
+/// [`CopiedErrands::skipped`].
+pub fn backup_copy_counted(raw: &[u8]) -> Option<CopiedErrands> {
+    let (rows, _) = saved_rows(raw)?;
+    copied_from(rows, false)
+}
+
 /// Serialize the current errands format when reading or writing a backup.
+/// None: not JSON, or no errands array. A record that does not read is left out.
 pub fn backup_copy(raw: &[u8]) -> Option<Vec<u8>> {
-    let list = serde_json::from_slice::<ErrandFile>(raw).ok()?.errands;
-    serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).ok()
+    backup_copy_counted(raw).map(|copied| copied.bytes)
+}
+
+/// Bytes to put in a new backup. Readable records are sanitized. A record that
+/// does not read is kept as its JSON, with retired private fields removed when
+/// they can be seen, so the backup does not drop the owner's data. This does
+/// not write the file the bytes were read from. None: not JSON, or no errands
+/// array (the caller leaves that file out, as before).
+pub fn backup_archive_copy(raw: &[u8]) -> Option<CopiedErrands> {
+    let (rows, _) = saved_rows(raw)?;
+    copied_from(rows, true)
 }
 
 fn fold_private(s: &str) -> String {
@@ -2337,10 +2460,13 @@ impl ErrandStore {
     /// The errands in `path`. One that was still under way when the agent
     /// stopped is over: failed (`agent_restarted`), to be tried again by hand;
     /// a scheduled one still waits for its time, and a redialing one goes on.
-    /// An unreadable file is kept aside ([`read_json`]).
+    /// An unreadable file, or one record that does not read, is kept aside
+    /// ([`load_errands`]). A retired private value removed on read is written
+    /// back once; a failed write does not stop startup.
     pub fn open(path: PathBuf, sims: Arc<SimBook>) -> Arc<Self> {
-        let (file, writable) = read_json::<ErrandFile>(&path, "errands");
-        let mut list = file.unwrap_or_default().errands;
+        let loaded = load_errands(&path);
+        let (writable, stripped, skipped) = (loaded.writable, loaded.stripped, loaded.skipped);
+        let mut list = loaded.errands;
         let w = words(locale::notify_lang());
         let mut stopped = 0;
         let mut resumed = 0;
@@ -2377,7 +2503,11 @@ impl ErrandStore {
             wake: tokio::sync::Notify::new(),
             local_notice_wait: AtomicBool::new(false),
         });
-        if stopped + resumed > 0 && store.writable {
+        // Also when a private value was removed, or unreadable records were set
+        // aside: the file on disk must not keep the value, and must not be the
+        // only copy of the records that could be read. A failed write does not
+        // stop startup.
+        if (stopped + resumed > 0 || stripped || skipped > 0) && store.writable {
             if stopped > 0 {
                 warn!("errands under way when the agent stopped: {stopped}, marked failed (agent_restarted)");
             }
@@ -2407,8 +2537,8 @@ impl ErrandStore {
     /// `agent_restarted`; a scheduled one cancelled, `restored`): a restored
     /// errand never dials by itself. How many.
     pub fn reload(&self) -> usize {
-        let (file, _) = read_json::<ErrandFile>(&self.path, "errands");
-        let mut list = file.unwrap_or_default().errands;
+        let loaded = load_errands(&self.path);
+        let mut list = loaded.errands;
         let w = words(locale::notify_lang());
         let plan_w = plan::words(locale::notify_lang());
         let restored = plan_w.restored.as_ref();
@@ -2427,7 +2557,8 @@ impl ErrandStore {
             e.result = Some(Outcome { outcome: outcome.to_string(), summary: summary.to_string(), ..Default::default() });
         }
         let n = list.len();
-        if self.writable {
+        // A file that could not be moved aside is not written over, here or at start.
+        if self.writable && loaded.writable {
             let body = serde_json::to_vec_pretty(&ErrandFileRef { errands: &list }).unwrap_or_default();
             if let Err(e) = write_atomic(&self.path, &body) {
                 warn!("errands not saved: {e:#}");
@@ -8395,6 +8526,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// Before this change, reading a file with a retired private value only
+    /// stripped it in memory. The value stayed on disk until the next change
+    /// wrote the file, so this test failed: after open, the file still contained
+    /// SYNTH-ID-4M8.
+    #[test]
+    fn a_retired_private_value_is_gone_from_disk_after_the_file_is_read() {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [{
+            "id": "old", "status": "done", "task": "Ask about the invoice",
+            "checklist": {"items": [{"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH-ID-4M8", "norm": "SYNTH-ID-4M8"}}]}
+        }]});
+        std::fs::write(&path, raw.to_string()).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("SYNTH-ID-4M8"), "the control: the file has it");
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        assert_eq!(store.get("old").map(|e| e.task), Some("Ask about the invoice".to_string()));
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!disk.contains("SYNTH-ID-4M8"), "still on disk after read: {disk}");
+        assert!(!disk.contains("checklist"), "{disk}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// An errand from before briefs keeps the details its owner gave, without
     /// the one-time ones, for its next dial; one with a brief needs none.
     #[test]
@@ -9797,6 +9951,37 @@ mod tests {
         // The new files are written next to them.
         assert_eq!(ErrandStore::open(path, SimBook::in_memory()).get("e-new").map(|e| e.status), Some(DONE.to_string()));
         assert_eq!(SimBook::open(sims).of("pixel-1"), vec![(1, "tw".to_string())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, one record that did not read failed the whole file.
+    /// open moved it aside and loaded nothing, so this test failed: the two
+    /// readable errands were not in the store.
+    #[test]
+    fn an_unreadable_errand_is_skipped_and_the_file_is_kept_aside() {
+        let root = temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("errands.json");
+        let raw = json!({"errands": [
+            {"id": "e-one", "task": "Ask the hours", "number": "0223456701", "status": "done", "name": "North Clinic"},
+            {"id": "bad-row", "task": "UNREADABLE-MARKER", "attempts": []},
+            {"id": "e-two", "task": "Book a table", "number": "0223456702", "status": "done", "name": "South Cafe"},
+        ]});
+        let original = serde_json::to_vec(&raw).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let store = ErrandStore::open(path.clone(), SimBook::in_memory());
+        let one = store.get("e-one").expect("the first errand");
+        let two = store.get("e-two").expect("the third errand");
+        assert_eq!((one.task.as_str(), one.number.as_str(), one.status.as_str(), one.name.as_str()), ("Ask the hours", "0223456701", "done", "North Clinic"));
+        assert_eq!((two.task.as_str(), two.number.as_str(), two.status.as_str(), two.name.as_str()), ("Book a table", "0223456702", "done", "South Cafe"));
+        assert!(store.get("bad-row").is_none());
+        assert_eq!(store.list().len(), 2);
+        let names: Vec<String> = std::fs::read_dir(&root).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let kept: Vec<String> = names.iter().filter(|n| n.starts_with("errands.unreadable-")).cloned().collect();
+        assert_eq!(kept.len(), 1, "{names:?}");
+        assert_eq!(std::fs::read(root.join(&kept[0])).unwrap(), original, "the original file, including the unreadable record, is kept aside");
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(disk.contains("e-one") && disk.contains("e-two") && !disk.contains("UNREADABLE-MARKER"), "{disk}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

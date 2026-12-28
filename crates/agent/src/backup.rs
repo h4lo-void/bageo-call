@@ -422,15 +422,20 @@ fn collect(lay: &Layout, settings_json: Option<Vec<u8>>, want: &[&str]) -> Vec<(
     }
     // The errands go in without a detail given only for one errand (plan
     // §14.0), so no backup holds one and no restore brings one back. A file
-    // that does not read as errands is left out rather than kept whole.
+    // that is not JSON, or has no errands array, is left out rather than kept
+    // whole. A record that does not read stays in the backup as its JSON, and
+    // the source file is not rewritten, so the owner's data is not dropped.
     out.retain_mut(|(rel, source)| {
         let Source::File(path) = source else { return true };
         if rel != "errands.json" {
             return true;
         }
-        match std::fs::read(&*path).ok().and_then(|raw| crate::errands::backup_copy(&raw)) {
-            Some(bytes) => {
-                *source = Source::Bytes(bytes);
+        match std::fs::read(&*path).ok().and_then(|raw| crate::errands::backup_archive_copy(&raw)) {
+            Some(copied) => {
+                if copied.skipped > 0 {
+                    warn!("backup: errands.json kept {} records that could not be read", copied.skipped);
+                }
+                *source = Source::Bytes(copied.bytes);
                 true
             }
             None => {
@@ -2785,9 +2790,15 @@ fn extract(src: &Path, plain: bool, want: &[Wanted], stage: &Path) -> Result<(),
         if w.rel == "errands.json" {
             let mut raw = Vec::new();
             zip.copy_checked(&w.entry.path, w.entry.size, &w.entry.sha256, &mut raw)?;
-            let saved = crate::errands::backup_copy(&raw)
+            // Not JSON, or no errands array: refuse, and the caller does not
+            // install. One record that does not read is left out; the count
+            // only, never the record.
+            let saved = crate::errands::backup_copy_counted(&raw)
                 .ok_or_else(|| Bad::Io(io::Error::new(io::ErrorKind::InvalidData, "invalid errands in backup")))?;
-            create_private(&to)?.write_all(&saved)?;
+            if saved.skipped > 0 {
+                warn!("backup: skipped {} unreadable errands", saved.skipped);
+            }
+            create_private(&to)?.write_all(&saved.bytes)?;
         } else {
             let mut out = BufWriter::new(create_private(&to)?);
             zip.copy_checked(&w.entry.path, w.entry.size, &w.entry.sha256, &mut out)?;
@@ -3888,6 +3899,110 @@ mod tests {
         for value in ["checklist", "SYNTH-ID-9K2", "SYNTH-ADDR-9K2", "1990-01-02"] {
             assert!(!saved.contains(value), "{value}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn three_errands_one_unreadable() -> Value {
+        json!({"errands": [
+            {"id": "e-one", "task": "Ask the hours", "number": "0223456701", "status": "done", "name": "North Clinic"},
+            {"id": "bad-row", "task": "UNREADABLE-MARKER", "attempts": []},
+            {"id": "e-two", "task": "Book a table", "number": "0223456702", "status": "done", "name": "South Cafe"},
+        ]})
+    }
+
+    /// Before this change, one unreadable record made `backup_copy` return
+    /// None, and extract stopped with "invalid errands in backup", so nothing
+    /// was restored. This test failed: the two readable errands did not come back.
+    #[test]
+    fn a_restore_skips_one_unreadable_errand_and_keeps_the_others() {
+        let root = temp_root("errand-skip");
+        let raw = serde_json::to_vec(&three_errands_one_unreadable()).unwrap();
+        let zip_name = "data/errands.json";
+        let mut header = manifest(1, vec![json!({"path": zip_name, "size": raw.len(), "sha256": sha(&raw)})]);
+        header["items"] = json!(["errands"]);
+        let zip_path = root.join("skip.zip");
+        std::fs::write(&zip_path, zip_with(&header, &[(zip_name, &raw)])).unwrap();
+        let incoming = inspect(&zip_path).unwrap();
+        let stage = root.join("stage");
+        extract(&zip_path, false, &incoming.files, &stage).unwrap();
+        let saved = std::fs::read_to_string(stage_path(&stage, "errands.json")).unwrap();
+        let back: Value = serde_json::from_str(&saved).unwrap();
+        let rows = back["errands"].as_array().expect("errands");
+        assert_eq!(rows.len(), 2, "{saved}");
+        assert_eq!(rows[0]["id"], "e-one");
+        assert_eq!(rows[0]["task"], "Ask the hours");
+        assert_eq!(rows[0]["number"], "0223456701");
+        assert_eq!(rows[0]["status"], "done");
+        assert_eq!(rows[0]["name"], "North Clinic");
+        assert_eq!(rows[1]["id"], "e-two");
+        assert_eq!(rows[1]["task"], "Book a table");
+        assert_eq!(rows[1]["number"], "0223456702");
+        assert_eq!(rows[1]["status"], "done");
+        assert_eq!(rows[1]["name"], "South Cafe");
+        assert!(!saved.contains("UNREADABLE-MARKER") && !saved.contains("bad-row"), "{saved}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, a file that is not JSON already stopped the restore
+    /// and left the live file alone. This test locks that. It would fail if a
+    /// non-JSON file were treated as readable and written over the live errands.
+    #[tokio::test]
+    async fn a_backup_that_is_not_errands_is_not_restored() {
+        let root = temp_root("errand-not-json");
+        let original = br#"{"errands":[{"id":"keep-me","task":"Ask the hours","number":"0223456701","status":"done"}]}"#;
+        std::fs::write(root.join("errands.json"), original).unwrap();
+        let raw = b"{not json";
+        let zip_name = "data/errands.json";
+        let mut header = manifest(1, vec![json!({"path": zip_name, "size": raw.len(), "sha256": sha(raw)})]);
+        header["items"] = json!(["errands"]);
+        let zip_path = root.join("bad.zip");
+        std::fs::write(&zip_path, zip_with(&header, &[(zip_name, raw)])).unwrap();
+        assert!(inspect(&zip_path).is_err(), "a file that is not JSON is not a backup of errands");
+        let state = state_at(&root);
+        assert!(preview_upload(&state, "bad.zip", Bytes::from(std::fs::read(&zip_path).unwrap())).await.is_err());
+        assert_eq!(std::fs::read(root.join("errands.json")).unwrap(), original);
+
+        // Valid JSON with no errands array: the restore starts, then stops
+        // before the live file is replaced.
+        let raw = br#"{"notes":[]}"#;
+        let mut header = manifest(1, vec![json!({"path": zip_name, "size": raw.len(), "sha256": sha(raw)})]);
+        header["items"] = json!(["errands"]);
+        let zip_path = root.join("no-array.zip");
+        std::fs::write(&zip_path, zip_with(&header, &[(zip_name, raw.as_slice())])).unwrap();
+        let incoming = inspect(&zip_path).unwrap();
+        assert!(extract(&zip_path, false, &incoming.files, &root.join("stage-no-array")).is_err(), "no errands array: restore stops");
+        let state = state_at(&root);
+        let preview = preview_upload(&state, "no-array.zip", Bytes::from(std::fs::read(&zip_path).unwrap())).await.unwrap();
+        assert!(apply(&state, preview["token"].as_str().unwrap(), &["errands"]).await.is_err());
+        assert_eq!(std::fs::read(root.join("errands.json")).unwrap(), original, "the live file is unchanged");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A backup must not drop an unreadable record, and must not rewrite the
+    /// source file. Readable records are still sanitized.
+    #[test]
+    fn a_backup_keeps_an_unreadable_errand_and_does_not_rewrite_the_file() {
+        let root = temp_root("errand-keep");
+        let mut body = three_errands_one_unreadable();
+        body["errands"][0]["checklist"] = json!({"items": [
+            {"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH-ID-4M8", "norm": "SYNTH-ID-4M8"}}
+        ]});
+        body["errands"][1]["checklist"] = json!({"items": [
+            {"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH-ID-BAD1", "norm": "SYNTH-ID-BAD1"}}
+        ]});
+        body["errands"][1]["task"] = json!("keep UNREADABLE-MARKER");
+        let path = root.join("errands.json");
+        let original = serde_json::to_vec(&body).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let state = state_at(&root);
+        let out = root.join("keep.zip");
+        let held = write_backup(&Layout::of(&state), b"{}", File::create(&out).unwrap(), Kind::Export, &["errands"], Local::now()).unwrap();
+        assert_eq!(held, ["errands"]);
+        assert_eq!(std::fs::read(&path).unwrap(), original, "the source file is not rewritten");
+        let bytes = std::fs::read(&out).unwrap();
+        let all = unpacked(&bytes);
+        assert!(has(&all, "e-one") && has(&all, "e-two") && has(&all, "UNREADABLE-MARKER"), "readable and unreadable records stay in the backup");
+        assert!(!has(&all, "SYNTH-ID-4M8") && !has(&all, "SYNTH-ID-BAD1"), "retired private values are still removed");
         let _ = std::fs::remove_dir_all(&root);
     }
 
