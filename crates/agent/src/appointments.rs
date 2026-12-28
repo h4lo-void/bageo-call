@@ -2938,6 +2938,8 @@ struct Changed {
 struct Request {
     task: String,
     appt: Appointment,
+    /// How much of the call was written down by then, as in [`Book::off_at`].
+    at: usize,
 }
 
 impl Changes {
@@ -4799,11 +4801,9 @@ impl CallAppointments {
             let _turn = self.turns.lock().await;
             s.priors(now).await;
             self.take_off_own(&s, &cal, &talk).await;
-            self.leave_as_it_is();
-            let kept: Vec<String> = {
-                let b = self.book();
-                b.changes.late.iter().filter(|t| !b.changes.asks.iter().any(|a| a.to.is_none() && a.task == **t)).cloned().collect()
-            };
+            // Only what they say to leave: a wish that asking about another time took the
+            // place of is not taken back.
+            let kept = self.leave_as_it_is();
             for p in s.priors(now).await.iter().filter(|p| kept.contains(&p.task.id)) {
                 s.forget_late(&cal, p, true).await;
             }
@@ -4891,20 +4891,34 @@ impl CallAppointments {
     }
 
     /// The caller's last word was to keep what they have: a cancellation this call asked
-    /// for before that is not wanted any more. What other calls left stays.
-    fn leave_as_it_is(&self) {
+    /// for before that is not wanted any more. What other calls left stays. The tasks of the
+    /// ones from before the call that are left so.
+    fn leave_as_it_is(&self) -> Vec<String> {
         let lines = self.lines();
         let mut b = self.book();
         let own: Vec<NaiveDateTime> = b.slots.iter().filter_map(|s| parse_local(&s.appt.start)).collect();
         let all: Vec<NaiveDateTime> = own.into_iter().chain(b.changes.theirs.iter().copied()).collect();
         let Some(kept) = crate::agreed::keeps(&lines[0], &all) else {
-            return;
+            return Vec::new();
         };
         let asked = b.changes.asks.iter().filter(|a| a.to.is_none()).count() + b.slots.iter().filter(|s| s.cancel_asked).count();
         let is_it = |start: &str| kept.map_or(asked == 1, |at| parse_local(start) == Some(at));
         b.slots.iter_mut().filter(|s| is_it(&s.appt.start)).for_each(|s| s.cancel_asked = false);
-        b.changes.asks.retain(|a| a.to.is_some() || !is_it(&a.start));
+        let (left, asks) = std::mem::take(&mut b.changes.asks).into_iter().partition::<Vec<_>, _>(|a| a.to.is_none() && is_it(&a.start));
+        b.changes.asks = asks;
         b.changes.unnamed = false;
+        left.into_iter().map(|a| a.task).collect()
+    }
+
+    /// They asked for another time of `task`, and have not spoken of cancelling since: what
+    /// they said of that before is over.
+    fn moved_on(&self, task: &str) -> bool {
+        let Some(at) = self.book().changes.request_of(task).map(|r| r.at) else {
+            return false;
+        };
+        let text = self.text();
+        let from = text.get(..at).map_or(0, |before| before.rfind('\n').map_or(0, |i| i + 1));
+        crate::agreed::may_want(&lines_of_call(&text[from..]), false).is_none()
     }
 
     /// What the caller asked for is about an appointment from before the call.
@@ -4988,6 +5002,9 @@ impl CallAppointments {
             let kept = crate::agreed::keeps(&lines[0], &theirs).is_some_and(|at| at.is_none() || at == one.and_then(|p| parse_local(&p.appt.start)));
             if let Some(words) = crate::agreed::may_want(&lines[0], false).filter(|_| !kept) {
                 for p in list.iter().filter(|p| all || (several.is_none() && one.is_some_and(|one| one.task.id == p.task.id))) {
+                    if self.moved_on(&p.task.id) {
+                        continue;
+                    }
                     self.ask_change(p, None, None, true);
                     if let Some(a) = self.book().changes.ask_of(&p.task.id, None) {
                         a.words = words.to_string();
@@ -8010,6 +8027,7 @@ impl ApptSession {
         if why.is_empty() {
             keep_until(&mut appt, booking::hold_until(now, cal.hold_minutes, span.start), now);
         }
+        let written = self.book.text().len();
         {
             let mut b = self.book.book();
             if b.discarded {
@@ -8020,7 +8038,7 @@ impl ApptSession {
             let c = &mut b.changes;
             appt.tag = c.tag_for(id, &self.tag);
             c.requests.retain(|r| r.task != id);
-            c.requests.push(Request { task: id.to_string(), appt: appt.clone() });
+            c.requests.push(Request { task: id.to_string(), appt: appt.clone(), at: written });
         }
         match parse_local(&appt.hold_until) {
             Some(until) => cal.desk.hold(Hold { tag: appt.tag.clone(), number, span, until }, now),
@@ -9044,8 +9062,8 @@ impl ApptSession {
         let late = self.past_notice(cal, prior);
         if late {
             appt.auto_error = PAST_DEADLINE.to_string();
-            // Until they say yes to the new time, what they wanted on an earlier call stands.
-            if p.confirmed || self.book.book().changes.late.iter().any(|t| t == id) {
+            // Until they say yes to the new time, they still want it off.
+            if p.confirmed {
                 self.forget_late(cal, prior, false).await;
             }
         } else if cal.wants_direct || why == OUTSIDE_HOURS {
@@ -9054,6 +9072,7 @@ impl ApptSession {
         if held {
             keep_until(&mut appt, booking::hold_until(now, cal.hold_minutes, p.span.start), now);
         }
+        let written = self.book.text().len();
         {
             let mut b = self.book.book();
             if b.discarded {
@@ -9062,7 +9081,7 @@ impl ApptSession {
             let c = &mut b.changes;
             appt.tag = c.tag_for(id, &self.tag);
             c.requests.retain(|r| r.task != id);
-            c.requests.push(Request { task: id.to_string(), appt: appt.clone() });
+            c.requests.push(Request { task: id.to_string(), appt: appt.clone(), at: written });
             // An earlier wish (another time, or to cancel) is over.
             c.asks.retain(|a| a.task == id && a.to.as_ref() == Some(&p.start) && !p.confirmed || a.task != id);
             b.left_open.clear();

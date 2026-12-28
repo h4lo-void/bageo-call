@@ -2486,6 +2486,16 @@ pub struct SummaryNotice {
     /// For the phone's own app; None: shown, or there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<serde_json::Value>,
+    /// How often `body` was sent and no channel took it, or may not have.
+    #[serde(default)]
+    pub tries: u32,
+}
+
+impl SummaryNotice {
+    /// Nothing of it is still to be told.
+    pub fn is_told(&self) -> bool {
+        self.body.is_empty() && self.local.is_none()
+    }
 }
 
 /// The end of a call is being seen to (summary, tasks, notices) as long as this
@@ -2678,7 +2688,7 @@ impl CallStore {
 
     /// [`Self::after_call_read`], and before those of `notice`.
     pub async fn after_call_to_tell(&self, id: &str, appointment: &crate::appointments::Appointment, tasks: Vec<String>, notice: SummaryNotice) {
-        let notice = Some(notice).filter(|n| !n.body.is_empty() || n.local.is_some());
+        let notice = Some(notice).filter(|n| !n.is_told());
         let new = (!tasks.is_empty() || notice.is_some()).then(|| AfterCall { appointment: appointment.clone(), read: true, tasks: Some(tasks), notice });
         self.change_after_call(id, None, |_| new).await;
     }
