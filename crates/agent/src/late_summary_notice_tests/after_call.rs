@@ -718,6 +718,145 @@ async fn a_stop_before_the_summary_is_told_of_neither_loses_nor_doubles_it() {
     }
 }
 
+/// Stalled and let go again, the call was cleared: like any other it has its tasks when
+/// the program stops before it is read. Not where the caller was let go uncleared.
+#[tokio::test]
+async fn a_cleared_call_has_its_tasks_before_a_stop() {
+    let let_go = |not_cleared: bool| calls::ScamJudgement { kind: "scam".into(), source: "hard_words".into(), released: true, not_cleared, ..Default::default() };
+    let released = &["persona_stall_spam", "persona_stall_released"][..];
+    for (events, scam, stands) in [(released, None, true), (released, Some(let_go(false)), true), (released, Some(let_go(true)), false), (&released[..1], None, false)] {
+        let name = format!("{events:?} {scam:?}");
+        let w = world("rw").await;
+        let (silent, _) = silent_service().await;
+        let (state, root) = state_with(&w, &silent);
+        let s = w.call("hold").await;
+        let starts = agreed(&s, 1).await;
+        let mut call = state.calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+        call.set_appointments(s.book.clone());
+        events.iter().for_each(|e| call.push_event(e));
+        if let Some(scam) = scam {
+            call.set_scam(scam);
+        }
+        live_text::started(PHONE, &Arc::new(std::sync::Mutex::new(SAID.to_string())));
+        state.calls.finalize(call, "ended").await;
+        keep_calls_for_restart(&state).await;
+        let want = if stands { vec![(starts[0].clone(), "pending".to_string())] } else { vec![] };
+        assert_eq!(standing(&w).await, want, "{name}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// The number has room for one more, and two were asked for when the program stopped: the
+/// one that got no task is still in the notes, as without the stop.
+#[tokio::test]
+async fn a_start_does_not_drop_what_got_no_task() {
+    let asks = |days: i64| appointments::Appointment {
+        start: on(days, 10), end: on(days, 11), status: appointments::PENDING.into(), mode: "confirm".into(),
+        sim_country: Some("tw".into()), tag: format!("plain-{days}"), ..Default::default()
+    };
+    let mut w = world("rw").await;
+    let (url, _) = summary_service(vec![Some(WRITTEN.to_string()); 2]).await;
+    let (mut state, root) = state_with(&w, &url);
+    for days in [2, 3] {
+        let call = state.calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+        let earlier = state.calls.finalize(call, "ended").await;
+        assert_eq!(appointments::create_tasks(&w.store, &earlier, &asks(days)).await.len(), 1);
+    }
+    let call = state.calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+    let record = state.calls.finalize(call, "ended").await;
+    let both = appointments::Appointment { more: vec![asks(5)], ..asks(4) };
+    state.calls.keep_after_call(&record.id, Some(both), SAID.into()).await;
+    keep_calls_for_restart(&state).await;
+    anew(&mut state, &mut w, &url);
+    let notes = noted(&state, &record.id).await.expect("read after the start");
+    assert_eq!(standing(&w).await.iter().map(|(start, _)| start.clone()).collect::<Vec<_>>(), vec![on(2, 10), on(3, 10), on(4, 10)]);
+    let starts: Vec<String> = notes.appointment.iter().flat_map(|a| a.each()).map(|a| a.start).collect();
+    assert_eq!(starts, vec![on(4, 10), on(5, 10)], "{}", notes.summary);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A call that is read, with the notice of its summary still to be told.
+async fn read_and_untold(state: &AppState, notice: Value) -> CallRecord {
+    let call = state.calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+    let record = state.calls.finalize(call, "ended").await;
+    let notice: calls::SummaryNotice = serde_json::from_value(notice).unwrap();
+    state.calls.after_call_to_tell(&record.id, &appointments::Appointment::default(), vec![], notice).await;
+    record
+}
+
+/// Right after a start the network is not up yet: the notice of a summary stays on disk
+/// until a channel took it, is tried again as that of an interrupted call is, and is left
+/// to the next start. Never without an end.
+#[tokio::test]
+async fn a_summary_no_channel_took_is_tried_again_and_not_for_ever() {
+    // (how often it fails, how often it is tried by the first start and the two after)
+    for (fails, tried) in [(1, [2, 2, 2]), (4, [4, 5, 5]), (usize::MAX, [4, 8, 8])] {
+        let mut w = world("rw").await;
+        let (mut state, root) = state_with(&w, "");
+        let got: Arc<std::sync::Mutex<usize>> = Arc::default();
+        let seen = got.clone();
+        let app = axum::Router::new().fallback(move || {
+            let mut n = seen.lock().unwrap();
+            *n += 1;
+            let code = if *n <= fails { axum::http::StatusCode::BAD_GATEWAY } else { axum::http::StatusCode::OK };
+            async move { code }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        state.settings.notify_webhook_url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        read_and_untold(&state, json!({ "body": "後天早上十點想開會" })).await;
+        for (start, want) in tried.into_iter().enumerate() {
+            anew(&mut state, &mut w, "");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            for _ in 0..100 {
+                if !state.calls.wrapping_up() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let left = usize::from(want < 8 && want <= fails);
+            assert_eq!((*got.lock().unwrap(), left_on_disk(&state)), (want, left), "fails={fails} start {start}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// The phone's own app comes back only after the wait for it: it is shown the summary then,
+/// once, or after the next start if it does not come at all.
+#[tokio::test]
+async fn a_phone_that_is_back_late_is_shown_the_summary() {
+    use crate::callback::test_socket::{next_json, phone_socket};
+    for comes in [true, false] {
+        let mut w = world("rw").await;
+        let (mut state, root) = state_with(&w, "");
+        state.control = Arc::new(callback::ControlRegistry::default());
+        let record = read_and_untold(&state, json!({ "local": { "type": "local_notice", "body": "後天早上十點想開會" } })).await;
+        anew(&mut state, &mut w, "");
+        tokio::time::sleep(INTERRUPT_PHONE_WAIT + Duration::from_millis(700)).await;
+        assert_eq!(left_on_disk(&state), 1, "comes={comes}: still to be shown");
+        if !comes {
+            for _ in 0..300 {
+                if !state.calls.wrapping_up() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert_eq!(left_on_disk(&state), 1, "left to the next start");
+        }
+        let (sink, mut phone) = phone_socket().await;
+        state.control.register_client(PHONE.into(), sink).await;
+        if !comes {
+            anew(&mut state, &mut w, "");
+        }
+        let notice = next_json(&mut phone, Duration::from_secs(5)).await.expect("shown");
+        assert_eq!(notice["body"], "後天早上十點想開會", "comes={comes}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(state.calls.after_calls().await.iter().all(|(c, ..)| c.id != record.id), "comes={comes}: once");
+        assert_eq!(left_on_disk(&state), 0, "comes={comes}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
 /// What is kept of the ends of calls, by folder.
 fn left_on_disk(state: &AppState) -> usize {
     std::fs::read_dir(state.calls.root().join(".recording")).into_iter().flatten().count()
