@@ -126,7 +126,7 @@ const CANNOT: &[&str] = &[
 const CANNOT_GLUED: &[&str] = &["不行", "不可以", "不能", "不方便", "沒辦法", "沒法", "唔得", "唔方便", "できな", "できませ", "難し", "厳し", "だめ", "ダメ", "안돼", "안될", "안됩", "어려", "곤란", "ไม่ได้", "ไม่สะดวก"];
 /// The AI asks whether they can, or it may.
 const CAN_THEY: &[&str] = &[
-    "can i", "can you", "could i", "could you", "may i", "would you mind", "puede", "podría", "puedo", "me da", "pouvez", "pourriez", "puis je", "können", "könnten", "kann ich", "dürfte", "darf ich", "pode", "poderia", "posso", "pot", "podria", "puc", "có thể", "bisa", "boleh", "ممكن",
+    "can i", "can it", "can this", "can my", "can you", "could i", "could it", "could you", "may i", "would you mind", "puede", "podría", "puedo", "me da", "pouvez", "pourriez", "puis je", "können", "könnten", "kann ich", "dürfte", "darf ich", "pode", "poderia", "posso", "pot", "podria", "puc", "có thể", "bisa", "boleh", "ممكن",
 ];
 const CAN_THEY_GLUED: &[&str] = &["可以", "可不可以", "能", "方便", "いただけ", "もらえ", "伺っても", "よろしいです", "수있", "주시", "될까", "ได้ไหม"];
 /// The AI offers something: to think about it, or to let it be, answers that.
@@ -150,7 +150,7 @@ const ONLY_THAT: &[&str] = &["just", "only", "solo", "sólo", "solamente", "just
 const ONLY_THAT_GLUED: &[&str] = &["就好", "就可以", "就行", "只要", "只剪", "而已", "だけ", "のみ", "만", "แค่", "เท่านั้น"];
 /// They, or whose it is, will see to it: nothing is asked of this side.
 const MYSELF: &[&str] = &["myself", "herself", "himself", "themselves", "yo mismo", "yo misma", "ella misma", "él mismo", "moi même", "lui même", "elle même", "selbst", "selber", "eu mesmo", "eu mesma", "ela mesma", "ele mesmo", "jo mateix", "jo mateixa", "tự hủy", "tự gọi", "tự làm", "sendiri", "بنفسي", "بنفسها", "بنفسه"];
-const MYSELF_GLUED: &[&str] = &["自己會", "會自己", "自己去", "自己打", "我自己", "自分で", "本人から", "직접", "เองค่ะ", "เองครับ", "ด้วยตัวเอง"];
+const MYSELF_GLUED: &[&str] = &["自己會", "會自己", "自己去", "自己打", "自分で", "本人から", "직접", "เองค่ะ", "เองครับ", "ด้วยตัวเอง"];
 /// It was or may be cancelled, by somebody else.
 const IS_OFF: &[&str] = &[
     "cancelled", "canceled", "cancelada", "cancelado", "anulada", "anulado", "est annulé", "été annulé", "soit annulé", "être annulé", "abgesagt", "storniert", "cancel lada", "cancel lat", "anul lada", "anul lat", "bị hủy", "hủy chưa", "dibatalkan", "batal", "اتلغى", "يتلغي", "ملغي", "اتلغت",

@@ -1798,14 +1798,16 @@ fn never_mind(turn: &str) -> bool {
 
 /// The last words that may ask for something to be cancelled, or (`moves`) to be at
 /// another time, for the owner to see; none when they went on to keep what they have.
-/// "Does cancelling cost anything?" asks for nothing.
-pub fn may_want(talk: &[Line], moves: bool) -> Option<&str> {
-    for l in talk.iter().rev().filter(|l| l.caller) {
+/// "Does cancelling cost anything?" asks for nothing, nor does "was it cancelled?", nor
+/// cancelling a membership or what a friend has ([`about::may_cancel`]). `theirs`: the
+/// appointments it can be about.
+pub fn may_want<'a>(talk: &'a [Line], theirs: &[NaiveDateTime], moves: bool) -> Option<&'a str> {
+    for (i, l) in talk.iter().enumerate().rev().filter(|(_, l)| l.caller) {
         // "I'm not cancelling, I want another time" keeps nothing as it is.
         if (has(&WORDS_KEEP, &l.text) || never_mind(&l.text)) && !(moves && crate::booking::asks_to_move(&l.text)) {
             return None;
         }
-        let wants = if moves { crate::booking::asks_to_move(&l.text) } else { wants_cancel(&l.text) };
+        let wants = if moves { crate::booking::asks_to_move(&l.text) } else { about::may_cancel(ai_before(talk, i), &l.text, theirs) };
         if wants && !(is_question(&l.text) && has(&ASKED.aside, &l.text)) {
             return Some(&l.text);
         }

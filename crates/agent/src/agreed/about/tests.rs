@@ -230,3 +230,30 @@ fn a_yes_with_a_courtesy_is_still_one() {
         assert!(!undecided(said, at(), None), "{said}");
     }
 }
+
+/// They have an appointment, ring about something else, and "cancel" comes up in it: that
+/// is no wish to cancel the one they have.
+#[test]
+fn cancelling_something_else_is_no_wish_to_cancel_theirs() {
+    let asks = |said: &str| may_want(&talk(&[(false, "您好，請問有什麼可以幫您？"), (true, said)]), &[at()], false).is_some();
+    let wrong: Vec<&str> = [
+        "我的預約還在嗎？我怕被取消了。", "我的預約會不會被取消？", "聽說颱風要來，我的預約被取消了嗎？", "我想請王先生回電，我要問取消信用卡的事。", "我想取消會員。", "我要取消健身房的合約。", "我朋友陳小姐說她禮拜五的要取消，她等一下會自己打來。", "我朋友的預約要取消，他會自己打。", "如果那天下雨，我再打來取消。",
+        "Is my appointment still on? I'm worried it got cancelled.", "Has my appointment been cancelled?", "I'm calling about cancelling my gym membership, can he call me back?", "I want to cancel my credit card.", "My friend wants to cancel hers, she'll call you herself.",
+        "私の予約、キャンセルされていませんか？", "カードを解約というか、キャンセルしたいんですが。", "제 예약이 취소된 건가요?", "카드 취소하려고요.", "¿Mi cita no estará cancelada?", "Quiero cancelar mi tarjeta.", "Mon rendez-vous a été annulé ?", "Je veux annuler mon abonnement.",
+        "Wurde mein Termin abgesagt?", "Ich will meine Mitgliedschaft stornieren.", "A minha consulta foi cancelada?", "Quero cancelar a minha assinatura.", "La meva cita ha estat cancel·lada?", "Vull cancel·lar la targeta.",
+        "Lịch của tôi có bị hủy không?", "Tôi muốn hủy thẻ tín dụng.", "Janji saya dibatalkan ya?", "Saya mau batalkan langganan.", "الموعد اتلغى؟", "عايز ألغي الاشتراك.",
+    ]
+    .into_iter()
+    .filter(|said| asks(said))
+    .collect();
+    assert!(wrong.is_empty(), "taken for a wish to cancel: {wrong:#?}");
+    let missed: Vec<&str> = [
+        "我想取消預約。", "我那天不能去，想取消。", "我之前約的那個要取消。", "可以幫我取消嗎？", "我收到提醒簡訊，那天要取消。", "我怕趕不上，幫我取消好了。", "我太太說要取消。", "如果可以的話，我想取消。",
+        "I need to cancel my appointment.", "Can it be cancelled?", "I'm afraid I have to cancel.", "予約をキャンセルしたいんですが。", "예약 취소하고 싶어요.", "Quiero cancelar mi cita.", "Je voudrais annuler mon rendez-vous.", "Ich möchte meinen Termin absagen.",
+        "Quero cancelar a minha consulta.", "Vull cancel·lar la meva cita.", "Tôi muốn hủy lịch hẹn.", "Saya mau batalkan janji saya.", "عايز ألغي الموعد.",
+    ]
+    .into_iter()
+    .filter(|said| !asks(said))
+    .collect();
+    assert!(missed.is_empty(), "not seen: {missed:#?}");
+}

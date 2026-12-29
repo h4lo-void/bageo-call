@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
 //! It is booked, the AI goes on to ask something, and the caller's answer has a "no" or a
-//! "cancel" in it: what becomes of the booking, and what the owner reads.
+//! "cancel" in it: what becomes of the booking, and what the owner reads. The same words
+//! before it is booked, and about one from before the call.
 
 use super::*;
 
@@ -191,6 +192,33 @@ async fn m277_l_a_yes_that_is_not_one_yet_books_nothing() {
         let ok = left.len() == 1 && left[0].start == at && if booked { c.w.events() == vec![at.clone()] && left[0].status == BOOKED } else { c.w.events().is_empty() && left[0].status == PENDING };
         if !ok {
             wrong.push(format!("booked, {}: {said} {:?}", !booked, brief(&left)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// They have one from before the call, and speak of cancelling: the owner is told that
+/// they want that only when they may mean theirs.
+#[tokio::test]
+async fn m277_k_only_a_wish_to_cancel_theirs_is_put_to_the_owner() {
+    let at = next(Weekday::Tue, 10);
+    let still = format!("您的預約是{}，還在。", say(&at, Lang::ZhTw));
+    let mut wrong = Vec::new();
+    for (code, lines, asked) in [
+        ("zh-TW", vec!["我想請王先生回電，我要問取消信用卡的事。", "好的，我會轉達。", "好，謝謝。"], false),
+        ("zh-TW", vec!["我朋友陳小姐說她禮拜五的要取消，她等一下會自己打來。", "好的。", "謝謝。"], false),
+        ("en", vec!["Hi, I'm calling about cancelling my gym membership, can he call me back?", "Sure, I'll pass that on.", "Thanks, bye."], false),
+        ("zh-TW", vec!["我的預約還在嗎？我怕被取消了。", &still, "好，謝謝。"], false),
+        ("zh-TW", vec!["我想取消預約。", "請問您貴姓？", "我姓陳。"], true),
+        ("zh-TW", vec!["我的預約會被取消嗎？", &still, "那幫我取消好了，我那天沒空。"], true),
+        ("en", vec!["I'd like to cancel my appointment.", "May I have your name?", "Alex. Bye."], true),
+    ] {
+        let c = Call::again(&at, lang(code)).await;
+        c.goes(&lines);
+        let todo = c.over().await.todo.unwrap_or_default();
+        let a = c.prior().await.1;
+        if c.w.events() != vec![at.clone()] || (a.cancel_asked, todo.contains("對方要求取消，但沒有執行")) != (asked, asked) {
+            wrong.push(format!("asked={}: {} {todo}", a.cancel_asked, lines.join(" / ")));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
