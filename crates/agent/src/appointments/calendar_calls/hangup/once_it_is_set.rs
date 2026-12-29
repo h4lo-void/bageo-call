@@ -69,3 +69,91 @@ async fn m277_h_one_they_want_no_more_is_off() {
     }
     assert!(wrong.is_empty(), "not taken off: {wrong:#?}");
 }
+
+/// What the owner reads of it: booked, to be asked about, or nothing any more.
+fn reads(c: &Call) -> &'static str {
+    let todo = todo_of(c);
+    match c.w.events().len() {
+        0 => "off",
+        _ if todo.contains("已排入預約") && !todo.contains("請確認") && c.left().iter().all(|a| a.taken_back.is_empty()) => "booked",
+        _ if todo.contains("對方後來說先不要，請確認。") => "ask",
+        _ => "?",
+    }
+}
+
+/// A no to a question about something of its own, and something else to be cancelled.
+const ANSWERS: &[(&str, &str, &str)] = &[
+    ("zh-TW", "已經幫您預約好了，{when}。還有其他需要嗎？", "沒有了，其他的到時候再說，謝謝。"),
+    ("zh-TW", "已經幫您預約好了，{when}。請問怎麼稱呼您？", "不用了，他知道我是誰。"),
+    ("zh-TW", "已經幫您預約好了，{when}。需要傳簡訊提醒您嗎？", "不用，謝謝。"),
+    ("zh-TW", "已經幫您預約好了，{when}。", "好，我想想還有什麼事，沒有了，謝謝。"),
+    ("zh-TW", "已經幫您預約好了，{when}。需要請他回電給您嗎？", "不用，謝謝。"),
+    ("zh-TW", "已經幫您預約好了，{when}。方便留一下您的大名嗎？", "不用了。"),
+    ("zh-TW", "已經幫您預約好了，{when}，到時候見。", "好。那如果臨時不約了要怎麼取消？"),
+    ("zh-TW", "已經幫您預約好了，{when}，到時候見。", "好，如果臨時有事我再打來取消。"),
+    ("zh-TW", "已經幫您預約好了，{when}。請問要做什麼項目？", "剪頭髮就好，不要染。"),
+    ("zh-TW", "已經幫您預約好了，{when}。請問幾位？", "兩位，不用包廂。"),
+    ("en", "You're booked for {when}. Would you like a reminder text?", "No, never mind the reminder. Thanks, bye."),
+    ("en", "You're booked for {when}. Can I get your name?", "No need, he knows me. Bye."),
+    ("en", "You're booked for {when}. Anything else?", "No worries, that's it. I'll think about the other thing later."),
+    ("en", "You're booked for {when}. Would you like him to call you back?", "No, that's fine. Thanks."),
+    ("ja", "{when}でご予約を承りました。他のご予約もなさいますか？", "いえ、結構です。失礼します。"),
+    ("ko", "{when} 예약되었습니다. 알림 문자를 보내 드릴까요?", "아니요, 됐어요. 감사합니다."),
+    // Something else is cancelled.
+    ("zh-TW", "已經幫您預約好了，{when}。", "好，那我原本在別家約的就可以取消了，謝謝。"),
+    ("zh-TW", "已經幫您預約好了，{when}。", "對了，提醒簡訊幫我取消，我會記得。"),
+    ("zh-TW", "已經幫您預約好了，{when}。", "好。另外麻煩跟王先生說，禮拜五的飯局取消。"),
+    ("zh-TW", "已經幫您預約好了，{when}。", "謝謝。我之前網路上訂的那個我自己會去取消。"),
+    ("zh-TW", "已經幫您預約好了，{when}。", "好，那染髮幫我取消，剪頭髮就好。"),
+    ("en", "You're booked for {when}.", "Perfect, then I can cancel my other appointment at the clinic. Thanks."),
+    ("en", "You're booked for {when}.", "Great. Please also tell him the Friday dinner is cancelled."),
+    ("en", "You're booked for {when}.", "Thanks. And cancel the reminder text, I'll remember."),
+    ("ja", "{when}でご予約を承りました。", "ありがとうございます。あと、金曜日の会食はキャンセルでお願いしますとお伝えください。"),
+];
+
+/// Nothing of it is put to the owner as a doubt, and the caller gets their text.
+#[tokio::test]
+async fn m277_i_an_answer_to_something_else_is_no_doubt() {
+    let at = next(Weekday::Tue, 10);
+    let mut wrong = Vec::new();
+    for (code, done, said) in OF_SOMETHING_ELSE.iter().chain(ANSWERS) {
+        let c = told_then(&at, code, done, said).await;
+        let tasks = c.w.tasks_of(&c.s, CALLER).await;
+        let (rt, calls) = (c.w.texting("direct").await, c.w.calls());
+        for t in &tasks {
+            c.w.owner(&rt, &calls).text_booked(&Client::new(), &t.id).await;
+        }
+        let texts = c.w.texts().len();
+        if reads(&c) != "booked" || texts != 1 {
+            wrong.push(format!("{}, {texts} texts: {done} / {said}", reads(&c)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// They may not come after all: the owner asks, and no text says that it is booked.
+#[tokio::test]
+async fn m277_i_a_doubt_about_the_booking_is_still_one() {
+    let at = next(Weekday::Tue, 10);
+    let mut wrong = Vec::new();
+    for (code, done, said) in [
+        ("zh-TW", "已經幫您預約好了，{when}。", "我再想想。"),
+        ("zh-TW", "已經幫您預約好了，{when}。還有其他需要嗎？", "嗯，那天可能不行。"),
+        ("zh-TW", "已經幫您預約好了，{when}。請問怎麼稱呼您？", "等一下，那天可能不行。"),
+        ("zh-TW", "已經幫您預約好了，{when}。需要傳簡訊提醒您嗎？", "啊，那天我沒空。"),
+        ("zh-TW", "已經幫您預約好了，{when}。您確定嗎？", "不用了。"),
+        ("en", "You're booked for {when}. Can I get your name?", "Hmm, I may have to cancel that day."),
+        ("ja", "{when}でご予約を承りました。お名前をいただけますか？", "すみません、その日は行けないかもしれません。"),
+    ] {
+        let c = told_then(&at, code, done, said).await;
+        let tasks = c.w.tasks_of(&c.s, CALLER).await;
+        let (rt, calls) = (c.w.texting("direct").await, c.w.calls());
+        for t in &tasks {
+            c.w.owner(&rt, &calls).text_booked(&Client::new(), &t.id).await;
+        }
+        if reads(&c) != "ask" || !c.w.texts().is_empty() {
+            wrong.push(format!("{}: {done} / {said}", reads(&c)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

@@ -102,3 +102,89 @@ fn one_taken_back_in_so_many_words_is_off() {
     ]);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A no to a question about something of its own says nothing of the appointment; nor does
+/// something else that is to be cancelled.
+#[test]
+fn an_answer_to_something_else_is_no_doubt() {
+    let wrong = wrong("booked", &[
+        ("已經預約好了。您是第一次來嗎？", "不是，去年來過。"),
+        ("已經預約好了。有對什麼過敏嗎？", "沒有，都不會。"),
+        ("已經預約好了。要不要加購護髮？", "我再想想，先不用。"),
+        ("已經預約好了。可以留個電話嗎？", "不方便，他有我的電話。"),
+        ("已經預約好了。我們會傳簡訊給您。", "不用傳了，謝謝。"),
+        ("已經預約好了。", "好，不要太吵的位子。"),
+        ("已經預約好了。", "好，那我去把另一家的取消。"),
+        ("已經預約好了。還有其他需要嗎？", "沒有，其他的我再想想。"),
+        ("已經預約好了。要取消嗎？", "不用。"),
+        ("You're booked. Will you be driving?", "No, I'll take the train."),
+        ("You're booked. Is this your first visit?", "No, I've been before."),
+        ("You're booked. Would you like to add a massage?", "I'll think about it."),
+        ("You're booked. What will you be having done?", "Just a trim, no colour."),
+        ("You're booked.", "Great, I'll cancel the other one myself."),
+        ("You're booked. Anything else?", "Not really, thanks."),
+        ("ご予約を承りました。お車でいらっしゃいますか？", "いいえ、電車です。"),
+        ("ご予約を承りました。カラーもご希望ですか？", "いえ、カットだけで。"),
+        ("ご予約を承りました。", "他の店の予約は自分でキャンセルします。"),
+        ("예약되었습니다. 처음 방문이세요?", "아니요, 작년에 갔어요."),
+        ("예약되었습니다. 주차하실 건가요?", "아니요, 필요 없어요."),
+        ("Su cita queda reservada. ¿Es su primera visita?", "No, ya he venido antes."),
+        ("Su cita queda reservada. ¿Me da su nombre?", "No hace falta, él me conoce."),
+        ("C'est réservé. Vous venez en voiture ?", "Non, en métro."),
+        ("C'est réservé. Voulez-vous un rappel ?", "Non merci, pas besoin."),
+        ("Der Termin ist gebucht. Kommen Sie mit dem Auto?", "Nein, mit der Bahn."),
+        ("Der Termin ist gebucht. Möchten Sie eine Erinnerung?", "Nein, brauche ich nicht."),
+        ("Está marcado. É a primeira vez?", "Não, já fui aí."),
+        ("Está marcado. Quer um lembrete?", "Não precisa, obrigado."),
+        ("La cita està reservada. És la primera vegada?", "No, ja hi he vingut."),
+        ("La cita està reservada. Vol un recordatori?", "No cal, gràcies."),
+        ("Tôi đã đặt rồi ạ. Anh đi mấy người ạ?", "Một mình, không cần phòng riêng."),
+        ("Tôi đã đặt rồi ạ. Em gửi tin nhắn nhắc nhở nhé?", "Không cần đâu, cảm ơn."),
+        ("Sudah saya jadwalkan. Berapa orang?", "Dua, tidak perlu ruang khusus."),
+        ("Sudah saya jadwalkan. Mau saya kirim pengingat?", "Tidak usah, terima kasih."),
+        ("تم الحجز. أول زيارة ليك؟", "لا، جيت قبل كده."),
+        ("تم الحجز. أبعتلك تذكير؟", "لا، مش لازم."),
+        ("จองให้แล้วค่ะ ให้ส่งข้อความเตือนไหมคะ", "ไม่ต้องค่ะ ขอบคุณค่ะ"),
+    ]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// They may not come, want to think, or say no to the very thing: the owner is to ask.
+#[test]
+fn a_doubt_about_the_appointment_is_one_whatever_was_asked() {
+    let wrong = wrong("ask", &[
+        ("已經預約好了。", "不用了。"),
+        ("已經預約好了。這樣可以嗎？", "不行。"),
+        ("已經預約好了。需要提醒您嗎？", "等等，那天我不能去。"),
+        ("已經預約好了。還有其他需要嗎？", "可能不行，我要上班。"),
+        ("已經預約好了。請問幾位？", "我可能要取消。"),
+        ("已經預約好了。", "可以改到十一點嗎？"),
+        ("You're booked. Do you need parking?", "Wait, I can't make it that day."),
+        ("You're booked. Is that okay?", "No."),
+        ("You're booked. Can I get your name?", "Let me think it over first."),
+        ("ご予約を承りました。駐車場はご利用ですか？", "あ、その日は都合が悪いです。"),
+        ("예약되었습니다. 주차하실 건가요?", "아, 그날은 바빠요."),
+        ("Su cita queda reservada. ¿Me da su nombre?", "Ay, ese día no puedo ir."),
+        ("C'est réservé. Voulez-vous un rappel ?", "Ah, je ne peux pas venir ce jour-là."),
+        ("Der Termin ist gebucht. Möchten Sie eine Erinnerung?", "Moment, da habe ich keine Zeit."),
+        ("Está marcado. Quer um lembrete?", "Ai, não vou poder nesse dia."),
+        ("La cita està reservada. Vol un recordatori?", "Ai, aquell dia no puc venir."),
+        ("La cita està reservada.", "M'ho he de pensar."),
+        ("Tôi đã đặt rồi ạ. Em gửi tin nhắn nhắc nhở nhé?", "À, hôm đó tôi bận rồi."),
+        ("Sudah saya jadwalkan. Mau saya kirim pengingat?", "Eh, hari itu saya tidak bisa datang."),
+        ("تم الحجز. أبعتلك تذكير؟", "اليوم ده مش هقدر أجي."),
+    ]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Agreed to, and then asked for something else: that no is not to the time either.
+#[test]
+fn a_no_to_something_else_takes_no_yes_back() {
+    for (q, a, want) in [
+        ("需要傳簡訊提醒您嗎？", "不用，謝謝。", true), ("Would you like a reminder text?", "No, thanks.", true), ("リマインドはご入用ですか？", "いえ、結構です。", true), ("¿Le mando un recordatorio?", "No, gracias.", true), ("Vol un recordatori?", "No, gràcies.", true),
+        ("您確定嗎？", "不用，謝謝。", false), ("Would you like a reminder text?", "No, I can't come after all.", false), ("Vol un recordatori?", "No puc venir aquell dia.", false),
+    ] {
+        let lines = talk(&[(true, "我想約時間。"), (false, "請問是要約1月8號星期二上午10點嗎？"), (true, "對。"), (false, q), (true, a)]);
+        assert_eq!(time_agreed(&lines, at(), None, true, &[], &[], None), want, "{q} / {a}");
+    }
+}

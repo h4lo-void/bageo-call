@@ -66,7 +66,7 @@ const NAMED_SO: &[&str] = &[
 ];
 const NAMED_SO_GLUED: &[&str] = &["預約", "訂位", "剛剛", "剛才", "剛約", "剛訂", "予約", "さっき", "先ほど", "예약", "방금", "นัด", "การจอง"];
 /// Something to go with it, or to come after it.
-const AS_WELL: &[&str] = &["as well", "also", "too", "también", "además", "aussi", "également", "auch", "zusätzlich", "também", "també", "thêm", "luôn", "sekalian", "juga", "كمان", "برضه", "أيضا"];
+const AS_WELL: &[&str] = &["as well", "also", "too", "también", "además", "aussi", "également", "auch", "zusätzlich", "também", "també", "đặt thêm", "hẹn thêm", "sekalian", "juga", "كمان", "برضه", "أيضا"];
 const AS_WELL_GLUED: &[&str] = &["也", "ついで", "あわせて", "추가", "같이", "ด้วยเลย"];
 
 /// The AI asks whether what is set is right, or whether they come.
@@ -105,10 +105,85 @@ const RINGS_AGAIN: &[&str] = &[
 ];
 const RINGS_AGAIN_GLUED: &[&str] = &["再打", "再跟你說", "再跟您說", "再告訴", "再通知", "再聯絡", "再回覆", "再回你", "再回您", "打來", "打電話", "連絡します", "お電話します", "電話します", "ご連絡", "전화드릴", "전화할", "전화드리", "연락드릴", "연락할", "จะโทร", "โทรมา"];
 /// "If", with [`says_if`].
-const IF: &[&str] = &["if", "in case", "unless", "s'il", "wenn", "falls", "caso", "se eu", "se acontecer", "se surgir", "se tiver", "se houver", "se der", "nếu", "lỡ", "kalau", "jika", "لو", "إذا"];
+const IF: &[&str] = &["if", "in case", "unless", "s'il", "wenn", "falls", "caso", "se eu", "se acontecer", "se surgir", "se tiver", "se houver", "se der", "nếu", "kalau", "jika", "لو", "إذا"];
 const IF_GLUED: &[&str] = &["如果", "要是", "萬一", "假如", "たら", "場合", "만약", "으면", "ถ้า"];
 
+/// They cannot be there then, whatever they were asked.
+const NOT_COMING: &[&str] = &[
+    "can't make it", "cannot make it", "can't come", "cannot come", "can't go", "not coming", "won't be able", "won't make it", "can't be there", "not available", "unavailable", "i'm busy", "out of town", "tied up", "have to work", "something came up", "too early", "too late",
+    "no puedo ir", "no puedo venir", "no podré", "no voy a poder", "estoy ocupado", "estoy ocupada", "demasiado temprano", "demasiado tarde", "peux pas venir", "peux pas y aller", "ne pourrai pas", "pourrai pas", "pas disponible", "suis occupé", "suis occupée", "empêché", "empêchée", "trop tôt", "trop tard",
+    "nicht kommen", "keine zeit", "verhindert", "schaffe es nicht", "schaffe ich nicht", "kann da nicht", "zu früh", "zu spät", "não posso ir", "não vou poder", "não consigo ir", "não poderei", "estou ocupado", "estou ocupada", "muito cedo", "muito tarde", "no puc venir", "no puc anar", "no hi podré", "estic ocupat", "estic ocupada", "massa d'hora",
+    "không đến được", "không đi được", "không tới được", "đang bận", "bị bận", "bận rồi", "bận việc", "nggak bisa datang", "tidak bisa datang", "gak bisa datang", "nggak bisa hadir", "tidak bisa hadir", "sibuk", "مش هقدر", "مش حقدر", "لن أتمكن", "لا أستطيع الحضور", "مشغول", "مشغولة", "مش هعرف أجي",
+];
+const NOT_COMING_GLUED: &[&str] = &[
+    "沒空", "沒有空", "沒時間", "沒有時間", "不能去", "不能來", "不能到", "去不了", "來不了", "到不了", "不來了", "來不及", "趕不", "走不開", "抽不出", "撞期", "衝突", "冇空", "唔得閒", "去唔到", "嚟唔到", "有事", "那天不行", "那天不能", "那時不行", "時間不行", "太早", "太晚", "這麼早", "這麼晚",
+    "行けな", "行けませ", "伺えませ", "都合が悪", "都合がつか", "用事が", "予定が入", "無理", "못가", "못갈", "갈수없", "바빠", "바쁠", "시간이없", "시간없", "일이있", "ไปไม่ได้", "มาไม่ได้", "ไม่ว่าง",
+];
+/// They cannot, or it may not do: an answer when they were asked whether they can.
+const CANNOT: &[&str] = &[
+    "can't", "cannot", "couldn't", "won't work", "no puedo", "no podemos", "peux pas", "pouvons pas", "kann nicht", "kann ich nicht", "geht nicht", "não posso", "não dá", "no puc", "không được", "không thể", "tidak bisa", "nggak bisa", "gak bisa", "مش هينفع", "ما أقدر", "لا أستطيع", "مش ممكن",
+];
+const CANNOT_GLUED: &[&str] = &["不行", "不可以", "不能", "不方便", "沒辦法", "沒法", "唔得", "唔方便", "できな", "できませ", "難し", "厳し", "だめ", "ダメ", "안돼", "안될", "안됩", "어려", "곤란", "ไม่ได้", "ไม่สะดวก"];
+/// The AI asks whether they can, or it may.
+const CAN_THEY: &[&str] = &[
+    "can i", "can you", "could i", "could you", "may i", "would you mind", "puede", "podría", "puedo", "me da", "pouvez", "pourriez", "puis je", "können", "könnten", "kann ich", "dürfte", "darf ich", "pode", "poderia", "posso", "pot", "podria", "puc", "có thể", "bisa", "boleh", "ممكن",
+];
+const CAN_THEY_GLUED: &[&str] = &["可以", "可不可以", "能", "方便", "いただけ", "もらえ", "伺っても", "よろしいです", "수있", "주시", "될까", "ได้ไหม"];
+/// The AI offers something: to think about it, or to let it be, answers that.
+const OFFERS: &[&str] = &[
+    "would you like", "do you want", "do you need", "shall i", "should i", "want me to", "quiere", "desea", "necesita", "le mando", "le envío", "voulez", "souhaitez", "désirez", "besoin", "je vous envoie", "möchten", "wollen", "soll ich", "brauchen", "quer", "gostaria", "deseja", "precisa", "mando", "envio",
+    "vol", "voldria", "necessita", "muốn", "có cần", "anh cần", "chị cần", "cần em", "nhé", "mau", "perlu", "ingin", "تحب", "عايز", "محتاج", "تريد", "أبعت", "أبعتلك",
+];
+const OFFERS_GLUED: &[&str] = &["要不要", "需要", "要幫", "幫您", "幫你", "想要", "要一起", "しますか", "お送り", "必要", "いかが", "なさいますか", "드릴까", "필요", "원하", "ไหม"];
+/// They can do without, or do not want; what comes with it is what they mean.
+const WITHOUT: &[&str] = &[
+    "no need", "don't need", "do not need", "not necessary", "don't want", "without", "no necesito", "no hace falta", "no es necesario", "no quiero", "sin", "pas besoin", "pas la peine", "pas de", "sans", "brauche", "brauchen", "nicht nötig", "ohne", "kein", "keine", "keinen", "não precisa", "não preciso", "não é necessário", "não quero", "sem",
+    "no cal", "no necessito", "no vull", "sense", "không cần", "khỏi", "tidak perlu", "tidak usah", "nggak usah", "nggak perlu", "gak usah", "tanpa", "مش لازم", "مش محتاج", "مش عايز", "لا داعي", "بدون", "من غير",
+];
+const WITHOUT_GLUED: &[&str] = &["不用", "不要", "不必", "不需要", "唔使", "唔好", "唔要", "なしで", "いりませ", "要りませ", "必要ありませ", "必要な", "필요없", "없이", "ไม่ต้อง", "ไม่เอา"];
+/// "No" to an offer, in other words.
+const NO_THANKS: &[&str] = &["not really", "not right now", "not that i know", "i don't think so", "no need", "no creo", "por ahora no", "pas vraiment", "pas pour l'instant", "je ne crois pas", "nicht wirklich", "im moment nicht", "acho que não", "por enquanto não", "ara no", "no cal", "chưa cần", "belum", "belum perlu", "no worries"];
+const NO_THANKS_GLUED: &[&str] = &["目前沒有", "目前不用", "暫時不用", "先不用", "今は", "特に", "아직", "ยังไม่"];
+
+/// Just that: the rest is left out, and the appointment is kept.
+const ONLY_THAT: &[&str] = &["just", "only", "solo", "sólo", "solamente", "juste", "seulement", "nur", "só o", "só a", "só quero", "apenas", "només", "nomes", "chỉ", "saja", "aja", "hanya", "cukup", "بس", "فقط"];
+const ONLY_THAT_GLUED: &[&str] = &["就好", "就可以", "就行", "只要", "只剪", "而已", "だけ", "のみ", "만", "แค่", "เท่านั้น"];
+/// They, or whose it is, will see to it: nothing is asked of this side.
+const MYSELF: &[&str] = &["myself", "herself", "himself", "themselves", "yo mismo", "yo misma", "ella misma", "él mismo", "moi même", "lui même", "elle même", "selbst", "selber", "eu mesmo", "eu mesma", "ela mesma", "ele mesmo", "jo mateix", "jo mateixa", "tự hủy", "tự gọi", "tự làm", "sendiri", "بنفسي", "بنفسها", "بنفسه"];
+const MYSELF_GLUED: &[&str] = &["自己會", "會自己", "自己去", "自己打", "我自己", "自分で", "本人から", "직접", "เองค่ะ", "เองครับ", "ด้วยตัวเอง"];
+/// It was or may be cancelled, by somebody else.
+const IS_OFF: &[&str] = &[
+    "cancelled", "canceled", "cancelada", "cancelado", "anulada", "anulado", "est annulé", "été annulé", "soit annulé", "être annulé", "abgesagt", "storniert", "cancel lada", "cancel lat", "anul lada", "anul lat", "bị hủy", "hủy chưa", "dibatalkan", "batal", "اتلغى", "يتلغي", "ملغي", "اتلغت",
+];
+const IS_OFF_GLUED: &[&str] = &["被取消", "取消了嗎", "取消了沒", "被你們取消", "キャンセルされ", "キャンセルにな", "取り消され", "취소됐", "취소된", "취소되", "ถูกยกเลิก"];
+const WORRIES: &[&str] = &["afraid", "worried", "worry", "hope", "miedo", "preocupa", "temo", "espero", "peur", "crains", "inquiète", "inquiet", "j'espère", "angst", "befürchte", "sorge", "hoffe", "medo", "preocupado", "preocupada", "receio", "pateixo", "em sợ", "tôi sợ", "sợ bị", "lo bị", "takut", "khawatir", "خايف", "خايفة", "قلقان", "أخشى"];
+const WORRIES_GLUED: &[&str] = &["怕", "擔心", "希望沒", "心配", "不安", "걱정", "까봐", "กลัว", "กังวล"];
+/// To be passed on to the owner: what follows is a message.
+const TELLS: &[&str] = &[
+    "tell him", "tell her", "tell them", "tell mr", "tell ms", "let him know", "let her know", "dígale", "dile", "avísele", "decirle", "dites lui", "dis lui", "prévenez", "sagen sie ihm", "sagen sie ihr", "ausrichten", "richten sie", "diga a ele", "diga ao", "diga para", "avise", "avisa", "digui li", "digues li", "avisi",
+    "nói với", "báo với", "nhắn với", "nhắn anh", "nhắn chị", "bilang", "sampaikan", "beritahu", "kasih tahu", "قوله", "قولها", "بلغه", "بلغها", "أبلغ",
+];
+const TELLS_GLUED: &[&str] = &["跟他說", "跟她說", "轉告", "轉達", "告訴", "幫我說", "麻煩跟", "幫我跟", "伝え", "お伝", "전해", "말씀해", "ฝากบอก", "บอกคุณ"];
+/// A friend's own appointment, or the friend wants that.
+const OF_A_FRIEND: &[&str] = &[
+    "friend s", "friend wants", "friend needs", "friend said", "colleague s", "colleague wants", "mi amiga quiere", "mi amigo quiere", "de mi amigo", "de mi amiga", "de mon ami", "de mon amie", "mon ami veut", "mon amie veut", "meines freundes", "meiner freundin", "mein freund will", "meine freundin will", "do meu amigo", "da minha amiga", "meu amigo quer", "minha amiga quer",
+    "del meu amic", "de la meva amiga", "la meva amiga vol", "el meu amic vol", "của bạn em", "của bạn tôi", "bạn em muốn", "bạn tôi muốn", "janji teman", "teman saya mau", "بتاع صاحبي", "ميعاد صاحبي", "موعد صديقي", "صاحبي عايز",
+];
+const OF_A_FRIEND_GLUED: &[&str] = &["朋友的", "朋友要", "朋友想", "同事的", "同事要", "同事想", "同學的", "友達の", "友達が", "同僚の", "同僚が", "친구예약", "친구가", "친구의", "동료예약", "ของเพื่อน", "เพื่อนอยาก"];
+
 struct About {
+    not_coming: Lists,
+    cannot: Lists,
+    can_they: Lists,
+    offers: Lists,
+    without: Lists,
+    no_thanks: Lists,
+    only_that: Lists,
+    myself: Lists,
+    is_off: Lists,
+    worries: Lists,
+    tells: Lists,
+    of_a_friend: Lists,
     elsewhere: Lists,
     another_time: Lists,
     objects: Lists,
@@ -136,7 +211,7 @@ struct About {
 
 /// Words that go with anything, beside those known of a cancellation.
 const PLAIN: &[&str] = &[
-    "need", "want", "still", "again", "anymore", "any", "more", "after", "all", "now", "yet", "not", "no", "don't", "didn't", "shall", "should", "go", "ahead", "or", "but", "said", "going", "there", "here", "think", "nope", "really", "deh", "dong", "dulu", "nữa", "thôi", "không", "cần", "tidak", "nggak", "nggak", "jangan", "perlu",
+    "need", "want", "still", "again", "anymore", "any", "more", "after", "all", "now", "yet", "not", "no", "don't", "didn't", "shall", "should", "go", "ahead", "or", "but", "said", "going", "there", "here", "think", "nope", "really", "deh", "dong", "dulu", "nữa", "thôi", "không", "cần", "tidak", "nggak", "nggak", "jangan", "perlu", "saya", "aku", "kami", "anda", "hari", "vostè", "jo",
     "non", "pas", "ne", "besoin", "nein", "nicht", "kein", "brauche", "brauchen", "não", "precisa", "preciso", "necesito", "falta", "hace", "cal", "gràcies", "si us plau", "ho", "em", "li", "és", "vull", "لا", "مش", "ما", "لازم", "محتاج", "عايز", "أنا", "و", "في", "على", "ده", "دي",
 ];
 const PLAIN_GLUED: &[&str] = &[
@@ -150,6 +225,18 @@ static ABOUT: LazyLock<About> = LazyLock::new(|| {
     let mut known_glued: Vec<String> = CANCEL_WORDS.known_glued.iter().cloned().chain(glued(&[PLAIN_GLUED, BOOKS_GLUED].concat())).filter(|w| !w.is_empty()).collect();
     known_glued.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
     About {
+        not_coming: Lists::of(NOT_COMING, NOT_COMING_GLUED),
+        cannot: Lists::of(CANNOT, CANNOT_GLUED),
+        can_they: Lists::of(CAN_THEY, CAN_THEY_GLUED),
+        offers: Lists::of(OFFERS, OFFERS_GLUED),
+        without: Lists::of(WITHOUT, WITHOUT_GLUED),
+        no_thanks: Lists::of(NO_THANKS, NO_THANKS_GLUED),
+        only_that: Lists::of(ONLY_THAT, ONLY_THAT_GLUED),
+        myself: Lists::of(MYSELF, MYSELF_GLUED),
+        is_off: Lists::of(IS_OFF, IS_OFF_GLUED),
+        worries: Lists::of(WORRIES, WORRIES_GLUED),
+        tells: Lists::of(TELLS, TELLS_GLUED),
+        of_a_friend: Lists::of(OF_A_FRIEND, OF_A_FRIEND_GLUED),
         elsewhere: Lists::of(ELSEWHERE, ELSEWHERE_GLUED),
         another_time: Lists::of(ANOTHER_TIME, ANOTHER_TIME_GLUED),
         objects: Lists::of(OBJECTS, OBJECTS_GLUED),
@@ -425,4 +512,119 @@ pub(super) fn cancels_it(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
     let named = || has(&ABOUT.named_so, turn) || names_exactly(turn, at, &[]);
     let elsewhere = matches!(before(ai, at).put, Put::Thing | Put::Extra) && !named();
     !elsewhere && parts(turn, at).iter().any(|p| p.aim == Aim::This && !some_day(p) && Clause::new(p.text, at, None).cancels())
+}
+
+/// Whether `part`, which speaks of cancelling, may mean one of `known`, the appointments
+/// it can be about. Only [`Aim::This`] asks for that in words that mean nothing else.
+fn cancel_aim(before: &Before, list: &[Part], part: &Part, turn: &str, known: &[NaiveDateTime]) -> Aim {
+    let a = &*ABOUT;
+    let at = known.first().copied().unwrap_or_default();
+    let named = has(&a.named_so, part.text);
+    if some_day(part) || part.aim == Aim::Other || before.takes_up(part.text, at) {
+        return Aim::Other;
+    }
+    let cancels = Clause::new(part.text, at, None).cancels();
+    // "Shall I cancel the reminder?" "Yes, cancel it."
+    if before.put == Put::Thing && wants_cancel(before.words) && cancels && !named {
+        return Aim::Other;
+    }
+    // "I'm afraid it was cancelled", "has it been cancelled?"; not "can it be cancelled?".
+    if has(&a.is_off, part.text) && ((part.asks && !has(&a.can_they, part.sentence)) || has(&a.worries, part.sentence)) {
+        return Aim::Other;
+    }
+    if has(&a.of_a_friend, part.text) || (has(&a.myself, turn) && !named) {
+        return Aim::Other;
+    }
+    // "Tell him Friday's dinner is cancelled."
+    if names_beyond(part.text, known) && (has(&a.tells, turn) || of_somebody(part, turn) == Aim::Other) {
+        return Aim::Other;
+    }
+    // "Cancel the dyeing, just the haircut": that one stays.
+    let own = |p: &Part| !own_words(p.text, &[&a.only_that], at).is_empty();
+    if own(part) && !named && list.iter().any(|p| !std::ptr::eq(p, part) && has(&a.only_that, p.text) && own(p)) {
+        return Aim::Other;
+    }
+    if cancels && part.aim == Aim::This { Aim::This } else { Aim::Unsure }
+}
+
+/// The caller asks in `turn`, said after `ai`, for one of `known` to be cancelled, or for
+/// something that may be one.
+pub(super) fn may_cancel(ai: &str, turn: &str, known: &[NaiveDateTime]) -> bool {
+    let at = known.first().copied().unwrap_or_default();
+    let (before, list) = (before(ai, at), parts(turn, at));
+    list.iter().any(|p| wants_cancel(p.text) && cancel_aim(&before, &list, p, turn, known) != Aim::Other)
+}
+
+/// Whether the appointment set at `at` still stands has to be asked after `turn`, said
+/// after `ai`: they cannot come, want to think, or say no to it. Some(false): it was asked
+/// whether to cancel or change it, and they say no to that. A no to anything else the AI
+/// asked is none to the appointment, nor is one that says what they can do without.
+pub(super) fn doubts(ai: &str, turn: &str, at: NaiveDateTime) -> Option<bool> {
+    let a = &*ABOUT;
+    let (before, list) = (before(ai, at), parts(turn, at));
+    let of_its_own = matches!(before.put, Put::Thing | Put::Extra);
+    let offered = of_its_own && has(&a.offers, before.words);
+    // "See you then." "No, thank you."
+    let leaving = before.put == Put::Nothing && took_leave(ai) && !names_in_full(ai, at);
+    let names_other = |text: &str| speaks_of_another(text, at) && !speaks_of(text, at, &[]);
+    let (mut keeps, mut agreed) = (None, false);
+    for p in &list {
+        // 「確認好了對不對？」 has no 不對 in it.
+        let plain = ASKS_GLUED.iter().fold(p.text.to_string(), |said, w| said.replace(w, " "));
+        let c = Clause::new(&plain, at, None);
+        let other = p.aim == Aim::Other || before.takes_up(p.text, at);
+        let but = agreed && !of_its_own && c.is_but();
+        agreed |= c.says_yes();
+        if some_day(p) {
+            continue;
+        }
+        if wants_cancel(p.text) {
+            let asks_how = p.asks && has(&ASKED.aside, p.sentence);
+            if !asks_how && cancel_aim(&before, &list, p, turn, &[at]) != Aim::Other {
+                return Some(true);
+            }
+            continue;
+        }
+        let (spaced, compact) = WORDS.no_no.cut(&c.spaced, &c.compact);
+        if p.aim != Aim::Other && a.not_coming.is_in(&spaced, &compact) && !names_other(p.text) {
+            return Some(true);
+        }
+        if other {
+            continue;
+        }
+        if p.asks {
+            // Asking for another time; not whether it is done.
+            let done = WORDS.if_done.is_in(&fold_spaced(p.sentence), &fold_compact(p.sentence)) && (has(&WORDS.earlier, p.sentence) || !names_other(p.sentence));
+            if !done && (speaks_of_moving(p.text) || names_other(p.text)) {
+                return Some(true);
+            }
+            continue;
+        }
+        if but || (has(&ASKED.rethink, p.text) && !offered) {
+            return Some(true);
+        }
+        if names_other(p.text) {
+            continue;
+        }
+        if a.cannot.is_in(&spaced, &compact) {
+            if !(of_its_own && has(&a.can_they, before.words)) {
+                return Some(true);
+            }
+            continue;
+        }
+        // "Don't book" was looked at before ([`takes_off`]).
+        if !c.says_no() || unsets(p.text) {
+            continue;
+        }
+        let bare = bare_no(p.text) || has(&ASKED.no_more, p.text) || (before.put != Put::It && has(&a.no_thanks, p.text));
+        match before.put {
+            Put::Undo if bare => keeps = Some(false),
+            Put::More | Put::Thing | Put::Extra if bare => {}
+            Put::Nothing if bare && leaving => {}
+            Put::Thing | Put::Extra => {}
+            _ if !bare && has(&a.without, p.text) && !own_words(p.text, &[&a.without], at).is_empty() => {}
+            _ => return Some(true),
+        }
+    }
+    keeps
 }

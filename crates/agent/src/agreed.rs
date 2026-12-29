@@ -1418,20 +1418,24 @@ fn refuses_plainly(turn: &str) -> bool {
     clauses_of(turn).any(bare_no) && clauses_of(turn).all(|c| bare_no(c) || polite(c))
 }
 
-/// `turn` answers "anything else?" or a goodbye, and not what they agreed to before. A
-/// no to any other question ("Are you sure?"), or one that is no answer to that ("No, I
-/// can't make it"), is one to what they agreed to.
+/// `turn` answers "anything else?", a goodbye or a question about something of its own (a
+/// reminder, their name), and not what they agreed to before. A no to whether they are
+/// sure, or one that is no answer to what was asked ("No, I can't make it"), is one to
+/// what they agreed to.
 fn of_something_else(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
     let questions: Vec<&str> = lines_of(ai).into_iter().filter(|q| is_question(q)).collect();
     let parts = || !wants_cancel(ai) && !speaks_of_moving(ai) && !names_in_full(ai, at) && took_leave(ai);
-    let asked = if questions.is_empty() { parts() } else { questions.iter().all(|q| has(&ASKED.other, q)) };
+    let of_its_own = matches!(about::before(ai, at).put, about::Put::Thing | about::Put::Extra);
+    let asked = of_its_own || if questions.is_empty() { parts() } else { questions.iter().all(|q| has(&ASKED.other, q)) };
     let turn = &on_it(turn);
     let said_no = clauses_of(turn).any(bare_no);
     let rest = clauses_of(turn).filter(|c| !bare_no(c)).collect::<Vec<_>>().join(" ");
     let (spaced, compact) = ASKED.no_more.cut(&fold_spaced(&rest), &fold_compact(&rest));
     let spaced = NO_WORD.iter().filter(|_| !said_no).map(|w| fold_spaced(w)).find_map(|w| spaced.strip_prefix(w.as_str()).map(|rest| format!(" {rest}"))).unwrap_or(spaced);
     let compact = if spaced.trim().is_empty() { String::new() } else { compact };
-    let no = {
+    let no = if of_its_own {
+        about::doubts(ai, turn, at) == Some(true)
+    } else {
         let (spaced, compact) = WORDS.with_no.cut(&spaced, &compact);
         let (spaced, compact) = WORDS.no_no.cut(&spaced, &compact);
         WORDS.no.is_in(&spaced, &compact)
@@ -1698,12 +1702,10 @@ pub fn after_set(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> AfterS
         if has(&WORDS_KEEP, &turn) && (!has(&ASKED.rethink, &turn) || wants_cancel(ai) || crate::booking::refuses_cancel(&turn)) {
             return AfterSet::Stands;
         }
-        let aside = is_question(&turn) && has(&ASKED.aside, &turn);
-        // 「確認好了對不對？」 has no 不對 in it.
-        let plain = ASKS_GLUED.iter().fold(turn.clone(), |said, w| said.replace(w, " "));
-        let no = || stand(&sentences(&plain, at, lang), at, &[]).0 == Stand::No;
-        if (has(&ASKED.rethink, &turn) || (wants_cancel(&turn) && !aside) || no()) && !of_something_else(ai, &turn, at) {
-            return AfterSet::Doubt(l.text.trim().to_string());
+        match about::doubts(ai, &turn, at) {
+            Some(true) => return AfterSet::Doubt(l.text.trim().to_string()),
+            Some(false) => return AfterSet::Stands,
+            None => {}
         }
         if asks_for(ai, Deal::Time { at, from: None }, &[]).is_some() && agrees(&[&turn], at, &[], true, lang) {
             return AfterSet::Stands;
