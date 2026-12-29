@@ -2456,8 +2456,8 @@ struct Kept {
     coming: Vec<(String, Option<String>, NaiveDateTime)>,
     /// Tags a task has: the end of its call leaves them.
     tasks: HashSet<String>,
-    /// Those of the tasks booked on their call.
-    on_call: HashSet<String>,
+    /// Those of the tasks booked on their call, and when that was.
+    on_call: HashMap<String, NaiveDateTime>,
     /// (caller ID, phone, book) of every call that takes times, while its book lives:
     /// what it has come to is known here before it has a task.
     callers: Vec<(String, String, Weak<CallAppointments>)>,
@@ -2539,8 +2539,9 @@ impl Desk {
 
     /// The times of `number` to come that earlier calls came to, of its tasks and of the
     /// calls that have none yet: the ones that still wait for the owner, kept for them or
-    /// not, and the ones booked on their call. `mine`: the book of the call that asks.
-    fn earlier_of(&self, number: &str, now: NaiveDateTime, mine: &Arc<CallAppointments>) -> [Vec<NaiveDateTime>; 2] {
+    /// not, and the ones booked on their call just before the one that asks: a caller ID
+    /// can be faked, so older ones are not told. `began`: when that call began; `mine`: its book.
+    fn earlier_of(&self, number: &str, now: NaiveDateTime, began: NaiveDateTime, mine: &Arc<CallAppointments>) -> [Vec<NaiveDateTime>; 2] {
         let books: Vec<(String, String, Arc<CallAppointments>)> = {
             let mut k = self.kept();
             k.callers.retain(|(.., b)| b.strong_count() > 0);
@@ -2562,7 +2563,7 @@ impl Desk {
             }
             if !k.booked.iter().any(|(b, ..)| b == tag) {
                 waiting.push(*start);
-            } else if k.on_call.contains(tag) {
+            } else if k.on_call.get(tag).is_some_and(|made| (began - *made).abs() <= Span::minutes(JUST_MADE_MINUTES)) {
                 booked.push(*start);
             }
         }
@@ -2741,8 +2742,8 @@ impl Desk {
             return;
         };
         k.coming.push((tag.clone(), number.clone(), start));
-        if a.status == BOOKED {
-            k.on_call.insert(tag.clone());
+        if let (BOOKED, Some(made)) = (a.status.as_str(), local_of(&task.created_at)) {
+            k.on_call.insert(tag.clone(), made);
         }
         let Some(end) = parse_local(&a.end).map(|e| a.here(e)).filter(|e| *e > start).or_else(|| start.checked_add_signed(Span::hours(1))) else {
             return;
@@ -7326,7 +7327,7 @@ impl ApptSession {
         let Some(number) = booking::number_key(&self.caller_id, self.region(serial).as_deref()) else {
             return String::new();
         };
-        let [waiting, booked] = desk.earlier_of(&number, self.now().naive_local(), &self.book);
+        let [waiting, booked] = desk.earlier_of(&number, self.now().naive_local(), self.began(), &self.book);
         let active = self.active();
         let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
         let fill = |text: &crate::prompt_book::Text, times: Vec<NaiveDateTime>| {
@@ -26454,7 +26455,8 @@ pub(crate) mod calendar_calls {
             assert!(!b.opening(b.now()).contains(&at));
         }
 
-        /// Set on the spot, it is said to be booked, whether callers may change it or not.
+        /// Set on the spot, it is said to be booked, whether callers may change it or not: to
+        /// one who rings again soon, for a caller ID can be faked.
         #[tokio::test]
         async fn redial_a_time_booked_on_the_call_is_said_to_be_booked() {
             for changes in [false, true] {
@@ -26473,6 +26475,12 @@ pub(crate) mod calendar_calls {
                     let b = w.call_with(&rt, CALLER).await;
                     let text = b.opening(b.now());
                     assert!(text.contains("[Booked on earlier calls]") && text.contains(&format!("({at})")) && !text.contains("None is booked"), "changes={changes} task={task}: {text}");
+                }
+                let later = w.call_with(&rt, CALLER).await;
+                let began = later.now().naive_local();
+                for (minutes, told) in [(9, true), (11, false)] {
+                    later.book.book().began = Some(began + Span::minutes(minutes));
+                    assert_eq!(later.opening(later.now()).contains("[Booked on earlier calls]"), told, "changes={changes} {minutes}");
                 }
             }
         }
