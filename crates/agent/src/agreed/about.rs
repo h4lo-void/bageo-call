@@ -110,7 +110,8 @@ const IF_GLUED: &[&str] = &["如果", "要是", "萬一", "假如", "たら", "�
 
 /// They cannot be there then, whatever they were asked.
 const NOT_COMING: &[&str] = &[
-    "can't make it", "cannot make it", "can't come", "cannot come", "can't go", "not coming", "won't be able", "won't make it", "can't be there", "not available", "unavailable", "i'm busy", "out of town", "tied up", "have to work", "something came up", "too early", "too late",
+    "can't make it", "cannot make it", "can't come", "cannot come", "can't go", "not coming", "not going", "won't be coming", "won't be able", "won't make it", "can't be there", "not available", "unavailable", "i'm busy", "out of town", "tied up", "have to work", "something came up", "too early", "too late",
+    "no voy", "ya no voy", "je ne viens pas", "je ne viendrai pas", "ich komme nicht", "komme doch nicht", "não vou mais", "não vou não", "ja no vinc", "no vindré", "không đi nữa", "nggak jadi datang", "tidak jadi datang", "مش جاي", "مش جاية",
     "no puedo ir", "no puedo venir", "no podré", "no voy a poder", "estoy ocupado", "estoy ocupada", "demasiado temprano", "demasiado tarde", "peux pas venir", "peux pas y aller", "ne pourrai pas", "pourrai pas", "pas disponible", "suis occupé", "suis occupée", "empêché", "empêchée", "trop tôt", "trop tard",
     "nicht kommen", "keine zeit", "verhindert", "schaffe es nicht", "schaffe ich nicht", "kann da nicht", "zu früh", "zu spät", "não posso ir", "não vou poder", "não consigo ir", "não poderei", "estou ocupado", "estou ocupada", "muito cedo", "muito tarde", "no puc venir", "no puc anar", "no hi podré", "estic ocupat", "estic ocupada", "massa d'hora",
     "không đến được", "không đi được", "không tới được", "đang bận", "bị bận", "bận rồi", "bận việc", "nggak bisa datang", "tidak bisa datang", "gak bisa datang", "nggak bisa hadir", "tidak bisa hadir", "sibuk", "مش هقدر", "مش حقدر", "لن أتمكن", "لا أستطيع الحضور", "مشغول", "مشغولة", "مش هعرف أجي",
@@ -211,7 +212,7 @@ struct About {
 
 /// Words that go with anything, beside those known of a cancellation.
 const PLAIN: &[&str] = &[
-    "need", "want", "still", "again", "anymore", "any", "more", "after", "all", "now", "yet", "not", "no", "don't", "didn't", "shall", "should", "go", "ahead", "or", "but", "said", "going", "there", "here", "think", "nope", "really", "deh", "dong", "dulu", "nữa", "thôi", "không", "cần", "tidak", "nggak", "nggak", "jangan", "perlu", "saya", "aku", "kami", "anda", "hari", "vostè", "jo",
+    "más", "mais", "plus", "més", "mehr", "need", "want", "still", "again", "anymore", "any", "more", "after", "all", "now", "yet", "not", "no", "don't", "didn't", "shall", "should", "go", "ahead", "or", "but", "said", "going", "there", "here", "think", "nope", "really", "deh", "dong", "dulu", "nữa", "thôi", "không", "cần", "tidak", "nggak", "nggak", "jangan", "perlu", "saya", "aku", "kami", "anda", "hari", "vostè", "jo",
     "non", "pas", "ne", "besoin", "nein", "nicht", "kein", "brauche", "brauchen", "não", "precisa", "preciso", "necesito", "falta", "hace", "cal", "gràcies", "si us plau", "ho", "em", "li", "és", "vull", "لا", "مش", "ما", "لازم", "محتاج", "عايز", "أنا", "و", "في", "على", "ده", "دي",
 ];
 const PLAIN_GLUED: &[&str] = &[
@@ -638,7 +639,7 @@ pub(super) fn doubts(ai: &str, turn: &str, at: NaiveDateTime) -> Option<bool> {
 
 /// They look at their own calendar or ask somebody first, or know only later.
 const STILL_TO_SEE: &[&str] = &[
-    "double check", "let me look", "let me confirm", "let me ask", "i'll check", "i will check", "i'll have to check", "check my", "check with my", "i need to ask", "i have to ask", "i'll confirm later", "once i know", "when i know", "once i'm sure", "when i'm sure", "as soon as i know",
+    "depending on", "depends on", "según", "selon", "je nach", "depèn", "tùy vào", "còn tùy", "tergantung", "حسب", "على حسب", "double check", "let me look", "let me confirm", "let me ask", "i'll check", "i will check", "i'll have to check", "check my", "check with my", "i need to ask", "i have to ask", "i'll confirm later", "once i know", "when i know", "once i'm sure", "when i'm sure", "as soon as i know",
     "déjeme confirmar", "déjeme revisar", "déjeme mirar", "déjeme consultar", "déjame revisar", "déjame confirmar", "tengo que confirmar", "tengo que preguntar", "tengo que revisar", "lo confirmo luego", "le confirmo luego", "se lo confirmo luego", "le confirmo más tarde", "revisar mi", "reviso mi", "cuando lo sepa", "cuando esté seguro", "cuando esté segura",
     "je dois confirmer", "je dois demander", "je dois regarder", "il faut que je", "je confirme plus tard", "je vous confirme plus tard", "je vous redis", "je regarde mon", "que je regarde mon", "quand je serai sûr", "quand je serai sûre", "dès que je sais",
     "ich muss noch", "muss das noch", "ich schaue noch", "schaue noch mal", "ich prüfe", "ich frage noch", "muss ich noch", "wenn ich es weiß", "sobald ich es weiß", "sobald ich weiß", "wenn ich sicher bin", "vou confirmar", "deixa eu confirmar", "deixa eu checar", "preciso confirmar", "preciso checar", "preciso perguntar", "tenho que confirmar", "tenho que perguntar",
@@ -647,7 +648,7 @@ const STILL_TO_SEE: &[&str] = &[
     "هتأكد", "بتأكد", "سأتأكد", "أتأكد", "هشوف", "هسأل", "لما أعرف", "أراجع جدولي",
 ];
 const STILL_TO_SEE_GLUED: &[&str] = &[
-    "我再確認", "我確認一下", "我先確認", "我要先確認", "我還要確認", "我得確認", "我得先確認", "我需要先確認", "讓我確認", "再確認一下行", "再確認看看", "確定了再", "確定後再", "確定之後再", "確定的話再", "確認了再", "確認後再", "確認完再", "確認好再", "問了再", "問過再", "問完再", "我查一下", "我對一下", "我看看", "我問問", "等我確",
+    "看天氣", "看情況", "看狀況", "看那天", "看我能不能", "天気次第", "都合次第", "状況次第", "물어봐야", "확인해야", "봐야알", "我再確認", "我確認一下", "我先確認", "我要先確認", "我還要確認", "我得確認", "我得先確認", "我需要先確認", "讓我確認", "再確認一下行", "再確認看看", "確定了再", "確定後再", "確定之後再", "確定的話再", "確認了再", "確認後再", "確認完再", "確認好再", "問了再", "問過再", "問完再", "我查一下", "我對一下", "我看看", "我問問", "等我確",
     "確認してから", "もう一度確認し", "予定を確認", "予定を見て", "スケジュールを", "手帳を見", "決まったら", "決まり次第", "はっきりしたら", "聞いてみ", "聞いてから", "확인하고", "확인후", "확인되면", "정해지면", "확실해지면", "물어보고", "일정보고", "ขอเช็ก", "ขอเช็ค", "ขอดูตาราง", "ขอถาม", "ถ้าแน่ใจแล้ว",
 ];
 /// They will ring or tell, and nothing of what.
@@ -682,7 +683,7 @@ const MATTERS: &[&str] = &[
 ];
 const MATTERS_GLUED: &[&str] = &["問題", "有事", "事情", "聯絡", "需要", "變動", "何か", "連絡", "電話", "문제", "무슨", "연락", "전화", "ปัญหา"];
 /// What begins a condition; "si", "se" and "nếu" are told apart in [`condition`].
-const ON_CONDITION: &[&str] = &["if", "s'il", "unless", "provided", "providing", "assuming", "as long as", "siempre que", "a menos que", "salvo que", "sauf si", "à condition", "wenn", "falls", "sofern", "solange", "caso", "desde que", "sempre que", "miễn là", "kalau", "jika", "asal", "asalkan", "بشرط", "لو", "إذا"];
+const ON_CONDITION: &[&str] = &["if", "s'il", "unless", "provided", "providing", "assuming", "as long as", "siempre que", "a menos que", "salvo que", "sauf si", "à condition", "once my", "once the", "once i", "once we", "once he", "once she", "wenn", "falls", "sofern", "solange", "vorausgesetzt", "caso", "desde que", "sempre que", "miễn là", "kalau", "jika", "asal", "asalkan", "بشرط", "لو", "إذا"];
 
 struct NotYet {
     still_to_see: Lists,
