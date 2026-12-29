@@ -386,6 +386,15 @@ fn of_the_clock(word: &str) -> bool {
     word.starts_with(|c: char| c.is_ascii_digit()) || matches!(word, "at" | "las" | "as" | "um" | "jam" | "gio" | "luc" | "الساعه") || (0..24).any(|h| crate::booking::is_time_word(word, day + Duration::hours(h)))
 }
 
+/// Twelve, said as a word: it is an hour like any other.
+const NOON: &[&str] = &["noon", "midday", "mediodía", "medio día", "midi", "meio-dia", "الظهر"];
+const NOON_GLUED: &[&str] = &["正午", "中午", "정오", "เที่ยงวัน"];
+
+fn is_noon(spaced: &str, compact: &str) -> bool {
+    let spaced = spaced.replace(&fold_spaced("après-midi"), " ");
+    NOON.iter().any(|w| spaced.contains(&fold_spaced(w))) || NOON_GLUED.iter().any(|w| compact.contains(&fold_compact(w)))
+}
+
 /// An hour is named, not asked for.
 pub(in crate::appointments) fn has_hour(clause: &str) -> bool {
     let (spaced, compact) = (fold_spaced(clause), fold_compact(clause));
@@ -398,7 +407,7 @@ pub(in crate::appointments) fn has_hour(clause: &str) -> bool {
     };
     let french = list.windows(2).any(|w| matches!(w[1], "heures" | "heure") && of_the_clock(w[0]));
     let thai = ["โมง", "ทุ่ม"].iter().any(|w| compact.contains(&fold_compact(w))) && !["กี่โมง", "กี่ทุ่ม"].iter().any(|w| compact.contains(&fold_compact(w)));
-    crate::preflight::names_clock(clause) || french || thai || beside("gio", true, &["may", "bay", "bao", "gio"]) || beside("jam", false, &["berapa", "buka", "tutup"]) || beside("الساعه", false, &["كام", "كم"])
+    crate::preflight::names_clock(clause) || is_noon(&spaced, &compact) || french || thai || beside("gio", true, &["may", "bay", "bao", "gio"]) || beside("jam", false, &["berapa", "buka", "tutup"]) || beside("الساعه", false, &["كام", "كم"])
 }
 
 /// Of the day in `list[from..to]`, `days` on from today, in a language with spaces.

@@ -143,6 +143,14 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
         let elsewhere = || all.iter().enumerate().any(|(i, other)| (i != c && aside::has_hour(other)) || (i > c && aside::has_part(other)));
         let mut spaced = fold_spaced(clause);
         let mut compact = fold_compact(clause);
+        // "Cet après-midi-là" is of the day they have been speaking of. Folded, its "là"
+        // is the "la" of "cet après-midi la table".
+        let low = clause.to_lowercase();
+        for (said, folded) in [("midi-là", "cet après-midi là"), ("midi là", "cet après-midi là"), ("soir-là", "ce soir là"), ("soir là", "ce soir là")] {
+            if low.contains(said) {
+                spaced = spaced.replace(&fold_spaced(folded), &fold_spaced("ce jour-là"));
+            }
+        }
         for w in NO_DAY {
             spaced = spaced.replace(&fold_spaced(w), " | ");
             if !w.is_ascii() {

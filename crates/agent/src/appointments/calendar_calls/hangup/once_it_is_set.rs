@@ -85,6 +85,7 @@ fn reads(c: &Call) -> &'static str {
 /// A no to a question about something of its own, and something else to be cancelled.
 const ANSWERS: &[(&str, &str, &str)] = &[
     ("zh-TW", "已經幫您預約好了，{when}。還有其他需要嗎？", "沒有了，其他的到時候再說，謝謝。"),
+    ("zh-TW", "已經幫您預約好了，{when}。還有其他需要嗎？", "沒事了，剩下的以後再說吧。"),
     ("zh-TW", "已經幫您預約好了，{when}。請問怎麼稱呼您？", "不用了，他知道我是誰。"),
     ("zh-TW", "已經幫您預約好了，{when}。需要傳簡訊提醒您嗎？", "不用，謝謝。"),
     ("zh-TW", "已經幫您預約好了，{when}。", "好，我想想還有什麼事，沒有了，謝謝。"),
@@ -172,6 +173,8 @@ async fn m277_l_a_yes_that_is_not_one_yet_books_nothing() {
         ("zh-TW", "對，但是我要先問我先生，晚點再跟你說。", false),
         ("en", "Yeah, that should work, I think. Let me double check my schedule.", false),
         ("ja", "はい、でも一度確認してからまたお電話します。", false),
+        ("fr", "D'accord, je réfléchis.", false),
+        ("fr", "D'accord, merci.", true),
         ("zh-TW", "對，沒錯。", true),
         ("zh-TW", "對。多少錢？", true),
         ("zh-TW", "應該可以吧。", true),
@@ -184,6 +187,7 @@ async fn m277_l_a_yes_that_is_not_one_yet_books_nothing() {
         c.ai(&match code {
             "en" => format!("Just to confirm, you would like {}, correct?", say(&at, Lang::En)),
             "ja" => format!("{}のご予約でよろしいでしょうか。", say(&at, Lang::Ja)),
+            "fr" => format!("Vous souhaitez donc {}, c'est bien ça ?", say(&at, Lang::Fr)),
             _ => format!("請問是要約{}嗎？", say(&at, Lang::ZhTw)),
         });
         c.caller(said);
@@ -209,6 +213,9 @@ async fn m277_k_only_a_wish_to_cancel_theirs_is_put_to_the_owner() {
         ("zh-TW", vec!["我朋友陳小姐說她禮拜五的要取消，她等一下會自己打來。", "好的。", "謝謝。"], false),
         ("en", vec!["Hi, I'm calling about cancelling my gym membership, can he call me back?", "Sure, I'll pass that on.", "Thanks, bye."], false),
         ("zh-TW", vec!["我的預約還在嗎？我怕被取消了。", &still, "好，謝謝。"], false),
+        ("zh-TW", vec!["我怕你們把我的預約取消了，還在嗎？", &still, "好，謝謝。"], false),
+        ("ko", vec!["제 예약 아직 있나요? 취소될까 봐서요.", "네, 그대로 있습니다.", "네, 감사합니다."], false),
+        ("zh-TW", vec!["我怕來不及，幫我把預約取消了吧。", "請問您貴姓？", "我姓陳。"], true),
         ("zh-TW", vec!["我想取消預約。", "請問您貴姓？", "我姓陳。"], true),
         ("zh-TW", vec!["我的預約會被取消嗎？", &still, "那幫我取消好了，我那天沒空。"], true),
         ("en", vec!["I'd like to cancel my appointment.", "May I have your name?", "Alex. Bye."], true),

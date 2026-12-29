@@ -19,7 +19,7 @@ const ELSEWHERE: &[&str] = &[
     "khác", "lần sau", "còn lại", "yang lain", "lainnya", "satunya", "satunya lagi", "lain kali", "berikutnya", "sisanya", "التاني", "التانية", "الثاني", "الثانية", "الآخر", "الأخرى", "المرة الجاية", "المرة القادمة", "الباقي",
 ];
 const ELSEWHERE_GLUED: &[&str] = &[
-    "其他", "其它", "別的", "別家", "別間", "別處", "另一", "另外一", "另外的", "另外那", "下次", "下一次", "下回", "順便", "還有什麼", "還有沒有", "還有哪", "他の", "ほかの", "他に", "ほかに", "別の", "次回", "もう一つ", "もう一件", "よそ", "다른", "다음번", "อื่น", "ครั้งหน้า",
+    "其他", "其它", "其餘", "剩下的", "別的", "別家", "別間", "別處", "另一", "另外一", "另外的", "另外那", "下次", "下一次", "下回", "順便", "還有什麼", "還有沒有", "還有哪", "他の", "ほかの", "他に", "ほかに", "別の", "次回", "もう一つ", "もう一件", "よそ", "다른", "다음번", "อื่น", "ครั้งหน้า",
 ];
 /// No other appointment: this one at another time. Taken out before [`ELSEWHERE`] is looked for.
 const ANOTHER_TIME: &[&str] = &[
@@ -156,8 +156,10 @@ const MYSELF_GLUED: &[&str] = &["自己會", "會自己", "自己去", "自己�
 const IS_OFF: &[&str] = &[
     "cancelled", "canceled", "cancelada", "cancelado", "anulada", "anulado", "est annulé", "été annulé", "soit annulé", "être annulé", "abgesagt", "storniert", "cancel lada", "cancel lat", "anul lada", "anul lat", "bị hủy", "hủy chưa", "dibatalkan", "batal", "اتلغى", "يتلغي", "ملغي", "اتلغت",
 ];
-const IS_OFF_GLUED: &[&str] = &["被取消", "取消了嗎", "取消了沒", "被你們取消", "キャンセルされ", "キャンセルにな", "取り消され", "취소됐", "취소된", "취소되", "ถูกยกเลิก"];
+const IS_OFF_GLUED: &[&str] = &["被取消", "取消了嗎", "取消了沒", "被你們取消", "キャンセルされ", "キャンセルにな", "取り消され", "취소됐", "취소된", "취소되", "취소될까봐", "ถูกยกเลิก"];
 const WORRIES: &[&str] = &["afraid", "worried", "worry", "hope", "miedo", "preocupa", "temo", "espero", "peur", "crains", "inquiète", "inquiet", "j'espère", "angst", "befürchte", "sorge", "hoffe", "medo", "preocupado", "preocupada", "receio", "pateixo", "em sợ", "tôi sợ", "sợ bị", "lo bị", "takut", "khawatir", "خايف", "خايفة", "قلقان", "أخشى"];
+/// 「我怕你們把我的預約取消了」: what they fear the shop did.
+const FEARS_YOU_GLUED: &[&str] = &["怕你們", "怕你把", "怕您把", "怕店家", "擔心你們", "擔心你把", "擔心您把", "擔心店家"];
 const WORRIES_GLUED: &[&str] = &["怕", "擔心", "希望沒", "心配", "不安", "걱정", "까봐", "กลัว", "กังวล"];
 /// To be passed on to the owner: what follows is a message.
 const TELLS: &[&str] = &[
@@ -532,6 +534,10 @@ fn cancel_aim(before: &Before, list: &[Part], part: &Part, turn: &str, known: &[
     let cancels = Clause::new(part.text, at, None).cancels();
     // "Shall I cancel the reminder?" "Yes, cancel it."
     if before.put == Put::Thing && wants_cancel(before.words) && cancels && !named {
+        return Aim::Other;
+    }
+    let said = fold_compact(part.text);
+    if FEARS_YOU_GLUED.iter().any(|w| said.contains(&fold_compact(w))) && said.contains(&fold_compact("取消了")) && !said.contains(&fold_compact("幫我")) {
         return Aim::Other;
     }
     // "I'm afraid it was cancelled", "has it been cancelled?"; not "can it be cancelled?".

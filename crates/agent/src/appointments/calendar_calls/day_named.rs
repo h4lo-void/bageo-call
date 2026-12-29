@@ -520,6 +520,8 @@ async fn of_two_days_the_one_with_the_hour_counts() {
         "幫我改到明天，今天先跟你說一聲。", "我想約在明天，今天先跟你說一聲。", "明日に変更してください。今日は先にお伝えしておきます。", "Please move it to tomorrow, I'm just letting you know today.", "내일로 바꿔 주세요. 오늘은 미리 말씀드리는 거예요.", "Quiero reservar para mañana, hoy solo le aviso.",
         "Je voudrais réserver pour demain, aujourd'hui je vous préviens juste.", "Verschieben Sie es auf morgen, heute sage ich nur kurz Bescheid.", "Quero marcar para amanhã, hoje só estou avisando.", "เลื่อนไปพรุ่งนี้, วันนี้แจ้งไว้ก่อนครับ", "Đổi sang ngày mai, hôm nay tôi báo trước thôi.", "Pindah ke besok, hari ini saya cuma memberi tahu dulu.",
         "غير الموعد لبكرة، النهارده بس ببلغكم بدري",
+        // Noon, said as a word.
+        "明日の正午でいいですか。今日は聞いておくだけです。", "내일 정오 돼요? 오늘은 미리 여쭤보는 거예요.", "明天中午可以嗎？今天先跟你說一聲。", "Would tomorrow at noon work? I'm just letting you know today.", "¿Puede ser mañana al mediodía? Hoy solo le aviso.", "Demain à midi, c'est possible ? Aujourd'hui je vous préviens juste.", "Pode ser amanhã ao meio-dia? Hoje só estou avisando.",
         // Said without a stop, and other things about today.
         "明天早上十點今天先跟你說一聲", "明天早上十點可以嗎？你們今天開到九點嗎？", "Tomorrow at ten, please. How late are you open today?", "Tomorrow at ten I just wanted to let you know today", "今天太突然了不好意思，明天早上十點可以嗎？", "I know today is short notice, but could I come tomorrow at ten?",
     ] {
@@ -658,7 +660,7 @@ async fn once_a_day_is_settled_one_of_something_else_is_sent_back_to_it() {
     // Without a stop, with the weekday said again, today, and a call they will make.
     for (later, sent, told) in [
         ("那天下午兩點可以的話我明天再跟家裡說一聲就好", "2030-12-25T14:00", "tomorrow"), ("禮拜五下午兩點可以的話，我明天再跟家裡說一聲就好。", "2030-12-25T14:00", "tomorrow"), ("If Friday at two works, I'll just tell my family tomorrow.", "2030-12-25T14:00", "tomorrow"), ("那天下午兩點可以的話，我今天先跟家裡說一聲。", "2030-12-24T14:00", "today"),
-        ("Two on that day is fine as well, I'll let my wife know today.", "2030-12-24T14:00", "today"), ("那天下午兩點可以的話，我明天再打給你。", "2030-12-25T14:00", "tomorrow"), ("If two works that day, I'll call you again tomorrow.", "2030-12-25T14:00", "tomorrow"),
+        ("Si cet après-midi-là va, je demanderai à mon chef après-demain.", "2030-12-26T14:00", "other"), ("Two on that day is fine as well, I'll let my wife know today.", "2030-12-24T14:00", "today"), ("那天下午兩點可以的話，我明天再打給你。", "2030-12-25T14:00", "tomorrow"), ("If two works that day, I'll call you again tomorrow.", "2030-12-25T14:00", "tomorrow"),
     ] {
         let c = settled_on_friday(0, true).await;
         c.ai("...");

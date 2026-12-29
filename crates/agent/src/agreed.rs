@@ -197,7 +197,7 @@ const NO_ANSWER: &[&str] = &["對了", "我很好", "我好", "そうですね",
 /// They will see, or do not know yet: no yes, whatever else is in it.
 const LATER: &[&str] = &[
     "not sure", "maybe", "perhaps", "might", "probably", "let me check", "let me see", "let me think", "think about it", "have to check", "need to check", "i don't know", "i'll see", "it depends", "call you back", "call back later", "get back to you",
-    "lo pienso", "pensarlo", "no lo sé", "no sé", "quizás", "quizá", "tal vez", "a lo mejor", "depende", "déjame ver", "tengo que mirar", "tengo que consultar", "réfléchir", "pas sûr", "pas sûre", "peut-être", "je ne sais pas", "je sais pas", "je vais voir",
+    "lo pienso", "pensarlo", "no lo sé", "no sé", "quizás", "quizá", "tal vez", "a lo mejor", "depende", "déjame ver", "tengo que mirar", "tengo que consultar", "réfléchir", "je réfléchis", "j'y réfléchis", "je réfléchirai", "j'y réfléchirai", "pas sûr", "pas sûre", "peut-être", "je ne sais pas", "je sais pas", "je vais voir",
     "je verrai", "ça dépend", "je dois vérifier", "je vérifie", "vielleicht", "überlegen", "überlege", "nicht sicher", "weiß nicht", "mal sehen", "mal schauen", "kommt drauf an", "eventuell", "muss erst", "vou pensar", "vou ver", "não sei", "talvez",
     "não tenho certeza", "deixa eu ver", "tenho que ver", "preciso ver", "forse", "non lo so", "может быть", "не знаю", "để xem", "chưa biết", "mungkin", "belki", "bilmiyorum", "ربما", "शायद", "글쎄요", "글쎄", "아마", "나중에",
     "suy nghĩ", "nghĩ lại", "nghĩ đã", "xem lại", "kiểm tra lại", "pikir", "pikir-pikir", "pikir dulu", "nanti dulu", "cek dulu", "fikir", "fikir dulu", "semak balik", "أفكر", "سأفكر", "هفكر", "بفكر", "أشوف", "nadenken", "nadenk",
@@ -1230,7 +1230,7 @@ const UNSET_GLUED: &[&str] = &[
 /// They give something up, or want to think: whether it still stands has to be asked.
 const RETHINK: &[&str] = &[
     "m'ho penso", "m'ho pensaré", "m'ho repenso", "m'ho he de pensar", "deixi-ho estar", "deixa-ho estar", "millor no", "he canviat d'opinió",
-    "forget it", "never mind", "nevermind", "think about it", "think it over", "changed my mind", "on second thought", "not anymore", "olvídelo", "olvídalo", "déjelo", "mejor no", "lo pienso", "pensarlo", "laissez tomber", "oubliez", "finalement non", "réfléchir", "vergessen sie", "doch nicht", "lieber nicht", "überlegen", "überlege",
+    "forget it", "never mind", "nevermind", "think about it", "think it over", "changed my mind", "on second thought", "not anymore", "olvídelo", "olvídalo", "déjelo", "mejor no", "lo pienso", "pensarlo", "laissez tomber", "oubliez", "finalement non", "réfléchir", "je réfléchis", "j'y réfléchis", "je réfléchirai", "j'y réfléchirai", "vergessen sie", "doch nicht", "lieber nicht", "überlegen", "überlege",
     "esquece", "deixa pra lá", "melhor não", "pensar melhor", "vou pensar", "thôi khỏi", "thôi bỏ", "suy nghĩ", "nghĩ lại", "lupakan", "pikir", "pikir-pikir", "pikir dulu", "fikir", "انسى", "خلاص مش", "أفكر", "هفكر", "بفكر",
 ];
 const RETHINK_GLUED: &[&str] = &["算了", "再想", "再考慮", "考慮一下", "想一下", "想想", "再看看", "再說", "再决定", "還是不要", "やめておき", "やめとき", "やめます", "考えます", "考えてみ", "考え直", "考えさせ", "また考え", "생각해볼", "생각해보", "다시생각", "됐어요", "그만둘", "ช่างมัน", "ไม่เอาแล้ว", "ขอคิดดู", "คิดดูก่อน"];
