@@ -25,6 +25,7 @@
     ],
     "faq_partial": "\n- This is not the whole list; some items are left out.",
     "faq_pass_on": "\n- Say you will pass something on only when this data does not answer it, or they ask to leave a message. Do not add that to an answer you already gave, and do not say it again on every question. Do not promise that anyone will call back or get in touch. With nothing to pass on, a natural goodbye is enough. When they do leave a message or ask for a call back, note it and say you will pass it on.",
+    "shop_owner_ask": "\nAsked if you are the owner: do not claim to be, and do not say that you are declining to answer. Ask what they need.",
 
     "faq_address_swaps": [
       "password, address",

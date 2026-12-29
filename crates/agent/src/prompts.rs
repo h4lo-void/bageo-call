@@ -286,6 +286,9 @@ crate::prompt_book::prompt_texts! {
     /// narrows the locked line, it does not drop it.
     ZH_FAQ_PASS_ON = "zh-TW/faq_pass_on";
     EN_FAQ_PASS_ON = "en/faq_pass_on";
+    /// Asked if you are the owner, in shop mode ([with_shop]). Not locked.
+    ZH_SHOP_OWNER_ASK = "zh-TW/shop_owner_ask";
+    EN_SHOP_OWNER_ASK = "en/shop_owner_ask";
     ZH_FAQ_ADDRESS_SWAPS = "zh-TW/faq_address_swaps";
     EN_FAQ_ADDRESS_SWAPS = "en/faq_address_swaps";
     EN_SHOP_CALLBACK_WHO = "en/appointments_callback_who_shop_self";
@@ -1583,7 +1586,8 @@ pub fn with_shop(prompt: &str, lang: Lang, assistant: bool, owner: &str, shop: &
         (text(&ZH_SHOP_WHO, &EN_SHOP_WHO), text(&ZH_SHOP_PICKUP, &EN_SHOP_PICKUP))
     };
     let prompt = with_section(&with_section(prompt, &fill(pickup)), &fill(who));
-    insert_before_guard(&prompt, lang, &text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK))
+    let block = format!("{}{}", text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK), text(&ZH_SHOP_OWNER_ASK, &EN_SHOP_OWNER_ASK));
+    insert_before_guard(&prompt, lang, &block)
 }
 
 /// `prompt`, built from `ctx`, of a call in shop mode, the owner's own prompt
@@ -4392,6 +4396,19 @@ mod tests {
         assert!(faq.contains("only when this data does not answer it"), "{faq}");
         assert!(faq.contains("Never guess what is not there"), "{faq}");
         assert!(faq.contains("large tea 40"), "{faq}");
+    }
+
+    #[test]
+    fn asked_if_you_are_the_owner_the_prompt_does_not_hand_over_a_line_to_read_out() {
+        let base = build(&ctx(Lang::En, false, StallPrompt::Off));
+        let shop = with_shop(&base, Lang::En, false, "Alex", "Harbor");
+        assert!(shop.contains("do not say that you are declining to answer"), "{shop}");
+        assert!(shop.contains("Ask what they need."), "{shop}");
+        let note = EN_SHOP_OWNER_ASK.get();
+        assert!(!note.contains("neither yes nor no"), "{note}");
+        let zh = with_shop(&build(&ctx(Lang::ZhTw, false, StallPrompt::Off)), Lang::ZhTw, false, "Alex", "");
+        assert!(zh.contains("也不要說出你在迴避"), "{zh}");
+        assert!(zh.contains("問他需要什麼"), "{zh}");
     }
 
     #[test]
