@@ -445,7 +445,8 @@ impl TaskStore {
             idx.tasks.insert(0, loaded);
             0
         };
-        let before = idx.tasks[pos].appointment.clone();
+        let was = idx.tasks[pos].clone();
+        let before = was.appointment.clone();
         f(&mut idx.tasks[pos]);
         if let Some(a) = idx.tasks[pos].appointment.as_mut() {
             a.note_agreed(before.as_ref(), Utc::now().timestamp());
@@ -456,12 +457,33 @@ impl TaskStore {
         idx.tasks[pos].updated_at = now_rfc3339();
         let updated = idx.tasks[pos].clone();
         self.desk.sync(&updated);
-        save_task_file(&self.root, &updated)?;
+        let saved = save_task_file(&self.root, &updated);
         idx.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        if let Err(e) = save_index(&self.root, &idx) {
-            warn!("tasks index save: {e:#}");
+        if let Err(e) = saved.and_then(|()| self.save_index_of(&idx)) {
+            // The bookings are this and nothing else: what is not on disk did not happen.
+            if self.desk.is_here() {
+                if let Some(slot) = idx.tasks.iter_mut().find(|t| t.id == was.id) {
+                    *slot = was.clone();
+                }
+                self.desk.sync(&was);
+                if let Err(e) = save_task_file(&self.root, &was) {
+                    warn!("task not put back id={id}: {e:#}");
+                }
+            }
+            return Err(e);
         }
         Ok(updated)
+    }
+
+    /// [`save_index`], which only counts as failed where the bookings are kept here alone.
+    fn save_index_of(&self, idx: &TaskIndex) -> Result<()> {
+        save_index(&self.root, idx).or_else(|e| {
+            if self.desk.is_here() {
+                return Err(e);
+            }
+            warn!("tasks index save: {e:#}");
+            Ok(())
+        })
     }
 
     pub async fn update_status(&self, id: &str, status: TaskStatus) -> Result<TaskRecord> {
@@ -541,9 +563,13 @@ impl TaskStore {
             idx.tasks.insert(0, task.clone());
         }
         idx.tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        if let Err(e) = save_index(&self.root, &idx) {
-            warn!("tasks index save: {e:#}");
+        if let Err(e) = self.save_index_of(&idx) {
+            idx.tasks.retain(|t| t.id != task.id);
+            self.desk.has_no_task(task);
+            let _ = fs::remove_file(task_file_path(&self.root, &task.id));
+            return Err(e);
         }
+        self.desk.has_task(task);
         Ok(())
     }
 }

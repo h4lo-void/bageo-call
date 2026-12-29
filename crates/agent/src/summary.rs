@@ -1771,6 +1771,8 @@ fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointment
     };
     for r in results {
         let what = match (r.fact, zh) {
+            (BookingFact::Booked, true) if r.no_event => "已訂好",
+            (BookingFact::Booked, false) if r.no_event => "booked",
             (BookingFact::Booked, true) => "已排入行事曆",
             (BookingFact::Booked, false) => "booked, in the calendar",
             (BookingFact::Kept, true) => "只有先保留，還沒訂好，等主人決定",

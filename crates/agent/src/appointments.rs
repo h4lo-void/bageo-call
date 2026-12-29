@@ -63,7 +63,10 @@ use crate::phone_calendar::{
 use crate::settings_store::RuntimeSettings;
 use crate::tasks::{ReplyMethod, TaskIntent, TaskPatch, TaskRecord, TaskStatus, TaskStore};
 
+mod desk_book;
 mod said_day;
+
+pub use desk_book::{calendar_of, keep_calendar_here, tasks_left_by_calls, OwnPut};
 
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
@@ -2032,6 +2035,12 @@ impl Earlier {
         let id = if a.event_id.is_empty() { &a.unsure_event } else { &a.event_id };
         (!id.is_empty()).then(|| Self { event_id: id.clone(), ..Self::of(a) })
     }
+
+    /// [`Self::written`], or a booking that needs no event: what a call that does not count
+    /// had set.
+    fn set(a: &Appointment) -> Option<Self> {
+        Self::written(a).or_else(|| a.booked().then(|| Self::of(a)))
+    }
 }
 
 /// Hours between the clock furthest ahead and the one furthest behind.
@@ -2124,9 +2133,22 @@ impl Appointment {
         }
     }
 
-    /// Its time is kept for the caller or in the phone's calendar.
+    /// Its time is kept for the caller or booked.
     fn settled(&self) -> bool {
-        !self.hold_until.is_empty() || on_phone(&self.event_id)
+        !self.hold_until.is_empty() || self.booked()
+    }
+
+    /// Booked on the call: in the phone's calendar, or in Bageo's own, which has no events
+    /// ([`Desk::is_here`]).
+    fn booked(&self) -> bool {
+        on_phone(&self.event_id) || (self.status == BOOKED && self.event_id.is_empty())
+    }
+
+    /// It has nothing to do with an event in a phone's calendar any more.
+    fn forget_event(&mut self) {
+        self.event_id.clear();
+        self.event_tag.clear();
+        self.unsure_event.clear();
     }
 
     /// It waits for the owner without its time being kept.
@@ -2407,6 +2429,12 @@ pub struct Desk {
     looks: std::sync::Mutex<HashMap<Option<String>, Vec<NaiveDateTime>>>,
     /// The file of the days off ([`crate::closures`]).
     closures: std::sync::OnceLock<std::path::PathBuf>,
+    /// This is the calendar itself, not a phone's ([`keep_calendar_here`]).
+    here: AtomicBool,
+    /// The file of what the owner puts into it themselves ([`crate::own_events`]).
+    own: std::sync::OnceLock<std::path::PathBuf>,
+    /// What calls going on have set, as it is on disk. Locked last.
+    on_calls: std::sync::Mutex<desk_book::OnCalls>,
 }
 
 #[derive(Debug, Default)]
@@ -2526,10 +2554,13 @@ impl Desk {
 
     /// A call lets go of `tag`; not of one that is a task by now.
     fn release(&self, tag: &str) {
-        let mut k = self.kept();
-        if !k.tasks.contains(tag) {
-            k.release(tag);
+        {
+            let mut k = self.kept();
+            if !k.tasks.contains(tag) {
+                k.release(tag);
+            }
         }
+        self.strike(tag);
     }
 
     /// The appointment `tag` no longer stands.
@@ -2750,7 +2781,9 @@ impl Drop for CallAppointments {
         if let Some(desk) = self.desk.get() {
             let b = self.book();
             for a in b.slots.iter().map(|s| &s.appt).chain(b.changes.requests.iter().map(|r| &r.appt)) {
-                desk.release(&a.tag);
+                if !desk.outlives_call(a, b.closed) {
+                    desk.release(&a.tag);
+                }
             }
         }
     }
@@ -2769,6 +2802,8 @@ struct Book {
     closed: bool,
     /// The id of that record ([`CallAppointments::of_call`]).
     call_id: String,
+    /// The same, known while the call goes on ([`CallAppointments::on_record`]).
+    record_id: String,
     /// When the call began, its first part where the line dropped since
     /// ([`CallAppointments::began_with`]).
     began: Option<NaiveDateTime>,
@@ -3471,7 +3506,7 @@ impl Book {
         let stays = if s.appt.start == p.start {
             false
         } else if kept {
-            on_phone(&s.appt.event_id) || (!confirmed && s.settled() && !s.appt.time_unconfirmed)
+            s.appt.booked() || (!confirmed && s.settled() && !s.appt.time_unconfirmed)
         } else {
             s.settled()
         };
@@ -3793,7 +3828,7 @@ impl Book {
         self.held
             .retain(|h| h.seq > seq || (h.appt.start != appt.start && !(changes && h.replaces)));
         if self.discarded {
-            self.voided.extend(Earlier::written(&appt));
+            self.voided.extend(Earlier::set(&appt));
             return false;
         }
         match target {
@@ -3909,7 +3944,7 @@ impl CallAppointments {
             if let Some(desk) = self.desk.get() {
                 desk.void(&slot.appt.tag);
             }
-            b.voided.extend(Earlier::written(&slot.appt));
+            b.voided.extend(Earlier::set(&slot.appt));
             b.voided.extend(slot.earlier);
         }
         // What is already changed stays changed: the owner was told and can undo it.
@@ -4591,7 +4626,7 @@ impl CallAppointments {
             return;
         };
         let before: Vec<Appointment> = b.chain(i)[1..].iter().map(|&i| b.slots[i].appt.clone()).collect();
-        let booked = before.iter().find(|a| on_phone(&a.event_id)).map(|a| a.tag.clone()).unwrap_or_default();
+        let booked = before.iter().find(|a| a.booked()).map(|a| a.tag.clone()).unwrap_or_default();
         b.slots[i].appt.replaces = booked.clone();
         self.let_go(&mut b, |a| a.tag != booked && before.iter().any(|o| o.tag == a.tag));
     }
@@ -4628,7 +4663,7 @@ impl CallAppointments {
     /// or noted of it is over.
     fn refused(&self, start: &str, end: &str) {
         let mut b = self.book();
-        self.let_go(&mut b, |a| a.start == start && !on_phone(&a.event_id));
+        self.let_go(&mut b, |a| a.start == start && !a.booked());
         // Free again later, it is put to the caller anew.
         b.agreed = b.agreed.take().filter(|a| a != start);
         b.asked.remove(start);
@@ -4763,6 +4798,11 @@ impl CallAppointments {
     /// judged says which call it is of ([`LeftToDo::call_id`]).
     pub fn of_call(&self, call_id: &str) {
         self.book().call_id = call_id.to_string();
+    }
+
+    /// The record of the call that is going on: what it sets is written down as of that.
+    pub fn on_record(&self, call_id: &str) {
+        self.book().record_id = call_id.to_string();
     }
 
     /// The AI failed on the call, so no time of it is kept: a new time for an appointment
@@ -4921,6 +4961,9 @@ impl CallAppointments {
         (b.turn_seen, b.unworded, b.began) = (new.turn_seen, new.unworded, new.began);
         if !new.call_id.is_empty() {
             b.call_id = new.call_id;
+        }
+        if !new.record_id.is_empty() {
+            b.record_id = new.record_id;
         }
         b.discarded |= new.discarded;
         b.reviewed_normal |= new.reviewed_normal;
@@ -5922,7 +5965,7 @@ impl CallAppointments {
         let set = b.slots.iter().map(|s| {
             let mut a = on_line(s.appt.clone());
             a.replaced = s.earlier.clone();
-            a.unheard = a.status == BOOKED && on_phone(&a.event_id) && !s.told;
+            a.unheard = a.status == BOOKED && a.booked() && !s.told;
             a.thinks_booked = b.left_open(s) && said_yes(&a.start);
             a.cancel_asked = s.cancel_asked;
             a.taken_back = s.taken_back.clone();
@@ -5999,7 +6042,8 @@ impl CallAppointments {
             let (thinks_booked, cancel_asked, hung_up) = (a.thinks_booked || (a.told_done && a.status == PENDING), a.cancel_asked || !a.taken_back.is_empty(), a.hung_up);
             // The caller was not cut off where they left the owner a choice.
             let parted = a.parted || !a.one_of.is_empty();
-            out.push(BookingResult { fact, when: a.when(lang), thinks_booked, cancel_asked, hung_up, parted, why, ..Default::default() });
+            let no_event = !on_phone(&a.event_id);
+            out.push(BookingResult { fact, when: a.when(lang), thinks_booked, cancel_asked, hung_up, parted, why, no_event, ..Default::default() });
         }
         let b = self.book();
         let stands = |start: &str| standing.iter().any(|a| a.start == start);
@@ -6430,10 +6474,10 @@ pub fn caller_may_change(rt: &RuntimeSettings, phone: Option<Capability>, caller
     booking::number_key(caller_id, Some(&region)).is_some_and(|n| !desk.coming_of(&n, local_now()).is_empty())
 }
 
-/// The calendar of the phone that takes a call, and the appointments there are.
+/// The calendar a call goes by, and the appointments there are.
 #[derive(Clone)]
 pub struct CalendarLink {
-    /// What the phone said it may do with its calendar.
+    /// What may be done with it ([`calendar_of`]).
     pub phone: Option<Capability>,
     pub port: ControlRegistry,
     pub store: Arc<TaskStore>,
@@ -6538,6 +6582,8 @@ pub struct BookingResult {
     /// The caller wanted to know of an appointment or change one, and never
     /// said enough to tell which: it may be this one.
     pub unnamed: bool,
+    /// No phone's calendar has it.
+    pub no_event: bool,
 }
 
 /// What the caller wanted in the end ([`wanted`]).
@@ -7019,6 +7065,10 @@ impl ApptSession {
         let Some(cal) = self.calendar.clone().filter(|_| self.asks()) else {
             return;
         };
+        if cal.desk.is_here() {
+            self.write_down_news(&cal);
+            return;
+        }
         if self.next_to_describe(false).is_none() {
             return;
         }
@@ -7638,12 +7688,10 @@ impl ApptSession {
             let Search::Read(range) = booking::next_search(r, want, day, period, look.read_to, &look.busy, &look.holds, &look.closed, now) else {
                 break;
             };
-            let read = tokio::time::timeout_at(until, cal.port.busy(&cal.serial, r.with_gap(range), except.event_id.as_deref()))
-                .await
-                .unwrap_or(Err(CalendarError::Timeout));
+            let read = tokio::time::timeout_at(until, cal.busy(r.with_gap(range), except, now)).await.unwrap_or(Err(CalendarError::Timeout));
             match read {
-                Ok(b) => {
-                    look.busy.extend(b.busy);
+                Ok(busy) => {
+                    look.busy.extend(busy);
                     look.read_to = Some(range.end);
                 }
                 Err(e) if look.read_to.is_none() && !shut => {
@@ -8258,6 +8306,9 @@ impl ApptSession {
     fn confirm_held(&self, a: &Appointment, p: &Proposal, why: &str) -> Value {
         info!("appointment confirmed seq={} start={} kept=yes why={why:?}", p.seq, p.start);
         let a = self.book.confirm(&a.tag, p, why).unwrap_or_else(|| a.clone());
+        if let Some(cal) = &self.calendar {
+            self.write_down_hold(cal, &a);
+        }
         self.standing_answer(&a, &p.talk)
     }
 
@@ -8330,7 +8381,7 @@ impl ApptSession {
                 Target::New => (None, Vec::new(), None),
                 Target::Change(i) => {
                     let chain = b.chain(i);
-                    let event = chain.iter().map(|&i| &b.slots[i].appt).find(|a| on_phone(&a.event_id)).cloned();
+                    let event = chain.iter().map(|&i| &b.slots[i].appt).find(|a| a.booked()).cloned();
                     let tags: Vec<String> = chain.iter().map(|&i| b.slots[i].appt.tag.clone()).collect();
                     (Some(b.slots[i].appt.clone()), tags, event)
                 }
@@ -8346,16 +8397,13 @@ impl ApptSession {
         }
         let mut book = if confirmed { direct } else { direct.and(Err("not_confirmed")) };
         if let (Ok(()), Some(old)) = (book, &event) {
-            match self.move_event(cal, p, old).await {
+            let mut moved = Appointment { status: BOOKED.to_string(), tag: old.tag.clone(), replaces: old.replaces.clone(), ..appt.clone() };
+            let written = if cal.desk.is_here() { self.write_down(cal, &moved).map(|()| String::new()) } else { self.move_event(cal, p, old).await };
+            match written {
                 Ok(event_id) => {
-                    let moved = Appointment {
-                        status: BOOKED.to_string(),
-                        event_id,
-                        tag: old.tag.clone(),
-                        replaces: old.replaces.clone(),
-                        ..appt
-                    };
+                    moved.event_id = event_id;
                     if !self.book.put_moved(moved.clone(), p.seq, p.replaces) {
+                        cal.desk.strike(&moved.tag);
                         return self.pending_answer();
                     }
                     self.book.over(&chain, &moved.tag);
@@ -8401,6 +8449,11 @@ impl ApptSession {
         };
         let mut uncertain = false;
         match book {
+            // On disk first: only then is it booked.
+            Ok(()) if cal.desk.is_here() => match self.write_down(cal, &Appointment { status: BOOKED.to_string(), ..appt.clone() }) {
+                Ok(()) => appt.status = BOOKED.to_string(),
+                Err(e) => appt.auto_error = e.code().to_string(),
+            },
             Ok(()) => {
                 let req = BookRequest {
                     tag: appt.tag.clone(),
@@ -8458,6 +8511,7 @@ impl ApptSession {
             notice_booked(&self.caller_id, &appt);
         } else if let Some(until) = parse_local(&appt.hold_until) {
             cal.desk.hold(Hold { tag: appt.tag.clone(), number, span: p.span, until }, now);
+            self.write_down_hold(cal, &appt);
         }
         let appt = self.book.settled_at(&p.start).unwrap_or(appt);
         self.standing_answer(&appt, &p.talk)
@@ -8978,6 +9032,14 @@ impl SaidOfIt {
 impl CallCalendar {
     fn owner(&self) -> Owner<'_> {
         Owner { rt: &self.rt, console: "", store: &self.store, calls: &self.calls, control: Some(&self.port) }
+    }
+
+    /// What is taken in `range`, but for what is `except`ed.
+    async fn busy(&self, range: booking::Span, except: &Except, now: NaiveDateTime) -> std::result::Result<Vec<booking::Span>, CalendarError> {
+        if self.desk.is_here() {
+            return Ok(self.desk.taken(now, &except.tags));
+        }
+        self.port.busy(&self.serial, range, except.event_id.as_deref()).await.map(|read| read.busy)
     }
 
     /// Changes of an appointment that nobody wants any more; the caller, who is
@@ -9510,7 +9572,7 @@ impl ApptSession {
             Err(PAST_DEADLINE)
         } else if !prior.appt.stands() {
             Err("not_accepted_yet")
-        } else if prior.task.serial != cal.serial {
+        } else if prior.task.serial != cal.serial && !cal.desk.is_here() {
             Err(OTHER_PHONE)
         } else {
             self.may_book(cal, Some(number), self.region(&cal.serial).as_deref())
@@ -9642,7 +9704,10 @@ impl ApptSession {
             b.left_open.clear();
         }
         match parse_local(&appt.hold_until) {
-            Some(until) => cal.desk.hold(Hold { tag: appt.tag.clone(), number: Some(number.to_string()), span: p.span, until }, now),
+            Some(until) => {
+                cal.desk.hold(Hold { tag: appt.tag.clone(), number: Some(number.to_string()), span: p.span, until }, now);
+                self.write_down_hold(cal, &appt);
+            }
             None => cal.desk.release(&appt.tag),
         }
         info!("appointment change asked for task_id={id} kept={held} confirmed={} why={why:?}", p.confirmed);
@@ -10560,6 +10625,7 @@ impl Owner<'_> {
         let Some(control) = self.control else {
             return;
         };
+        let here = self.store.desk().is_here();
         for task in self.store.list(0).await {
             if task.appointment.as_ref().is_some_and(|a| a.tell_by_day) && !booking::at_night(now) {
                 Box::pin(self.tell_wish_by_day(http, &task.id, now)).await;
@@ -10588,7 +10654,7 @@ impl Owner<'_> {
                 }
                 continue;
             }
-            if left.is_empty() || (left.what != LEFT_TEXT && !control.is_connected(&task.serial).await) {
+            if left.is_empty() || (left.what != LEFT_TEXT && !here && !control.is_connected(&task.serial).await) {
                 continue;
             }
             if left.what != LEFT_TEXT && !Box::pin(self.do_left(http, &task.id, &left)).await {
@@ -10723,7 +10789,7 @@ impl Owner<'_> {
             return Ok(Err(Refusal::Past));
         }
         let reach = self.reach(&task, &appt).await;
-        if let Some(written) = Earlier::written(&appt).filter(|e| on_phone(&e.event_id)) {
+        if let Some(written) = Earlier::written(&appt).filter(|e| on_phone(&e.event_id) && !matches!(reach, Reach::Desk)) {
             let (port, event) = match (reach, event_ref(&written)) {
                 (Reach::Ready(port, _), Some(event)) => (port, event),
                 (Reach::Offline, _) => return Ok(Err(Refusal::Offline)),
@@ -10767,8 +10833,10 @@ impl Owner<'_> {
         let (Some(span), region) = (appt.here_span(), caller_region(self.rt, &appt, &task.serial)) else {
             return Ok(Err(Refusal::BadRequest));
         };
-        let (port, cap) = match self.reach(&task, &appt).await {
-            Reach::Ready(port, cap) => (port, cap),
+        let reach = self.reach(&task, &appt).await;
+        let cap = match reach {
+            Reach::Desk => Capability::ReadWrite,
+            Reach::Ready(_, cap) => cap,
             Reach::Offline => return Ok(Err(Refusal::Offline)),
             _ => return Ok(Err(Refusal::ReadOnly)),
         };
@@ -10784,15 +10852,18 @@ impl Owner<'_> {
         let minutes = u32::try_from((span.end - span.start).num_minutes()).unwrap_or_default().max(1);
         let rules = Rules { minutes, ..Rules::from_settings(self.rt) };
         let own = before.as_ref().filter(|b| on_phone(&b.event_id)).map(|b| b.event_id.clone());
-        let busy = match port.busy(&task.serial, rules.with_gap(span), own.as_deref()).await {
-            Ok(read) => read.busy,
-            Err(e) => return Ok(Err(Refusal::of(e))),
-        };
         let mut tags = vec![desk_tag(&task, &appt)];
         tags.extend(earlier_of(&tasks, &appt).iter().filter_map(|t| t.appointment.as_ref().map(|a| desk_tag(t, a))));
+        let busy = match reach {
+            Reach::Ready(port, _) => match port.busy(&task.serial, rules.with_gap(span), own.as_deref()).await {
+                Ok(read) => read.busy,
+                Err(e) => return Ok(Err(Refusal::of(e))),
+            },
+            _ => self.store.desk().taken(now, &tags),
+        };
         let holds = self.store.desk().spans(now, &tags);
         match booking::judge(&rules, rules.slot(span.start), &busy, &holds, &[], now) {
-            Verdict::Free(_) => self.accept_as(&task, Reach::Ready(port, cap), Some(Reply::None), false, true).await,
+            Verdict::Free(_) => self.accept_as(&task, reach, Some(Reply::None), false, true).await,
             Verdict::NotAvailable => Ok(Err(Refusal::Conflict)),
             Verdict::TooSoon | Verdict::OutsideHours => Ok(Err(Refusal::OutsideRules)),
             Verdict::Unavailable => Ok(Err(Refusal::Offline)),
@@ -13998,9 +14069,9 @@ fn reads_booked(appt: &Appointment) -> bool {
     booked_now(appt) && appt.taken_back.is_empty() && !appt.cancel_asked
 }
 
-/// Booked on the call and in the phone's calendar.
+/// Booked on the call ([`Appointment::booked`]).
 fn booked_now(appt: &Appointment) -> bool {
-    appt.status == BOOKED && on_phone(&appt.event_id)
+    appt.status == BOOKED && appt.booked()
 }
 
 /// The tasks for what a call agreed to (`call` = its record): one for `appt`
@@ -14037,7 +14108,8 @@ pub async fn as_tasked(store: &TaskStore, call_id: &str, appt: &Appointment, mad
 pub async fn events_without_task(store: &TaskStore, call_id: &str, appt: &Appointment) -> Vec<Earlier> {
     let tasks = tasks_of_call(store, call_id).await;
     let has = |a: &Appointment| tasks.iter().filter_map(|t| t.appointment.as_ref()).any(|t| t.same_as(a));
-    appt.each().iter().filter(|a| !has(a)).flat_map(all_events).collect()
+    let set_here = |a: &Appointment| Earlier::set(a).filter(|e| e.event_id.is_empty());
+    appt.each().iter().filter(|a| !has(a)).flat_map(|a| all_events(a).into_iter().chain(set_here(a))).collect()
 }
 
 async fn tasks_of_call(store: &TaskStore, call_id: &str) -> Vec<TaskRecord> {
@@ -14068,14 +14140,19 @@ async fn make_tasks(store: &TaskStore, call: &CallRecord, appt: &Appointment, ag
 }
 
 async fn create_one(store: &TaskStore, call: &CallRecord, appt: &Appointment) -> Option<TaskRecord> {
+    create_for(store, &call.id, &call.serial, &call.caller_id, appt).await
+}
+
+/// The task of `appt`, agreed to on the call `call_id` of `caller_id` on `serial`.
+async fn create_for(store: &TaskStore, call_id: &str, serial: &str, caller_id: &str, appt: &Appointment) -> Option<TaskRecord> {
     let lang = locale::notify_lang();
     let task = TaskRecord {
         id: String::new(),
         created_at: String::new(),
         updated_at: String::new(),
-        call_id: call.id.clone(),
-        serial: call.serial.clone(),
-        caller_id: call.caller_id.clone(),
+        call_id: call_id.to_string(),
+        serial: serial.to_string(),
+        caller_id: caller_id.to_string(),
         status: task_status(appt),
         intent: TaskIntent::Appointment,
         summary: appt.headline(lang),
@@ -14083,10 +14160,10 @@ async fn create_one(store: &TaskStore, call: &CallRecord, appt: &Appointment) ->
         datetime_hint: Some(appt.start.clone()),
         reply_method: ReplyMethod::None,
         reply_contact: sms_number_on(
-            &call.caller_id,
+            caller_id,
             appt.sim_country
                 .clone()
-                .or_else(|| crate::phone_region::last_sim(&call.serial))
+                .or_else(|| crate::phone_region::last_sim(serial))
                 .as_deref(),
         ),
         contact_verified: false,
@@ -14106,7 +14183,7 @@ async fn create_one(store: &TaskStore, call: &CallRecord, appt: &Appointment) ->
             Some(t)
         }
         Err(e) => {
-            warn!("appointment task create failed call_id={}: {e:#}", call.id);
+            warn!("appointment task create failed call_id={call_id}: {e:#}");
             None
         }
     }
@@ -14974,10 +15051,13 @@ pub struct Owner<'a> {
     pub control: Option<&'a ControlRegistry>,
 }
 
-/// The calendar an appointment is in, or would go to: that of the phone that
-/// took its call.
+/// The calendar an appointment is in, or would go to: Bageo's own, or that of the
+/// phone that took its call.
 #[derive(Clone, Copy)]
 enum Reach<'a> {
+    /// Bageo's own ([`Desk::is_here`]): there whichever phones are, and what is saved
+    /// is in it.
+    Desk,
     /// The settings or that phone's app have no calendar: as without one.
     Off,
     /// The phone is not connected.
@@ -15223,6 +15303,10 @@ impl<'a> Owner<'a> {
 
     async fn reach(&self, task: &TaskRecord, appt: &Appointment) -> Reach<'a> {
         let written = Earlier::written(appt).is_some_and(|e| on_phone(&e.event_id));
+        if self.store.desk().is_here() {
+            // An event of a phone, from a backup, is left where it is.
+            return if calendar_on(self.rt) || written { Reach::Desk } else { Reach::Off };
+        }
         if !calendar_on(self.rt) && !written {
             return Reach::Off;
         }
@@ -15379,9 +15463,11 @@ impl<'a> Owner<'a> {
     /// kept for others), and why nothing can be written to the calendar
     /// (empty: it can).
     async fn in_the_way(&self, reach: Reach<'_>, serial: &str, span: booking::Span, exclude: Option<&str>, tags: &[String]) -> std::result::Result<(bool, &'static str), Refusal> {
-        let mut busy = self.store.desk().spans(local_now(), tags);
+        let desk = self.store.desk();
+        let mut busy = if matches!(reach, Reach::Desk) { desk.taken(local_now(), tags) } else { desk.spans(local_now(), tags) };
         let mut why = "";
         match reach {
+            Reach::Desk => {}
             Reach::Ready(_, Capability::NoAccess) => why = CalendarError::NoPermission.code(),
             Reach::Ready(port, cap) => match port.busy(serial, span, exclude).await {
                 Ok(read) => {
@@ -15440,6 +15526,10 @@ impl<'a> Owner<'a> {
     /// the owner when it is still in the calendar.
     /// `seen`: it was just found where it is to be; the phone checks that once more itself.
     async fn remove(&self, reach: Reach<'_>, task: &TaskRecord, appt: &mut Appointment, seen: bool) -> Option<String> {
+        if matches!(reach, Reach::Desk) {
+            appt.forget_event();
+            return None;
+        }
         let written = Earlier::written(appt).filter(|e| on_phone(&e.event_id))?;
         let error = match (reach, event_ref(&written)) {
             (Reach::Ready(port, _), Some(mut event)) => {
@@ -15534,7 +15624,8 @@ impl<'a> Owner<'a> {
         let tags: Vec<String> = std::iter::once((task, &appt)).chain(old.iter().map(|o| (&o.task, &o.appt))).map(|(t, a)| desk_tag(t, a)).collect();
         let events = std::iter::once(&appt).chain(old.iter().map(|o| &o.appt)).map(|a| a.event_id.clone());
         let exclude = events.into_iter().find(|id| on_phone(id));
-        let (taken, mut why) = match self.in_the_way(reach, &task.serial, here, exclude.as_deref(), &tags).await {
+        let room = if sure { self.with_gap(reach, here) } else { here };
+        let (taken, mut why) = match self.in_the_way(reach, &task.serial, room, exclude.as_deref(), &tags).await {
             Ok(found) => found,
             Err(why) => return Ok(Err(why)),
         };
@@ -15579,7 +15670,10 @@ impl<'a> Owner<'a> {
                 }
             }
         }
-        let placed = on_phone(&appt.event_id);
+        if matches!(reach, Reach::Desk) {
+            appt.forget_event();
+        }
+        let placed = matches!(reach, Reach::Desk) || on_phone(&appt.event_id);
         if let (true, Reach::Ready(port, _)) = (sure, reach) {
             // The calendar is asked: the same mark, at that time.
             let there = match event_ref(&Earlier::of(&appt)) {
@@ -15633,8 +15727,8 @@ impl<'a> Owner<'a> {
         let mut lines = vec![self.tell(task, &mut appt, word, stood.unwrap_or_default(), reply, false).await?];
         let lang = locale::notify_lang();
         let p = locale::words(lang);
-        if !placed {
-            if !matches!(reach, Reach::Off) {
+        if !on_phone(&appt.event_id) {
+            if !placed && !matches!(reach, Reach::Off) {
                 lines.push(p.ap_not_in_calendar.to_string());
             }
             let link = calendar_link(self.rt, self.console, task, &appt);
@@ -15649,6 +15743,12 @@ impl<'a> Owner<'a> {
             lines.push(locale::fill(&p.ap_others_pending, &when.join("; ")));
         }
         self.finish(task, appt, &p.ap_confirmed, lines).await
+    }
+
+    /// `span` with the minutes to be kept free around it, for a change the program makes
+    /// at a caller's wish. A phone's calendar was looked at with them before.
+    fn with_gap(&self, reach: Reach<'_>, span: booking::Span) -> booking::Span {
+        if matches!(reach, Reach::Desk) { Rules::from_settings(self.rt).with_gap(span) } else { span }
     }
 
     async fn finish(&self, task: &TaskRecord, appt: Appointment, head: &str, lines: Vec<String>) -> Result<Done> {
@@ -15842,7 +15942,10 @@ impl<'a> Owner<'a> {
                 Err(e) => why = e.code(),
             }
         }
-        let placed = on_phone(&appt.event_id);
+        if matches!(reach, Reach::Desk) {
+            appt.forget_event();
+        }
+        let placed = matches!(reach, Reach::Desk) || on_phone(&appt.event_id);
         appt.status = match appt.was.as_str() {
             PENDING => PENDING,
             BOOKED if placed => BOOKED,
@@ -15940,7 +16043,8 @@ impl<'a> Owner<'a> {
             appt.utc_offset = offset_here(to.start);
         }
         let here = booking::Span { start: appt.here(to.start), end: appt.here(to.end) };
-        let (taken, mut why) = match self.in_the_way(reach, &task.serial, here, own.as_deref(), &tags).await {
+        let room = if for_caller.is_some() { self.with_gap(reach, here) } else { here };
+        let (taken, mut why) = match self.in_the_way(reach, &task.serial, room, own.as_deref(), &tags).await {
             Ok(found) => found,
             Err(why) => return Ok(Err(why)),
         };
@@ -15952,6 +16056,7 @@ impl<'a> Owner<'a> {
             return Ok(Err(Refusal::OutsideRules));
         }
         match (reach, own.is_some()) {
+            (Reach::Desk, _) => appt.forget_event(),
             (Reach::Ready(_, Capability::NoAccess), true) => return Ok(Err(Refusal::NoPermission)),
             (Reach::Ready(_, Capability::ReadOnly) | Reach::Off, true) => return Ok(Err(Refusal::ReadOnly)),
             (Reach::Ready(port, _), true) => match move_there(port, &task.serial, &old, to, &appt.zone, force).await {
@@ -15971,7 +16076,7 @@ impl<'a> Owner<'a> {
             (Reach::Other | Reach::Offline, true) => return Ok(Err(Refusal::Gone)),
             _ => {}
         }
-        let placed = on_phone(&appt.event_id);
+        let placed = matches!(reach, Reach::Desk) || on_phone(&appt.event_id);
         set_span(&mut appt, to);
         appt.caller_moved = for_caller.and_then(|_| {
             let was = old.here_span()?.start;
@@ -16023,6 +16128,8 @@ impl<'a> Owner<'a> {
         let desk = self.store.desk();
         let turn = desk.turn.lock().await;
         let port = match reach {
+            // It is in it.
+            Reach::Desk => return Ok(Err(Refusal::AlreadyDecided)),
             Reach::Ready(_, Capability::NoAccess) => return Ok(Err(Refusal::NoPermission)),
             Reach::Ready(_, Capability::ReadOnly) | Reach::Off => return Ok(Err(Refusal::ReadOnly)),
             Reach::Other => return Ok(Err(Refusal::Gone)),
@@ -16245,6 +16352,9 @@ impl<'a> Owner<'a> {
     /// The next times callers could book, by the rules of a call, and what can
     /// be said of the calendar.
     async fn openings(&self) -> (&'static str, Vec<String>) {
+        if self.store.desk().is_here() {
+            return ("ok", self.openings_here());
+        }
         let Some(control) = self.control else {
             return ("offline", Vec::new());
         };
@@ -16278,6 +16388,13 @@ impl<'a> Owner<'a> {
         }
         let state = if *cap == Capability::ReadOnly { "readonly" } else { "ok" };
         (state, found.iter().map(|s| stamp(s.start)).collect())
+    }
+
+    /// The next open times of Bageo's own calendar.
+    fn openings_here(&self) -> Vec<String> {
+        let (rules, now, desk) = (Rules::from_settings(self.rt), local_now(), self.store.desk());
+        let end = (now.date() + Span::days(i64::from(rules.horizon_days) + 1)).and_time(chrono::NaiveTime::MIN);
+        booking::next_openings(&rules, end, &desk.taken(now, &[]), &[], &desk.closed(), now).iter().map(|s| stamp(s.start)).collect()
     }
 
     /// `GET /calls/api/bookings`: every appointment as the calendar has it now
@@ -16329,7 +16446,10 @@ impl<'a> Owner<'a> {
         let opts = reply_options(self.rt, &task.caller_id, region.as_deref());
         let to_come = parse_local(&a.start).is_some_and(|s| a.here(s) > now);
         let (waits, stands) = (a.status == PENDING, a.stands());
-        let in_calendar = on_phone(&a.event_id);
+        // On a computer no phone's calendar is meant: there is nothing to be in or missing from.
+        let here = self.store.desk().is_here();
+        let in_calendar = !here && on_phone(&a.event_id);
+        let write_error = if here { "" } else { a.write_error.as_str() };
         let earlier = earlier_start(all, a);
         let held = parse_local(&a.hold_until);
         let state = match a.status.as_str() {
@@ -16339,7 +16459,7 @@ impl<'a> Owner<'a> {
             PENDING if a.held_busy => "conflict",
             PENDING if held.is_some_and(|t| t <= now) => "expired",
             PENDING if earlier.is_some() => "change",
-            CONFIRMED if !in_calendar && !a.write_error.is_empty() => "not_in_calendar",
+            CONFIRMED if !in_calendar && !write_error.is_empty() => "not_in_calendar",
             status => status,
         };
         let contact = crate::contacts::lookup(&task.caller_id, region.as_deref()).map(|c| c.name);
@@ -16362,7 +16482,7 @@ impl<'a> Owner<'a> {
             "hold_until": if waits { a.hold_until.as_str() } else { "" },
             "replaces_start": earlier.unwrap_or_default(),
             "in_calendar": in_calendar,
-            "event_id": a.event_id,
+            "event_id": if here { "" } else { a.event_id.as_str() },
             "owner_changed": a.owner_changed,
             "time_unconfirmed": a.time_unconfirmed,
             "unheard": a.unheard,
@@ -16376,7 +16496,7 @@ impl<'a> Owner<'a> {
                 json!({ "kind": n.kind, "way": n.way, "result": result })
             }),
             "cancelled_by": a.cancelled,
-            "write_error": a.write_error,
+            "write_error": write_error,
             "reminder": crate::reminders::shown(self.rt, task, a, to_come),
             "can": {
                 "accept": waits && to_come,
@@ -16641,6 +16761,10 @@ impl<'a> Owner<'a> {
         let Some(event) = left_event(appt).and_then(|e| event_ref(&e)) else {
             return Some(task);
         };
+        if self.store.desk().is_here() {
+            task.appointment.iter_mut().for_each(Appointment::forget_event);
+            return Some(task);
+        }
         let Reach::Ready(port, _) = self.reach(&task, appt).await else {
             return Some(task);
         };
@@ -17373,10 +17497,12 @@ async fn late_on_task(store: &TaskStore, calls: &CallStore, task_id: &str, late:
 }
 
 /// The deleted events of a call that does not count (sales / scam, or the AI
-/// never really answered) the summary names: those in the phone's calendar. An
-/// appointment the caller withdrew on an ordinary call is not one.
+/// never really answered) the summary names: those in the phone's calendar, or booked in
+/// Bageo's own ([`Earlier::set`]). An appointment the caller withdrew on an ordinary call
+/// is not one.
 pub fn deleted_with_call(voided: Vec<Earlier>, failed: &[Earlier], call_off: bool) -> Vec<Earlier> {
-    let gone = |e: &Earlier| call_off && on_phone(&e.event_id) && failed.iter().all(|f| f.event_id != e.event_id);
+    let booked = |e: &Earlier| on_phone(&e.event_id) || (e.event_id.is_empty() && !e.tag.is_empty());
+    let gone = |e: &Earlier| call_off && booked(e) && failed.iter().all(|f| f.event_id != e.event_id);
     voided.into_iter().filter(gone).collect()
 }
 
@@ -21827,6 +21953,7 @@ pub(crate) mod calendar_calls {
     mod dates;
     mod everyday;
     mod hangup;
+    mod here;
     mod loose_ends;
     mod new_or_moved;
     mod spoken_as;
@@ -22034,7 +22161,7 @@ pub(crate) mod calendar_calls {
     impl World {
         pub(crate) async fn call_with(&self, rt: &RuntimeSettings, caller: &str) -> ApptSession {
             let link = CalendarLink {
-                phone: self.reg.calendar_capability(PHONE).await,
+                phone: calendar_of(&self.store, &self.reg, PHONE).await,
                 port: self.reg.clone(),
                 store: self.store.clone(),
                 calls: self.calls(),

@@ -303,8 +303,16 @@ async fn settle(owner: &Owner<'_>, http: &Client, path: &Path, task_id: &str, fr
     true
 }
 
+/// The phone that took the call of `task_id` is connected.
+async fn reachable(owner: &Owner<'_>, control: &crate::callback::ControlRegistry, task_id: &str) -> bool {
+    match owner.store.get(task_id).await {
+        Some(task) => control.is_connected(&task.serial).await,
+        None => false,
+    }
+}
+
 /// Go on cancelling what the periods still list. Without a phone connected
-/// nothing could be cancelled or told, so it waits.
+/// nothing could be cancelled in its calendar or told, so it waits.
 pub async fn run(owner: &Owner<'_>, http: &Client) {
     run_at(owner, http, chrono::Local::now().naive_local()).await;
 }
@@ -326,7 +334,10 @@ pub(crate) async fn run_at(owner: &Owner<'_>, http: &Client, now: NaiveDateTime)
         return;
     };
     let untold = read(&path).tell;
-    if (closures.iter().all(|c| c.cancel.is_empty()) && untold.is_empty()) || control.connected_serials().await.is_empty() {
+    // With the calendar here a booking is taken off without a phone, and its caller told
+    // once theirs is back.
+    let here = owner.store.desk().is_here();
+    if (closures.iter().all(|c| c.cancel.is_empty()) && untold.is_empty()) || (!here && control.connected_serials().await.is_empty()) {
         return;
     }
     let night = at_night(now);
@@ -336,7 +347,8 @@ pub(crate) async fn run_at(owner: &Owner<'_>, http: &Client, now: NaiveDateTime)
             if !list(&path, today).iter().any(|now| now.id == c.id) {
                 break;
             }
-            if settle(owner, http, &path, task_id, &c.from, &c.to, night && !pressed.contains(&c.id)).await {
+            let gone = here && !reachable(owner, control, task_id).await;
+            if settle(owner, http, &path, task_id, &c.from, &c.to, gone || (night && !pressed.contains(&c.id))).await {
                 if let Err(e) = done(&path, &c.id, task_id, today) {
                     warn!("time off not saved: {e}");
                     return;

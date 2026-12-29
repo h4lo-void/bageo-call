@@ -594,6 +594,11 @@ impl Holds {
         self.0.iter().filter(move |h| h.until > now && Some(h.tag.as_str()) != except)
     }
 
+    /// The holds that have not ended.
+    pub fn list(&self, now: NaiveDateTime) -> impl Iterator<Item = &Hold> {
+        self.active(now, None)
+    }
+
     /// Held times, without the one tagged `except` (the booking being changed).
     pub fn spans(&self, now: NaiveDateTime, except: Option<&str>) -> Vec<Span> {
         self.active(now, except).map(|h| h.span).collect()
