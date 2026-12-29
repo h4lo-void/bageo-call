@@ -5213,6 +5213,14 @@ pub(crate) fn universal_script(
     }
     let mut s = b.six_sentence_prompt_block_for(&identity, as_owner, persona_stay_owner);
     s.push_str(&format!("Open the call in {}.\n", spoken.unwrap_or(lang.name_en())));
+    // A language with no line of its own gets the English one, and the model
+    // then opened in English.
+    if lang != Lang::En && identity == crate::gemini_live::errand_opening_identity_line(Lang::En, as_owner, owner_ref) {
+        s.push_str(&format!("The introduction line above is written in English: say it in {}, not in English.\n", spoken.unwrap_or(lang.name_en())));
+    }
+    s.push_str("In your first turn, right after introducing yourself, say what you call for, with its day and time if the task has them, without stopping for them in between. If they cut in before you have said it, say the rest first in your next reply. A day or time the task gives is known: never say there is none or that you were not told it.\n");
+    s.push_str("Say everything in the everyday words of a local on the phone, never an English sentence translated word for word, and a time of day the way people there say it aloud, not as it is written.\n");
+    s.push_str("If they greet you or ask how you are, answer that briefly first. Do not say goodbye while they have not answered what you called for.\n");
     if b.authority.allow_voicemail {
         s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
     } else {
@@ -5221,10 +5229,62 @@ pub(crate) fn universal_script(
     if universal::price_unknown(&b) {
         s.push_str("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and say you will pass it on.\n");
     }
-    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
+    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated. A person's name stays that name: inflect it only as the language requires, never turn it into another.\n");
+    s.push_str("The person you call for is not on this call: never ask the other side what that person would like or how many they are, and never speak of that person's yes as theirs. You have nothing to look up, so never ask them to wait while you check.\n");
     s.push('\n');
     s.push_str(&clock_block(clock, "the person you call for"));
+    s.push_str(&matter_weekdays(&b, clock));
     s
+}
+
+/// The weekday of each full date the call is about (in the task or a time
+/// limit), worked out here: left to the model, Monday 4 January 2027 was
+/// said as Sunday, and 30 December 2026 as Thursday.
+fn matter_weekdays(b: &universal::UniversalBrief, clock: &CallClock) -> String {
+    let mut text = b.outbound_context().task;
+    for l in &b.limits {
+        if let universal::LimitRule::Time { local, window_end, .. } = &l.kind {
+            text.push_str(&format!(" {local} {window_end}"));
+        }
+    }
+    let mut dates: Vec<chrono::NaiveDate> = text
+        .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '/'))
+        .filter_map(|w| {
+            let w = w.trim_matches(['-', '/']);
+            let year_first = w.len() >= 8 && w.find(['-', '/']) == Some(4);
+            year_first.then(|| chrono::NaiveDate::parse_from_str(&w.replace('/', "-"), "%Y-%m-%d").ok()).flatten()
+        })
+        .collect();
+    dates.sort_unstable();
+    dates.dedup();
+    // 10:30 was said as ten o'clock.
+    let mut times: Vec<&str> = Vec::new();
+    let task = b.outbound_context().task;
+    for w in task.split(|c: char| !(c.is_ascii_digit() || c == ':')) {
+        let w = w.trim_matches(':');
+        if chrono::NaiveTime::parse_from_str(w, "%H:%M").is_ok() && !times.contains(&w) {
+            times.push(w);
+        }
+    }
+    let times = if times.is_empty() {
+        String::new()
+    } else {
+        format!("\nTimes in the matter: {}. Say each in full, the minutes too.", times.join(", "))
+    };
+    if dates.is_empty() {
+        return times;
+    }
+    // A date weeks ahead was called "today" to the shop, which then offered
+    // today's times.
+    let today = clock.theirs.as_ref().map_or_else(|| clock.owner.date_naive(), |(t, _)| t.date_naive());
+    let days: Vec<String> = dates
+        .iter()
+        .map(|d| {
+            let mark = if clock.day_unknown || *d == today { "" } else { ", not today" };
+            format!("{} is a {}{mark}", d.format("%Y-%m-%d"), d.format("%A"))
+        })
+        .collect();
+    format!("\nDates in the matter: {}. Say each with exactly that weekday.{times}", days.join("; "))
 }
 
 /// The country whose habits and clock a call follows: the SIM it dials
@@ -13311,7 +13371,8 @@ mod tests {
                 for p in promises {
                     assert!(!low.contains(p), "promise {p:?} in {note}");
                 }
-                assert!(low.contains("it is not decided yet and what they offered is noted"), "{note}");
+                assert!(low.contains("nothing is settled yet and, only if they offered something"), "{note}");
+                assert!(low.contains("not a set or translated formula"), "{note}");
                 assert!(low.contains("thank them"), "{note}");
                 assert!(low.contains("do not promise who will reply or call back, or when"), "{note}");
                 assert!(low.contains("do not say it is booked or refused"), "{note}");
@@ -13321,7 +13382,7 @@ mod tests {
             }
         }
         let leaving = leaving_instruction(false, "Alex", "Is 7:30 free?");
-        assert!(leaving.contains("say in one sentence that it is not decided yet and what they offered is noted, then thank them and say goodbye."));
+        assert!(leaving.contains("say in one sentence that nothing is settled yet and, only if they offered something, that you have taken it down (your own everyday words for this call, not a set or translated formula), then thank them and say goodbye."));
         assert_eq!(leaving, leaving_instruction(true, "Alex", "Is 7:30 free?"));
     }
 
@@ -13767,6 +13828,48 @@ mod tests {
             }
             assert!(!s.contains('〇') && !s.contains("{identity}"), "{s}");
         }
+    }
+
+    #[test]
+    fn the_script_gives_the_matters_weekday_and_asks_for_the_whole_opening() {
+        let task = "Book a table for 2027-01-04 at 16:00, or 2026/12/30, under the name Sam.";
+        let mut b = universal::prepare(None, task, task, "Sam", "", "");
+        b.limits = vec![universal::Limit {
+            id: "c1".into(),
+            kind: universal::LimitRule::Time { local: "2027-01-05T10:00".into(), tz: String::new(), window_end: String::new() },
+            source: "16:00".into(),
+        }];
+        let clock = CallClock::at(chrono::DateTime::parse_from_rfc3339("2026-12-30T10:00:00+02:00").unwrap(), None);
+        let s = universal_script(&b, Lang::En, None, false, false, "Sam", &clock);
+        assert!(s.contains("2026-12-30 is a Wednesday; 2027-01-04 is a Monday, not today; 2027-01-05 is a Tuesday, not today."), "{s}");
+        assert!(s.contains("a time of day the way people there say it aloud"), "{s}");
+        assert!(s.contains("Do not say goodbye while they have not answered"), "{s}");
+        assert!(s.contains("Times in the matter: 16:00. Say each in full"), "{s}");
+        assert!(s.contains("never ask them to wait while you check"), "{s}");
+        assert!(s.contains("A person's name stays that name"), "{s}");
+        assert!(b.six_sentence_prompt_block("Hi").contains("never tell the other side that nothing is placed before they themselves agree"));
+        assert!(s.contains("say what you call for, with its day and time"), "{s}");
+        assert!(s.contains("If they cut in before you have said it, say the rest first"), "{s}");
+        assert!(!s.contains("written in English"), "{s}");
+        assert!(s.contains("make up no name, address or number"), "{s}");
+        // A language with no identity line of its own must not open in English.
+        let hy = Lang::parse_any("hy").unwrap();
+        let s = universal_script(&b, hy, None, false, false, "Sam", &clock);
+        assert!(s.contains(&format!("say it in {}, not in English.", hy.name_en())), "{s}");
+        let s = universal_script(&b, Lang::Fr, None, false, false, "Sam", &clock);
+        assert!(!s.contains("written in English"), "{s}");
+    }
+
+    #[test]
+    fn an_unreachable_owner_note_answers_them_and_keeps_a_free_time() {
+        let note = unreachable_instruction(false, "Alex", "How many people?");
+        assert!(note.contains("First answer what they just asked or said"), "{note}");
+        assert!(note.contains("make none up"), "{note}");
+        assert!(note.contains("if they have said the time in the task is free, do not ask for other times"), "{note}");
+        let asks = tool_declarations(false, false).to_string();
+        assert!(asks.contains("what is not asked here never reaches them"), "{asks}");
+        assert!(asks.contains("Never add a kind, name or choice"), "{asks}");
+        assert!(EN_ERRANDS_KICK_CLIENT_CONTENT.get().contains("for which day and time"));
     }
 
     /// Plan §10.4 P4: a universal errand only a recording answered, no message

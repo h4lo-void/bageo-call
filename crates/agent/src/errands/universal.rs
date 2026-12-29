@@ -306,7 +306,7 @@ const SIX_LINES: [&str; 6] = [
     "Speak the call language the program gives you; change it only when the program tells you to.",
     "You are an AI assistant calling for someone; when asked, say so. Introduce yourself with this line: {identity}",
     "Do only what the list below allows. Promise nothing else for the person you call for: pass it on or ask them. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
-    "Use only the facts in the task and the details you may give out; for anything else, say you were not told. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know; ask the person you call for only what only they know and the other side cannot do without.",
+    "Use only the facts in the task and the details you may give out; for anything else, say you do not have it and will pass the question on, and make up no name, address or number. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know; ask the person you call for only what only they know and the other side cannot do without.",
     "When a date, time, amount or code differs from the task or may have been misheard, ask before you accept it, and repeat the important ones once.",
     "End only with thanks; do not say who will do what next.",
 ];
@@ -326,7 +326,7 @@ const ASK_FIRST_LINES: [&str; 2] = [
 /// line: a table the owner already has may be held, and "we will keep it
 /// until half past seven" to "please keep the table" is no offer to ask them
 /// about (in Chinese the AI asked the owner whether to accept it).
-const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
+const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before the person you call for has said yes. The yes that is waited for is theirs, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
 
 impl UniversalBrief {
     /// The owner's words a call must never hear: a price limit, a most or a
@@ -486,9 +486,9 @@ impl UniversalBrief {
             }
         }
         if o.facts.is_empty() {
-            s.push_str("Details you may give out: none. For anything asked, say you were not told.\n");
+            s.push_str("Details you may give out: none. For anything asked, say you do not have it, and make nothing up.\n");
         } else {
-            s.push_str("Details you may give out (anything not listed: say you were not told):\n");
+            s.push_str("Details you may give out (anything not listed: say you do not have it, and make nothing up):\n");
             for (k, v) in &o.facts {
                 s.push_str(&format!("- {k}: {v}\n"));
             }
@@ -3301,17 +3301,30 @@ fn time_rule(item: &Value, source: &str) -> Option<LimitRule> {
         (said.contains(&(hour * MILLI)) || said.contains(&(hour12 * MILLI)))
             && (minute == 0 || said.contains(&(i128::from(minute) * MILLI)) || (minute == 30 && source.contains('半')))
     };
-    if let Some(start) = parse_local(&local) {
-        if !grounded(start.time()) || (!window_end.is_empty() && !parse_local(&window_end).is_some_and(|end| end >= start && grounded(end.time()))) {
+    // An end the words do not say is left out, and the start alone is the
+    // time: "15:30, one hour" comes back with an end of 16:30, and refusing
+    // the whole rule had every offer of 15:30 told to the owner as another
+    // time.
+    let end_said = if let Some(start) = parse_local(&local) {
+        if !grounded(start.time()) {
             return None;
+        }
+        match window_end.as_str() {
+            "" => true,
+            w => grounded(parse_local(w).filter(|end| *end >= start)?.time()),
         }
     } else {
         let start = chrono::NaiveTime::parse_from_str(&local, "%H:%M").ok()?;
-        // An end before the start is past midnight ([time_within]).
-        if !grounded(start) || (!window_end.is_empty() && !chrono::NaiveTime::parse_from_str(&window_end, "%H:%M").is_ok_and(grounded)) {
+        if !grounded(start) {
             return None;
         }
-    }
+        // An end before the start is past midnight ([time_within]).
+        match window_end.as_str() {
+            "" => true,
+            w => grounded(chrono::NaiveTime::parse_from_str(w, "%H:%M").ok()?),
+        }
+    };
+    let window_end = if end_said { window_end } else { String::new() };
     Some(LimitRule::Time { local, tz: str_of(item.get("tz"), 60), window_end })
 }
 
@@ -5473,6 +5486,16 @@ mod tests {
         // The model's 21:00 is not in the words.
         let b = brief("Reserva a las 20 h", "a las 20 h", "21:00", "");
         assert!(matches!(offer(&b, "21:00"), ProposalVerdict::AskOwner(_)) && b.outbound_context().task.contains("a las 20 h"), "{b:?}");
+    }
+
+    #[test]
+    fn an_end_the_words_do_not_say_leaves_the_exact_time() {
+        let source = "2026-12-31 at 15:30, one hour";
+        for (local, end) in [("2026-12-31T15:30", "2026-12-31T16:30"), ("15:30", "16:30")] {
+            let item = json!({"local": local, "window_end": end, "tz": ""});
+            assert_eq!(time_rule(&item, source), Some(LimitRule::Time { local: local.into(), tz: String::new(), window_end: String::new() }), "{local}");
+        }
+        assert_eq!(time_rule(&json!({"local": "2026-12-31T17:00", "window_end": "", "tz": ""}), source), None);
     }
 
     /// "7, if not then 6:30 to 8": the model gives both; a time in the window
