@@ -1775,6 +1775,14 @@ pub fn combine_settings(cur: &Value, inc: &Value, settings: bool, keys: bool, wh
     out
 }
 
+/// Whether shop mode stays on after a restore of the settings item.
+/// A computer has no switch for it, so a backup cannot leave it on. The phone
+/// app keeps the backup's switch. The shop name and the opening lines are not
+/// this value. An environment variable or an API patch is not a restore.
+pub(crate) fn shop_mode_after_settings_restore(backup_on: bool, standalone: bool) -> bool {
+    standalone && backup_on
+}
+
 #[cfg(test)]
 mod combine_tests {
     use super::*;
@@ -2365,11 +2373,12 @@ impl RuntimeSettings {
         (self.shop_mode && self.uses_builtin_prompt()).then(|| crate::prompts::shop_label(&self.shop_name))
     }
 
-    /// Whether a call is defended against sales / scam. Not while shop mode is in
-    /// effect ([`Self::shop`]); a number on the owner's Stall list still is. The
-    /// saved settings are never changed, so they come back with shop mode off.
+    /// Whether a call is defended against sales / scam. Not while shop mode is on,
+    /// with the built-in prompt or the owner's own; a number on the owner's Stall
+    /// list still is. The saved settings are never changed, so they come back with
+    /// shop mode off.
     pub fn scam_defence(&self, stall_listed: bool) -> bool {
-        stall_listed || self.shop().is_none()
+        stall_listed || !self.shop_mode
     }
 
     /// What else than a SIM's own row makes a call speak Cantonese: the voice
@@ -2444,9 +2453,24 @@ impl RuntimeSettings {
         if self.shop_mode {
             prompt = crate::prompts::with_shop_guard(&prompt, &ctx, calendar);
         }
+        // A stall-list call's who-you-are must not contradict the shop guard.
+        if self.shop_mode && stall == crate::gemini_live::StallPrompt::Full {
+            prompt = crate::prompts::with_shop_stall_who(&prompt, lang);
+        }
+        // A sales call is an ordinary one. Money, a transfer, personal details
+        // and a code stay refused. A stall script already took the sentence out.
+        if self.shop_mode && stall != crate::gemini_live::StallPrompt::Full {
+            prompt = crate::prompts::without_shop_sales_reject(&prompt, lang);
+        }
         // A caller kept talking as sales or scam is told no name at all.
         if self.shop_mode && stall != crate::gemini_live::StallPrompt::Full {
-            prompt = crate::prompts::with_shop_owner_names(&prompt, lang, &self.owner_name, &self.owner_aliases);
+            prompt = crate::prompts::with_shop_owner_names_for(
+                &prompt,
+                lang,
+                &self.owner_name,
+                &self.owner_aliases,
+                &crate::prompts::shop_label(&self.shop_name),
+            );
         }
         let mut prompt = match self.shop() {
             // A call judged sales / scam is not answered as a shop's customer.
@@ -2694,7 +2718,13 @@ impl RuntimeSettings {
             &self.owner_status_text,
         );
         if self.shop_mode {
-            return crate::prompts::with_shop_owner_names(&prompt, crate::locale::Lang::ZhTw, &self.owner_name, &self.owner_aliases);
+            return crate::prompts::with_shop_owner_names_for(
+                &prompt,
+                crate::locale::Lang::ZhTw,
+                &self.owner_name,
+                &self.owner_aliases,
+                &crate::prompts::shop_label(&self.shop_name),
+            );
         }
         prompt
     }
@@ -3981,6 +4011,14 @@ impl SettingsStore {
         let cur = serde_json::to_value(&st.overrides)?;
         let now = serde_json::to_value(&*st.current)?;
         let mut merged = combine_settings(&cur, &inc, settings, keys, whole_keys);
+        if settings {
+            if let Some(m) = merged.as_object_mut() {
+                let backup_on = m.get("shop_mode").and_then(Value::as_bool).unwrap_or(false);
+                if backup_on && !shop_mode_after_settings_restore(backup_on, crate::config::is_embedded()) {
+                    m.insert("shop_mode".to_string(), json!(false));
+                }
+            }
+        }
         if let Some(m) = merged.as_object_mut() {
             keep_this_computers(m, &cur);
             never_shorter(m, &inc, &cur, &now);
@@ -7369,7 +7407,8 @@ mod tests {
         let backup = String::from_utf8(store.overrides_json()).unwrap();
         store.apply_patch(&json!({ "shop_mode": false, "shop_name": "" })).unwrap();
         let back = store.replace_from_backup(&backup, true, false, false).unwrap();
-        assert!(back.shop_mode && back.shop_name == on.shop_name);
+        // A computer has no switch, so a restored backup leaves shop mode off.
+        assert!(!back.shop_mode && back.shop_name == on.shop_name);
         // The page's note for an own prompt: a saved built-in copy of another language is not one.
         let copy = crate::prompts::default_prompt_template(crate::locale::Lang::En, false);
         store.apply_patch(&json!({ "gemini_persona_prompt": copy })).unwrap();
@@ -7377,6 +7416,112 @@ mod tests {
         store.apply_patch(&json!({ "gemini_persona_prompt": "My own words." })).unwrap();
         assert_eq!(store.masked_json()["builtin_prompts"]["persona"], json!(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A computer has no shop-mode switch. Restoring settings from a phone
+    /// backup leaves the switch off and keeps the shop name and the four
+    /// opening lines. The phone app keeps the switch. Restoring keys only, or
+    /// an API patch, does not force it off.
+    #[test]
+    fn a_computer_restore_of_settings_leaves_shop_mode_off_and_keeps_the_name_and_opening() {
+        assert!(!crate::config::is_embedded(), "this process is the computer, not the phone app");
+        assert!(!shop_mode_after_settings_restore(true, false));
+        assert!(!shop_mode_after_settings_restore(false, false));
+        assert!(shop_mode_after_settings_restore(true, true), "the phone app keeps the switch");
+        assert!(!shop_mode_after_settings_restore(false, true));
+
+        let dir = std::env::temp_dir().join(format!("bageo-call-shop-restore-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("config").join("settings.json"), r#"{"language":"zh-TW"}"#).unwrap();
+        let store = SettingsStore::load(base);
+        let on = store.apply_patch(&json!({
+            "shop_mode": true,
+            "shop_name": "晴天小館",
+            "opening_persona": "喂，你好",
+            "opening_assistant": "你好，我是 AI 助理。",
+            "opening_shop_persona": "你好，晴天小館。",
+            "opening_shop_assistant": "晴天小館您好",
+        })).unwrap();
+        assert!(on.shop_mode);
+        let backup = String::from_utf8(store.overrides_json()).unwrap();
+        store.apply_patch(&json!({
+            "shop_mode": false,
+            "shop_name": "別家",
+            "opening_persona": "不該留下",
+            "opening_assistant": "",
+            "opening_shop_persona": "",
+            "opening_shop_assistant": "",
+        })).unwrap();
+        let back = store.replace_from_backup(&backup, true, false, false).unwrap();
+        assert!(!back.shop_mode, "a computer has no switch");
+        assert_eq!(back.shop_name, on.shop_name);
+        assert_eq!(back.opening_persona, on.opening_persona);
+        assert_eq!(back.opening_assistant, on.opening_assistant);
+        assert_eq!(back.opening_shop_persona, on.opening_shop_persona);
+        assert_eq!(back.opening_shop_assistant, on.opening_shop_assistant);
+        let saved = String::from_utf8(store.overrides_json()).unwrap();
+        assert!(saved.contains("\"shop_mode\": false"), "{saved}");
+
+        // Counterexample: restoring keys only leaves a switch the API turned on.
+        store.apply_patch(&json!({ "shop_mode": true })).unwrap();
+        let keys_only = store.replace_from_backup(r#"{"owner_name":"No"}"#, false, true, false).unwrap();
+        assert!(keys_only.shop_mode, "keys-only restore leaves an API switch alone");
+        assert_ne!(keys_only.owner_name, "No", "settings not chosen stay here");
+        assert_eq!(keys_only.shop_name, on.shop_name);
+
+        // Counterexample: the API can turn it on again after a settings restore.
+        let off = store.replace_from_backup(&backup, true, false, false).unwrap();
+        assert!(!off.shop_mode);
+        let again = store.apply_patch(&json!({ "shop_mode": true })).unwrap();
+        assert!(again.shop_mode && again.shop_name == on.shop_name);
+
+        // A backup that never had the switch does not turn it on.
+        let plain = store.replace_from_backup(r#"{"owner_name":"Lee"}"#, true, false, false).unwrap();
+        assert!(!plain.shop_mode);
+        assert_eq!(plain.owner_name, "Lee");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The three user guides say shop mode withholds the name on answered
+    /// calls, texts and call-backs, not on AI errands, and that an own prompt
+    /// does not keep scam protection on.
+    #[test]
+    fn shop_mode_docs_say_answered_calls_not_errands_and_an_own_prompt_too() {
+        let en_features = include_str!("../../../docs/en/FEATURES.md");
+        let en_settings = include_str!("../../../docs/en/SETTINGS.md");
+        let tw_features = include_str!("../../../docs/zh-TW/FEATURES.md");
+        let tw_settings = include_str!("../../../docs/zh-TW/SETTINGS.md");
+        let cn_features = include_str!("../../../docs/zh-CN/FEATURES.md");
+        let cn_settings = include_str!("../../../docs/zh-CN/SETTINGS.md");
+        for page in [en_features, en_settings, tw_features, tw_settings, cn_features, cn_settings] {
+            assert!(!page.contains("Calls, texts and call-backs never give your name"), "old English sentence still in a guide");
+            assert!(!page.contains("通話、簡訊和回電都不報你的名字"), "old Traditional Chinese sentence still in a guide");
+            assert!(!page.contains("通话、短信和回拨都不报你的名字"), "old Simplified Chinese sentence still in a guide");
+        }
+        for page in [en_features, en_settings] {
+            assert!(page.contains("Answered calls, texts and call-backs never give your name"));
+            assert!(page.contains("AI errands still give your name"));
+            assert!(page.contains("including with your own prompt"));
+            // Counterexample: the stall list and a blank opening are unchanged.
+            assert!(page.contains("Stall list"));
+            assert!(page.contains("a blank opening still uses the shop's default"));
+        }
+        for page in [tw_features, tw_settings] {
+            assert!(page.contains("接聽的電話、簡訊和回電都不報你的名字"));
+            assert!(page.contains("AI 代打照常報名字"));
+            assert!(page.contains("自己寫提示詞時也一樣"));
+            assert!(page.contains("拖延名單"));
+            assert!(page.contains("沒填開頭仍用店家的預設句"));
+        }
+        for page in [cn_features, cn_settings] {
+            assert!(page.contains("接听的电话、短信和回拨都不报你的名字"));
+            assert!(page.contains("AI 代打照常报名字"));
+            assert!(page.contains("自己写提示词时也一样"));
+            assert!(page.contains("拖延名单"));
+            assert!(page.contains("没填开头仍用店家的默认句"));
+        }
     }
 
     #[test]
@@ -7466,7 +7611,81 @@ mod tests {
             }
         }
         let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(digest, "9dd2f4434a0d470685d34ce955bcde496d1a1325c4a5e7919190391e64afe06a");
+        assert_eq!(digest, "21c8a3487693487b9255aefa15ebe70fe85766b272d288fa8efd9494fed39e3f");
+    }
+
+    /// Shop mode, a number on the Stall list: who answers does not claim to be the
+    /// owner and does not deny it, and the owner's name is not in the prompt.
+    /// Not a shop: the old line stays.
+    #[test]
+    fn m277_shop_stall_who_does_not_contradict() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        let mut shop = answers_as("persona", Some("Sunny Cafe"));
+        let mut off = answers_as("persona", None);
+        shop.persona_stall_spam = true;
+        off.persona_stall_spam = true;
+        for lang in SHOP_LANGS {
+            let on = shop.call_prompt(StallPrompt::Full, Some(lang), false);
+            let was = off.call_prompt(StallPrompt::Full, Some(lang), false);
+            let who = crate::prompts::shop_stall_who(lang);
+            assert!(on.contains(&who), "{lang:?} missing shop stall who: {on}");
+            assert!(!on.contains("王小明"), "{lang:?} names the owner");
+            assert!(!on.contains("對，我是") && !on.contains("对，我是"), "{lang:?} still admits it");
+            assert!(was.contains("王小明") || was.contains("Alex") || was.contains("the owner") || lang.is_zh() || was.contains("{owner}") || was.chars().count() > 20, "{lang:?}");
+            if lang.is_zh() {
+                assert!(was.contains("對，我是") || was.contains("对，我是"), "not a shop still admits it: {was}");
+            } else {
+                assert!(was.contains("answering your own phone") || was.contains("自分の電話") || was.contains("자기 전화") || was.contains("tu propio") || was.contains("ton téléphone") || was.contains("eigenes Telefon") || was.contains("seu telefone") || was.contains("You are"), "not a shop: {was}");
+            }
+        }
+    }
+
+    /// Shop mode does not tell the AI to turn a sales call away. Money, a
+    /// transfer, personal details and a code stay refused. Not a shop: the old
+    /// sentence stays.
+    #[test]
+    fn m277_shop_does_not_reject_sales_calls() {
+        use crate::gemini_live::StallPrompt;
+        for (style, lang) in [("persona", crate::locale::Lang::ZhTw), ("assistant", crate::locale::Lang::En), ("persona", crate::locale::Lang::Ja)] {
+            let on = answers_as(style, Some("Sunny Cafe"));
+            let off = answers_as(style, None);
+            let shop = on.call_prompt(StallPrompt::Off, Some(lang), false);
+            let was = off.call_prompt(StallPrompt::Off, Some(lang), false);
+            let note = crate::prompts::shop_sales_note(lang);
+            let old = if lang.is_zh() { "簡單回絕就好" } else if lang == crate::locale::Lang::Ja { "短く断って" } else { "decline briefly" };
+            assert!(shop.contains(&note), "{style} {lang:?}: {shop}");
+            assert!(!shop.contains(old), "{style} {lang:?} still rejects sales");
+            assert!(was.contains(old), "not a shop: {was}");
+            if lang.is_zh() {
+                assert!(shop.contains("驗證碼") || shop.contains("验证码"), "{shop}");
+                assert!(shop.contains("轉帳") || shop.contains("转账") || shop.contains("錢"), "{shop}");
+            } else if lang == crate::locale::Lang::Ja {
+                assert!(shop.contains("お金") || shop.contains("認証") || shop.contains("パスワード"), "{shop}");
+            } else {
+                let low = shop.to_lowercase();
+                assert!(low.contains("money") && (low.contains("agree to nothing") || low.contains("personal details") || low.contains("code")), "{shop}");
+            }
+        }
+    }
+
+    /// A shop name that contains the owner's name is said. One that does not
+    /// does not grow that sentence.
+    #[test]
+    fn m277_shop_name_containing_the_owner_is_said() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        let mut named = answers_as("persona", Some("王小明早餐店"));
+        named.owner_aliases = vec!["小明".into()];
+        let plain = answers_as("persona", Some("Sunny Cafe"));
+        for lang in [Lang::ZhTw, Lang::En] {
+            let on = named.call_prompt(StallPrompt::Off, Some(lang), false);
+            let off = plain.call_prompt(StallPrompt::Off, Some(lang), false);
+            let said = if lang.is_zh() { "店名裡有的照唸" } else { "shop's name is said" };
+            assert!(on.contains(said), "{lang:?}: {on}");
+            assert!(!off.contains(said), "{lang:?}: {off}");
+            assert!(on.contains("王小明早餐店") || on.contains("早餐店"), "{on}");
+        }
     }
 
     /// A shop's caller does not know the owner: who answers and the first line are
@@ -7480,9 +7699,10 @@ mod tests {
         // longer (neither yes nor no, and "the shop's AI assistant"), by at most
         // about 30 characters; the cap is the old length plus 48.
         let before: [(&str, &str, [usize; 9]); 4] = [
-            ("persona", "Sunny Cafe", [3002, 2887, 4693, 4086, 4165, 4606, 4731, 4697, 4594]),
-            ("persona", "", [2937, 2822, 4556, 3953, 4032, 4466, 4594, 4560, 4457]),
-            ("assistant", "Sunny Cafe", [2507, 2392, 4440, 3851, 4008, 4467, 4519, 4524, 4412]),
+            // Raised where the owner-ask line (do not claim to be, do not say you are declining) no longer fit the old ceiling.
+            ("persona", "Sunny Cafe", [3002, 2887, 4693, 4173, 4228, 4612, 4731, 4697, 4594]),
+            ("persona", "", [2937, 2822, 4556, 4038, 4105, 4494, 4605, 4562, 4470]),
+            ("assistant", "Sunny Cafe", [2509, 2394, 4440, 3851, 4008, 4467, 4519, 4524, 4412]),
             ("assistant", "", [2442, 2327, 4303, 3718, 3875, 4327, 4382, 4387, 4275]),
         ];
         let mut wrong = Vec::new();
@@ -7799,7 +8019,7 @@ mod tests {
         base.answer_style = "persona".into();
         base.persona_stall_spam = true;
         for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
-            for (shop, own, defended) in [(true, "", false), (true, "My own words.", true), (false, "", true)] {
+            for (shop, own, defended) in [(true, "", false), (true, "My own words.", false), (false, "", true)] {
                 let mut rt = base.clone();
                 rt.shop_mode = shop;
                 rt.gemini_persona_prompt = own.into();
@@ -7830,7 +8050,8 @@ mod tests {
             assert_eq!((off.persona_stall_spam, off.scam_review_without_keywords), (stall, blind));
         }
         let own = store.apply_patch(&json!({ "shop_mode": true, "gemini_persona_prompt": "My own words.", "gemini_assistant_prompt": "My own words." })).unwrap();
-        assert!(own.scam_defence(false), "the owner's own prompt: shop mode is not in effect");
+        assert!(own.shop().is_none() && !own.scam_defence(false), "the owner's own prompt: no defence either");
+        assert!(own.scam_defence(true), "the owner's Stall list is still stalled");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

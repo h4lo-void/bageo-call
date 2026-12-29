@@ -4365,6 +4365,16 @@ pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: cr
     }
 }
 
+/// `answer` is the choice of an offer's card in `lang` that declines it.
+pub fn declines_offer(answer: &str, lang: crate::locale::Lang) -> bool {
+    owner_words(lang).decline.split_once("{offer}").is_some_and(|(lead, _)| answer.starts_with(lead))
+}
+
+#[cfg(test)]
+pub fn owner_words_decline(lang: crate::locale::Lang, offer: &str) -> String {
+    owner_words(lang).decline.replace("{offer}", offer)
+}
+
 /// The question `q` as it is sent has every condition of `p` in it, whole.
 pub fn card_shows_terms(q: &OwnerQuestion, p: &Proposal) -> bool {
     one_line(&q.text, super::QUESTION_MAX_CHARS).contains(&p.terms())

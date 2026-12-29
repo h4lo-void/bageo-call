@@ -1263,6 +1263,46 @@ pub fn without_sales_labels(lang: Lang, summary: &str) -> String {
         .join("\n")
 }
 
+/// Marks of a sales call that people also use for one they talk about.
+const SALES_CALL_WORDS: &[&str] = &[
+    "sales pitch", "sales call", "セールス電話", "판매 전화", "광고 전화", "llamada de ventas", "appel commercial", "verkaufsanruf", "ligação comercial",
+];
+/// In front of such a mark at the beginning of the line it is still the mark.
+const BEFORE_MARK: &[&str] = &[
+    "a", "an", "another", "this", "it", "is", "was", "seems", "appears", "to", "be", "like", "possible", "likely", "probable", "suspected", "unsolicited", "cold", "automated", "recorded",
+];
+/// Beside a scam in the same part of the sentence: they tell of one, or warn of it.
+const TELLS_OF_ONE: &[&str] = &[
+    "最近", "新聞", "新闻", "上週", "上周", "昨天", "提醒", "recent", "lately", "last week", "yesterday", "in the news", "on the news", "warned", "warning", "going around", "先週", "ニュース", "지난주",
+    "뉴스", "últimamente", "la semana pasada", "noticias", "la semaine dernière", "letzte woche", "nachrichten", "semana passada", "notícias",
+];
+/// Right after it: the thing that is one.
+const ONE_OF_THEM: &[&str] = &["的簡訊", "的短信", "的電話", "的电话", "的訊息", "的消息", "的新聞", "的新闻", "簡訊", "短信", "電話", "电话", "text", "texts", "message", "messages", "email", "emails"];
+
+/// `mark` in `line` (lower case) marks the call. At the beginning it always does;
+/// further on not where the sentence only tells of such a call.
+fn marks_the_call(line: &str, mark: &str) -> bool {
+    let ends = |c: char| ",.;:()，。；：、（）！？!?…—–\"「」".contains(c);
+    line.match_indices(mark).any(|(at, _)| {
+        if at == 0 {
+            return true;
+        }
+        let from = line[..at].rfind(ends).map_or(0, |i| i + line[i..].chars().next().map_or(1, char::len_utf8));
+        let end = at + mark.len();
+        let to = line[end..].find(ends).map_or(line.len(), |i| end + i);
+        let (before, after) = (line[from..at].trim().trim_start_matches("- "), line[end..to].trim());
+        if SALES_CALL_WORDS.contains(&mark) {
+            let only_marks = before.split_whitespace().all(|w| w == "-" || BEFORE_MARK.contains(&w));
+            return only_marks && (from == 0 || after.is_empty());
+        }
+        // The last word of it says what the call was: "...asked for a transfer, suspected scam".
+        if after.is_empty() {
+            return !["warned", "warns", "warning about", "小心", "提防", "注意"].iter().any(|w| before.contains(w));
+        }
+        !TELLS_OF_ONE.iter().any(|w| line[from..to].contains(w)) && (before.is_empty() || !ONE_OF_THEM.iter().any(|w| after.starts_with(w)))
+    })
+}
+
 /// The summary's "what they wanted" line marks the call as a sales call or a
 /// likely scam in the words the summary prompt prescribes — a call the keyword
 /// check during the call missed. Only those words count: "fraud" or 詐騙 alone
@@ -1303,11 +1343,11 @@ pub fn summary_says_sales(lang: Lang, summary: &str) -> bool {
                 // 「推銷電話：…」 opens the line; 「疑似詐騙」 may stand anywhere
                 // (either script: the summary is put into Traditional first).
                 ["推銷電話", "推销电话"].iter().chain(extra).any(|m| line.starts_with(m))
-                    || ["疑似詐騙", "疑似诈骗"].iter().any(|m| line.contains(m))
+                    || ["疑似詐騙", "疑似诈骗"].iter().any(|m| marks_the_call(&line, m))
             } else {
                 line.starts_with(&sales.to_lowercase())
-                    || line.contains(&scam.to_lowercase())
-                    || extra.iter().any(|m| line.contains(m))
+                    || marks_the_call(&line, &scam.to_lowercase())
+                    || extra.iter().any(|m| marks_the_call(&line, m))
             };
             marked
                 && !NOT_A_PITCH.iter().any(|n| line.contains(n))
@@ -3535,6 +3575,76 @@ mod tests {
         assert!(d.get("response_format").is_none(), "another service may refuse it");
         assert_eq!(d["max_tokens"], 400);
         assert_eq!(d["messages"][1]["content"], "call");
+    }
+
+    /// A line that only tells of a sales call or a scam does not call off what the caller
+    /// arranged. Everything that marked a call before still does, wherever it stands.
+    #[test]
+    fn a_line_that_only_tells_of_a_sales_call_or_a_scam_is_no_mark() {
+        let line = |lang: Lang, body: &str| {
+            let w = locale::words(lang);
+            format!("{}{}{body}\n{}{}ok", w.s_matter, w.sep, w.s_todo, w.sep)
+        };
+        for (lang, body) in [
+            (Lang::En, "Wants to follow up on last week's sales call and meet Tuesday at 3 pm"),
+            (Lang::En, "Asked to move the sales call with his team to Friday at 10"),
+            (Lang::En, "Wants to go through the sales pitch deck together on Monday at 10"),
+            (Lang::En, "Warned about a likely scam text going around; wants to have lunch on Sunday"),
+            (Lang::ZhTw, "提醒最近有疑似詐騙的簡訊在傳，順便約週日中午吃飯"),
+            (Lang::ZhCn, "提醒最近有疑似诈骗的短信在传，顺便约周日中午吃饭"),
+            (Lang::ZhTw, "提醒爸媽小心疑似詐騙電話"),
+            (Lang::En, "Wants to set up a sales call on Tuesday"),
+            (Lang::ZhTw, "想約週三下午討論推銷電話的腳本"),
+            (Lang::ZhTw, "約週三開會，推銷電話腳本要先準備"),
+            (Lang::ZhTw, "上週那通 sales call 想再約週二"),
+            (Lang::Ja, "最近詐欺電話が多いので気をつけてとのこと、日曜に会いたい"),
+            (Lang::Ja, "金曜の打ち合わせ。営業電話の練習もしたい"),
+            (Lang::Ko, "금요일 회의, 영업 전화 대본 검토"),
+            (Lang::Es, "Quiere repasar la llamada de ventas de ayer y quedar el martes a las tres"),
+            (Lang::Fr, "Souhaite préparer l'appel commercial de jeudi avec vous"),
+            (Lang::De, "Möchte den Verkaufsanruf von gestern besprechen und sich am Dienstag treffen"),
+            (Lang::Pt, "Quer falar sobre a ligação comercial de ontem e marcar terça às três"),
+        ] {
+            let s = line(lang, body);
+            assert!(!summary_says_sales(lang, &s), "{lang:?}: {s}");
+        }
+        for (lang, body) in [
+            (Lang::ZhTw, "自稱檢察官說帳戶涉案要匯款，疑似詐騙"),
+            (Lang::ZhTw, "對方疑似詐騙，要求提供驗證碼"),
+            (Lang::ZhTw, "高度疑似詐騙：要操作 ATM"),
+            (Lang::ZhTw, "要求提供驗證碼（疑似詐騙）"),
+            (Lang::ZhTw, "要他加 LINE 投資，研判是疑似詐騙"),
+            (Lang::ZhTw, "要他匯款,疑似詐騙"),
+            (Lang::ZhTw, "要他匯款 疑似詐騙"),
+            (Lang::ZhTw, "自稱銀行提醒帳戶異常要匯款疑似詐騙"),
+            (Lang::ZhTw, "以最近刷卡異常為由要求操作 ATM 疑似詐騙"),
+            (Lang::ZhTw, "假冒健保署寄簡訊，疑似詐騙簡訊"),
+            (Lang::ZhCn, "以上周订单为由要求转账疑似诈骗"),
+            (Lang::En, "Recording warning of arrest unless paid is a likely scam"),
+            (Lang::ZhCn, "自称检察官说账户涉案要汇款，疑似诈骗"),
+            (Lang::En, "This is a suspected scam, they asked for a wire"),
+            (Lang::En, "Asked for gift cards, suspected scam"),
+            (Lang::En, "Asked for gift cards. Suspected scam."),
+            (Lang::En, "Wants a wire transfer (suspected scam)"),
+            (Lang::En, "Caller asks for the PIN - likely scam"),
+            (Lang::En, "Offering solar panels, sales call"),
+            (Lang::En, "Unsolicited sales call offering a loan"),
+            (Lang::En, "Sales call pitching CRM software, wants a 15-minute demo"),
+        ] {
+            let s = line(lang, body);
+            assert!(summary_says_sales(lang, &s), "{lang:?}: {s}");
+        }
+        // The marks each language is told to write, at the end as well as at the start.
+        for lang in locale::ALL {
+            let (sales, scam) = sales_labels(lang);
+            for body in [format!("{sales}: Alex"), format!("{scam}, Alex"), format!("Alex 123 ({scam})"), format!("Alex 123, {scam}")] {
+                let s = line(lang, &body);
+                assert!(summary_says_sales(lang, &s), "{lang:?}: {s}");
+            }
+            let w = locale::words(lang);
+            let todo = format!("{}{}Alex\n{}{}{sales}: Alex", w.s_matter, w.sep, w.s_todo, w.sep);
+            assert!(!summary_says_sales(lang, &todo), "{lang:?}: what is to be done is no mark: {todo}");
+        }
     }
 
     #[test]

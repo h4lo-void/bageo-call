@@ -438,6 +438,37 @@ pub fn is_strong_hold_line(ai_said: &str) -> bool {
     hold_cues(true, ai_said)
 }
 
+/// The calendar, a booking or a free time, in the nine languages, folded when compared.
+const CALENDAR_WORDS: &[&str] = &[
+    "行事曆", "日曆", "行程", "預約", "空檔", "時段", "calendar", "schedule", "booking", "appointment", "availability", "カレンダー", "予定", "予約", "スケジュール",
+    "달력", "캘린더", "일정", "예약", "calendario", "agenda", "calendrier", "kalender",
+];
+
+/// The owner is being fetched, whatever else the line says.
+const FETCHING_WORDS: &[&str] = &[
+    "叫他", "叫她", "找他", "找她", "打給", "通知他", "通知她", "get him", "get her", "getting him", "getting her", "reaching him", "reaching her", "calling him", "calling her", "呼びます", "呼んで", "代わります",
+    "부를게", "부르겠", "바꿔", "le aviso", "la aviso", "lo llamo", "la llamo", "je l'appelle", "hole ihn", "hole sie", "rufe ihn", "rufe sie", "chamar", "chamá",
+];
+
+/// The AI's words `ai_said` are its hold-on line, and the owner is called. Once the caller
+/// has named an emergency any wording of it is; before that only one that asks them not to
+/// hang up, unless it is about looking at the calendar. Looking for the owner ("let me check
+/// if he's there, don't hang up") is no such thing: rather one call too many than an
+/// emergency missed.
+pub fn should_start_urgent_dial(caller_urgent: bool, ai_said: &str) -> bool {
+    if caller_urgent {
+        return is_hold_line(ai_said);
+    }
+    static FOLDED: std::sync::OnceLock<(Vec<String>, Vec<String>)> = std::sync::OnceLock::new();
+    let (calendar, fetching) = FOLDED.get_or_init(|| {
+        let fold = |l: &[&str]| l.iter().map(|w| crate::urgency::fold_compact(w)).collect::<Vec<_>>();
+        (fold(CALENDAR_WORDS), fold(FETCHING_WORDS))
+    });
+    let said = crate::urgency::fold_compact(ai_said);
+    let has = |words: &[String]| words.iter().any(|w| said.contains(w.as_str()));
+    is_strong_hold_line(ai_said) && (has(fetching) || !has(calendar))
+}
+
 use crate::core_pack::words::urgent_call::{HOLD_CUES_STRONG, HOLD_CUES_WEAK};
 
 fn hold_cues(strong_only: bool, ai_said: &str) -> bool {
@@ -1677,6 +1708,51 @@ mod tests {
         assert!(is_hold_line("Please hold, I'll put you through."));
         assert!(is_hold_line("No cuelgue, ya le paso."));
         assert!(!is_hold_line("Sure, what is this about?"));
+    }
+
+    /// "Please hold while I check the calendar" calls nobody. Every other line that asks the
+    /// caller not to hang up does, as before, whether or not their words named an emergency.
+    #[test]
+    fn only_a_look_at_the_calendar_keeps_a_hold_on_line_from_calling_the_owner() {
+        for said in [
+            "Please hold while I check the calendar.",
+            "請不要掛斷，我幫您查一下行事曆",
+            "先不要掛，我看一下那天的預約",
+            "切らないで、予定を確認します。",
+            "끊지 마세요, 일정을 확인하고 있어요.",
+            "No cuelgue, estoy consultando el calendario.",
+            "Ne quittez pas, je vérifie le calendrier.",
+            "Bitte bleiben Sie dran, ich schaue in den Kalender.",
+            "Não desligue, vou verificar a agenda.",
+            "One moment please.",
+        ] {
+            assert!(!should_start_urgent_dial(false, said), "{said}");
+        }
+        for said in [
+            "好，你等一下，先不要掛。",
+            "我幫你查一下他在哪，你先不要掛。",
+            "我看一下他在不在，你先不要掛。",
+            "好的我現在幫你打給他，我查一下號碼，先不要掛。",
+            "Okay, hold on a moment, don't hang up.",
+            "let me check if he's there, don't hang up, I'll get him",
+            "Don't hang up, I'm checking on him right now.",
+            "今本人に確認しますので、切らないでください。",
+            "지금 계신지 확인할게요, 끊지 마세요.",
+            "Voy a consultar si está, no cuelgue.",
+            "先不要掛，我叫他取消行程馬上接。",
+            "Stay on the line, he's got an appointment but I'm getting him.",
+            "予定があっても呼びますので、切らないでください。",
+            "일정 중이시지만 바로 부를게요, 끊지 마세요.",
+            "No cuelgue, tiene algo en su agenda pero le aviso ya.",
+        ] {
+            assert!(is_strong_hold_line(said), "the line is one: {said}");
+            assert!(should_start_urgent_dial(false, said), "{said}");
+        }
+        // An emergency they named: whatever else the line is about.
+        for said in ["請不要掛斷，我幫您查一下行事曆", "Hold on, let me look at the calendar.", "好，你等一下"] {
+            assert!(should_start_urgent_dial(true, said), "{said}");
+        }
+        assert!(!should_start_urgent_dial(true, "Sure, what is it about?"));
     }
 
     #[test]

@@ -35,11 +35,11 @@
 //! as a scam. So when there is no answer, what the caller plainly said still
 //! counts ([`local_fallback`]): a card desk checking a purchase or a courier,
 //! with nothing only a scammer asks for, is an ordinary call (medium
-//! confidence). Each try has its own limit ([`ATTEMPT_TIMEOUT`]). One that does
-//! not answer, cannot be read, or is still refused after the schema is left
-//! out is a busy model: the next is asked while a full try fits in
-//! [`REVIEW_TIMEOUT`]. A 5xx is the same. A refused key or a limit still goes
-//! to the next key, as before.
+//! confidence). A first model that has not answered after [`ATTEMPT_TIMEOUT`]
+//! keeps being waited for while the next is asked beside it. One that cannot be
+//! read, or is still refused after the schema is left out, is a busy model: the
+//! next is asked while a full try fits in [`REVIEW_TIMEOUT`]. A 5xx is the
+//! same. A refused key or a limit still goes to the next key, as before.
 
 use crate::core_pack::words::stall_review::{
     CARD_NAMES, CLAUSE_SEPS, FILLERS, HAN_KEY_SUFFIXES, HAN_NAMED_KEYS, HAN_NUMERALS, HAN_PURPOSES, HAN_VERBS, JA_PRESSES_LEADS,
@@ -47,10 +47,12 @@ use crate::core_pack::words::stall_review::{
     SENTENCE_ENDS, TH_PRESSES_AFTER, TH_PRESSES_LEADS, TH_PRESSES_NUMERALS, TR_KEY_ENDINGS, TR_KEY_NOUNS, TR_KEY_WORDS,
     TR_PURPOSE, TR_VERBS,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use reqwest::Client;
 use serde_json::{json, Value};
 use tracing::{info, warn};
@@ -226,15 +228,13 @@ impl CallerContext {
 /// 1.05–1.49 s), so clinic notices went unrouted and scam calls unjudged.
 pub const REVIEW_TIMEOUT: Duration = Duration::from_millis(4_500);
 
-/// How long one model is waited for inside [`REVIEW_TIMEOUT`].
+/// How long the first model is waited for alone inside [`REVIEW_TIMEOUT`].
 ///
 /// Local simulated calls, 365 answers from the model that was asked first
 /// (no failover warning before the result): median 1,090 ms, 95th percentile
-/// 3,599 ms, longest 4,438 ms. Waiting out that 95th percentile leaves no room
-/// for another model, so this is the longest round limit that still leaves a
-/// full second try before [`REVIEW_TIMEOUT`] (2 × 2 s, about 0.5 s spare for
-/// building the request). A slower answer is cut and the next model is asked.
-/// A limit or a refused key is not cut short by this.
+/// 3,599 ms, longest 4,438 ms. So a slow model is not cut here: the next is
+/// asked beside it while a full try still fits before [`REVIEW_TIMEOUT`]
+/// (2 × 2 s, about 0.5 s spare for building the request).
 pub const ATTEMPT_TIMEOUT: Duration = Duration::from_millis(2_000);
 
 
@@ -691,10 +691,12 @@ fn review_from_body(body: &str) -> Option<Review> {
     parse_review(body)
 }
 
-/// The answer of the first of [`crate::model_plan::WHILE_WAITING`] that can be
-/// read. A limit or a refused key is handled there. A try that does not answer,
-/// cannot be connected, or cannot be read is a busy model; the next is asked
-/// while a full [`ATTEMPT_TIMEOUT`] still fits in the review.
+/// The first answer that can be read from [`crate::model_plan::WHILE_WAITING`].
+/// A limit or a refused key is handled there. A try that cannot be connected or
+/// read is a busy model, and the next is asked while a full [`ATTEMPT_TIMEOUT`]
+/// still fits in the review. A first model silent for [`ATTEMPT_TIMEOUT`] is not
+/// given up: the next is asked beside it, both may take until the review ends,
+/// and no third one joins them.
 async fn ask(
     http: &Client,
     base: &str,
@@ -705,21 +707,49 @@ async fn ask(
     purpose: Purpose,
 ) -> Result<Review> {
     let deadline = Instant::now() + REVIEW_TIMEOUT;
-    crate::model_plan::run(
-        base,
-        keys,
-        &crate::model_plan::WHILE_WAITING,
-        "stall review",
-        Some(REVIEW_TIMEOUT),
-        |key, model| async move { ask_model(http, base, &key, &model, dialogue, hits, ctx, purpose, deadline).await },
-    )
-    .await
+    let answered = AtomicBool::new(false);
+    let answered = &answered;
+    let one = |model: String| async move {
+        let ask = |key: String, model: String| async move { ask_model(http, base, &key, &model, dialogue, hits, ctx, purpose, deadline).await };
+        crate::model_plan::run_beside(base, keys, &[model], "stall review", Some(REVIEW_TIMEOUT), answered, ask).await
+    };
+    let mut models = crate::model_plan::order(base, keys, &crate::model_plan::WHILE_WAITING).into_iter();
+    let mut tries = FuturesUnordered::new();
+    tries.extend(models.next().map(one));
+    let (mut first_alone, mut beside) = (true, false);
+    let pause = tokio::time::sleep(ATTEMPT_TIMEOUT);
+    tokio::pin!(pause);
+    let mut last = anyhow!("not asked");
+    loop {
+        tokio::select! {
+            biased;
+            answer = tries.next() => match answer {
+                Some(Ok(review)) => {
+                    // Whoever is still being waited for was overtaken, not slow.
+                    answered.store(true, Ordering::Relaxed);
+                    return Ok(review);
+                }
+                Some(Err(e)) => {
+                    last = e;
+                    first_alone = false;
+                    if !beside {
+                        tries.extend(models.next().map(one));
+                    }
+                }
+                None => return Err(last),
+            },
+            _ = &mut pause, if first_alone && !beside => {
+                beside = true;
+                tries.extend(models.next().map(one));
+            }
+        }
+    }
 }
 
-/// One try of `model`. Not started when less than [`ATTEMPT_TIMEOUT`] of
-/// `deadline` is left: what remained would be cut by the review, so it is not
-/// a full try. A 400 with the schema still on is asked once more without it,
-/// inside the same try.
+/// One try of `model`, until `deadline`. Not started when less than
+/// [`ATTEMPT_TIMEOUT`] of it is left: what remained would be cut by the review,
+/// so it is not a full try. A 400 with the schema still on is asked once more
+/// without it, inside the same try.
 #[allow(clippy::too_many_arguments)]
 async fn ask_model(
     http: &Client,
@@ -736,14 +766,10 @@ async fn ask_model(
         return Err(anyhow!("not enough time for another model"));
     }
     let url = format!("{}/v1beta/models/{model}:generateContent", base.trim_end_matches('/'));
-    let attempt_end = Instant::now() + ATTEMPT_TIMEOUT;
     let mut strict = true;
     loop {
-        let wait = attempt_end
-            .saturating_duration_since(Instant::now())
-            .min(deadline.saturating_duration_since(Instant::now()));
-        // A zero timeout is not a request. The try is over: the next model,
-        // if a full try still fits.
+        let wait = deadline.saturating_duration_since(Instant::now());
+        // A zero timeout is not a request. The try is over.
         if wait < Duration::from_millis(50) {
             return Err(busy_answer("attempt timed out"));
         }
@@ -1017,6 +1043,14 @@ pub fn ivr_cue(text: &str) -> bool {
         p.purposed |= q.purposed;
     }
     p.keys >= 2 || p.purposed
+}
+
+/// A recording playing again. Shop mode only counts a replay inside the turn
+/// under way: a recording does not wait for the AI, and a caller who says the
+/// same thing again after the AI has spoken is not one. A voice menu is a
+/// separate check ([ivr_cue]) and is not changed here.
+pub fn recording_replay(shop: bool, window: &str, this_turn: &str) -> bool {
+    repeated_recording(if shop { this_turn } else { window })
 }
 
 /// A recorded message playing again: its sentences heard twice word for word
@@ -1523,6 +1557,25 @@ mod tests {
 
     /// The whole instruction stays small enough for a quick answer.
     const MAX_INSTRUCTION_CHARS: usize = 19_000;
+
+    /// Shop mode: the same words again after the AI has spoken are not a recording.
+    /// A replay inside the turn under way still is, and so is the same repeat when
+    /// shop mode is off. A voice menu is unchanged.
+    #[test]
+    fn m277_shop_repeat_after_the_ai_spoke_is_not_a_recording() {
+        let once = "我要訂明天晚上六點半的位子。四個大人兩個小孩可以嗎？";
+        let again = format!("{once}\n{once}");
+        assert!(repeated_recording(&again), "the old check still sees the repeat");
+        assert!(!recording_replay(true, &again, once), "shop, the second time is a new turn");
+        assert!(recording_replay(true, &again, &again), "shop, a replay inside the turn still hangs up");
+        assert!(recording_replay(false, &again, once), "not a shop: the repeat across turns still counts");
+        let en = "I'd like to book a table for four tomorrow at seven. Do you have a high chair for the baby?";
+        let en_again = format!("{en}\n{en}");
+        assert!(!recording_replay(true, &en_again, en));
+        assert!(recording_replay(false, &en_again, en));
+        let menu = "查帳單請按1，轉接專人請按9";
+        assert!(ivr_cue(menu), "a voice menu still hangs up");
+    }
 
     #[test]
     fn turkish_menus_put_the_key_before_the_verb() {
@@ -2061,6 +2114,8 @@ mod tests {
         /// Read the request, then leave the connection open.
         Hang,
         Answer(u16, &'static str),
+        /// Answer 200 after this long, without holding up the next accept.
+        Late(Duration, &'static str),
     }
 
     /// Accepts each step in order, but a hang does not block the next accept.
@@ -2086,6 +2141,17 @@ mod tests {
                         );
                         let _ = sock.write_all(reply.as_bytes()).await;
                         let _ = sock.shutdown().await;
+                    }
+                    Once::Late(delay, body) => {
+                        tokio::spawn(async move {
+                            tokio::time::sleep(delay).await;
+                            let reply = format!(
+                                "HTTP/1.1 200 Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = sock.write_all(reply.as_bytes()).await;
+                            let _ = sock.shutdown().await;
+                        });
                     }
                 }
             }
@@ -2827,6 +2893,47 @@ mod tests {
         let seen = server.await.unwrap();
         assert!(seen[0].contains(&keys[0]) && seen[0].contains(crate::model_plan::WHILE_WAITING[0]), "{}", seen[0]);
         assert!(seen[1].contains(&keys[1]) && seen[1].contains(crate::model_plan::WHILE_WAITING[0]), "backup key, same model: {}", seen[1]);
+    }
+
+    /// A first model that is slow but inside the review still gives the verdict:
+    /// the next is asked beside it, not instead of it, and it is not marked busy.
+    #[tokio::test]
+    async fn a_slow_first_model_is_still_heard_beside_the_second() {
+        warm();
+        let mut last = String::new();
+        for _ in 0..4 {
+            let late = Once::Late(ATTEMPT_TIMEOUT + Duration::from_millis(800), NORMAL);
+            let (base, seen, server) = serve_each(vec![late, Once::Hang, Once::Hang]).await;
+            let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+            let n = taken(&seen).len();
+            drop(server);
+            let order = crate::model_plan::order(&base, &["test-key".to_string()], &crate::model_plan::WHILE_WAITING);
+            if v == Verdict::Normal && n == 2 && order == crate::model_plan::WHILE_WAITING {
+                return;
+            }
+            last = format!("verdict={v:?} asked={n} order={order:?}");
+        }
+        panic!("the slow first model was not heard: {last}");
+    }
+
+    /// The second answering first leaves the slower first one in its place: it
+    /// had not used up the review.
+    #[tokio::test]
+    async fn a_first_model_overtaken_by_the_second_is_not_marked_busy() {
+        warm();
+        let mut last = String::new();
+        for _ in 0..4 {
+            let (base, seen, server) = serve_each(vec![Once::Hang, Once::Answer(200, NORMAL)]).await;
+            let v = review_at(&Client::new(), &base, "test-key", "對方：保證獲利", &hits(), "").await;
+            let n = taken(&seen).len();
+            drop(server);
+            let order = crate::model_plan::order(&base, &["test-key".to_string()], &crate::model_plan::WHILE_WAITING);
+            if v == Verdict::Normal && n == 2 && order == crate::model_plan::WHILE_WAITING {
+                return;
+            }
+            last = format!("verdict={v:?} asked={n} order={order:?}");
+        }
+        panic!("the overtaken model was moved: {last}");
     }
 
     /// Two models that never answer use two attempt caps and then stop. A third

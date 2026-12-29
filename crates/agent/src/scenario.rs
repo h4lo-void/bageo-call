@@ -579,6 +579,13 @@ const OLD_NOTICE_WHAT_WORDS: &[&str] = &[
     "zurückrufen", "durchwahl", "ergebnis", "remarcado", "alterado", "prazo", "ramal", "resultado",
 ];
 
+/// What [local_guess] would name, except on a shop's call: a customer asking
+/// whether the shop delivers, or whether they can pay by card, is not a courier
+/// and not a bank checking a charge. The cue for either is not sent.
+pub fn guess_for_call(shop: bool, caller: &str) -> Scenario {
+    if shop { Scenario::None } else { local_guess(caller) }
+}
+
 /// What an ordinary call is about, from the caller's own words alone, after each
 /// of their turns and for when the second look did not answer in time
 /// ([crate::stall_review]): a card desk checking a purchase ([card_check]), a
@@ -877,6 +884,47 @@ mod tests {
         // A bank that only says who it is, or sells something, is no card check.
         assert!(!card_check("喂您好，這邊是大愛銀行信用卡風險管控中心。"));
         assert!(!card_check("您好，我們銀行信用卡現在有新的卡友專案，額度可以幫您提高"));
+    }
+
+    /// A shop's call does not take "do you deliver" for a courier or "can I pay
+    /// by card, I want to confirm" for a bank checking a charge. Not a shop: both
+    /// are still guessed, and the cue is queued.
+    #[test]
+    fn m277_shop_does_not_keyword_guess_delivery_or_a_card_question() {
+        let lines = [
+            ("請問你們有外送嗎", Scenario::Delivery),
+            ("请问你们有外送吗", Scenario::Delivery),
+            ("Do you deliver?", Scenario::Delivery),
+            ("配達はやっていますか", Scenario::Delivery),
+            ("배달 되나요", Scenario::Delivery),
+            ("¿Hacen envíos a domicilio?", Scenario::Delivery),
+            ("Vous faites la livraison ?", Scenario::Delivery),
+            ("Bieten Sie Lieferung an?", Scenario::Delivery),
+            ("Vocês fazem entrega de encomenda?", Scenario::Delivery),
+            ("可不可以刷卡，我想確認", Scenario::BankVerify),
+            ("可不可以刷卡，我想确认", Scenario::BankVerify),
+            ("Can I pay by card? I want to confirm the purchase.", Scenario::BankVerify),
+            ("カードで決済できますか、ご本人かどうか確認したいです", Scenario::BankVerify),
+            ("카드로 승인해도 되나요? 본인 확인하고 싶습니다", Scenario::BankVerify),
+            ("¿Se puede con tarjeta? Quiero confirmar la compra.", Scenario::BankVerify),
+            ("Je veux confirmer un achat par carte.", Scenario::BankVerify),
+            ("Kann ich mit Karte bezahlen? Ich möchte den Kauf bestätigen.", Scenario::BankVerify),
+            ("Posso usar cartão? Quero confirmar a transação.", Scenario::BankVerify),
+        ];
+        for (line, want) in lines {
+            assert_eq!(guess_for_call(false, line), want, "not a shop: {line}");
+            assert_eq!(guess_for_call(true, line), Scenario::None, "shop: {line}");
+            let mut plain = Router::new(Lang::En, None, false);
+            assert_eq!(plain.on_local(guess_for_call(false, line), false), RouteAction::Queued, "{line}");
+            assert!(plain.take_pending(false, None, false).is_some(), "not a shop, the cue goes: {line}");
+            let mut shop = Router::new(Lang::En, None, false);
+            assert_eq!(shop.on_local(guess_for_call(true, line), false), RouteAction::None, "{line}");
+            assert!(shop.take_pending(false, None, false).is_none(), "shop, no cue: {line}");
+        }
+        // A question that was never a courier or a card desk stays none either way.
+        let plain = "請問可以改期嗎";
+        assert_eq!(guess_for_call(false, plain), Scenario::None);
+        assert_eq!(guess_for_call(true, plain), Scenario::None);
     }
 
     #[test]

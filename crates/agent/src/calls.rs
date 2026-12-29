@@ -2801,6 +2801,24 @@ impl CallStore {
             .collect()
     }
 
+    /// An event of a call still going on, written into the index now. A hard
+    /// stop keeps what was saved; events only in memory do not. Already there:
+    /// left as it is.
+    pub async fn note_live(&self, id: &str, event: &str) {
+        let snap = {
+            let mut idx = self.index.lock().await;
+            let Some(rec) = idx.calls.iter_mut().find(|c| c.id == id) else {
+                return;
+            };
+            if rec.events.iter().any(|e| e == event) {
+                return;
+            }
+            rec.events.push(event.to_string());
+            self.snapshot_index(&idx)
+        };
+        self.write_index_snapshot(snap).await;
+    }
+
     /// The notice of the interrupted call `id` got one of its two ways
     /// (`INTERRUPT_SENT_EVENT`, `INTERRUPT_SHOWN_EVENT`).
     pub async fn mark_interrupt(&self, id: &str, way: &str) {

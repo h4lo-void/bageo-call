@@ -2012,6 +2012,8 @@ struct Pending {
     /// the phone reported the notice, or a notification channel took it.
     /// Not a second judgment — the same proofs that open the wait.
     delivered: bool,
+    /// The last line of the captions when it was asked.
+    seq: u64,
 }
 
 /// What ends a question waiting for the owner before its time is up.
@@ -2069,6 +2071,8 @@ struct Live {
     /// answer to a question.
     yes_at: Option<u64>,
     answer_at: Option<u64>,
+    /// [`Pending::seq`] of the last question the owner answered.
+    answered_seq: Option<u64>,
     /// The other side said goodbye while a question was still waiting.
     left_while_asking: bool,
     /// The call record says the other side ended the call.
@@ -2108,6 +2112,18 @@ impl Live {
     fn line(&mut self, who: &'static str, text: &str) {
         self.close();
         self.push(who, text, now_stamp());
+    }
+
+    /// After line `seq` they named an amount that neither the call until then
+    /// nor any of `questions` or the owner's answers to them had.
+    fn new_price_since(&self, seq: u64, questions: &[Question]) -> bool {
+        let amounts = |text: &str| universal::money_mentions(text).iter().flat_map(|m| universal::numbers_in(m)).collect::<Vec<_>>();
+        let said = self.lines.iter().filter(|l| l.seq <= seq).map(|l| l.text.as_str());
+        let asked = questions.iter().flat_map(|q| [Some(&q.text), Some(&q.original), q.answer.as_ref()].into_iter().flatten().map(String::as_str));
+        let known: Vec<i128> = said.chain(asked).flat_map(universal::numbers_in).collect();
+        let saying = self.open.iter().filter(|o| o.who == "callee" && self.seq + 1 > seq).map(|o| o.text.as_str());
+        let since = self.lines.iter().filter(|l| l.who == "callee" && l.seq > seq).map(|l| l.text.as_str());
+        since.chain(saying).flat_map(amounts).any(|n| !known.contains(&n))
     }
 
     fn fragment(&mut self, who: &'static str, frag: &str) {
@@ -3621,6 +3637,8 @@ impl CallHooks {
                     seen,
                     shown,
                     delivered: reached,
+                    // What they are still saying was said before it was asked.
+                    seq: l.seq + u64::from(l.open.as_ref().is_some_and(|o| o.who == "callee")),
                 });
                 Some(rx)
             } else {
@@ -6519,10 +6537,17 @@ pub async fn after_call(
         }
         return;
     };
-    let (vm_silent, left_asking, they_hung_up) = {
+    let (vm_silent, left_asking, they_hung_up, owner_answered, new_price) = {
         let live = store.live();
         let l = live.get(id);
-        (l.is_some_and(|l| l.vm_silent), l.is_some_and(|l| l.left_while_asking), l.is_some_and(|l| l.they_hung_up))
+        let answered_seq = l.and_then(|l| l.answered_seq);
+        // A question of this call, answered with something other than a no.
+        let owner_answered = answered_seq.is_some()
+            && e.questions.iter().rev().find(|q| q.answered_by.as_deref() == Some("owner")).is_some_and(|q| {
+                q.answer.as_deref().is_some_and(|a| !crate::agreed::says_no_outright(a) && !universal::declines_offer(a, locale::notify_lang()))
+            });
+        let new_price = l.zip(answered_seq).is_some_and(|(l, seq)| l.new_price_since(seq, &e.questions));
+        (l.is_some_and(|l| l.vm_silent), l.is_some_and(|l| l.left_while_asking), l.is_some_and(|l| l.they_hung_up), owner_answered, new_price)
     };
     store.end_live(id);
     if e.is_final() {
@@ -6571,9 +6596,12 @@ pub async fn after_call(
                 }
             };
             let one_answer = e.questions.iter().filter(|q| q.answered_by.as_deref() == Some("owner")).count() == 1;
-            // Their yes or no to a price, on a card or in an answer.
-            let decided = brief.commit_guard.owner_approved
-                || e.questions.iter().any(|q| q.answered_by.as_deref() == Some("owner") && !universal::money_mentions(&q.text).is_empty());
+            // Their yes or no to a price, on a card or in an answer, or an
+            // answer to this call's question; not to a price named since.
+            let decided = !new_price
+                && (owner_answered
+                    || brief.commit_guard.owner_approved
+                    || e.questions.iter().any(|q| q.answered_by.as_deref() == Some("owner") && !universal::money_mentions(&q.text).is_empty()));
             let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up);
             if quote_left {
                 store.update(id, |e| e.quote_left = true);
@@ -8004,7 +8032,7 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     if let Some(qid) = question_id {
         let tx = l.pending.as_mut().filter(|p| p.id == qid).and_then(|p| p.answer.take()).ok_or("question_closed")?;
         let sent = tx.send(Reply::Owner(text.clone()));
-        l.pending = None;
+        l.answered_seq = l.pending.take().map(|p| p.seq);
         sent.map_err(|_| "question_closed")?;
         l.line("owner", &text);
         l.answer_at = Some(l.seq);
@@ -10715,6 +10743,59 @@ mod tests {
         assert!(e2.quote_left);
         assert!(e2.brief.as_ref().is_some_and(|b| !b.commit_guard.owner_approved), "not treated as the owner's yes");
         assert!(e2.result.unwrap().summary.contains(&line));
+    }
+
+    /// Whether the errand is marked "quoted, then left" after a call where they
+    /// said `before`, the owner answered `asked` (question, answer), and they
+    /// said `after`.
+    async fn quote_left_after(id: &str, only_asks: bool, before: &[&str], asked: Option<(&str, &str)>, after: &[&str]) -> bool {
+        let rig = Rig::new();
+        let mut brief = universal::prepare(None, "訂四位", "訂四位", "", "", "");
+        brief.asks_first = true;
+        brief.only_asks = only_asks;
+        rig.store.insert(Errand { id: id.into(), number: "0223456708".into(), task: "訂四位".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief), ..Default::default() });
+        let hooks = rig.store.attach_call(id, "rec-owner");
+        hooks.picked_up();
+        let say_them = |lines: &[&str]| {
+            for l in lines {
+                rig.store.live().get_mut(id).unwrap().line("callee", l);
+            }
+        };
+        say_them(before);
+        if let Some((question, answer)) = asked {
+            rig.store.live_view(id, 0).unwrap();
+            let ticket = hooks.ask_send(&json!({"question": question}), Duration::from_secs(40)).expect("sent");
+            say(&rig.store, id, answer, Some("q1")).unwrap();
+            hooks.ask_wait(ticket).await;
+        }
+        say_them(after);
+        let dialogue: Vec<String> = before.iter().chain(after).map(|l| format!("對方：{l}")).collect();
+        let env = rig.env(vec![]);
+        after_call(&env.cb(), &rig.store, id, "rec-owner", &dialogue.join("\n"), "", true).await;
+        rig.store.get(id).unwrap().quote_left
+    }
+
+    #[tokio::test]
+    async fn an_answered_question_counts_as_the_owner_deciding() {
+        let before: &[&str] = &["只有八點有位，低消一人500元。"];
+        let after: &[&str] = &["好的，幫您留了，謝謝，再見。"];
+        let asked = Some(("只有八點有位，可以嗎？", "好"));
+        assert!(!quote_left_after("e-own-yes", false, before, asked, after).await);
+        let en = Some(("Only 8pm is free, is that all right?", "Yes"));
+        assert!(!quote_left_after("e-own-en", false, &["Only 8pm, and it's $20 a head."], en, &["Done, it's noted, goodbye."]).await);
+        // The price named again is not a new one.
+        assert!(!quote_left_after("e-own-again", false, before, asked, &["好，低消500元，再見。"]).await);
+        // Never asked.
+        assert!(quote_left_after("e-own-none", false, before, None, after).await);
+        // They said no.
+        let card = universal::owner_words_decline(locale::notify_lang(), "訂四位");
+        for no in ["不要", "No", card.as_str()] {
+            assert!(quote_left_after("e-own-no", false, before, Some(("只有八點有位，可以嗎？", no)), after).await, "{no}");
+        }
+        // A price that came after the question is another matter.
+        assert!(quote_left_after("e-own-new", false, before, asked, &["那總共2000元喔，再見。"]).await);
+        // Only passing something on.
+        assert!(!quote_left_after("e-own-relay", true, &["好，幫您保留，逾時要收200元喔，再見。"], None, &[]).await);
     }
 
     #[test]

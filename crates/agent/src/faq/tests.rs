@@ -334,7 +334,7 @@ fn field_names_come_from_the_pack_and_other_languages_use_english() {
     let keys = [
         "header", "end", "section.hours", "section.closures", "section.rules", "section.info", "section.prices", "section.qa",
         "section.refuse", "day.1", "day.7", "closed", "hours.last_order", "rules.cancel", "info.parcel", "item.name", "item.price",
-        "yes", "no", "qa.q", "qa.a", "to", "unit.minute", "unit.day", "addon_add", "unlimited", "changes",
+        "yes", "no", "qa.q", "qa.a", "to", "unit.minute", "unit.day", "addon_add", "item.addon_extra", "unlimited", "changes",
     ];
     for lang in label_langs() {
         for key in keys {
@@ -971,6 +971,48 @@ fn unsure_marks_any_width_on_free_text_but_one_question_mark_is_a_question() {
     assert!(block.text.contains("next door"), "{}", block.text);
     assert!(!block.text.contains("？？") && !block.text.contains("??") && !block.text.contains("?？"), "{}", block.text);
     assert!(!block.text.contains("pearl") && !block.text.contains("ice") && !block.text.contains("cash"), "{}", block.text);
+}
+
+#[test]
+fn an_addon_is_extra_money_not_another_item_and_a_plain_price_stays_a_price() {
+    let today = NaiveDate::from_ymd_opt(2027, 2, 5).unwrap();
+    let mut tea = Item {
+        id: "i1".into(),
+        kind: Kind::Price,
+        group: String::new(),
+        name: "大杯紅茶".into(),
+        prices: vec!["40".into()],
+        addons: vec!["珍珠 10".into()],
+        detail: String::new(),
+        from: None,
+        until: None,
+        contacts_only: false,
+        updated_at: String::new(),
+    };
+    let mut faq = Faq::empty();
+    faq.items.push(tea.clone());
+    for lang in [Lang::ZhCn, Lang::ZhTw, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+        let block = prompt_block(&faq, &[], &SpokenSettings::empty(), today, lang, true);
+        let extra = label(lang, "item.addon_extra");
+        assert!(!extra.is_empty(), "{}", lang.code());
+        let line = format!("大杯紅茶 | {extra}: 珍珠 10");
+        assert!(block.text.contains(&line), "{} {}", lang.code(), block.text);
+        assert!(block.text.contains("大杯紅茶 40"), "{} {}", lang.code(), block.text);
+        // The old line read as an item "大杯珍珠紅茶" priced at 10.
+        assert!(!block.text.contains("大杯紅茶 珍珠 10"), "{} {}", lang.code(), block.text);
+        assert!(!block.text.lines().any(|l| l.starts_with("珍珠")), "{} {}", lang.code(), block.text);
+    }
+    let ext = Lang::parse_any("th").unwrap();
+    let thai = prompt_block(&faq, &[], &SpokenSettings::empty(), today, ext, true);
+    assert!(thai.text.contains(&format!("大杯紅茶 | {}: 珍珠 10", label(Lang::En, "item.addon_extra"))), "{}", thai.text);
+    tea.addons.clear();
+    tea.prices = vec!["大杯 40".into(), "小杯 30".into()];
+    faq.items = vec![tea];
+    let plain = prompt_block(&faq, &[], &SpokenSettings::empty(), today, Lang::ZhCn, true);
+    assert!(plain.text.contains("大杯紅茶 大杯 40"), "{}", plain.text);
+    assert!(plain.text.contains("大杯紅茶 小杯 30"), "{}", plain.text);
+    assert!(!plain.text.contains('|'), "{}", plain.text);
+    assert!(grapheme_len(&plain.text) <= PROMPT_MAX);
 }
 
 #[test]

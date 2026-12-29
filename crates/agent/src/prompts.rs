@@ -275,6 +275,29 @@ crate::prompt_book::prompt_texts! {
     EN_SHOP_OWNER_NAMES = "en/shop_owner_names";
     ZH_SHOP_GUARD_SWAPS = "zh-TW/shop_guard_swaps";
     EN_SHOP_GUARD_SWAPS = "en/shop_guard_swaps";
+    /// Shop mode, a number on the Stall list: who answers, without claiming or
+    /// denying the owner, and without telling the caller that rule.
+    ZH_SHOP_STALL_WHO = "zh-TW/shop_stall_who";
+    EN_SHOP_STALL_WHO = "en/shop_stall_who";
+    JA_SHOP_STALL_WHO = "ja/shop_stall_who";
+    KO_SHOP_STALL_WHO = "ko/shop_stall_who";
+    ES_SHOP_STALL_WHO = "es/shop_stall_who";
+    FR_SHOP_STALL_WHO = "fr/shop_stall_who";
+    DE_SHOP_STALL_WHO = "de/shop_stall_who";
+    PT_SHOP_STALL_WHO = "pt/shop_stall_who";
+    /// Shop mode: a sales call is an ordinary call. Shorter than the sentence it
+    /// replaces, so the prompt stays within its ceiling.
+    ZH_SHOP_SALES_NOTE = "zh-TW/shop_sales_note";
+    EN_SHOP_SALES_NOTE = "en/shop_sales_note";
+    JA_SHOP_SALES_NOTE = "ja/shop_sales_note";
+    KO_SHOP_SALES_NOTE = "ko/shop_sales_note";
+    ES_SHOP_SALES_NOTE = "es/shop_sales_note";
+    FR_SHOP_SALES_NOTE = "fr/shop_sales_note";
+    DE_SHOP_SALES_NOTE = "de/shop_sales_note";
+    PT_SHOP_SALES_NOTE = "pt/shop_sales_note";
+    /// A name that is also in the shop's name is said as part of that name.
+    ZH_SHOP_NAME_SAID = "zh-TW/shop_name_said";
+    EN_SHOP_NAME_SAID = "en/shop_name_said";
     /// "Things people ask" ([with_faq]): the locked words around the owner's
     /// data, the line when not all of it fit, and the hard line's address
     /// exception ([with_faq_address]).
@@ -282,6 +305,13 @@ crate::prompt_book::prompt_texts! {
     EN_FAQ_BLOCK = "en/faq_block";
     ZH_FAQ_PARTIAL = "zh-TW/faq_partial";
     EN_FAQ_PARTIAL = "en/faq_partial";
+    /// When to say a question will be passed on ([with_faq]). Not locked: it
+    /// narrows the locked line, it does not drop it.
+    ZH_FAQ_PASS_ON = "zh-TW/faq_pass_on";
+    EN_FAQ_PASS_ON = "en/faq_pass_on";
+    /// Asked if you are the owner, in shop mode ([with_shop]). Not locked.
+    ZH_SHOP_OWNER_ASK = "zh-TW/shop_owner_ask";
+    EN_SHOP_OWNER_ASK = "en/shop_owner_ask";
     ZH_FAQ_ADDRESS_SWAPS = "zh-TW/faq_address_swaps";
     EN_FAQ_ADDRESS_SWAPS = "en/faq_address_swaps";
     EN_SHOP_CALLBACK_WHO = "en/appointments_callback_who_shop_self";
@@ -1579,7 +1609,8 @@ pub fn with_shop(prompt: &str, lang: Lang, assistant: bool, owner: &str, shop: &
         (text(&ZH_SHOP_WHO, &EN_SHOP_WHO), text(&ZH_SHOP_PICKUP, &EN_SHOP_PICKUP))
     };
     let prompt = with_section(&with_section(prompt, &fill(pickup)), &fill(who));
-    insert_before_guard(&prompt, lang, &text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK))
+    let block = format!("{}{}", text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK), text(&ZH_SHOP_OWNER_ASK, &EN_SHOP_OWNER_ASK));
+    insert_before_guard(&prompt, lang, &block)
 }
 
 /// `prompt`, built from `ctx`, of a call in shop mode, the owner's own prompt
@@ -1604,16 +1635,21 @@ pub fn with_faq(prompt: &str, lang: Lang, data: &str, partial: bool) -> String {
     let template = pick(&ZH_FAQ_BLOCK, &EN_FAQ_BLOCK);
     let more = pick(&ZH_FAQ_PARTIAL, &EN_FAQ_PARTIAL);
     let data = strip_faq_breakout(data);
+    let pass = pick(&ZH_FAQ_PASS_ON, &EN_FAQ_PASS_ON);
     let mut block = crate::prompt_book::fill_in(&template, &[("data", &data)]);
     if partial {
         block.push_str(&more);
     }
+    block.push_str(&pass);
     if let Some((head, tail)) = template.split_once("{data}") {
         if let Some(from) = prompt.find(head) {
             if let Some(at) = prompt[from + head.len()..].find(tail) {
                 let mut end = from + head.len() + at + tail.len();
                 if prompt[end..].starts_with(&more) {
                     end += more.len();
+                }
+                if prompt[end..].starts_with(&pass) {
+                    end += pass.len();
                 }
                 return format!("{}{block}{}", &prompt[..from], &prompt[end..]);
             }
@@ -1641,6 +1677,10 @@ fn without_faq_in(prompt: &str, lang: Lang) -> Option<String> {
     let mut end = from + head.len() + at + tail.len();
     if prompt[end..].starts_with(&more) {
         end += more.len();
+    }
+    let pass = pick(&ZH_FAQ_PASS_ON, &EN_FAQ_PASS_ON);
+    if prompt[end..].starts_with(&pass) {
+        end += pass.len();
     }
     let mut out = format!("{}{}", &prompt[..from], &prompt[end..]);
     let address = swap_pairs(&pick(&ZH_FAQ_ADDRESS_SWAPS, &EN_FAQ_ADDRESS_SWAPS));
@@ -2185,17 +2225,112 @@ pub fn caller_owner(lang: Lang, shop: bool, owner: &str) -> &str {
 /// The one place a shop's prompt has the owner's names, so that a caller asking
 /// for them by name is understood. Unchanged with no name and no alias set.
 pub fn with_shop_owner_names(prompt: &str, lang: Lang, owner: &str, aliases: &[String]) -> String {
+    with_shop_owner_names_for(prompt, lang, owner, aliases, "")
+}
+
+/// [with_shop_owner_names]. `shop` is the shop's name as it is said. A name that
+/// is in that name is still not confirmed as the owner's, and the shop's name
+/// is said as written.
+pub fn with_shop_owner_names_for(prompt: &str, lang: Lang, owner: &str, aliases: &[String], shop: &str) -> String {
     let all: Vec<String> = std::iter::once(owner.to_string()).chain(aliases.iter().cloned()).filter(|n| !prompt_name(n).is_empty()).collect();
     let names = alias_list(lang, "", &all);
     if names.is_empty() {
         return prompt.to_string();
     }
-    let block = if zh_ins(lang) {
+    let mut block = if zh_ins(lang) {
         crate::prompt_book::fill_in(&zh_text(lang, ZH_SHOP_OWNER_NAMES.get().to_string()), &[("names", &names)])
     } else {
         EN_SHOP_OWNER_NAMES.fill(&[("names", &names)])
     };
+    if shop_name_has_owner(shop, &all) {
+        let said = if zh_ins(lang) {
+            zh_text(lang, ZH_SHOP_NAME_SAID.get().to_string())
+        } else {
+            EN_SHOP_NAME_SAID.get().to_string()
+        };
+        block.push_str(&said);
+    }
     insert_before_guard(prompt, lang, &block)
+}
+
+/// `shop` contains one of `names` (a Latin name matches ignoring case).
+fn shop_name_has_owner(shop: &str, names: &[String]) -> bool {
+    let shop_l = shop.to_lowercase();
+    names.iter().any(|n| {
+        let n = prompt_name(n);
+        !n.is_empty() && (shop.contains(&n) || shop_l.contains(&n.to_lowercase()))
+    })
+}
+
+fn shop_lang_text(lang: Lang, zh: &Text, en: &Text, ja: &Text, ko: &Text, es: &Text, fr: &Text, de: &Text, pt: &Text) -> String {
+    match lang {
+        Lang::ZhTw | Lang::ZhCn => zh_text(lang, zh.get().to_string()),
+        Lang::Ja => ja.get().to_string(),
+        Lang::Ko => ko.get().to_string(),
+        Lang::Es => es.get().to_string(),
+        Lang::Fr => fr.get().to_string(),
+        Lang::De => de.get().to_string(),
+        Lang::Pt => pt.get().to_string(),
+        _ => en.get().to_string(),
+    }
+}
+
+/// Who answers a shop's stall-list call: no name, neither yes nor no, and that
+/// rule is not said out loud.
+pub fn shop_stall_who(lang: Lang) -> String {
+    shop_lang_text(
+        lang,
+        &ZH_SHOP_STALL_WHO,
+        &EN_SHOP_STALL_WHO,
+        &JA_SHOP_STALL_WHO,
+        &KO_SHOP_STALL_WHO,
+        &ES_SHOP_STALL_WHO,
+        &FR_SHOP_STALL_WHO,
+        &DE_SHOP_STALL_WHO,
+        &PT_SHOP_STALL_WHO,
+    )
+}
+
+/// A sales call on a shop's line: an ordinary call, unanswered points noted.
+pub fn shop_sales_note(lang: Lang) -> String {
+    shop_lang_text(
+        lang,
+        &ZH_SHOP_SALES_NOTE,
+        &EN_SHOP_SALES_NOTE,
+        &JA_SHOP_SALES_NOTE,
+        &KO_SHOP_SALES_NOTE,
+        &ES_SHOP_SALES_NOTE,
+        &FR_SHOP_SALES_NOTE,
+        &DE_SHOP_SALES_NOTE,
+        &PT_SHOP_SALES_NOTE,
+    )
+}
+
+/// `prompt` of a shop's stall-list call: the who-you-are paragraph no longer
+/// says the speaker is the owner, or is not. Unchanged when that paragraph is
+/// not there.
+pub fn with_shop_stall_who(prompt: &str, lang: Lang) -> String {
+    let head = if lang == Lang::ZhCn {
+        "【你是谁】"
+    } else if lang.is_zh() {
+        "【你是誰】"
+    } else {
+        "[Who you are]"
+    };
+    let Some(from) = prompt.find(head) else {
+        return prompt.to_string();
+    };
+    let end = prompt[from..].find("\n\n").map(|i| from + i).unwrap_or(prompt.len());
+    format!("{}{}{}", &prompt[..from], shop_stall_who(lang), &prompt[end..])
+}
+
+/// `prompt` of a shop's call that is not being stalled: the sentence that says
+/// to turn a sales call away is a note to treat it as an ordinary call. Money,
+/// a transfer, personal details and a code stay where they are.
+pub fn without_shop_sales_reject(prompt: &str, lang: Lang) -> String {
+    let p = pack(lang);
+    let note = shop_sales_note(lang);
+    prompt.replace(p.sales_reject_default.as_str(), &note).replace(p.sales_reject_line.as_str(), &note)
 }
 
 /// The owner's name in prompts; the language's stand-in when none is set.
@@ -2206,6 +2341,74 @@ pub fn owner_label(lang: Lang, owner: &str) -> String {
     } else {
         o
     }
+}
+
+/// `text` with `{owner}` written in, and the stand-in for a name, when none is
+/// set, contracted with the preposition in front of it (`a el dueño` → `al
+/// dueño`).
+fn put_owner(text: &str, lang: Lang, owner: &str) -> String {
+    contract_stand_in(&text.replace("{owner}", &owner_label(lang, owner)), lang, owner)
+}
+
+/// [`contract_title`] for the stand-in only: a name the owner set stays as they
+/// wrote it, "El Sayed" and "Le Minh Anh" too.
+fn contract_stand_in(text: &str, lang: Lang, owner: &str) -> String {
+    if prompt_name(owner).is_empty() { contract_title(text, &owner_label(lang, owner)) } else { text.to_string() }
+}
+
+/// The article of `title` and the words after it, when `title` is that article
+/// plus more. A bare name has none.
+fn split_article(title: &str) -> Option<(&str, &str)> {
+    let end = title.find(char::is_whitespace)?;
+    let rest = title[end..].trim_start();
+    if rest.is_empty() {
+        None
+    } else {
+        Some((&title[..end], rest))
+    }
+}
+
+/// Preposition + article title, only where the preposition is a whole word.
+/// `contracted` already ends with the space before the rest of the title.
+fn replace_prep(text: &str, prep: &str, title: &str, contracted: &str, rest: &str) -> String {
+    let from = format!("{prep} {title}");
+    let to = format!("{contracted}{rest}");
+    let mut out = String::with_capacity(text.len());
+    let mut left = text;
+    while let Some(i) = left.find(&from) {
+        let boundary = i == 0 || !left[..i].chars().next_back().is_some_and(|c| c.is_alphabetic());
+        if boundary {
+            out.push_str(&left[..i]);
+            out.push_str(&to);
+            left = &left[i + from.len()..];
+        } else {
+            let step = left[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+            out.push_str(&left[..i + step]);
+            left = &left[i + step..];
+        }
+    }
+    out.push_str(left);
+    out
+}
+
+fn contract_title(text: &str, title: &str) -> String {
+    let Some((article, rest)) = split_article(title) else {
+        return text.to_string();
+    };
+    let key = article.to_lowercase();
+    let rules: &[(&str, &str)] = match key.as_str() {
+        "el" => &[("a", "al "), ("de", "del ")],
+        "le" => &[("à", "au "), ("de", "du ")],
+        "o" => &[("a", "ao "), ("de", "do ")],
+        "il" => &[("a", "al ")],
+        "der" => &[("an", "an den "), ("für", "für den "), ("von", "vom ")],
+        _ => return text.to_string(),
+    };
+    let mut out = text.to_string();
+    for (prep, contracted) in rules {
+        out = replace_prep(&out, prep, title, contracted, rest);
+    }
+    out
 }
 
 /// A name as it may go into a prompt: no line breaks, no `{placeholder}`, 40 characters.
@@ -2682,7 +2885,7 @@ pub fn about_block(lang: Lang, assistant: bool, owner: &str, about: &About, know
 pub fn default_prompt(lang: Lang, assistant: bool, owner: &str) -> String {
     let p = pack(lang);
     let base = if assistant { &p.assistant_default } else { &p.persona_default };
-    base.replace("{owner}", &owner_label(lang, owner))
+    put_owner(base, lang, owner)
 }
 
 /// The built-in prompt with `{owner}` still in it (a starting point for edits).
@@ -2704,7 +2907,10 @@ pub fn default_prompt_template(lang: Lang, assistant: bool) -> String {
 pub fn is_unedited_default(custom: &str, assistant: bool, owner: &str) -> bool {
     let c = custom.trim();
     crate::locale::ALL.iter().any(|l| {
-        c == default_prompt(*l, assistant, owner).trim() || c == default_prompt_template(*l, assistant).trim()
+        let plain = default_prompt_template(*l, assistant).replace("{owner}", &owner_label(*l, owner));
+        c == default_prompt(*l, assistant, owner).trim()
+            || c == default_prompt_template(*l, assistant).trim()
+            || c == plain.trim()
     }) || legacy_templates()
         .iter()
         .filter(|(_, a, _)| *a == assistant)
@@ -2867,7 +3073,8 @@ pub fn build_parts_with(ctx: &Ctx, calendar: bool) -> (String, String) {
         p.injection_guard, p.hello_loop_note
     )
     .replace("{owner}", &owner);
-    (base.replace("{owner}", &owner), rest)
+    // The persona is the part that says "a {owner}" in the call's language.
+    (put_owner(&base, ctx.lang, ctx.owner), contract_stand_in(&rest, ctx.lang, ctx.owner))
 }
 
 /// Most characters turning `persona_stay_owner` off may add to a call's prompt
@@ -2901,7 +3108,7 @@ pub fn persona_chars(lang: Lang, assistant: bool, owner: &str, custom: &str) -> 
     } else {
         custom.trim()
     };
-    base.replace("{owner}", &owner_label(lang, owner)).chars().count()
+    put_owner(base, lang, owner).chars().count()
 }
 
 /// The instruction language of `lang`'s prompts: Chinese (Traditional,
@@ -3879,7 +4086,7 @@ mod tests {
         match lang {
             Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是代接這支電話的 AI".to_string()),
             Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是代接這支電話的 AI")),
-            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "admit you're an AI, then go on as before".to_string()),
+            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "say you're an AI, then go on as before".to_string()),
         }
     }
 
@@ -4025,33 +4232,33 @@ mod tests {
         (Lang::En, false, StallPrompt::ListenFirst, true, "94d0efcfcee628f251796a77e123e03838ae42090f2b1f36c3525cd6a8f6d3fe"),
         (Lang::En, false, StallPrompt::Full, false, "98d8030eb69fbf71ae2e23187a75f22a65db57cc21a206e0378cba45c4de1a10"),
         (Lang::En, false, StallPrompt::Full, true, "ca875c4c12fa102fa1e5e608e0003f0a24780ae2f71f0ab4d7819f9fb1a18096"),
-        (Lang::En, true, StallPrompt::Off, false, "202f3f861cde05df2333a7d000dfb42c9bbfe00ffbe9ed36326585ecd522fe8e"),
+        (Lang::En, true, StallPrompt::Off, false, "9a83333313976821f58dd3214ff41c5f4857176263340986efa8c6af7771ed12"),
         (Lang::En, true, StallPrompt::Off, true, "143c2279c9e9aa53b5274a8f3f21d43bf5e290d33cb480647742c99985d42f51"),
-        (Lang::En, true, StallPrompt::ListenFirst, false, "3c2dfd750bc3445789469a799dc689f5f08a43df9448cda77d67bd7ac5b6d392"),
+        (Lang::En, true, StallPrompt::ListenFirst, false, "d14e0d1f4ef065de44ab0d7dda2b43b9158735dbf5bd745a94118078bb17c2b3"),
         (Lang::En, true, StallPrompt::ListenFirst, true, "7d157a670ffc64145c6d8e9cc630a0205394a49bd5f3a86a4c07726a51e778f8"),
         (Lang::En, true, StallPrompt::Full, false, "f4d552df5214c1dbbfc91ba3572e45fbb0554f155e8bd6684aa3e24c3fd6f310"),
         (Lang::En, true, StallPrompt::Full, true, "597453caea0b84617a7fad114d5594f8d2c9bbb284b991e5be43c31047644b2f"),
-        (Lang::ZhTw, false, StallPrompt::Off, false, "0a698ff3b316f00499d3bb0d132063c1b9f86b7557c2a0d4e6c107fb9353c4e8"),
+        (Lang::ZhTw, false, StallPrompt::Off, false, "5789b7c8210c59271757680f37dc723831e12d93d80308c44556febdf206eaad"),
         (Lang::ZhTw, false, StallPrompt::Off, true, "6be1ad26943fd33b26083dfa8ca58f7b349ff7429ab13822c3be42649c93b04b"),
-        (Lang::ZhTw, false, StallPrompt::ListenFirst, false, "5b6615004ba9167aa92a990092f54ffe37e0db5894ad389973de2dc866ee8a52"),
+        (Lang::ZhTw, false, StallPrompt::ListenFirst, false, "003e10c4a924f036b64c36cdd1c7a6ad70f6c832850bc90f41ebccb4e2899eb7"),
         (Lang::ZhTw, false, StallPrompt::ListenFirst, true, "bfa8f615fef6771d45249470c9979126e0f6dc4c3f340973eaa73905d2858baa"),
-        (Lang::ZhTw, false, StallPrompt::Full, false, "f8cb05195b60a5825b9db5350ecdc3c84b37a080d6e8166a3117ee5583e3e7b3"),
+        (Lang::ZhTw, false, StallPrompt::Full, false, "94ed823bdafd7ab2dbda0fbcdc33019f36567b201d3888b8f23b5b55b6bb815f"),
         (Lang::ZhTw, false, StallPrompt::Full, true, "1b397f6045b949ed82dc02a2c2668edbbd61ced20a0820f6e665de5f7664ace5"),
-        (Lang::ZhTw, true, StallPrompt::Off, false, "c30f7ab4c49758c5200f23fbf191eb63c3ed4ec5250dda628d0fd99f5197b1d1"),
+        (Lang::ZhTw, true, StallPrompt::Off, false, "b42eca3638594d14780c00f8b83e2b1a5d9bde55e12acf9f4a869ecf10e026c8"),
         (Lang::ZhTw, true, StallPrompt::Off, true, "a1199fbe5b8d3e5154b1f74d237fb8a9dedf4a6128fa5be5e169f56c53abf81f"),
-        (Lang::ZhTw, true, StallPrompt::ListenFirst, false, "20bb3ec974930ecffde166d042ba37080ef10a27eaa8c0e9379f3c421c2b740c"),
+        (Lang::ZhTw, true, StallPrompt::ListenFirst, false, "210903d260f039a1eb00943bda07798b1ac0fafd34e32bb1d397f2b3f1a40c59"),
         (Lang::ZhTw, true, StallPrompt::ListenFirst, true, "f68485aa0eb007386065cb11ce03ebdf112b3e1c99c89a91d4b9f3ede90579ca"),
         (Lang::ZhTw, true, StallPrompt::Full, false, "88b115e74465b2b7409f573458d247349b0d027ed79a9a26c0d064dd6cbacea9"),
         (Lang::ZhTw, true, StallPrompt::Full, true, "d84ff85db5badeaeee8bf5a3932ea41c0adac1586909a65c8ef6cc7b12c60c78"),
-        (Lang::ZhCn, false, StallPrompt::Off, false, "922db774e8e7cf69d893c4ba0addf6317af946ffa1602708976738b282ca237d"),
+        (Lang::ZhCn, false, StallPrompt::Off, false, "895423281ff3bb33c3863322ff4171cdb22712b91e4f6fa7a824df1f04ca9f17"),
         (Lang::ZhCn, false, StallPrompt::Off, true, "296600da64bb764b2c27cbc3b4f8014f382e0f5fd41f270ab7d45f3552a8c3ba"),
-        (Lang::ZhCn, false, StallPrompt::ListenFirst, false, "0a8a3a7724c09c1c5887e4e732bce66444278ed0c5ab02a5e683f68032708f3d"),
+        (Lang::ZhCn, false, StallPrompt::ListenFirst, false, "583c04ca290dde4290396a053cc1d89db252ed908f65e54893e2fcf636c4285a"),
         (Lang::ZhCn, false, StallPrompt::ListenFirst, true, "865f7edbe241ef0d387b443fcddc25b623925e77539c5af28b4c2ab6b6c2ddd1"),
-        (Lang::ZhCn, false, StallPrompt::Full, false, "f4a3d498adf0aa867afe6a6c0d9d0f33d89446bcfc3182b4bae926bb49a46303"),
+        (Lang::ZhCn, false, StallPrompt::Full, false, "bae5fa023a80d72ce80ffb2621d56b0631b89420f8b27d689d997817efdac47a"),
         (Lang::ZhCn, false, StallPrompt::Full, true, "fa1f8fa9bfb1752881182ef8dad7491a0a66d48c07ad415349c745b66d33df4b"),
-        (Lang::ZhCn, true, StallPrompt::Off, false, "445586ce71f787d571ac1e12cf7474af72fa52ffc98459e0b84805c31cd28c95"),
+        (Lang::ZhCn, true, StallPrompt::Off, false, "6820d774e4a299dd73b55f40284dc0a9f10c736e0ab17a42b39cb730c4fbb683"),
         (Lang::ZhCn, true, StallPrompt::Off, true, "0ef78ec7c15313ed14eec6228c0741599f2690793d9314779952d827f7226777"),
-        (Lang::ZhCn, true, StallPrompt::ListenFirst, false, "d3577442135188100ecbe12bbfc631f08afd7937e0f2ac087552901088dfbcb4"),
+        (Lang::ZhCn, true, StallPrompt::ListenFirst, false, "66d4fcf8a2cc9686281d841c6322ba16c6994a43ae586760ab4571bfbc619c68"),
         (Lang::ZhCn, true, StallPrompt::ListenFirst, true, "a0a37ad1f60e50039339a9f77a939385e096f360ff27e1afcc47cef1a34707da"),
         (Lang::ZhCn, true, StallPrompt::Full, false, "607177d429a3833ef1a2bb51b9da255dbde6c71cd4d18ca9814c7301362f1e5b"),
         (Lang::ZhCn, true, StallPrompt::Full, true, "66d83a6b55da44ce11413bf9c2b4f79370d8f5cfdfaac4e7d5edb1e09c62d869"),
@@ -4061,9 +4268,9 @@ mod tests {
         (Lang::Ja, false, StallPrompt::ListenFirst, true, "99bf88f1b146aa8a591387bf2afa660fc13f5137fa5e9aee5076dd909a70ab1f"),
         (Lang::Ja, false, StallPrompt::Full, false, "7af0a34d5ab6c41bb8542e6d359a0880e9b1734cfa19c27b04f0f963565db88e"),
         (Lang::Ja, false, StallPrompt::Full, true, "93c0dc400abc484dc2d0af9816b08f162bf6d549e553fba438fcdabdd9d98c14"),
-        (Lang::Ja, true, StallPrompt::Off, false, "a01ae0a105ef58d7d5d6d1961a366f0b9a2daf92d231c578387ed64080d4447a"),
+        (Lang::Ja, true, StallPrompt::Off, false, "1c4b76ad010cbad16655bf5cc0e22e24b46788eca28d458b68beca0fa4a7f4f0"),
         (Lang::Ja, true, StallPrompt::Off, true, "09c3f79fec3f323b78fabce4d22c714449da903113916c03d200f370aefab69c"),
-        (Lang::Ja, true, StallPrompt::ListenFirst, false, "7c67f9970c0a29b5a38601fdc6162e201593d1041d6279b0ac83a26ff6402cde"),
+        (Lang::Ja, true, StallPrompt::ListenFirst, false, "89298d389ba7161a671c788c6a4aad9241ce29fe13605aae9c0070f21c158cd2"),
         (Lang::Ja, true, StallPrompt::ListenFirst, true, "6fe5cddceb9391bfb3e12a1834ed96d12e8ddf9bf86f73f9b4fd3962fbf08abc"),
         (Lang::Ja, true, StallPrompt::Full, false, "d19ecd7d8f8a6eb3acf2525206fee039516009df83bd8641fd9ebbc648f680f4"),
         (Lang::Ja, true, StallPrompt::Full, true, "b525e98eabf7ab4971a8e35a959c5d67a6affd7ef86a13afa4af8e9c075ceb94"),
@@ -4073,9 +4280,9 @@ mod tests {
         (Lang::Ko, false, StallPrompt::ListenFirst, true, "5c85f29f948612d49d984218b7240409584d7974fa499c4c50777f2714378167"),
         (Lang::Ko, false, StallPrompt::Full, false, "9eaae89e0dc4c12e033bbb1946a280b908f1905684db4b1b47f62a8c0f890c29"),
         (Lang::Ko, false, StallPrompt::Full, true, "3c3bbc99f17440eae98fd23b2a63056163e67f2c5cea7a512a857024110c1bae"),
-        (Lang::Ko, true, StallPrompt::Off, false, "3c4c607ef3bcbc862f6c04a1337c7ee100ee45657e61b52a33659bfa9ef70890"),
+        (Lang::Ko, true, StallPrompt::Off, false, "a9274cf8f1c357fec91bb8129d48bdf9e703bbbb809f2d65e4483f0d20699d8a"),
         (Lang::Ko, true, StallPrompt::Off, true, "aa9630b5af1c7056808615042df6c906c519b48c462b2cb6396e0fea6d2a4a80"),
-        (Lang::Ko, true, StallPrompt::ListenFirst, false, "1b86c21b7b257151cf9f9847f635be74eefaee14c3b13db501559020eeebfd35"),
+        (Lang::Ko, true, StallPrompt::ListenFirst, false, "fecf489b47593194648fa90dc169ab94ba00d9e98f10f72b1a6bc07a0305aeab"),
         (Lang::Ko, true, StallPrompt::ListenFirst, true, "8aa0e06720b4fbb8a8d48ec59a962894039ead5b3747a46ea9d97347e2548079"),
         (Lang::Ko, true, StallPrompt::Full, false, "2b8326ab1169b0ef2253ddb3f3de1f18ac4f6e08cad427db34a236b02b230089"),
         (Lang::Ko, true, StallPrompt::Full, true, "fc8875ccedd2029423f326dc7bcfcc7ef953f62aa19409f0e2b602198f504701"),
@@ -4085,9 +4292,9 @@ mod tests {
         (Lang::Es, false, StallPrompt::ListenFirst, true, "e7bebaa776fa98ca73a2c5e976d6c7f47b43dc19605aa5a559952b89fa2fcd00"),
         (Lang::Es, false, StallPrompt::Full, false, "953390a102d5051ce49137244cb9a1639e59d0a18ec6cbba6ea60751a36833f9"),
         (Lang::Es, false, StallPrompt::Full, true, "5319ff058419be8f6a4aa00573081d94d8424dddcfa1063313611e5f18b3cff9"),
-        (Lang::Es, true, StallPrompt::Off, false, "015641b48ae42f774d2c7ecf0f396bf773144ab2ea48aa46d2a02d418e11b4fa"),
+        (Lang::Es, true, StallPrompt::Off, false, "c05a83784650542d2f76d80ac930ea99fb35919216931ead7467568503416046"),
         (Lang::Es, true, StallPrompt::Off, true, "1654fc8b785cb87c4aa90ccc44646fa493bc37aaf5274fc85a231372f1155db8"),
-        (Lang::Es, true, StallPrompt::ListenFirst, false, "23d20ec179e35804a99d2b87d5b6059b0485ca6df4e9033af1f22a4c3d499186"),
+        (Lang::Es, true, StallPrompt::ListenFirst, false, "f052684f651f1f0547b966e71fdbc0c20fe34b12b7cde6605fb144802227e34e"),
         (Lang::Es, true, StallPrompt::ListenFirst, true, "42a1a9995018a401d55ab4efbf561519f397f591bb41504e37c2471d68d42fe0"),
         (Lang::Es, true, StallPrompt::Full, false, "c6a84d6b280af9879c23242fe5a080af052ff9423c758bd8b4836d83b343e9a2"),
         (Lang::Es, true, StallPrompt::Full, true, "17d7ffccf4ce9d92700626db10b59e4b4871b28e279a38666090719da51bc9ad"),
@@ -4097,9 +4304,9 @@ mod tests {
         (Lang::Fr, false, StallPrompt::ListenFirst, true, "8a40063443a13bf72fc7aa2fc158b9862db88d1525786c65576b73b10889aec1"),
         (Lang::Fr, false, StallPrompt::Full, false, "c42a047a3278ae3d7024f42701e80b5d6592279674f9a2a16c0110dd7ce9e271"),
         (Lang::Fr, false, StallPrompt::Full, true, "18c69d3ce3d48cfe9d778b5800a4bc188118d395350f727111972c3a495a2827"),
-        (Lang::Fr, true, StallPrompt::Off, false, "cba7e1bbd8bc94e6e3e9b62fbb478973b2d86d79bae9163b2305a03847238bc1"),
+        (Lang::Fr, true, StallPrompt::Off, false, "6f1325b13047abca9c7dad45c631ca34dc3235ecbbf53ecc5cc98bcb8e6c0b50"),
         (Lang::Fr, true, StallPrompt::Off, true, "db619f78c958f5b09b7e0eb234c343b60c68bb3263ccc32c2a4c8a52241c3218"),
-        (Lang::Fr, true, StallPrompt::ListenFirst, false, "66bc563c8f18388f6911842237acf16a1078cccee5587a8b3636c84ef776142d"),
+        (Lang::Fr, true, StallPrompt::ListenFirst, false, "efb014567be6b38b7426ce74412957db59665edeece574c6e937686e9efa91a2"),
         (Lang::Fr, true, StallPrompt::ListenFirst, true, "eac99d0e50389f7be77ac109259ce2129051566d8b1a1c0c0e4c9eba16942fcc"),
         (Lang::Fr, true, StallPrompt::Full, false, "c673f9d6e41979b423518afedc265cf5e25946db461437673303b912ee27ae7f"),
         (Lang::Fr, true, StallPrompt::Full, true, "1ae220a021768924e1292a6f53734c717aeb0cbb2238631b7ab7cd652722bdfd"),
@@ -4109,9 +4316,9 @@ mod tests {
         (Lang::De, false, StallPrompt::ListenFirst, true, "9ad698591d64d584274b4c22614b1addbe423378e0d14ecba5831f9f7d336dcf"),
         (Lang::De, false, StallPrompt::Full, false, "0d6098c64bd89047d769ea39e0a416da00c0c5c99e3631a0c7e50c3589fb2462"),
         (Lang::De, false, StallPrompt::Full, true, "001cfecb54de349ac8c76ac4061ad3db1c7aadde8271587f0800dfd5c9043750"),
-        (Lang::De, true, StallPrompt::Off, false, "9a9c859e6b16e0abdc1f2a4f9346700c01d23b43eae0ceab5ce732fdbe35b6d0"),
+        (Lang::De, true, StallPrompt::Off, false, "cc25ebbd3a2272be509a3616c06765ef4a947dc78f149fb1b599dab71d8d1bd5"),
         (Lang::De, true, StallPrompt::Off, true, "8e1b460272b1ad3b6777b5fd67a3b952eb0e4703284eba65c41e31a3cde2f8b6"),
-        (Lang::De, true, StallPrompt::ListenFirst, false, "6e6e741bf37a97358c56e5a3c57e179e0efc056bff418c1ca5107b18ef2a3d6b"),
+        (Lang::De, true, StallPrompt::ListenFirst, false, "db399ee011de64e037e4ed8af9977b2e7b8b695ebe3ee585c43ede208f4bee86"),
         (Lang::De, true, StallPrompt::ListenFirst, true, "fafd06db5d88bc5fb890580a2fc8cbd4615e61f8343aedc23ac1ae3e2011cee8"),
         (Lang::De, true, StallPrompt::Full, false, "470f5cd8f68dd957a9072c048bfa7e399fb4a2d4268de970f1cab113141229da"),
         (Lang::De, true, StallPrompt::Full, true, "24ad916e15e247af3a006fad0f039db72978656692f686ba2054d1d449b7456c"),
@@ -4121,9 +4328,9 @@ mod tests {
         (Lang::Pt, false, StallPrompt::ListenFirst, true, "50d5e774b79959760c52c6beb71358b6989ad6b432e10bdc92ffa5efcf4ed7de"),
         (Lang::Pt, false, StallPrompt::Full, false, "6cd193a1fed179094319aeb42a31d7913b153d21e77cf69118af694bbe619d70"),
         (Lang::Pt, false, StallPrompt::Full, true, "b9d839d286654b98ad754dc8c81aaedc483615524bf985c689b22d6b675db458"),
-        (Lang::Pt, true, StallPrompt::Off, false, "58cd76a82604f652130b1b116ae09082a252f2e348daeef3ff32fdbc42e85096"),
+        (Lang::Pt, true, StallPrompt::Off, false, "132fce97b89073c0f1db747bad0c9a14813660b06812bea4b3a77bb879161d28"),
         (Lang::Pt, true, StallPrompt::Off, true, "a4de6d3fab315f21dbf5a1610e8500562b7d3ab8febc4aa5b2e017d724d00d81"),
-        (Lang::Pt, true, StallPrompt::ListenFirst, false, "eb83653197d139b2d9a62742238a72f510b0591b477956288ca0bea811f3d8d7"),
+        (Lang::Pt, true, StallPrompt::ListenFirst, false, "0dc5435bd59839d28ad98e9455a9c78858af21a6d6a23df261397eac73db9e17"),
         (Lang::Pt, true, StallPrompt::ListenFirst, true, "a89265abda7e73883fb19941d69d6271304b489ac5418d207c31d19379ba3329"),
         (Lang::Pt, true, StallPrompt::Full, false, "1d83040821da16770b5c6b5e25890c4fc076f1c12589537633c39d1511bcbfaf"),
         (Lang::Pt, true, StallPrompt::Full, true, "a0caaa3edec8e1fd40831623724183773cf12c8a09814f64a0c4b6a9d86eb610"),
@@ -4283,6 +4490,91 @@ mod tests {
         }
         let cn = build(&ctx(Lang::ZhCn, false, StallPrompt::Full));
         assert!(cn.contains("你就是Alex本人") && cn.contains("拜拜"));
+    }
+
+    #[test]
+    fn a_pass_on_is_only_for_what_was_not_answered_and_money_is_still_passed_on() {
+        let marks = [
+            (Lang::En, "Say once that you will pass on what is left; promise no call-back."),
+            (Lang::Ja, "相手を待たせず、答えられなかったことだけ一度「お伝えします」と言い、折り返しは約束しません。"),
+            (Lang::Ko, "상대를 기다리게 하지 않고, 답하지 못한 것만 한 번 ‘전달하겠습니다’라고 하고, 다시 전화하겠다고 약속하지 않습니다."),
+            (Lang::Es, "no prometas devolver la llamada"),
+            (Lang::Fr, "ne promets pas de rappel"),
+            (Lang::De, "versprich keinen Rückruf"),
+            (Lang::Pt, "não prometa retorno"),
+            (Lang::ZhTw, "不要說會回電或會聯絡"),
+        ];
+        for (lang, mark) in marks {
+            let text = default_prompt(lang, true, "Alex");
+            assert!(text.contains(mark), "{lang:?} {text}");
+            assert!(text.contains("Alex"), "{lang:?}");
+        }
+        let en = default_prompt(Lang::En, true, "Alex");
+        assert!(en.contains("say you will pass the request on to Alex"), "{en}");
+        assert!(!en.contains("will get back to them"), "{en}");
+        let zh = build(&ctx(Lang::ZhTw, false, StallPrompt::Off));
+        assert!(zh.contains("不要答應晚點聯絡或回電"), "{zh}");
+        assert!(!zh.contains("我晚點看一下再跟你說"), "{zh}");
+        let faq = with_faq("before", Lang::En, "large tea 40", false);
+        assert!(faq.contains("only when this data does not answer it"), "{faq}");
+        assert!(faq.contains("Never guess what is not there"), "{faq}");
+        assert!(faq.contains("large tea 40"), "{faq}");
+    }
+
+    #[test]
+    fn asked_if_you_are_the_owner_the_prompt_does_not_hand_over_a_line_to_read_out() {
+        let base = build(&ctx(Lang::En, false, StallPrompt::Off));
+        let shop = with_shop(&base, Lang::En, false, "Alex", "Harbor");
+        assert!(shop.contains("do not say that you are declining to answer"), "{shop}");
+        assert!(shop.contains("Ask what they need."), "{shop}");
+        let note = EN_SHOP_OWNER_ASK.get();
+        assert!(!note.contains("neither yes nor no"), "{note}");
+        let zh = with_shop(&build(&ctx(Lang::ZhTw, false, StallPrompt::Off)), Lang::ZhTw, false, "Alex", "");
+        assert!(zh.contains("也不要說出你在迴避"), "{zh}");
+        assert!(zh.contains("問他需要什麼"), "{zh}");
+    }
+
+    #[test]
+    fn a_title_article_contracts_and_a_name_or_other_article_does_not() {
+        let es = default_prompt(Lang::Es, true, "");
+        assert!(es.contains("al dueño"), "{es}");
+        assert!(es.contains("del dueño"), "{es}");
+        // "haga el dueño" contains the letters "a el"; the preposition is a whole word.
+        assert!(!es.contains(" a el dueño") && !es.contains(" de el dueño"), "{es}");
+        let named = default_prompt(Lang::Es, true, "María");
+        assert!(named.contains("a María"), "{named}");
+        assert!(!named.contains("al María"), "{named}");
+        let lady = contract_title("se lo transmitirás a la dueña", "la dueña");
+        assert_eq!(lady, "se lo transmitirás a la dueña");
+        let fr = default_prompt(Lang::Fr, true, "");
+        assert!(fr.contains("au propriétaire") && fr.contains("du propriétaire"), "{fr}");
+        assert!(!fr.contains("à le propriétaire") && !fr.contains("de le propriétaire"), "{fr}");
+        let pt = default_prompt(Lang::Pt, true, "");
+        assert!(pt.contains("do dono"), "{pt}");
+        assert!(pt.contains("para o dono"), "{pt}");
+        assert!(!pt.contains("de o dono"), "{pt}");
+        assert!(!pt.contains("paral "), "{pt}");
+        let de = default_prompt(Lang::De, true, "");
+        assert!(de.contains("für den Besitzer"), "{de}");
+        assert!(de.contains("vom Besitzer"), "{de}");
+        assert!(de.contains("an den Besitzer"), "{de}");
+        assert!(!de.contains("für der Besitzer") && !de.contains("von der Besitzer") && !de.contains("an der Besitzer"), "{de}");
+        assert_eq!(contract_title("a il proprietario", "il proprietario"), "al proprietario");
+        assert_eq!(contract_title("a Elena", "Elena"), "a Elena");
+        // A name that begins like an article is no title.
+        for name in ["El Sayed", "Le Minh Anh", "O Neill Silva", "Der Kiureghian"] {
+            for lang in [Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+                for assistant in [true, false] {
+                    let plain = default_prompt_template(lang, assistant).replace("{owner}", name);
+                    assert_eq!(default_prompt(lang, assistant, name), plain, "{lang:?} {name}");
+                    let whole = build(&Ctx { lang, assistant, owner: name, ..ctx(lang, assistant, StallPrompt::Off) });
+                    let rest = name.split_once(' ').unwrap().1;
+                    assert_eq!(whole.matches(name).count(), whole.matches(rest).count(), "{lang:?} {name}: {whole}");
+                }
+            }
+        }
+        let built = build(&Ctx { lang: Lang::Es, assistant: true, owner: "", ..ctx(Lang::Es, true, StallPrompt::Off) });
+        assert!(built.contains("al dueño") && !built.contains(" a el dueño"), "{built}");
     }
 
     #[test]
@@ -5533,7 +5825,7 @@ mod tests {
         // Taiwan hears Taiwanese and Hakka: the accent is wanted, the dialect is not,
         // and the sentence says both at once.
         assert!(tw.starts_with("【你是誰】你是台灣人，請多用台灣人說話方式跟腔調，講普通話、不主動講方言。你就是Alex本人"), "{tw}");
-        assert!(tw.contains("別跟對方說「沒辦法查／不清楚行程」") && tw.contains("我晚點看一下再跟你說"), "{tw}");
+        assert!(tw.contains("別跟對方說「沒辦法查／不清楚行程」") && tw.contains("不要答應晚點聯絡或回電"), "{tw}");
         let cn = scope_to_region(
             &build(&ctx(Lang::ZhCn, false, StallPrompt::Off)),
             Lang::ZhCn,
@@ -6467,7 +6759,7 @@ mod calendar_off_tests {
     /// The digest of [rendered]. It was ae5df2d5's until the language note stopped
     /// telling the model to translate the rules and say them; that sentence is
     /// the only text [rendered] reads that changed.
-    const BEFORE: &str = "fe025d4b15b172ea9c31214b93c8174a0c8762bee71ffdd9bf7c931d55e07f81";
+    const BEFORE: &str = "8651f895632ba89f470d511d5a48c38929b590f1b5d87fc2573f0d9d4ebd6f74";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.
