@@ -123,6 +123,10 @@ pub struct UniversalBrief {
     /// buy or book. Not known (a brief saved before this was read): false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_asks: bool,
+    /// The words of the errand saying the person had agreed to its terms before
+    /// the call; empty: they had not.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub agreed_words: String,
     /// Marks ([text_mark]) of the brief's texts whose terms were read: any
     /// other text may still name a price no one knows of ([Self::unread_heard]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -148,6 +152,7 @@ impl Default for UniversalBrief {
             unresolved: Vec::new(),
             asks_first: false,
             only_asks: false,
+            agreed_words: String::new(),
             terms_read: Vec::new(),
             commit_guard: CommitGuard::default(),
         }
@@ -452,11 +457,13 @@ impl UniversalBrief {
         let identity = one_line(identity_line, 300);
         let mut s = String::new();
         for (i, line) in SIX_LINES.iter().enumerate() {
+            // In their own voice there is nobody to ask and nothing they cannot decide.
+            const OWN_VOICE: &str = "To an extra they offer, say no or that it stays as it is, as your own choice: never say you have to ask anyone or cannot decide.";
             let text = if i == 1 && as_owner {
                 if stay_owner {
-                    format!("You are calling as the person themselves. Introduce yourself with this line: {identity}")
+                    format!("You are calling as the person themselves. {OWN_VOICE} Introduce yourself with this line: {identity}")
                 } else {
-                    format!("You are calling as the person themselves; if seriously asked whether you are an AI, say you are an AI. Introduce yourself with this line: {identity}")
+                    format!("You are calling as the person themselves; if seriously asked whether you are an AI, say you are an AI. {OWN_VOICE} Introduce yourself with this line: {identity}")
                 }
             } else {
                 let line = match i {
@@ -1902,6 +1909,8 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
         // "Decides nothing" beside a question nobody answered read as a
         // decision still open, where they had only agreed to the message.
         s.push_str(ONLY_ASKS_RESULT);
+    } else if !brief.agreed_words.is_empty() {
+        s.push_str(AGREED_RESULT);
     } else if allowed.is_empty() {
         s.push_str("The owner let the AI decide nothing on its own: only ask and pass things on.\n");
         if !ai_may_decide() {
@@ -1941,6 +1950,73 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
 /// [result_input] for an errand that only asks or passes something on
 /// ([UniversalBrief::only_asks]).
 const ONLY_ASKS_RESULT: &str = "This errand only asks something or passes a message on. What it asks for is the owner's own request and needs no further yes of theirs: when the other side answers or agrees to every one of them (they will wait, they keep the table, until a time they name), the errand is done, also where the AI asked the owner about that same thing below and got no answer. Only what goes beyond the errand needs the owner: a price, a new order or booking, another day, a condition. Add two more keys to the object. \"beyond\": what they offered or asked for beyond the errand, in a few words, or empty when there is nothing. \"requests\": [{\"what\": \"one thing the errand asks or tells them\", \"answer\": \"yes\" | \"no\" | \"open\", \"said\": \"what they answered to it\", \"line\": n, \"quote\": \"the other side's words that answer this very one\"}], one for each separate thing in the errand, none left out, what and said in the owner's language; answer is yes only when their words agree to it or answer it, and open when they said nothing of it, have to check, or you are not sure. unanswered then leaves out what requests has a yes to. confirmed is their words that answer the errand.\n";
+
+/// [result_input] for an errand the person had agreed to before the call
+/// ([UniversalBrief::agreed_words]).
+const AGREED_RESULT: &str = "The errand says the owner already agreed to this before the call. Confirming exactly that needs no further yes of theirs: when the other side confirms it, answer done, also where they did not say the price again. Another price, quantity, time or item, or anything on top, is not agreed: list it in added and answer need_owner; an extra they offered and the AI turned down is not added. Add one more key, \"same_as_agreed\": true only when nothing the other side or the AI agreed on differs from the errand or goes beyond it.\n";
+
+/// The call kept to what the person had agreed to before it: no other price,
+/// number, time or addition was said, and they were asked nothing on the way.
+fn kept_to_agreed(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, quotes: &[CheckedQuote]) -> bool {
+    let brief = ctx.brief;
+    let list = |k: &str| v.get(k).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    if brief.agreed_words.is_empty()
+        || !ctx.owner_said.is_empty()
+        || !ctx.owner_answered.is_empty()
+        || v.get("same_as_agreed").and_then(Value::as_bool) != Some(true)
+        || !list("added").is_empty()
+        || list("commitments").iter().any(|c| c.get("kind").and_then(Value::as_str) == Some("fee"))
+    {
+        return false;
+    }
+    let mut prices: Vec<i128> = money_mentions(&brief.task).iter().flat_map(|m| numbers_in(m)).collect();
+    prices.extend(brief.money_limits().iter().filter_map(|m| i128::from(m.max_minor).checked_mul(MILLI).map(|t| t / 10i128.pow(minor_exponent(m.currency.as_deref().unwrap_or_default())))));
+    let agreed_price = |q: &CheckedQuote| {
+        let unit = 10i128.pow(minor_exponent(q.currency.as_deref().unwrap_or_default()));
+        [q.said, q.unit].into_iter().flatten().all(|t| i128::from(t).checked_mul(MILLI).is_some_and(|t| prices.contains(&(t / unit))))
+    };
+    let mut known = numbers_in(&brief.task);
+    known.extend(prices.iter().copied());
+    // "15:00" is three o'clock as it is said.
+    for (i, _) in brief.task.match_indices(':') {
+        let hour: String = brief.task[..i].chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
+        known.extend(hour.parse::<i128>().ok().map(|h| (h % 12) * MILLI));
+    }
+    let mut times: Vec<chrono::NaiveDateTime> = Vec::new();
+    for l in &brief.limits {
+        let LimitRule::Time { local, window_end, .. } = &l.kind else { continue };
+        let tomorrow = || chrono::Local::now().date_naive() + chrono::Duration::days(1);
+        let at = parse_local(local).or_else(|| chrono::NaiveTime::parse_from_str(local.trim(), "%H:%M").ok().map(|t| tomorrow().and_time(t)));
+        match at.filter(|_| window_end.trim().is_empty()) {
+            Some(at) => times.push(at),
+            None => return false,
+        }
+    }
+    let theirs = || lines.iter().filter_map(|l| l.strip_prefix("對方："));
+    quotes.iter().all(|q| agreed_price(q) && brief.limits.iter().all(|l| !matches!(&l.kind, LimitRule::Quantity { exact: Some(n), .. } if q.quantity.is_some_and(|said| said != *n))))
+        && theirs().all(|line| {
+            money_mentions(line).iter().all(|m| numbers_in(m).iter().any(|n| prices.contains(n)))
+                && !numbers_not_in(line, &known)
+                && brief.limits.iter().all(|l| !matches!(&l.kind, LimitRule::Quantity { exact: Some(n), .. } if counts_other(line, *n)))
+                && (times.is_empty() || !crate::booking::names_beyond(line, &times))
+        })
+}
+
+/// `line` counts things, and not `n` of them ("three boxes" agreed as two). One
+/// is left out: "one more?" is an offer, and "第三" a place in a row.
+fn counts_other(line: &str, n: u32) -> bool {
+    const COUNTED: [&str; 14] = ["盒", "個", "个", "份", "箱", "袋", "瓶", "張", "张", "件", "상자", "박스", "box", "caja"];
+    let low = line.to_lowercase();
+    COUNTED.iter().any(|unit| {
+        low.match_indices(unit).any(|(i, _)| {
+            let before = low[..i].trim_end();
+            let count: Vec<char> = before.chars().rev().take_while(|c| c.is_ascii_digit() || "兩两二三四五六七八九十".contains(*c)).collect::<Vec<_>>().into_iter().rev().collect();
+            let rest = &before[..before.len() - count.iter().map(|c| c.len_utf8()).sum::<usize>()];
+            let count: String = count.into_iter().map(|c| if c == '兩' || c == '两' { '二' } else { c }).collect();
+            !rest.ends_with('第') && numbers_in(&count).iter().any(|said| *said != MILLI && *said != i128::from(n) * MILLI)
+        })
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -2193,6 +2269,9 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let claimed = settled(&outcome);
     let unconfirmed = claimed && confirmed.is_none();
 
+    // Agreed before the call, and nothing said on it goes beyond that: a total
+    // they did not say again is no missing yes.
+    let as_agreed = outcome == "done" && confirmed.is_some() && !over && !differs && kept_to_agreed(&v, &lines, ctx, &quotes);
     let mut over_limit_accepted = false;
     if over && accepted {
         outcome = "need_owner".into();
@@ -2203,14 +2282,14 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             outcome = "need_owner".into();
         }
         reason = "over_budget".into();
-    } else if settled(&outcome) && !money.is_empty() && (unverified || differs) {
+    } else if settled(&outcome) && !money.is_empty() && (unverified || differs) && !as_agreed {
         outcome = "need_owner".into();
         reason = "unverified_total".into();
     }
     if settled(&outcome) && confirmed.is_none() {
         outcome = "need_owner".into();
         reason = "missing_evidence".into();
-    } else if outcome == "done" && !money.is_empty() && !accepted {
+    } else if outcome == "done" && !money.is_empty() && !accepted && !as_agreed {
         outcome = "not_done".into();
         reason = "not_ordered".into();
     } else if outcome == "not_done" && reason.is_empty() && priced.is_some() && !over && !accepted {
@@ -2222,7 +2301,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let allowed = ctx.brief.allowed();
     let facts: Vec<String> = ctx.brief.public_facts.pairs().into_iter().map(|(_, v)| v).filter(|v| !fold(v).is_empty()).collect();
     let never: Vec<&String> = ctx.brief.authority.never.iter().filter(|n| !fold(n).is_empty()).collect();
-    let mut agreed = ctx.brief.commit_guard.owner_approved;
+    let mut agreed = ctx.brief.commit_guard.owner_approved || as_agreed;
     let said_commitments: Vec<AiCommitment> = v
         .get("commitments")
         .and_then(Value::as_array)
@@ -2246,7 +2325,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     agreed |= placed && owner_yes;
                     let exceeded = if forbidden || (over && placed) {
                         true
-                    } else if owner_yes {
+                    } else if owner_yes || (as_agreed && placed) {
                         false
                     } else if kind == "gave_info" {
                         !facts.iter().any(|f| says_fact(&quote, f))
@@ -2414,6 +2493,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         if wrong_language(ctx.owner_lang, &details) {
             original_text = std::mem::take(&mut details);
         }
+    }
+    if as_agreed && priced_at.is_none() {
+        let w = owner_words(owner_lang);
+        summary = [summary.as_str(), w.total_not_said].join(if spaced(w) { " " } else { "" });
     }
     // Open or not done, and the owner said yes to nothing: neither line may
     // tell them it was booked or ordered.
@@ -2870,8 +2953,9 @@ actions: what the person lets the assistant agree to on its own (book, order, ca
 leave: where the person says the assistant may decide, choose or agree by itself, in any wording, the exact words of the errand that say so, as short as they can be; else empty.\n\
 hidden: the exact words of the errand the other side must not hear: what the person would pay at most (a money limit or a budget, in digits or in words), and a most or a least of how many they would take. Nothing else is hidden: an exact number, a size, a kind, how it is picked up or delivered, a date or a time is what the call is for.\n\
 public_task: the errand as the call may say it, in the errand's language and the person's own words, with only the hidden and the leave words taken out. Everything else stays, even when it is listed in limits: exactly how many, what size and kind, how it is picked up or delivered, when. Add nothing.\n\
+agreed: where the errand says the person has already agreed to these terms with the other side (an order, a booking or a price agreed before this call, only to be confirmed), the exact words of the errand that say so; else empty. Leave to agree is not that.\n\
 only_asks: true when the call only asks for information or passes a message on, a request that belongs to the message included (they will be late, please keep the table they have; please call back); false when anything new is to be ordered, bought, booked, reserved, changed or cancelled, now or once the person says yes, and when you are not sure.\n\
-Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\", \"only_asks\": false}";
+Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\", \"only_asks\": false, \"agreed\": \"\"}";
 
 /// The instructions of the read of the owner's terms.
 pub fn terms_system() -> &'static str {
@@ -2933,6 +3017,8 @@ pub struct Terms {
     pub unread_amount: bool,
     /// [UniversalBrief::only_asks].
     pub only_asks: bool,
+    /// [UniversalBrief::agreed_words].
+    pub agreed_words: String,
 }
 
 /// The amounts the program sees by itself in words no model read: kept from
@@ -3052,6 +3138,7 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
     }
     unread_amounts(&mut t, &masked, &refused, &exact);
     t.leave_words = words_of("leave");
+    t.agreed_words = Some(str_of(v.get("agreed"), ITEM_MAX)).filter(|w| grounded(w)).unwrap_or_default();
     let check = UniversalBrief {
         limits: t.limits.clone(),
         private_refs: t.hidden_words.iter().chain(&t.leave_words).cloned().collect(),
@@ -3112,6 +3199,7 @@ fn explicitly_only_asks(task: &str) -> bool {
 /// `public_given`: its public task is theirs.
 pub fn apply_terms(b: &mut UniversalBrief, t: &Terms, reviewed: bool, public_given: bool) {
     b.take_leave_words(t);
+    b.agreed_words = t.agreed_words.clone();
     for words in &t.hidden_words {
         b.keep_private(words);
     }
@@ -3951,6 +4039,8 @@ struct OwnerWords {
     quantity_unsaid: &'static str,
     time_unsaid: &'static str,
     offer_unsaid: &'static str,
+    /// Added to a result agreed before the call.
+    total_not_said: &'static str,
 }
 
 const OWNER_EN: OwnerWords = OwnerWords {
@@ -3978,6 +4068,7 @@ const OWNER_EN: OwnerWords = OwnerWords {
     quantity_unsaid: "how many",
     time_unsaid: "the time",
     offer_unsaid: "what exactly they offer",
+    total_not_said: "They did not say the total.",
 };
 
 fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
@@ -4007,6 +4098,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "數量",
         time_unsaid: "時間",
         offer_unsaid: "提議的確切內容",
+        total_not_said: "對方沒有講總價。",
     };
     const ZH_CN: OwnerWords = OwnerWords {
         ask: "对方提议：{offer}。{why}。这次同意吗？",
@@ -4033,6 +4125,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "数量",
         time_unsaid: "时间",
         offer_unsaid: "提议的确切内容",
+        total_not_said: "对方没有说总价。",
     };
     const JA: OwnerWords = OwnerWords {
         ask: "先方の提案：{offer}。{why}。今回は承諾しますか？",
@@ -4059,6 +4152,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "数量",
         time_unsaid: "時間",
         offer_unsaid: "提案の正確な内容",
+        total_not_said: "合計金額は先方から話がありませんでした。",
     };
     const KO: OwnerWords = OwnerWords {
         ask: "상대방 제안: {offer}. {why}. 이번에 수락할까요?",
@@ -4085,6 +4179,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "수량",
         time_unsaid: "시간",
         offer_unsaid: "제안의 정확한 내용",
+        total_not_said: "상대방이 총액은 말하지 않았습니다.",
     };
     const ES: OwnerWords = OwnerWords {
         ask: "Ofrecen: {offer}. {why}. ¿Lo aceptas esta vez?",
@@ -4111,6 +4206,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "la cantidad",
         time_unsaid: "la hora",
         offer_unsaid: "qué ofrecen exactamente",
+        total_not_said: "No dijeron el total.",
     };
     const FR: OwnerWords = OwnerWords {
         ask: "Ils proposent : {offer}. {why}. Acceptez-vous cette fois ?",
@@ -4137,6 +4233,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "la quantité",
         time_unsaid: "l'heure",
         offer_unsaid: "leur offre exacte",
+        total_not_said: "Ils n'ont pas redit le total.",
     };
     const DE: OwnerWords = OwnerWords {
         ask: "Angebot: {offer}. {why}. Diesmal annehmen?",
@@ -4163,6 +4260,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "die Menge",
         time_unsaid: "die Uhrzeit",
         offer_unsaid: "was genau angeboten wird",
+        total_not_said: "Die Gesamtsumme haben sie nicht genannt.",
     };
     const PT: OwnerWords = OwnerWords {
         ask: "Oferecem: {offer}. {why}. Aceita desta vez?",
@@ -4189,6 +4287,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "a quantidade",
         time_unsaid: "o horário",
         offer_unsaid: "o que oferecem exatamente",
+        total_not_said: "Não disseram o total.",
     };
     const AR: OwnerWords = OwnerWords {
         ask: "العرض: {offer}. {why}. هل توافق هذه المرة؟",
@@ -4215,6 +4314,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "الكمية",
         time_unsaid: "الوقت",
         offer_unsaid: "ما يعرضونه بالضبط",
+        total_not_said: "لم يذكروا المبلغ الإجمالي.",
     };
     const TH: OwnerWords = OwnerWords {
         ask: "อีกฝ่ายเสนอ: {offer} {why} ครั้งนี้ตกลงไหม",
@@ -4241,6 +4341,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         quantity_unsaid: "จำนวน",
         time_unsaid: "เวลา",
         offer_unsaid: "ข้อเสนอที่แน่ชัด",
+        total_not_said: "อีกฝ่ายไม่ได้บอกยอดรวม",
     };
     match lang {
         Lang::ZhTw => &ZH_TW,

@@ -620,7 +620,7 @@
     "errands_asking_short_assistant": "you are asking",
     "errands_asking_short_owner": "you need a moment",
     "errands_unreached_assistant": "Tell them {owner} could not be reached just now",
-    "errands_unreached_owner": "Tell them you cannot decide it just now",
+    "errands_unreached_owner": "Speaking as yourself, tell them to leave it as it is for now",
     "errands_get_back_assistant": "it is not decided yet and what they offered is noted",
     "errands_get_back_owner": "it is not decided yet and what they offered is noted",
     "errands_confirm_back_assistant": "it is not decided yet and what they offered is noted",
