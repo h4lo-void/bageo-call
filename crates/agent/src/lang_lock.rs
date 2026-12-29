@@ -232,6 +232,9 @@ impl CallLanguage {
     /// language ([crate::urgency::other_told_apart]: Italian to Indonesian,
     /// Ukrainian to Russian).
     fn clear(&self, said: &str) -> Option<Spoken> {
+        if let Some(l) = self.roman_hindi(said) {
+            return Some(Spoken::Lang(l));
+        }
         if crate::urgency::unlisted_language(said) {
             if let Some(r) = crate::urgency::read_other(said) {
                 if let Spoken::Lang(Lang::Ext(now)) = self.now {
@@ -256,6 +259,18 @@ impl CallLanguage {
             return None;
         }
         Some(Spoken::Lang(self.same_variant(r.lang)))
+    }
+
+    /// Hindi or Urdu written in Latin letters ([ROMAN_HINDI]), on a call that has
+    /// one of them as a base language: speech-to-text with English hints writes
+    /// them so, and the word lists read it as Finnish (a call in India was
+    /// answered in Finnish).
+    fn roman_hindi(&self, said: &str) -> Option<Lang> {
+        let lang = ["hi", "ur"].into_iter().filter_map(crate::locale::Ext::from_code).map(Lang::Ext).find(|l| self.base.contains(&Spoken::Lang(*l)))?;
+        let said = said.to_lowercase();
+        let words: Vec<&str> = said.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+        let hits = words.iter().filter(|w| ROMAN_HINDI.contains(w)).count();
+        (hits >= 3 && hits * 4 >= words.len()).then_some(lang)
     }
 
     /// A language the reader named, as this call holds it. Malay and Indonesian
@@ -626,6 +641,15 @@ impl CallLanguage {
         after.pending.filter(|_| !after.settled)
     }
 }
+
+/// Everyday words of Hindi and Urdu as they are written in Latin letters, none
+/// of them an English word.
+const ROMAN_HINDI: &[&str] = &[
+    "hai", "hain", "hoon", "hun", "mein", "nahi", "nahin", "aap", "aapka", "aapke", "aapki", "aapko", "kya", "mujhe", "hum", "humein", "unhe", "raha",
+    "rahi", "rahe", "ka", "ki", "ke", "ko", "kar", "karein", "karna", "karunga", "karungi", "toh", "bhi", "ji", "kab", "koi", "kuch", "lekin", "agar",
+    "theek", "thik", "accha", "achha", "haan", "yahan", "wahan", "abhi", "baat", "bahut", "kripya", "kijiye", "kijiyega", "dijiye", "dijiyega",
+    "namaste", "dhanyavaad", "shukriya", "wala", "tha", "thi", "sakte", "sakta", "sakti", "chahiye", "samajh", "jaldi",
+];
 
 /// Hellos and one-word answers, in Chinese, Japanese and Korean letters…
 use crate::core_pack::words::lang_lock::CJK_GREETINGS;
@@ -1569,6 +1593,31 @@ mod tests {
 #[cfg(test)]
 mod close_latin_languages {
     use super::*;
+
+    /// A bank in India was answered in Finnish: the caller's Hindi came in Latin
+    /// letters. Hindi only where the call has it as a base language.
+    #[test]
+    fn hindi_in_latin_letters_is_hindi_on_a_call_from_india() {
+        crate::locales_store::testing::use_builtin();
+        let hi = Lang::Ext(crate::locale::Ext::from_code("hi").unwrap());
+        let lines = [
+            "Namaste ji. Main bank se baat kar raha hoon. Jinka card terminal aapke bakery mein laga hua hai. Asal mein wo machine ab badalni hai.",
+            "Arre, theek hai ji. Lekin agar koi owner se baat ho paati toh behtar rehta. Kripya unhe kahiyega ki jaldi call back karein.",
+            "Maaf kijiyega, mujhe aapki baat samajh nahi aayi.",
+        ];
+        for s in lines {
+            let mut c = CallLanguage::new(Lang::En, Lang::En).with_base([hi], false);
+            assert_eq!(c.caller_turn(s), Some(Spoken::Lang(hi)), "{s}");
+            assert_eq!(c.caller_turn(lines[1]), None, "it stays: {s}");
+            assert_eq!(c.caller_turn("Hello, could you tell me what time you close today?"), Some(Spoken::Lang(Lang::En)), "{s}");
+        }
+        let mut c = CallLanguage::new(Lang::En, Lang::En).with_base([hi], false);
+        for s in ["Hello, is the card machine working at your shop today?", "I would like to know if Ko and Ji are in, thank you."] {
+            assert_eq!(c.caller_turn(s), None, "{s}");
+        }
+        let mut c = CallLanguage::new(Lang::En, Lang::En);
+        assert_ne!(c.caller_turn(lines[0]), Some(Spoken::Lang(hi)), "a call with no Hindi in it");
+    }
 
     #[test]
     fn a_short_line_of_the_call_language_is_no_drift_but_a_clear_other_one_is() {

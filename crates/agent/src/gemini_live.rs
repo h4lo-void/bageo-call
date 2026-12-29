@@ -7005,6 +7005,10 @@ pub async fn run_session(
         base_prompt
     };
     let prompt_made = appt_now(appt.as_ref());
+    // With appointments their part has the date ([`crate::appointments::ApptSession::opening`]).
+    if persona && outbound == Outbound::Incoming && appt.is_none() {
+        base_prompt.push_str(&crate::appointments::date_line(prompt_made.naive_local()));
+    }
     let system_prompt = call_system_prompt(&base_prompt, appt.as_ref(), prompt_made, false);
     let thinking = live_thinking_level(model, thinking_level);
     // Low-latency turn-taking: high EOU sensitivity + short silence.
@@ -8612,7 +8616,7 @@ pub async fn run_session(
                     .and_then(|b| b.lock().ok().map(|g| g.clone()))
                     .map(|t| {
                         if let Some(e) = &errand {
-                            history_turns_noted(&e.for_history(&t).unwrap_or_default(), LIVE_HISTORY_MAX_CHARS, crate::errands::history_note())
+                            history_turns_noted(&e.for_history(&t).unwrap_or_default(), LIVE_HISTORY_MAX_CHARS, crate::errands::history_note(errand_as_owner))
                         } else {
                             history_turns_with_note(&t, LIVE_HISTORY_MAX_CHARS, stall_on, call_language.lang(), lang_plan.dialect, note_lang, cantonese, lang_plan.region)
                         }
@@ -10249,7 +10253,7 @@ pub async fn run_session(
             let approved = errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved);
             if let Err(e) = send_text_before_deadline(
                 &mut sink,
-                crate::errands::offer_first_client_content(approved),
+                crate::errands::offer_first_client_content(errand_as_owner, approved),
                 tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                 "gemini errand offer-first send",
             )
@@ -10640,7 +10644,7 @@ pub async fn run_session(
                                                 let answer_now = match checked {
                                                     _ if with_owner.is_some() => {
                                                         info!("Gemini Live check_proposal serial={serial} id={key} — the owner already has this offer");
-                                                        Some(crate::errands::universal::same_offer_live_json(with_owner == Some(true)))
+                                                        Some(crate::errands::own_voice(errand_as_owner, crate::errands::universal::same_offer_live_json(with_owner == Some(true))))
                                                     }
                                                     Some((crate::errands::universal::ProposalVerdict::AskOwner(ask), p)) => match e.proposal_question(&ask, &p) {
                                                         Some(q) => {
@@ -10648,11 +10652,11 @@ pub async fn run_session(
                                                             proposal = Some((q, p));
                                                             None
                                                         }
-                                                        None => Some(crate::errands::universal::owner_reply_for_live(&Default::default(), &crate::errands::universal::OwnerReply::None)),
+                                                        None => Some(crate::errands::own_voice(errand_as_owner, crate::errands::universal::owner_reply_for_live(&Default::default(), &crate::errands::universal::OwnerReply::None))),
                                                     },
                                                     Some((verdict, p)) => {
                                                         info!("Gemini Live check_proposal serial={serial} id={key} proposal={} decision={}", p.proposal_id, verdict.code());
-                                                        Some(verdict.to_live_json())
+                                                        Some(crate::errands::own_voice(errand_as_owner, verdict.to_live_json()))
                                                     }
                                                     None => Some(json!({ "error": "unavailable" })),
                                                 };
@@ -10744,7 +10748,7 @@ pub async fn run_session(
                                                             errand_gate::with(g, |g| g.release_for_new_turn());
                                                         }
                                                         let none = crate::errands::universal::owner_reply_for_live(&Default::default(), &crate::errands::universal::OwnerReply::None);
-                                                        crate::errands::check_proposal_answer(&call.id, none)
+                                                        crate::errands::check_proposal_answer(&call.id, crate::errands::own_voice(errand_as_owner, none))
                                                     } else {
                                                         crate::errands::ask_response(&call.id, refused, true)
                                                     };
@@ -10814,7 +10818,7 @@ pub async fn run_session(
                                                 let msg = match proposal.as_ref() {
                                                     Some(_) => crate::errands::check_proposal_answer(
                                                         &call.id,
-                                                        crate::errands::with_unheard(crate::errands::universal::with_owner_live_json(), unheard),
+                                                        crate::errands::with_unheard(crate::errands::own_voice(errand_as_owner, crate::errands::universal::with_owner_live_json()), unheard),
                                                     ),
                                                     None => crate::errands::ask_response(&call.id, crate::errands::with_unheard(crate::errands::ask_sent_response(), unheard), true),
                                                 };
@@ -12881,7 +12885,7 @@ pub async fn run_session(
                             // An offer's question is answered as check_proposal, with what to tell them.
                             let unheard = unheard_calls.remove(&key);
                             let msg = if ask_offers.contains_key(&key) {
-                                crate::errands::check_proposal_answer(&id, crate::errands::with_unheard(crate::errands::universal::with_owner_live_json(), unheard))
+                                crate::errands::check_proposal_answer(&id, crate::errands::with_unheard(crate::errands::own_voice(errand_as_owner, crate::errands::universal::with_owner_live_json()), unheard))
                             } else {
                                 crate::errands::ask_response(&id, crate::errands::with_unheard(crate::errands::ask_sent_response(), unheard), true)
                             };

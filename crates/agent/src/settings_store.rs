@@ -2474,9 +2474,13 @@ impl RuntimeSettings {
         }
         let mut prompt = match self.shop() {
             // A call judged sales / scam is not answered as a shop's customer.
-            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => crate::prompts::with_shop(&prompt, lang, self.is_assistant_style(), self.caller_owner(lang), &shop),
+            Some(shop) if stall != crate::gemini_live::StallPrompt::Full => {
+                let prompt = crate::prompts::with_shop(&prompt, lang, self.is_assistant_style(), self.caller_owner(lang), &shop);
+                let no_booking = !calendar && crate::appointments::Mode::parse(&self.appointment_mode) == crate::appointments::Mode::Off;
+                crate::prompts::with_shop_missing(&prompt, lang, self.shop_has_no_facts(), no_booking)
+            }
             // Nor as somebody the owner knows; the owner's own prompt says itself how to talk.
-            None if stall != crate::gemini_live::StallPrompt::Full && self.uses_builtin_prompt() => crate::prompts::with_everyday(&prompt, lang, &self.owner_name),
+            None if stall != crate::gemini_live::StallPrompt::Full && self.uses_builtin_prompt() => crate::prompts::with_everyday(&prompt, lang, self.is_assistant_style(), &self.owner_name),
             _ => prompt,
         };
         // The owner's own first line is said once, in the opening instruction.
@@ -2493,6 +2497,18 @@ impl RuntimeSettings {
             prompt = self.with_faq(prompt, lang, false);
         }
         prompt
+    }
+
+    /// The owner wrote nothing this call could answer a customer from, for
+    /// contacts only included. False outside a call: "things people ask" is only
+    /// known in one ([`Self::faq_for`]).
+    fn shop_has_no_facts(&self) -> bool {
+        let Some(snap) = crate::call_snap::in_call() else { return false };
+        let blank = |s: &str| s.trim().is_empty();
+        let status = if self.owner_status_enabled { self.owner_status_text.as_str() } else { "" };
+        snap.faq.book.is_empty()
+            && snap.faq.closures.is_empty()
+            && [self.knowledge_notes.as_str(), &self.contact_knowledge_notes, &self.about_work, &self.about_extra, status].into_iter().all(blank)
     }
 
     /// "Things people ask" as this caller may hear it (`contact`: the number is
@@ -7545,7 +7561,7 @@ mod tests {
                 let marks = ["【店家模式】", "[Shop mode]", "SunnyCafe"];
                 assert!(!marks.iter().any(|m| plain.contains(m) || off.contains(m)), "{style} {lang:?}: {off}");
                 // Off is a way of its own: people the owner knows.
-                let everyday = crate::prompts::with_everyday("", lang, &rt.owner_name);
+                let everyday = crate::prompts::with_everyday("", lang, style == "assistant", &rt.owner_name);
                 assert!(!everyday.is_empty() && !everyday.contains('{') && plain.contains(&everyday) && plain == off, "{style} {lang:?}: {plain}");
                 assert!(!rt.call_prompt(StallPrompt::Full, Some(lang), false).contains(&everyday), "{style} {lang:?}");
                 assert!(rt.locale_active().shop.is_none());
@@ -7588,7 +7604,9 @@ mod tests {
     /// until the language note stopped telling the model to translate the rules and say
     /// them; that is the only text here that changed. Then the assistant's hard line
     /// ruled out suggesting a parcel spot, and the assistant's opening line and ending
-    /// gained their direction on gender, pronouns and time-of-day greetings.
+    /// gained their direction on gender, pronouns and time-of-day greetings, and the everyday words got a
+    /// version of their own for answering as the owner, what an emergency needs back and a
+    /// wrong number.
     #[test]
     fn with_shop_mode_off_nothing_that_goes_out_has_changed() {
         use crate::gemini_live::StallPrompt;
@@ -7774,6 +7792,100 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "longer than before: {wrong:#?}");
+    }
+
+    /// What a shop's call cannot know or do is said on that call only: that the
+    /// owner wrote nothing, and that nothing is booked or changed on it.
+    #[test]
+    fn shop_call_is_told_when_nothing_is_written_and_nothing_can_be_booked() {
+        use crate::gemini_live::StallPrompt;
+        for style in ["persona", "assistant"] {
+            for lang in SHOP_LANGS {
+                let blocks = |no_facts, no_booking| crate::prompts::with_shop_missing("", lang, no_facts, no_booking);
+                let (facts, booking) = (blocks(true, false), blocks(false, true));
+                assert!(!facts.is_empty() && !booking.is_empty() && blocks(false, false).is_empty());
+                assert!(facts.chars().count() <= 280 && booking.chars().count() <= 300, "{lang:?}: {} {}", facts.chars().count(), booking.chars().count());
+                let mut rt = answers_as(style, Some("Sunny Cafe"));
+                rt.appointment_mode = "off".into();
+                let on_call = |rt: &RuntimeSettings, calendar| {
+                    crate::call_snap::sync_scope(crate::call_snap::for_this_call(), || rt.call_prompt(StallPrompt::ListenFirst, Some(lang), calendar))
+                };
+                let said = on_call(&rt, false);
+                assert!(said.contains(&facts) && said.contains(&booking), "{style} {lang:?}: {said}");
+                // Booking on: its functions say how a time stands.
+                rt.appointment_mode = "confirm".into();
+                let said = on_call(&rt, false);
+                assert!(said.contains(&facts) && !said.contains(&booking), "{style} {lang:?}: {said}");
+                assert!(!on_call(&rt, true).contains(&booking));
+                // Anything written, for contacts only too: not said.
+                for write in [
+                    (|rt: &mut RuntimeSettings| rt.knowledge_notes = "Open nine to five.".into()) as fn(&mut RuntimeSettings),
+                    |rt: &mut RuntimeSettings| rt.contact_knowledge_notes = "The back door code is with Amy.".into(),
+                    |rt: &mut RuntimeSettings| rt.about_work = "A small cafe.".into(),
+                ] {
+                    let mut rt = rt.clone();
+                    write(&mut rt);
+                    assert!(!on_call(&rt, false).contains(&facts), "{style} {lang:?}");
+                }
+                // Nor with shop mode off, nor to one kept talking.
+                rt.appointment_mode = "off".into();
+                let stalled = crate::call_snap::sync_scope(crate::call_snap::for_this_call(), || rt.call_prompt(StallPrompt::Full, Some(lang), false));
+                rt.shop_mode = false;
+                let off = on_call(&rt, false);
+                assert!([&stalled, &off].iter().all(|p| !p.contains(&facts) && !p.contains(&booking)), "{style} {lang:?}");
+            }
+        }
+    }
+
+    /// Of the shop only what is written is said, nothing is done without a
+    /// function's answer, and a complaint gets no promise: with booking or not.
+    #[test]
+    fn shop_block_leaves_no_room_for_a_guess_or_a_promise() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        for style in ["persona", "assistant"] {
+            for calendar in [false, true] {
+                let rt = answers_as(style, Some("Sunny Cafe"));
+                let en = rt.call_prompt(StallPrompt::Off, Some(Lang::Fr), calendar);
+                for part in ["only what the owner wrote", "not even \"usually\"", "note their name", "Only a tool books", "no refund, redo or repair", "a price is no stock"] {
+                    assert!(en.contains(part), "{style} {calendar} {part}: {en}");
+                }
+                let zh = rt.call_prompt(StallPrompt::Off, Some(Lang::ZhTw), calendar);
+                for part in ["只講主人寫的", "「大概」「通常」也不行", "記下名字", "工具沒回報成功", "不承諾退錢、重做", "有價錢不等於有貨"] {
+                    assert!(zh.contains(part), "{style} {calendar} {part}: {zh}");
+                }
+            }
+        }
+    }
+
+    /// Answering as the owner, nothing says that a message is passed on or that
+    /// the owner will be told; the assistant's words stay the assistant's.
+    #[test]
+    fn as_the_owner_an_everyday_call_passes_nothing_on() {
+        use crate::gemini_live::StallPrompt;
+        for lang in SHOP_LANGS {
+            let of = |style: &str| crate::prompts::with_everyday("", lang, style == "assistant", "王小明");
+            let (mine, assistant) = (of("persona"), of("assistant"));
+            assert_ne!(mine, assistant);
+            assert!(answers_as("persona", None).call_prompt(StallPrompt::Off, Some(lang), false).contains(&mine), "{lang:?}");
+            assert!(answers_as("assistant", None).call_prompt(StallPrompt::Off, Some(lang), false).contains(&assistant), "{lang:?}");
+            let (there, gone, own) = if lang.is_zh() {
+                (["会带到", "會帶到"], ["会带到", "會帶到"], ["不说会转达", "不說會轉達"])
+            } else {
+                (["it is passed on"; 2], ["is passed on"; 2], ["never that you pass something on"; 2])
+            };
+            assert!(there.iter().any(|w| assistant.contains(w)), "{lang:?}: {assistant}");
+            assert!(!gone.iter().any(|w| mine.contains(w)) && own.iter().any(|w| mine.contains(w)), "{lang:?}: {mine}");
+            // Both: what an emergency needs back, and a wrong number.
+            for (tw, cn, en) in [("趕快回電", "赶快回电", "back soon"), ("打錯了", "打错了", "wrong number")] {
+                for text in [&mine, &assistant] {
+                    assert!([tw, cn, en].iter().any(|w| text.contains(w)), "{lang:?} {en}: {text}");
+                }
+            }
+            if !lang.is_zh() {
+                assert!(mine.contains("on my way") && mine.contains("make nothing up"), "{mine}");
+            }
+        }
     }
 
     /// The same examples the page uses. A visible character is one unit, two

@@ -895,7 +895,7 @@ fn universal_old_records_read_and_new_fields_stay_out() {
 /// Live batch; its answer carries the next step only.
 #[test]
 fn check_proposal_tool_helpers() {
-    let decl = check_proposal_declaration(true);
+    let decl = check_proposal_declaration(true, false);
     assert_eq!((decl["name"].as_str(), decl["behavior"].as_str()), (Some(CHECK_PROPOSAL), Some("BLOCKING")));
     assert_eq!(tool_declarations(false, false)[0]["functionDeclarations"].as_array().map(Vec::len), Some(1), "ask_owner only, as before");
     let b = gift_brief();

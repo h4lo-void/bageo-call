@@ -8636,6 +8636,24 @@ async fn calendar_call(w: &crate::appointments::calendar_calls::World) -> (Call,
     (call, book)
 }
 
+/// With appointments off an answered call still knows what day it is (a caller's
+/// "the day after tomorrow" was a day short); a call the phone dials has its
+/// date in its own script.
+#[tokio::test]
+async fn replay_a_call_without_appointments_has_the_date() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let today = chrono::Local::now().format("today = %a %Y-%m-%d").to_string();
+    let answered = sent_prompt(&setup_for(Opts { persona: true, ..Opts::default() }).await);
+    assert!(answered.starts_with(SYS), "{answered}");
+    assert_eq!(answered.matches("\n[Date] Now ").count(), 1, "{answered}");
+    assert!(answered.contains(&today), "{answered}");
+    let with = sent_prompt(&setup_for(Opts { persona: true, appointments: Some(appt_session()), ..Opts::default() }).await);
+    assert_eq!(with.matches("\n[Date] Now ").count(), 1, "{with}");
+    let dialed = sent_prompt(&setup_for(Opts { persona: true, callback: true, ..Opts::default() }).await);
+    assert!(!dialed.contains("[Date] Now "), "{dialed}");
+}
+
 /// Both functions are waited for, and the prompt says where the answers come from.
 #[tokio::test]
 async fn replay_calendar_functions_are_waited_for() {
