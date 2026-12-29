@@ -1560,7 +1560,7 @@ fn found(spaced: &str, map: &HashMap<String, usize>) -> Vec<usize> {
 /// Parts of the day in the core languages, folded: the ones written onto the
 /// time, and words of their own.
 const PARTS_GLUED: &[(Period, &[&str])] = &[
-    (Period::Morning, &["早上", "上午", "清晨", "一早", "午前", "朝", "오전", "아침"]),
+    (Period::Morning, &["早上", "上午", "清晨", "一早", "午前", "朝早", "朝", "오전", "아침"]),
     (Period::Afternoon, &["下午", "中午", "午后", "昼", "正午", "오후", "점심", "낮"]),
     (Period::Evening, &["晚上", "傍晚", "夜", "夕方", "晩", "晚", "저녁", "밤", "오후"]),
 ];
@@ -1589,6 +1589,25 @@ pub fn names_day_and_hour(text: &str, at: NaiveDateTime) -> bool {
     let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
     let (weekday, of_month) = names_day(&spaced, &compact, at);
     (weekday || of_month) && names_hour(text, &spaced, &compact, at)
+}
+
+/// The words name the day of `at`, and [no hour](may_name_an_hour).
+pub fn names_day_alone(text: &str, at: NaiveDateTime) -> bool {
+    let (weekday, of_month) = names_day(&crate::urgency::fold_spaced(text), &crate::urgency::fold_compact(text), at);
+    (weekday || of_month) && !may_name_an_hour(text, at)
+}
+
+/// An hour, a part of the day or a meal is in the words, or a number that is not of the
+/// date of `at`.
+pub fn may_name_an_hour(text: &str, at: NaiveDateTime) -> bool {
+    let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+    let hour = !clock_times(text).is_empty() || !found(&spaced, &IN_WORDS.hours).is_empty() || (0..12).any(|h| names_hour(text, &spaced, &compact, at.date().and_time(NaiveTime::MIN) + Duration::hours(h)));
+    // "Half two", "gegen drei": a number that is no hour to [`names_hour`] may be one to them.
+    let number = spaced.split_whitespace().any(|w| w == "midday" || w == "midnight" || [HOURS_EN, HOURS_ES, HOURS_PT, HOURS_FR, HOURS_DE].iter().any(|list| list[2..].contains(&w)));
+    let part = PARTS_GLUED.iter().flat_map(|(_, list)| list.iter()).any(|w| compact.contains(w)) || PARTS.iter().flat_map(|(_, list)| list.iter()).any(|w| w.len() > 2 && spaced.contains(&format!(" {w} ")));
+    let mut numbers: Vec<u32> = text.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+    numbers.retain(|n| ![at.day(), at.month(), at.year() as u32].contains(n));
+    hour || number || part || !numbers.is_empty() || mealtimes(text).is_some()
 }
 
 /// The hour as it is said before 點, 時 and 시, folded.
