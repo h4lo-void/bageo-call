@@ -5802,7 +5802,7 @@ mod tests {
     #[test]
     fn the_assistant_promises_no_call_back_and_gives_no_fraud_advice() {
         let en = build(&ctx(Lang::En, true, StallPrompt::Off));
-        assert!(en.contains("do not promise that") && en.contains("do not warn or lecture them about fraud"), "{en}");
+        assert!(en.contains("promising no call-back") && en.contains("give no fraud warnings"), "{en}");
         assert!(!en.contains("will get back to them"), "{en}");
         let tw = build(&ctx(Lang::ZhTw, true, StallPrompt::Off));
         assert!(tw.contains("答應會回覆或回電") && tw.contains("也不要向對方宣導防詐"), "{tw}");

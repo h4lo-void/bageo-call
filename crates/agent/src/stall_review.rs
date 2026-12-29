@@ -2692,8 +2692,8 @@ mod tests {
     #[test]
     fn only_wanting_the_owner_is_an_ordinary_call() {
         let s = system_instruction();
-        assert!(s.contains("only wants to reach the owner") && s.contains("normal, not unsure"), "{s}");
-        assert!(s.contains("is judged by that test"), "a later ask still counts");
+        assert!(s.contains("only wants the owner or a call back") && s.contains("normal, not unsure"), "{s}");
+        assert!(s.contains("Later asks count"), "a later ask still counts");
     }
 
     #[test]

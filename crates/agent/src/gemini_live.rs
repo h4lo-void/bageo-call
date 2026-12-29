@@ -8330,7 +8330,7 @@ pub async fn run_session(
                 || rotate_due.is_some()
                 || test_due
                 || age >= Duration::from_secs(LIVE_ROTATE_AFTER_SECS);
-            let mid_reply = model_generating || !play_head.drained_for(Duration::ZERO, PLAYER_DRAIN_SLACK_BYTES);
+            let mid_reply = model_generating;
             let forced = ws_dead
                 || rotate_due.map_or(false, |d| switch_forced(d, now, mid_reply))
                 || age >= Duration::from_secs(LIVE_ROTATE_FORCE_SECS);

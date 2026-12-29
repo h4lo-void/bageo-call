@@ -232,7 +232,7 @@ struct Heads {
 }
 
 const HEADS_EN: Heads =
-    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: ".", phrases: " Occasional fillers (never every line): ", psep: " / ", stop: ".", parcel: " (never suggest one)" };
+    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: ".", phrases: " Occasional fillers (never every line): ", psep: " / ", stop: ".", parcel: " (no offer)" };
 const HEADS_TW: Heads = Heads { local: "【當地】", ways: "【當地習慣】", style: "【講話風格】", stall: "【當地狀況】", sep: "；", end: "。", phrases: "可偶爾穿插的口頭禪（別句句都用）：", psep: "／", stop: "。", parcel: "（勿向對方建議）" };
 const HEADS_CN: Heads = Heads { local: "【当地】", ways: "【当地习惯】", style: "【讲话风格】", stall: "【当地状况】", sep: "；", end: "。", phrases: "可偶尔穿插的口头禅（别句句都用）：", psep: "／", stop: "。", parcel: "（勿向对方建议）" };
 
@@ -287,7 +287,12 @@ pub fn block(region: Region, lang: Lang, skip_delivery: bool) -> String {
         .filter_map(|k| {
             let l = line(region, *k, lang)?;
             let note = if *k == Kind::Delivery { heads(lang).parcel } else { "" };
-            Some(format!("{}{note}", l.trim_end_matches(['。', '.', ';', '；'])))
+            let l = l.trim_end_matches(['。', '.', ';', '；']);
+            // Before the places, so it is read first; the Chinese lines have no ":".
+            Some(match l.split_once(':') {
+                Some((head, places)) => format!("{head}{note}:{places}"),
+                None => format!("{l}{note}"),
+            })
         })
         .collect();
     if lines.is_empty() {
@@ -633,7 +638,7 @@ mod tests {
     /// never something to offer the caller.
     #[test]
     fn the_parcel_line_is_never_an_offer() {
-        for (code, lang, note) in [("ar-uy", Lang::Es, "(never suggest one)"), ("bn", Lang::En, "(never suggest one)"), ("tw", Lang::ZhTw, "勿向對方建議")] {
+        for (code, lang, note) in [("ar-uy", Lang::Es, "(no offer)"), ("bn", Lang::En, "(no offer)"), ("tw", Lang::ZhTw, "勿向對方建議")] {
             assert!(block(r(code), lang, false).contains(note), "{code}");
             assert!(!block(r(code), lang, true).contains(note), "{code}");
         }
