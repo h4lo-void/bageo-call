@@ -226,12 +226,15 @@ struct Heads {
     psep: &'static str,
     /// Closes the style cell when it does not end a sentence yet.
     stop: &'static str,
+    /// After the region's parcel places: they are how to understand a courier,
+    /// not spots to offer (a model read them out as its own suggestion).
+    parcel: &'static str,
 }
 
 const HEADS_EN: Heads =
-    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: ".", phrases: " Occasional fillers (never every line): ", psep: " / ", stop: "." };
-const HEADS_TW: Heads = Heads { local: "【當地】", ways: "【當地習慣】", style: "【講話風格】", stall: "【當地狀況】", sep: "；", end: "。", phrases: "可偶爾穿插的口頭禪（別句句都用）：", psep: "／", stop: "。" };
-const HEADS_CN: Heads = Heads { local: "【当地】", ways: "【当地习惯】", style: "【讲话风格】", stall: "【当地状况】", sep: "；", end: "。", phrases: "可偶尔穿插的口头禅（别句句都用）：", psep: "／", stop: "。" };
+    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: ".", phrases: " Occasional fillers (never every line): ", psep: " / ", stop: ".", parcel: " (never suggest one)" };
+const HEADS_TW: Heads = Heads { local: "【當地】", ways: "【當地習慣】", style: "【講話風格】", stall: "【當地狀況】", sep: "；", end: "。", phrases: "可偶爾穿插的口頭禪（別句句都用）：", psep: "／", stop: "。", parcel: "（勿向對方建議）" };
+const HEADS_CN: Heads = Heads { local: "【当地】", ways: "【当地习惯】", style: "【讲话风格】", stall: "【当地状况】", sep: "；", end: "。", phrases: "可偶尔穿插的口头禅（别句句都用）：", psep: "／", stop: "。", parcel: "（勿向对方建议）" };
 
 fn heads(lang: Lang) -> &'static Heads {
     match lang {
@@ -248,7 +251,7 @@ fn heads(lang: Lang) -> &'static Heads {
 pub fn prompt_overhead(lang: Lang) -> usize {
     let h = heads(lang);
     let n = |s: &str| s.chars().count();
-    3 + n(h.local) + n(h.ways) + n(h.style) + 2 * n(h.sep) + n(h.end) + n(h.phrases) + n(h.stop)
+    3 + n(h.local) + n(h.ways) + n(h.style) + 2 * n(h.sep) + n(h.end) + n(h.phrases) + n(h.stop) + n(h.parcel)
 }
 
 /// The same for the stalling prompt's region part ([stall_block]: the scams and the snags).
@@ -281,8 +284,11 @@ pub fn block(region: Region, lang: Lang, skip_delivery: bool) -> String {
     let lines: Vec<String> = kinds
         .iter()
         .filter(|k| !(skip_delivery && **k == Kind::Delivery))
-        .filter_map(|k| line(region, *k, lang))
-        .map(|l| l.trim_end_matches(['。', '.', ';', '；']).to_string())
+        .filter_map(|k| {
+            let l = line(region, *k, lang)?;
+            let note = if *k == Kind::Delivery { heads(lang).parcel } else { "" };
+            Some(format!("{}{note}", l.trim_end_matches(['。', '.', ';', '；'])))
+        })
         .collect();
     if lines.is_empty() {
         return String::new();
@@ -620,6 +626,16 @@ mod tests {
                 assert!(!b.contains('{') && !habits_block(r, lang).contains('{'), "{r:?} {lang:?}");
                 assert!(!stall_line(r, lang).contains('{'), "{r:?} {lang:?}");
             }
+        }
+    }
+
+    /// The region's parcel places are background for understanding a courier,
+    /// never something to offer the caller.
+    #[test]
+    fn the_parcel_line_is_never_an_offer() {
+        for (code, lang, note) in [("ar-uy", Lang::Es, "(never suggest one)"), ("bn", Lang::En, "(never suggest one)"), ("tw", Lang::ZhTw, "勿向對方建議")] {
+            assert!(block(r(code), lang, false).contains(note), "{code}");
+            assert!(!block(r(code), lang, true).contains(note), "{code}");
         }
     }
 

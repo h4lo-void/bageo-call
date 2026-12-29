@@ -5797,6 +5797,17 @@ mod tests {
         assert!(!about_block(Lang::En, false, "Alex", &a, "").contains("callback"));
     }
 
+    /// The assistant passes the message on: no promise that the owner will call
+    /// or reply, no fraud advice to the caller.
+    #[test]
+    fn the_assistant_promises_no_call_back_and_gives_no_fraud_advice() {
+        let en = build(&ctx(Lang::En, true, StallPrompt::Off));
+        assert!(en.contains("do not promise that") && en.contains("do not warn or lecture them about fraud"), "{en}");
+        assert!(!en.contains("will get back to them"), "{en}");
+        let tw = build(&ctx(Lang::ZhTw, true, StallPrompt::Off));
+        assert!(tw.contains("答應會回覆或回電") && tw.contains("也不要向對方宣導防詐"), "{tw}");
+    }
+
     #[test]
     fn a_parcel_place_in_the_notes_is_not_said_twice_and_the_owners_wins_over_the_regions() {
         let a = about(|a| a.parcel = "Leave it with the Guard".into());

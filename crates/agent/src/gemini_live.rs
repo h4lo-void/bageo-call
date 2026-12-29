@@ -4075,6 +4075,55 @@ pub(crate) fn strip_stage_directions(s: &str) -> String {
     }
 }
 
+/// Notes the model writes into its own transcript and never says: a starred
+/// label with the instruction it quotes (`*about scams*: "…"`), and an English
+/// translation in parentheses inside a line written in another script.
+pub(crate) fn strip_model_asides(s: &str) -> String {
+    let mut out = s.to_string();
+    let mut from = 0;
+    while let Some(at) = out[from..].find('*').map(|i| from + i) {
+        match starred_note_len(&out[at..]) {
+            Some(n) => out.replace_range(at..at + n, ""),
+            None => from = at + 1,
+        }
+    }
+    let mut from = 0;
+    while let Some(at) = out[from..].find(['(', '（']).map(|i| from + i) {
+        let open = out[at..].chars().next().map_or(1, char::len_utf8);
+        let Some(end) = out[at + open..].find([')', '）']).map(|i| at + open + i) else { break };
+        let close = out[end..].chars().next().map_or(1, char::len_utf8);
+        let inner = &out[at + open..end];
+        let outside = out[..at].chars().chain(out[end + close..].chars()).filter(|c| c.is_alphabetic());
+        let (latin, other) = outside.fold((0, 0), |(l, o), c| if c.is_ascii() { (l + 1, o) } else if c > '\u{24f}' { (l, o + 1) } else { (l, o) });
+        let words = inner.split_whitespace().filter(|w| w.chars().any(|c| c.is_ascii_alphabetic())).count();
+        if inner.is_ascii() && words >= 5 && other > latin {
+            out.replace_range(at..end + close, "");
+        } else {
+            from = at + open;
+        }
+    }
+    if out != s {
+        while out.contains("  ") {
+            out = out.replace("  ", " ");
+        }
+    }
+    out
+}
+
+/// The bytes of a `*label*: "quoted"` note at the start of `s`, if it is one.
+fn starred_note_len(s: &str) -> Option<usize> {
+    let label_end = s.get(1..)?.find('*')? + 1;
+    if s[1..label_end].chars().count() > 60 {
+        return None;
+    }
+    let rest = s[label_end + 1..].trim_start().strip_prefix([':', '：'])?.trim_start();
+    let quoted = rest.strip_prefix(['"', '“'])?;
+    let end = quoted.find(['"', '”'])?;
+    let tail = &quoted[end..];
+    let after = &tail[tail.chars().next()?.len_utf8()..];
+    Some(s.len() - after.len())
+}
+
 /// Words a parenthesis must contain to be a stage direction, not speech.
 const STAGE_CUES: &[&str] = &[
     "等待", "安靜", "安静", "沉默", "停頓", "停顿", "不說話", "不说话", "舞台", "quietly", "silence", "silent", "pauses", "pause",
@@ -4176,6 +4225,24 @@ mod stage_direction_tests {
         ];
         for s in kept {
             assert_eq!(strip_stage_directions(s), s, "{s}");
+        }
+    }
+
+    /// The model's own notes in its transcript are not words of the call.
+    #[test]
+    fn the_models_notes_are_left_out_of_the_record() {
+        use super::merge_dialogue_fragments;
+        let de = "接聽：Ich werde Sam *about customs/fees/scams*: \"a TAN or customs fees are\n接聽： scams.\" mit dem Paket informieren.";
+        assert_eq!(merge_dialogue_fragments(de), "接聽：Ich werde Sam mit dem Paket informieren.");
+        let np = "接聽：बुकिङ भोलि बुधबार? (Moving your Friday booking to tomorrow at 10:30, right?) हो?";
+        assert_eq!(merge_dialogue_fragments(np), "接聽：बुकिङ भोलि बुधबार? हो?");
+        for kept in [
+            "接聽：I can pass that on (the parcel for the second floor, you said).",
+            "接聽：我們的地址在二樓（the second floor）",
+            "接聽：press *1* and then the hash key",
+            "對方：सुनिए (this is what I really said to you)",
+        ] {
+            assert_eq!(merge_dialogue_fragments(kept), kept);
         }
     }
 
@@ -4349,7 +4416,7 @@ pub(crate) fn dialogue_runs(transcript: &str) -> Vec<DialogueRun> {
         let t = strip_stt_markers(&t);
         // Stage directions split across snippets ("（安靜" "等待" "…）") are whole
         // only once the line is joined. A parenthesis that is speech stays.
-        let staged = if l == "接聽" { strip_stage_directions(&t) } else { t.clone() };
+        let staged = if l == "接聽" { strip_model_asides(&strip_stage_directions(&t)) } else { t.clone() };
         let t = if l == "接聽" { without_narration(&staged) } else { staged.as_str() };
         let t = crate::locale::for_owner(t);
         if t.is_empty() {
@@ -7904,8 +7971,15 @@ pub async fn run_session(
                 j.get_or_insert_with(|| crate::calls::ScamJudgement { released: true, not_cleared: true, ..judged.clone() });
             }
         }
-        if let Some(judged) = stall_engage_now
-            .take()
+        // A caller already saying goodbye is not started on: the call is marked
+        // as judged, and keeping them begins only if they go on talking.
+        let caller_leaving = closing_sm.caller_closing() && stall.as_ref().is_some_and(|c| c.play_along && !c.force_start);
+        if let Some(judged) = stall_engage_now.as_ref().filter(|_| !stall_on && caller_leaving) {
+            if let Some(mut j) = stall.as_ref().and_then(|c| c.judgement.lock().ok()) {
+                j.get_or_insert_with(|| judged.clone());
+            }
+        }
+        if let Some(judged) = (if caller_leaving { None } else { stall_engage_now.take() })
             .filter(|_| {
                 !stall_on
                     && !stall_detected
@@ -13276,7 +13350,7 @@ pub async fn run_session(
         a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
     }
     // Judged a sales / scam caller and never let go by a look: nothing they agreed to stands.
-    if let Some(a) = appt.as_ref().filter(|_| stall_on || stall_detected || judged_then_recording) {
+    if let Some(a) = appt.as_ref().filter(|_| stall_on || stall_detected || judged_then_recording || stall_engage_now.is_some()) {
         a.book.discard();
     }
     finish_session(
