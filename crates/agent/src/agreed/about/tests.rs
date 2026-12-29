@@ -71,6 +71,34 @@ fn no_to_something_else_takes_nothing_off() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// One they had before, one on another day, or what the AI adds by itself: "cancel it" is
+/// said of that.
+#[test]
+fn cancelling_another_one_takes_nothing_off() {
+    let wrong = wrong("kept", &[
+        ("已經預約好了。要幫您把禮拜五的取消嗎？", "好，取消。"),
+        ("已經預約好了。那原本的預約要取消嗎？", "對，幫我取消。"),
+        ("已經預約好了。", "那原本那個幫我取消。"),
+        ("已經預約好了。", "那禮拜三的就先不要約了。"),
+        ("已經預約好了。", "我先生說不約了。"),
+        ("已經預約好了。我順便幫您加訂按摩。", "不用，取消。"),
+        ("You're booked. Shall I cancel the one on Friday?", "Yes, cancel it."),
+        ("You're booked. I'll add a massage as well.", "No, cancel that please."),
+        ("You're booked.", "Please cancel my old appointment."),
+        ("ご予約を承りました。元のご予約はキャンセルしますか？", "はい、キャンセルしてください。"),
+        ("예약되었습니다. 기존 예약은 취소할까요?", "네, 취소해 주세요."),
+        ("Su cita queda reservada. ¿Cancelo la del viernes?", "Sí, cancélela."),
+        ("C'est réservé. J'annule l'ancien rendez-vous ?", "Oui, annulez-le."),
+        ("Der Termin ist gebucht. Soll ich den alten Termin absagen?", "Ja, bitte absagen."),
+        ("Está marcado. Cancelo a de sexta?", "Sim, pode cancelar."),
+        ("La cita està reservada. Cancel·lo l'altra?", "Sí, cancel·la."),
+        ("Tôi đã đặt rồi ạ. Em hủy lịch cũ nhé?", "Vâng, hủy đi."),
+        ("Sudah saya jadwalkan. Yang lama dibatalkan?", "Iya, batalkan saja."),
+        ("تم الحجز. ألغي الموعد القديم؟", "نعم، ألغِ الموعد."),
+    ]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// "Right, book it" is no "don't" without its accents.
 #[test]
 fn a_yes_that_folds_like_a_no_takes_nothing_off() {

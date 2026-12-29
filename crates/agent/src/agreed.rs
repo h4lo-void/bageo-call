@@ -338,7 +338,7 @@ const IF_DONE_GLUED: &[&str] = &[
     "확정된", "확정됐", "완료된", "완료됐", "변경된", "변경됐",
 ];
 /// In such a question: the time they had before.
-const EARLIER: &[&str] = &["old", "original", "previous", "antigua", "antiguo", "anterior", "ancien", "ancienne", "alte", "alten", "alter", "antigo"];
+const EARLIER: &[&str] = &["old", "original", "previous", "antigua", "antiguo", "anterior", "ancien", "ancienne", "alte", "alten", "alter", "antigo", "antic", "lịch cũ", "yang lama", "القديم", "القديمة"];
 const EARLIER_GLUED: &[&str] = &["原本", "原來", "本來", "舊的", "前の", "元の", "원래", "기존"];
 
 /// They say of themselves that they had it wrong: that is no "you have the wrong one".

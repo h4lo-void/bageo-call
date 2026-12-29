@@ -338,9 +338,9 @@ pub(super) fn before(ai: &str, at: NaiveDateTime) -> Before<'_> {
     if let Some(i) = questions.iter().position(|q| q.put == Put::It).or(questions.len().checked_sub(1)) {
         return questions.into_iter().nth(i).unwrap_or(Before { put: Put::It, words: "" });
     }
-    // "I'll send you a reminder" is answered like a question.
+    // "I'll send you a reminder", "I'll add a massage as well" are answered like a question.
     let words = lines.last().and_then(|s| split(s).pop()).unwrap_or_default();
-    let offers = (has(&a.objects, words) || has(&a.rings, words)) && !has(&ASKED.done[2], words);
+    let offers = (has(&a.objects, words) || has(&a.rings, words) || of_another(words) || a.as_well.is_in(&fold_spaced(words), "")) && !has(&ASKED.done[2], words);
     Before { put: if offers { Put::Thing } else { Put::Nothing }, words }
 }
 
@@ -352,8 +352,10 @@ fn asked(q: &str, at: NaiveDateTime) -> Before<'_> {
     let more = |s: &str| has(&ASKED.other, s) || of_another(s);
     let words = if more(last) || !own_words(last, &[], at).is_empty() { last } else { q };
     let (books, object) = (has(&a.books, words), has(&a.objects, words));
+    // "Shall I cancel the one on Friday?", "the old one?"
+    let another = names_beyond(words, &[at]) || has(&WORDS.earlier, words);
     let put = if (wants_cancel(words) || speaks_of_moving(words)) && !object && !more(words) {
-        Put::Undo
+        if wants_cancel(words) && another { Put::Thing } else { Put::Undo }
     } else if has(&WORDS_KEEP, words) && !object {
         Put::It
     } else if books && (more(words) || has(&a.as_well, words) || crate::booking::wants_another(words)) {
@@ -508,11 +510,13 @@ pub(super) fn takes_off(ai: &str, turn: &str, at: NaiveDateTime) -> Option<bool>
 }
 
 /// `turn` asks for the appointment itself to be cancelled, and not for what the AI had
-/// just asked about or what they had just spoken of.
+/// just asked about, what they had just spoken of or one they had before.
 pub(super) fn cancels_it(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
     let named = || has(&ABOUT.named_so, turn) || names_exactly(turn, at, &[]);
-    let elsewhere = matches!(before(ai, at).put, Put::Thing | Put::Extra) && !named();
-    !elsewhere && parts(turn, at).iter().any(|p| p.aim == Aim::This && !some_day(p) && Clause::new(p.text, at, None).cancels())
+    let before = before(ai, at);
+    // Asked whether to cancel another one, "the appointment" is that one.
+    let elsewhere = matches!(before.put, Put::Thing | Put::Extra) && (wants_cancel(before.words) || !named());
+    !elsewhere && !has(&WORDS.earlier, turn) && parts(turn, at).iter().any(|p| p.aim == Aim::This && !some_day(p) && Clause::new(p.text, at, None).cancels())
 }
 
 /// Whether `part`, which speaks of cancelling, may mean one of `known`, the appointments
