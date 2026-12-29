@@ -26,6 +26,8 @@ const SHOWN_DAYS: i64 = 30;
 /// How far ahead one may begin, as for moving a booking.
 const MONTHS_AHEAD: u32 = 60;
 const STAMP: &str = "%Y-%m-%dT%H:%M";
+#[cfg(test)]
+const TITLE_BYTES: usize = 512;
 
 /// Held over a read and the write that follows it.
 static WRITE: Mutex<()> = Mutex::new(());
@@ -331,6 +333,100 @@ mod tests {
         assert!(!format!("{kept:?}").contains("Secret"));
         assert_eq!(list(&file, now).len(), 1);
         assert!(std::fs::read_to_string(file.with_extension("json.unreadable")).unwrap().contains("Secret"));
+        gone(&file);
+    }
+
+    fn copies(file: &Path) -> Vec<String> {
+        let mut all: Vec<String> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_name().to_string_lossy().contains(".unreadable"))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect();
+        all.sort();
+        all
+    }
+
+    fn entry(id: &str, start: &str, end: &str) -> serde_json::Value {
+        serde_json::json!({ "id": id, "title": "Secret", "start": start, "end": end })
+    }
+
+    fn written(file: &Path, events: &[serde_json::Value]) -> String {
+        let body = serde_json::json!({ "events": events }).to_string();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, &body).unwrap();
+        body
+    }
+
+    #[test]
+    fn own_events_that_do_not_read_are_left_out_one_by_one() {
+        let (file, now) = (file(), t("2030-01-07T12:00"));
+        let bad = [
+            entry("good", "2030-01-08T09:00", "2030-01-08T10:00"),
+            entry("", "2030-01-08T11:00", "2030-01-08T12:00"),
+            entry("text", "soon", "later"),
+            entry("far", "2030-01-08T11:00", "+262143-12-31T23:59"),
+            entry("old", "1899-01-08T11:00", "2030-01-08T12:00"),
+            serde_json::json!(7),
+        ];
+        let first = written(&file, &bad);
+        let ids = |file: &Path| list(file, now).into_iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(ids(&file), ["good"]);
+        assert_eq!(ids(&file), ["good"]);
+        assert_eq!(copies(&file), vec![first.clone()]);
+        let second = written(&file, &bad[..2]);
+        assert_eq!(ids(&file), ["good"]);
+        let mut both = vec![first, second];
+        both.sort();
+        assert_eq!(copies(&file), both);
+        gone(&file);
+    }
+
+    #[test]
+    fn own_events_read_no_more_than_the_limits() {
+        let now = t("2030-01-07T12:00");
+        let many: Vec<_> = (0..MAX_EVENTS + 1).map(|n| entry(&n.to_string(), "2030-01-08T09:00", "2030-01-08T10:00")).collect();
+        let many_file = file();
+        let body = written(&many_file, &many);
+        assert_eq!(list(&many_file, now).len(), MAX_EVENTS);
+        assert_eq!(copies(&many_file), vec![body]);
+        gone(&many_file);
+        let big = file();
+        let mut one = entry("big", "2030-01-08T09:00", "2030-01-08T10:00");
+        one["title"] = "x".repeat(5 << 20).into();
+        let body = written(&big, &[one]);
+        assert!(list(&big, now).is_empty());
+        assert_eq!(copies(&big), vec![body]);
+        gone(&big);
+    }
+
+    #[test]
+    fn own_events_keep_titles_within_bytes_and_whole_letters() {
+        let now = t("2030-01-07T12:00");
+        // Chinese, Japanese, Korean, Thai, Arabic, combining marks, joined emoji.
+        for letter in ["\u{9f98}", "\u{3042}", "\u{d55c}", "\u{e01}\u{e49}", "\u{628}\u{64e}\u{651}", "e\u{301}\u{302}\u{303}\u{304}\u{305}", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}"] {
+            let want = letter.repeat(TITLE_MAX.min(TITLE_BYTES / letter.len()));
+            let raw = letter.repeat(TITLE_MAX + 5);
+            assert_eq!(check(event(&raw, "2030-01-08T15:00", "2030-01-08T16:00", false), now).unwrap().title, want, "{letter}");
+            let kept = file();
+            let mut one = entry("a", "2030-01-08T09:00", "2030-01-08T10:00");
+            one["title"] = raw.into();
+            written(&kept, &[one]);
+            assert_eq!(list(&kept, now)[0].title, want, "{letter}");
+            gone(&kept);
+        }
+    }
+
+    #[test]
+    fn own_events_of_a_backup_come_in_but_for_the_ones_that_do_not_read() {
+        let (file, now) = (file(), t("2030-01-07T12:00"));
+        let text = serde_json::json!({ "events": [
+            entry("good", "2030-01-08T09:00", "2030-01-08T10:00"),
+            entry("far", "2030-01-08T11:00", "+262143-12-31T23:59"),
+            { "id": 5 },
+        ] });
+        merge(&file, text.to_string().as_bytes(), now).unwrap();
+        assert_eq!(list(&file, now).into_iter().map(|e| e.id).collect::<Vec<_>>(), ["good"]);
         gone(&file);
     }
 }
