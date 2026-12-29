@@ -4612,7 +4612,11 @@ async fn closures_reason(
 /// What the owner has put into the computer's calendar ([`crate::own_events`]).
 fn own_events_json(state: &CallsState) -> Value {
     let file = crate::own_events::path(state.task_store.root());
-    json!({"ok": true, "events": crate::own_events::list(&file, chrono::Local::now().naive_local())})
+    let mut out = json!({"ok": true, "events": crate::own_events::list(&file, chrono::Local::now().naive_local())});
+    if state.task_store.desk().unread() {
+        out["unreadable"] = json!(true);
+    }
+    out
 }
 
 /// Signed in, and the calendar is this computer's: on the phone there is none of it.
@@ -4705,8 +4709,14 @@ async fn own_events_remove(
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
     };
     let file = crate::own_events::path(state.task_store.root());
+    let unread = crate::own_events::noted(&file);
     match crate::own_events::remove(&file, &gone.id, chrono::Local::now().naive_local()) {
-        Ok(Ok(())) => Json(own_events_json(&state)).into_response(),
+        Ok(Ok(())) => {
+            if unread {
+                crate::own_events::seen(&file);
+            }
+            Json(own_events_json(&state)).into_response()
+        }
         Ok(Err(bad)) => own_event_bad(bad),
         Err(e) => own_events_not_saved(e),
     }
@@ -8539,6 +8549,14 @@ pub(crate) mod tests {
         assert_eq!(send(delete.clone(), Some(json!({"id": made["id"]}))).await, (200, json!({"ok": true, "events": []})));
         let (status, v) = send(delete, Some(json!({"id": made["id"]}))).await;
         assert_eq!((status, v["code"].as_str()), (404, Some("not_found")));
+
+        // A file that does not read: said so until the owner has changed the calendar.
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(crate::own_events::path(state.task_store.root()), "not json").unwrap();
+        assert_eq!(send(get.clone(), None).await, (200, json!({"ok": true, "events": [], "unreadable": true})));
+        let (status, v) = send(post, Some(event(cal::on(2, 9), cal::on(2, 10)))).await;
+        assert_eq!((status, v.get("unreadable")), (200, None), "{v}");
+        assert_eq!(send(get, None).await.1.get("unreadable"), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

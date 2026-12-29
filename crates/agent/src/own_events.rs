@@ -5,13 +5,14 @@
 //! in `config/booking_own.json`: nobody can book then. Only the times are used. The title is
 //! the owner's alone: no prompt, no answer to the AI, no notice and no log line has it.
 
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use chrono::{Days, Duration, Months, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, Days, Duration, Months, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::booking::Span;
 
@@ -26,8 +27,12 @@ const SHOWN_DAYS: i64 = 30;
 /// How far ahead one may begin, as for moving a booking.
 const MONTHS_AHEAD: u32 = 60;
 const STAMP: &str = "%Y-%m-%dT%H:%M";
-#[cfg(test)]
 const TITLE_BYTES: usize = 512;
+/// A file of this calendar larger than this does not read.
+const MAX_FILE: u64 = 4 << 20;
+/// Beside the files of this calendar: something in one of them did not read, and the owner
+/// has not changed the calendar since. A name that starts with a dot is never in a backup.
+const UNREAD: &str = ".booking_unread";
 
 /// Held over a read and the write that follows it.
 static WRITE: Mutex<()> = Mutex::new(());
@@ -83,8 +88,26 @@ pub fn path(tasks_root: &Path) -> PathBuf {
     crate::closures::path(tasks_root).with_file_name(FILE_NAME)
 }
 
+/// The years a date that is read may be of: sums with it stay far within what can be told.
+pub(crate) fn in_years(date: &impl Datelike) -> bool {
+    (1900..=9999).contains(&date.year())
+}
+
 fn time(s: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(s, STAMP).ok().filter(|t| t.format(STAMP).to_string() == s)
+    NaiveDateTime::parse_from_str(s, STAMP).ok().filter(|t| in_years(t) && t.format(STAMP).to_string() == s)
+}
+
+/// One line, within [`TITLE_MAX`] letters and [`TITLE_BYTES`], no letter cut in two.
+fn title_of(raw: &str) -> String {
+    let line: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let mut out = String::new();
+    for letter in line.trim().graphemes(true).take(TITLE_MAX) {
+        if out.len() + letter.len() > TITLE_BYTES {
+            break;
+        }
+        out.push_str(letter);
+    }
+    out.trim_end().to_string()
 }
 
 impl OwnEvent {
@@ -107,7 +130,10 @@ impl OwnEvent {
                 end = end.date().checked_add_days(Days::new(1)).ok_or(Bad::Time)?.and_time(NaiveTime::MIN);
             }
         }
-        if end - start > Duration::days(MAX_DAYS) {
+        if !in_years(&end) {
+            return Err(Bad::Time);
+        }
+        if end.signed_duration_since(start) > Duration::days(MAX_DAYS) {
             return Err(Bad::Long);
         }
         // It would be gone at once.
@@ -115,33 +141,139 @@ impl OwnEvent {
             return Err(Bad::Time);
         }
         (self.start, self.end) = (start.format(STAMP).to_string(), end.format(STAMP).to_string());
-        let line: String = self.title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        self.title = crate::faq::take_visible(line.trim(), TITLE_MAX).trim_end().to_string();
+        self.title = title_of(&self.title);
         Ok(self)
     }
 }
 
 fn shown(end: NaiveDateTime, now: NaiveDateTime) -> bool {
-    end + Duration::days(SHOWN_DAYS) > now
+    end.checked_add_signed(Duration::days(SHOWN_DAYS)).is_none_or(|gone| gone > now)
 }
 
-/// Err: it is there and does not read.
-fn read(path: &Path) -> io::Result<Kept> {
-    match std::fs::read(path) {
-        // What serde says of a mistake may quote the file.
-        Ok(text) => serde_json::from_slice(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("line {}", e.line()))),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Kept::default()),
-        Err(e) => Err(e),
+/// The bytes of `path`; None: there is no such file. InvalidData: larger than [`MAX_FILE`].
+pub(crate) fn bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    file.take(MAX_FILE + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > MAX_FILE {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(out))
+}
+
+fn mark(path: &Path) -> PathBuf {
+    path.with_file_name(UNREAD)
+}
+
+/// Keep `path`, which did not read, under a name of its own, never over an earlier one,
+/// and note that the owner is to see to it. `whole`: nothing of it reads, so it is moved;
+/// else copied, for what reads to be written anew.
+pub(crate) fn set_aside(path: &Path, whole: bool) -> io::Result<()> {
+    let mark = mark(path);
+    crate::private_file::write_atomic(&mark, &mark.with_extension("tmp"), b"")?;
+    let name = format!("{}.unreadable", path.file_name().unwrap_or_default().to_string_lossy());
+    let mut to = path.with_file_name(&name);
+    let mut n = 0u32;
+    while to.try_exists()? {
+        n += 1;
+        to = path.with_file_name(format!("{name}.{n}"));
+    }
+    if whole {
+        std::fs::rename(path, to)
+    } else {
+        std::fs::copy(path, to).map(drop)
     }
 }
 
+/// The events of the file that read, and whether that is not all of it. None: nothing of
+/// it reads. What serde says of a mistake may quote the file, so it is not passed on.
+fn parse(text: &[u8]) -> Option<(Vec<OwnEvent>, bool)> {
+    let mut all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(text).ok()?;
+    let entries = match all.remove("events") {
+        Some(serde_json::Value::Array(entries)) => entries,
+        Some(_) => return None,
+        None => Vec::new(),
+    };
+    let had = entries.len();
+    let good = |v| serde_json::from_value::<OwnEvent>(v).ok().filter(|e| !e.id.is_empty() && e.span().is_some());
+    let events: Vec<OwnEvent> = entries
+        .into_iter()
+        .filter_map(good)
+        .take(MAX_EVENTS)
+        .map(|e| OwnEvent { title: title_of(&e.title), ..e })
+        .collect();
+    let damaged = events.len() < had;
+    Some((events, damaged))
+}
+
+/// The events that read, with [`WRITE`] held. What does not is set aside first. Err: it
+/// could not be, so the file must not be written over.
+fn load(path: &Path) -> (Vec<OwnEvent>, io::Result<()>) {
+    let text = match bytes(path) {
+        Ok(Some(text)) => Some(text),
+        Ok(None) => return (Vec::new(), Ok(())),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => None,
+        Err(e) => {
+            warn!("the owner's own events not read: {e}");
+            return (Vec::new(), Err(e));
+        }
+    };
+    let (events, whole) = match text.as_deref().and_then(parse) {
+        Some((events, false)) => return (events, Ok(())),
+        Some((events, true)) => (events, false),
+        None => (Vec::new(), true),
+    };
+    warn!("{FILE_NAME} does not read, in part or whole: a copy is kept beside it");
+    let mut kept = set_aside(path, whole);
+    if kept.is_ok() && !whole {
+        kept = write(path, &events);
+    }
+    if let Err(e) = &kept {
+        warn!("{FILE_NAME} could not be set aside: {e}");
+    }
+    (events, kept)
+}
+
+fn write(path: &Path, events: &[OwnEvent]) -> io::Result<()> {
+    let body = serde_json::to_vec_pretty(&Kept { events: events.to_vec() })?;
+    crate::private_file::write_atomic(path, &path.with_extension("json.tmp"), &body)
+}
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    WRITE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Something of this calendar did not read and the owner has not [`seen`] to it.
+pub fn unread(path: &Path) -> bool {
+    let _write = lock();
+    load(path).1.is_err() || mark(path).exists()
+}
+
+/// Whether that was noted already: what an owner who changes the calendar now has seen.
+pub fn noted(path: &Path) -> bool {
+    mark(path).exists()
+}
+
+/// The owner has changed the calendar.
+pub fn seen(path: &Path) {
+    let _write = lock();
+    if let Err(e) = std::fs::remove_file(mark(path)) {
+        if e.kind() != io::ErrorKind::NotFound {
+            warn!("the note of an unread calendar file stays: {e}");
+        }
+    }
+}
 /// The ones not over for longer than [`SHOWN_DAYS`], by time.
 pub fn list(path: &Path, now: NaiveDateTime) -> Vec<OwnEvent> {
-    let kept = read(path).unwrap_or_else(|e| {
-        warn!("the owner's own events not read: {e}");
-        Kept::default()
-    });
-    sorted(kept.events, now)
+    let events = {
+        let _write = lock();
+        load(path).0
+    };
+    sorted(events, now)
 }
 
 fn sorted(mut events: Vec<OwnEvent>, now: NaiveDateTime) -> Vec<OwnEvent> {
@@ -156,24 +288,15 @@ pub fn spans(path: &Path, now: NaiveDateTime) -> Vec<Span> {
 }
 
 fn change<T>(path: &Path, now: NaiveDateTime, f: impl FnOnce(&mut Vec<OwnEvent>) -> Result<T, Bad>) -> io::Result<Result<T, Bad>> {
-    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let events = match read(path) {
-        Ok(kept) => kept.events,
-        // Set aside, not written over.
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-            warn!("the owner's own events do not read and are set aside: {e}");
-            std::fs::rename(path, path.with_extension("json.unreadable"))?;
-            Vec::new()
-        }
-        Err(e) => return Err(e),
-    };
+    let _write = lock();
+    let (events, kept) = load(path);
+    kept?;
     let mut events = sorted(events, now);
     let out = match f(&mut events) {
         Ok(out) => out,
         Err(bad) => return Ok(Err(bad)),
     };
-    let body = serde_json::to_vec_pretty(&Kept { events: sorted(events, now) })?;
-    crate::private_file::write_atomic(path, &path.with_extension("json.tmp"), &body)?;
+    write(path, &sorted(events, now))?;
     Ok(Ok(out))
 }
 
@@ -210,8 +333,8 @@ pub fn remove(path: &Path, id: &str, now: NaiveDateTime) -> io::Result<Result<()
 /// The events of a backup (`text`: its file) that are not here come in; the ones that are
 /// here stay as they are.
 pub fn merge(path: &Path, text: &[u8], now: NaiveDateTime) -> io::Result<()> {
-    let kept: Kept = serde_json::from_slice(text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("line {}", e.line())))?;
-    let new: Vec<OwnEvent> = kept.events.into_iter().filter(|e| !e.id.is_empty()).filter_map(|e| e.tidy(now).ok()).collect();
+    let (events, _) = parse(text).ok_or(io::ErrorKind::InvalidData)?;
+    let new: Vec<OwnEvent> = events.into_iter().filter_map(|e| e.tidy(now).ok()).collect();
     if new.is_empty() {
         return Ok(());
     }
@@ -285,7 +408,7 @@ mod tests {
         assert_eq!(title(""), "");
         for letter in ["牙", "é", "👩‍👩‍👧", "ก็"] {
             let long = title(&letter.repeat(TITLE_MAX + 5));
-            assert_eq!(long, letter.repeat(TITLE_MAX), "{letter}");
+            assert_eq!(long, letter.repeat(TITLE_MAX.min(TITLE_BYTES / letter.len())), "{letter}");
         }
     }
 
@@ -324,10 +447,10 @@ mod tests {
 
     #[test]
     fn own_events_of_a_broken_file_are_set_aside_and_never_quoted() {
+        assert!(parse(br#"{"events": "Secret clinic"}"#).is_none());
         let (file, now) = (file(), t("2030-01-07T12:00"));
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, r#"{"events": "Secret clinic"}"#).unwrap();
-        assert!(!read(&file).err().unwrap().to_string().contains("Secret"));
         assert!(list(&file, now).is_empty());
         let kept = put(&file, event("Secret clinic", "2030-01-08T09:00", "2030-01-08T10:00", false), now).unwrap().unwrap();
         assert!(!format!("{kept:?}").contains("Secret"));
