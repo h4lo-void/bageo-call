@@ -2455,7 +2455,7 @@ fn told_it_stays(c: &Call) -> bool {
 fn past_without_a_promise(c: &Call, v: &Value) {
     let tell = v["tell_caller"].as_str().unwrap();
     let said = super::super::check_back_said(&c.s.active(), c.s.reply);
-    assert!(tell.contains("past the deadline") && tell.contains("Promise no answer") && tell.contains("the owner, who decides"), "{tell}");
+    assert!(tell.contains("past the deadline") && tell.contains("Promise no answer") && tell.contains("not decided on this call") && !tell.contains("the owner"), "{tell}");
     assert!(!said.is_empty() && !tell.contains(&said) && !tell.contains('{'), "{tell}");
 }
 

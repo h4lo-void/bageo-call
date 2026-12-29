@@ -381,6 +381,26 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CAL_CHANGE_LOOKED_UP = "en/appointments_cal_change_looked_up";
     EN_APPOINTMENTS_CAL_CHANGE_OPEN_CANCEL = "en/appointments_cal_change_open_cancel";
     EN_APPOINTMENTS_CAL_CHANGE_OPEN_MOVE = "en/appointments_cal_change_open_move";
+    // The same for who answers as the owner, or as one of the people of a shop: nobody
+    // else is spoken of who decides ([`SELF_TEXTS`]).
+    EN_APPOINTMENTS_SELF_RULE = "en/appointments_self_rule";
+    EN_APPOINTMENTS_ASK_NOTE_SELF = "en/appointments_ask_note_self";
+    EN_APPOINTMENTS_CAL_TELL_TAKEN_SELF = "en/appointments_cal_tell_taken_self";
+    EN_APPOINTMENTS_EVERYDAY_TELL_FREE_OWNER_SELF = "en/appointments_everyday_tell_free_owner_self";
+    EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN_SELF = "en/appointments_everyday_tell_taken_self";
+    EN_APPOINTMENTS_EVERYDAY_TELL_WHEN_SELF = "en/appointments_everyday_tell_when_self";
+    EN_APPOINTMENTS_EVERYDAY_TELL_HELD_SELF = "en/appointments_everyday_tell_held_self";
+    EN_APPOINTMENTS_EVERYDAY_ASK_BACK_OWNER_SELF = "en/appointments_everyday_ask_back_owner_self";
+    EN_APPOINTMENTS_EVERYDAY_TELL_PASS_ON_SELF = "en/appointments_everyday_tell_pass_on_self";
+    EN_APPOINTMENTS_EVERYDAY_TELL_NOTED_SELF = "en/appointments_everyday_tell_noted_self";
+    EN_APPOINTMENTS_EVERYDAY_TELL_SEVERAL_SELF = "en/appointments_everyday_tell_several_self";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_NONE_SELF = "en/appointments_cal_change_tell_none_self";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_LATE_SELF = "en/appointments_cal_change_tell_late_self";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_DONE_SELF = "en/appointments_cal_change_tell_not_done_self";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_PAST_DEADLINE_SELF = "en/appointments_cal_change_tell_past_deadline_self";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_NOTED_SELF = "en/appointments_cal_change_tell_noted_self";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_WITHDRAW_SELF = "en/appointments_cal_change_tell_withdraw_self";
+    EN_APPOINTMENTS_CAL_CHANGE_TELL_PASS_ON_SELF = "en/appointments_cal_change_tell_pass_on_self";
     /// What the owner reads of it, and the text to a caller who cancelled.
     ZH_APPOINTMENTS_CAL_CHANGE_OWNER_CANCELLED = "zh-TW/appointments_cal_change_owner_cancelled";
     JA_APPOINTMENTS_CAL_CHANGE_OWNER_CANCELLED = "ja/appointments_cal_change_owner_cancelled";
@@ -504,6 +524,34 @@ crate::prompt_book::prompt_texts! {
     DE_APPOINTMENTS_CAL_CHANGE_SMS_CANCELLED = "de/appointments_cal_change_sms_cancelled";
     PT_APPOINTMENTS_CAL_CHANGE_SMS_CANCELLED = "pt/appointments_cal_change_sms_cancelled";
     EN_APPOINTMENTS_CAL_CHANGE_SMS_CANCELLED = "en/appointments_cal_change_sms_cancelled";
+}
+
+/// What the model is told that speaks of the owner or of passing something on, and the
+/// same for one who answers as the owner themselves: to a caller, those are one person.
+static SELF_TEXTS: [(&crate::prompt_book::Text, &crate::prompt_book::Text); 17] = [
+    (&EN_APPOINTMENTS_ASK_NOTE, &EN_APPOINTMENTS_ASK_NOTE_SELF),
+    (&EN_APPOINTMENTS_CAL_TELL_TAKEN, &EN_APPOINTMENTS_CAL_TELL_TAKEN_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_TELL_FREE_OWNER, &EN_APPOINTMENTS_EVERYDAY_TELL_FREE_OWNER_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN, &EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_TELL_WHEN, &EN_APPOINTMENTS_EVERYDAY_TELL_WHEN_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_TELL_HELD, &EN_APPOINTMENTS_EVERYDAY_TELL_HELD_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_ASK_BACK_OWNER, &EN_APPOINTMENTS_EVERYDAY_ASK_BACK_OWNER_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_TELL_PASS_ON, &EN_APPOINTMENTS_EVERYDAY_TELL_PASS_ON_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_TELL_NOTED, &EN_APPOINTMENTS_EVERYDAY_TELL_NOTED_SELF),
+    (&EN_APPOINTMENTS_EVERYDAY_TELL_SEVERAL, &EN_APPOINTMENTS_EVERYDAY_TELL_SEVERAL_SELF),
+    (&EN_APPOINTMENTS_CAL_CHANGE_TELL_NONE, &EN_APPOINTMENTS_CAL_CHANGE_TELL_NONE_SELF),
+    (&EN_APPOINTMENTS_CAL_CHANGE_TELL_LATE, &EN_APPOINTMENTS_CAL_CHANGE_TELL_LATE_SELF),
+    (&EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_DONE, &EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_DONE_SELF),
+    (&EN_APPOINTMENTS_CAL_CHANGE_TELL_PAST_DEADLINE, &EN_APPOINTMENTS_CAL_CHANGE_TELL_PAST_DEADLINE_SELF),
+    (&EN_APPOINTMENTS_CAL_CHANGE_TELL_NOTED, &EN_APPOINTMENTS_CAL_CHANGE_TELL_NOTED_SELF),
+    (&EN_APPOINTMENTS_CAL_CHANGE_TELL_WITHDRAW, &EN_APPOINTMENTS_CAL_CHANGE_TELL_WITHDRAW_SELF),
+    (&EN_APPOINTMENTS_CAL_CHANGE_TELL_PASS_ON, &EN_APPOINTMENTS_CAL_CHANGE_TELL_PASS_ON_SELF),
+];
+
+/// `text` as who answers the call is to hear it ([`SELF_TEXTS`]).
+fn spoken_as(text: &'static crate::prompt_book::Text, active: &locale::Active) -> &'static crate::prompt_book::Text {
+    let own = SELF_TEXTS.iter().find(|(theirs, _)| std::ptr::eq(*theirs, text)).filter(|_| !active.assistant);
+    own.map_or(text, |(_, own)| own)
 }
 
 /// One text in the languages the AI has wording of its own for (Simplified
@@ -6772,7 +6820,7 @@ impl ApptSession {
                     "phone" => EN_APPOINTMENTS_ASK_PHONE_SAME.get().into_owned(),
                     "people" => EN_APPOINTMENTS_ASK_PEOPLE.get().into_owned(),
                     "purpose" => EN_APPOINTMENTS_ASK_PURPOSE.get().into_owned(),
-                    "note" => EN_APPOINTMENTS_ASK_NOTE.fill(&[("owner", &owner)]),
+                    "note" => spoken_as(&EN_APPOINTMENTS_ASK_NOTE, &active).fill(&[("owner", &owner)]),
                     key => EN_APPOINTMENTS_ASK_CUSTOM.fill(&[("label", &a.shown()), ("key", &key)]),
                 };
                 json!({ "item": a.key, "what": what })
@@ -6964,7 +7012,7 @@ impl ApptSession {
     pub fn prompt_stub(&self) -> String {
         if self.looks_at_calendar() {
             let (stub, rule) = if self.everyday { (&EN_APPOINTMENTS_EVERYDAY_STUB, &EN_APPOINTMENTS_EVERYDAY_RULE) } else { (&EN_APPOINTMENTS_CAL_STUB, &EN_APPOINTMENTS_CAL_RULE) };
-            return stub_of(stub, rule, &self.active()) + &self.change_rule() + &self.not_here_rule() + &self.ask_rule();
+            return stub_of(stub, rule, &self.active()) + &self.change_rule() + &self.not_here_rule() + &self_rule(&self.active()) + &self.ask_rule();
         }
         prompt_stub(self.reply, &self.active()) + &self.ask_rule()
     }
@@ -6985,7 +7033,7 @@ impl ApptSession {
     /// [`Self::prompt_note`] for the prompt of a later session of the call, which
     /// has no [`Self::prompt_stub`]: with all of its rules, however long.
     pub fn session_note(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self.not_here_rule() + &self.change_rule()
+        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self_rule(&self.active()) + &self.not_here_rule() + &self.change_rule()
     }
 
     /// What the prompt says of appointments made before the call; empty unless
@@ -7372,10 +7420,11 @@ impl ApptSession {
         json!({ "reason": OWNER_DECIDES, "tell_caller": self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_PASS_ON) })
     }
 
-    /// `text` with the owner, and how they will get back to the caller.
-    fn with_owner(&self, text: &crate::prompt_book::Text) -> String {
+    /// `text` with the owner, and how they will get back to the caller; for the
+    /// owner themselves in the words for that ([`spoken_as`]).
+    fn with_owner(&self, text: &'static crate::prompt_book::Text) -> String {
         let active = self.active();
-        text.fill(&[("owner", &crate::prompts::owner_label(active.lang, active.caller_owner(active.lang))), ("said", &check_back_said(&active, self.reply))])
+        spoken_as(text, &active).fill(&[("owner", &crate::prompts::owner_label(active.lang, active.caller_owner(active.lang))), ("said", &check_back_said(&active, self.reply))])
     }
 
     /// The caller as times are counted by ([`booking::number_key`]).
@@ -7624,7 +7673,7 @@ impl ApptSession {
             answer["tell_caller"] = json!(EN_APPOINTMENTS_CAL_TELL_HOURS.get());
         } else {
             answer["reason"] = json!("not_available");
-            answer["tell_caller"] = json!(if self.everyday { self.with_owner(&EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN) } else { EN_APPOINTMENTS_CAL_TELL_TAKEN.get().into_owned() });
+            answer["tell_caller"] = json!(self.with_owner(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_TELL_TAKEN } else { &EN_APPOINTMENTS_CAL_TELL_TAKEN }));
         }
         answer
     }
@@ -8460,11 +8509,11 @@ impl ApptSession {
         let Some((a, spoke)) = self.book.to_withdraw(start.as_deref(), talk) else {
             // They may mean one made before this call.
             let tell = if cal.changes {
-                EN_APPOINTMENTS_CAL_CHANGE_TELL_WITHDRAW.get().into_owned()
+                self.with_owner(&EN_APPOINTMENTS_CAL_CHANGE_TELL_WITHDRAW)
             } else if cal.fixed {
                 with_note(&EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_HERE, &self.active())
             } else {
-                EN_APPOINTMENTS_CAL_CHANGE_TELL_PASS_ON.fill(&[("said", &check_back_said(&self.active(), self.reply))])
+                self.with_owner(&EN_APPOINTMENTS_CAL_CHANGE_TELL_PASS_ON)
             };
             return json!({ "error": "nothing_to_withdraw", "tell_caller": tell });
         };
@@ -8916,8 +8965,7 @@ impl ApptSession {
     /// The caller has several, or none any more: the days and times, no more.
     fn which_one(&self, list: &[Prior], talk: &Talk) -> Value {
         if list.is_empty() {
-            let said = check_back_said(&self.active(), self.reply);
-            return json!({ "status": "nothing_to_change", "tell_caller": EN_APPOINTMENTS_CAL_CHANGE_TELL_NONE.fill(&[("said", &said)]) });
+            return json!({ "status": "nothing_to_change", "tell_caller": self.with_owner(&EN_APPOINTMENTS_CAL_CHANGE_TELL_NONE) });
         }
         json!({ "status": "which_one", "appointments": self.times_of(list, talk), "tell_caller": EN_APPOINTMENTS_CAL_CHANGE_TELL_WHICH.get() })
     }
@@ -8959,9 +9007,10 @@ impl ApptSession {
     }
 
     /// `text` with {when} as the time of `prior`.
-    fn about(&self, text: &crate::prompt_book::Text, prior: &Prior, talk: &Talk) -> String {
+    fn about(&self, text: &'static crate::prompt_book::Text, prior: &Prior, talk: &Talk) -> String {
         let when = say_stamp(&prior.appt.start, self.say_lang(talk));
-        text.fill(&[("when", &when), ("said", &check_back_said(&self.active(), self.reply))])
+        let active = self.active();
+        spoken_as(text, &active).fill(&[("when", &when), ("said", &check_back_said(&active, self.reply))])
     }
 
     fn cancelled_answer(&self, start: &str, talk: &Talk) -> Value {
@@ -8999,7 +9048,7 @@ impl ApptSession {
         // One set on this call is not a prior: the deadline does not hold it.
         if self.past_notice(cal, prior) && !dropped.load(Ordering::SeqCst) {
             self.want_cancel_late(cal, prior).await;
-            let tell = format!("{}{}", past_deadline(cal), self.others_named(prior, talk));
+            let tell = format!("{}{}", past_deadline(cal, &self.active()), self.others_named(prior, talk));
             return self.change_answer(json!({ "status": "owner_decides", "cancelled": false }), &prior.appt.start, tell, talk);
         }
         // Counts the times it was said and is not so.
@@ -9412,7 +9461,7 @@ impl ApptSession {
             answer["ask_first"] = json!(true);
         }
         if late {
-            tell = format!("{tell} {}", past_deadline(cal));
+            tell = format!("{tell} {}", past_deadline(cal, &self.active()));
         }
         if !p.confirmed && !let_be && !doubted {
             tell = format!("{tell} {}", EN_APPOINTMENTS_CAL_CHANGE_ASK_BACK.fill(&[("when", &say_stamp(&prior.appt.start, lang)), ("example", &read_back_example(lang, p.span.start))]));
@@ -9446,7 +9495,7 @@ impl ApptSession {
         if !self.pass_word(cal, &text, prior, list).await {
             return json!({ "error": "not_noted" });
         }
-        json!({ "status": "noted", "tell_caller": EN_APPOINTMENTS_CAL_CHANGE_TELL_NOTED.get() })
+        json!({ "status": "noted", "tell_caller": self.with_owner(&EN_APPOINTMENTS_CAL_CHANGE_TELL_NOTED) })
     }
 
     /// `text` is kept with `prior`, the appointment it is about, when that is known,
@@ -9601,9 +9650,9 @@ pub async fn prior_note(rt: &RuntimeSettings, store: &TaskStore, caller_id: &str
 
 /// What to say of a change asked for after the deadline. It promises no answer: while the
 /// owner decides nothing, nothing is sent.
-fn past_deadline(cal: &CallCalendar) -> String {
+fn past_deadline(cal: &CallCalendar, active: &locale::Active) -> String {
     let notice = notice_length(cal.rt.appointment_cancel_notice_minutes);
-    EN_APPOINTMENTS_CAL_CHANGE_TELL_PAST_DEADLINE.fill(&[("notice", &notice)])
+    spoken_as(&EN_APPOINTMENTS_CAL_CHANGE_TELL_PAST_DEADLINE, active).fill(&[("notice", &notice)])
 }
 
 /// `text` with {who} as the caller of `appt`, by name or else `number`, and its time.
@@ -10759,6 +10808,11 @@ fn check_back_said(active: &locale::Active, reply: Reply) -> String {
     EN_APPOINTMENTS_CHECK_BACK_SAID.fill(&[("first", &first), ("how", &how)])
 }
 
+/// For who answers as the owner themselves. Not for a shop, whose people do ask there.
+fn self_rule(active: &locale::Active) -> String {
+    if active.assistant || active.shop_self.is_some() { String::new() } else { EN_APPOINTMENTS_SELF_RULE.get().into_owned() }
+}
+
 /// `text` with what becomes of a wish the call cannot see to.
 fn with_note(text: &crate::prompt_book::Text, active: &locale::Active) -> String {
     let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
@@ -10845,7 +10899,7 @@ fn stub_of(stub: &crate::prompt_book::Text, rule: &crate::prompt_book::Text, act
 
 #[cfg(test)]
 fn calendar_stub(active: &locale::Active) -> String {
-    stub_of(&EN_APPOINTMENTS_CAL_STUB, &EN_APPOINTMENTS_CAL_RULE, active) + &with_note(&EN_APPOINTMENTS_CAL_CHANGE_RULE_NOT_HERE, active)
+    stub_of(&EN_APPOINTMENTS_CAL_STUB, &EN_APPOINTMENTS_CAL_RULE, active) + &with_note(&EN_APPOINTMENTS_CAL_CHANGE_RULE_NOT_HERE, active) + &self_rule(active)
 }
 
 /// Longest [`prompt_note`] (characters). It goes in mid-call, between two
@@ -21399,6 +21453,7 @@ pub(crate) mod calendar_calls {
     mod hangup;
     mod loose_ends;
     mod new_or_moved;
+    mod spoken_as;
 
     pub(crate) const PHONE: &str = "pixel-cal";
     const CALLER: &str = "0912000001";
@@ -25267,7 +25322,7 @@ pub(crate) mod calendar_calls {
                 // Nothing is left, and that is no secret either.
                 let v = manage(&s, "find", json!({})).await;
                 assert_eq!(v["status"], "nothing_to_change", "{v}");
-                assert!(v["tell_caller"].as_str().unwrap().contains("passed on") && !v.to_string().contains("{said}"), "{v}");
+                assert!(v["tell_caller"].as_str().unwrap().contains("written down") && !v.to_string().contains("{said}"), "{v}");
             }
         }
 

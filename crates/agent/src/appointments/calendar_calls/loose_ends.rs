@@ -24,7 +24,7 @@ async fn asks_for(w: &World, caller: &str, start: &str) -> (ApptSession, Vec<Tas
     exchange(&s);
     let v = propose(&s, start, json!({ "confirmed_by_caller": true, "moves_earlier": false })).await;
     assert_eq!((v["status"].as_str(), v.get("held")), (Some("pending_owner_confirmation"), None), "{v}");
-    assert!(v["tell_caller"].as_str().unwrap().contains("gets this time and what it is about"), "the AI says it passes it on, limit or not: {v}");
+    assert!(v["tell_caller"].as_str().unwrap().contains("The time and what it is about are written down"), "the AI says it has noted it, limit or not: {v}");
     let made = w.tasks_of(&s, caller).await;
     (s, made)
 }
