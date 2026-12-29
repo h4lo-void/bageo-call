@@ -679,9 +679,8 @@ fn whole_sentence(said: &str) -> bool {
 /// the language itself, in the core languages' words for it.
 use crate::core_pack::words::lang_lock::LANGUAGE_NAMES;
 
-/// Words that make a language's name a request when they govern it ("speak
-/// English", "hablar español", "Deutsch sprechen"), not when they only share
-/// the sentence ("French toast please", "speak to the Chinese teacher").
+/// Words that make a clause with a language's name in it a request: speak,
+/// talk, please, switch, understand…, in the core languages and a few others.
 use crate::core_pack::words::lang_lock::REQUEST_WORDS;
 
 /// The word before a language's name that asks for it: "in English", "en
@@ -723,11 +722,8 @@ use crate::core_pack::words::lang_lock::REQUEST_CUES;
 /// "English, please", 「可以講中文嗎」, 「英語でお願いします」, 「영어로 해 주세요」,
 /// "¿Habla español?"); a name with a "not" of its own is not asked for ("I
 /// don't speak Chinese" asks for nothing, "I don't speak Chinese can you speak
-/// English" for English). A name that only describes something else (a French
-/// toast, a Chinese teacher, a class taught in English) is not asked for either:
-/// the name has to be what the caller asked to speak, not a word in the same
-/// sentence. The last such clause counts. A turn that is only a language's name
-/// ("English?", 「中文。」) asks for it too.
+/// English" for English). The last such clause counts. A turn that
+/// is only a language's name ("English?", 「中文。」) asks for it too.
 pub fn asks_for_language(said: &str) -> Option<Lang> {
     let said = said.replace('’', "'").to_lowercase();
     let short_turn = words_or_letters(&said) <= 3;
@@ -837,265 +833,100 @@ fn cjk_name_spans(clause: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// A request word that governs a language name beside it. A polite particle
-/// ("please", "favor", "bitte") does not: it asks only right after the name.
-fn governs_name(word: &str) -> bool {
-    REQUEST_WORDS.contains(&word) && !ASK_AFTER_WORDS.contains(&word)
-}
-
-/// One word that may sit between a governing verb and the name ("switch to
-/// English", "hablar el español"). "the" does not: "the Chinese teacher".
-const BEFORE_PARTICLE: &[&str] = &["to", "a", "al", "el", "la", "le", "zu", "ao", "na"];
-
-/// A noun right after a language's name, in Latin letters: the name describes
-/// that thing. Chinese, Japanese and Korean nouns are matched as a prefix.
-const FOLLOW_NOUN: &[&str] = &[
-    "toast", "teacher", "teachers", "class", "classes", "lesson", "lessons", "menu", "menus", "department", "supplier",
-    "invoice", "course", "courses", "school", "name", "names", "version", "curry", "coffee", "guide", "tutor",
-];
-const FOLLOW_NOUN_CJK: &[&str] = &[
-    "老師", "老师", "教師", "教师", "名字", "姓名", "菜單", "菜单", "課", "课", "課程", "课程", "版", "導遊", "导游", "表格", "履歷", "履历",
-    "咖啡", "吐司", "先生", "授業", "メニュー", "선생님", "메뉴", "클래스",
+/// Words that may follow a language's name when it is what they ask to hear
+/// ("English with me", "English if possible"). Anything else after a name that no
+/// verb of speaking goes with is a thing it describes ("the Chinese teacher").
+const AFTER_ASKED: &[&str] = &[
+    "please", "with", "to", "for", "because", "instead", "so", "and", "or", "if", "now", "then", "but", "here", "is", "would", "can", "could", "will",
+    "do", "me", "you", "i", "we", "thanks", "thank", "maybe", "por", "favor", "conmigo", "si", "y", "o", "pero", "puede", "s'il", "s", "avec", "si", "et",
+    "ou", "mais", "bitte", "mit", "und", "oder", "aber", "wenn", "reden", "comigo", "com", "se", "e", "ou", "mas", "per", "được", "không", "nhé", "ya", "saja",
 ];
 
-/// `after` a name starts with a noun (or 「的」): the name describes that thing.
-fn modifies_follower(after: &str) -> bool {
-    let after = after.trim_start();
-    if after.starts_with('的') || FOLLOW_NOUN_CJK.iter().any(|n| after.starts_with(n)) {
-        return true;
-    }
-    let word = after.split(|c: char| !(c.is_alphabetic() || c == '\'')).find(|w| !w.is_empty()).unwrap_or("");
-    FOLLOW_NOUN.contains(&word)
-}
+/// "Class of Spanish, please": the thing before the name is what they want.
+const OF_WORDS: &[&str] = &["of", "de", "del", "du", "di", "da", "do", "von"];
 
-fn edge_word(text: &str, last: bool) -> &str {
-    let mut words = text.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty());
-    if last { words.next_back().unwrap_or("") } else { words.next().unwrap_or("") }
-}
-
-/// The governing verb sits on the name at `words[at]`: right before it, one
-/// particle before it, or right after it. A "not" that did not refuse the name
-/// may sit between ("parlez pas anglais").
-fn verb_on_name(words: &[&str], at: usize, extra: usize) -> bool {
-    let next = words.get(at + extra + 1).copied().unwrap_or("");
-    if governs_name(next) {
-        return true;
-    }
-    let Some(mut i) = at.checked_sub(1) else { return false };
-    if NEGATION_WORDS.contains(&words[i]) {
-        let Some(j) = i.checked_sub(1) else { return false };
-        i = j;
-    }
-    governs_name(words[i])
-        || REQUEST_BEFORE.contains(&words[i])
-        || (BEFORE_PARTICLE.contains(&words[i]) && i.checked_sub(1).is_some_and(|j| governs_name(words[j])))
-}
-
-/// "of" / "de" before a name: the name describes the thing before it
-/// ("clase de español"), even when "please" follows.
-const DESCRIBES: &[&str] = &["de", "of", "del", "du", "des", "von", "di", "da", "van", "the", "a", "an"];
-
-fn ask_after_name(words: &[&str], at: usize, extra: usize) -> bool {
-    let next = words.get(at + extra + 1).copied().unwrap_or("");
-    let please = ASK_AFTER_WORDS.contains(&next) || (next == "por" && words.get(at + extra + 2).copied() == Some("favor"));
-    if !please {
+/// The name at `words[at]` (`len` words) only describes something: no verb of
+/// speaking or "in" stands right before it, and a thing follows it, or it is what
+/// something else is of.
+fn latin_mention(words: &[&str], at: usize, len: usize) -> bool {
+    let polite = |w: &str| ASK_AFTER_WORDS.contains(&w);
+    let speaks = |w: &str| REQUEST_WORDS.contains(&w) && !polite(w);
+    let before = at.checked_sub(1).map(|i| words[i]);
+    let next = words.get(at + len).copied();
+    if before.is_some_and(|w| speaks(w) || REQUEST_BEFORE.contains(&w)) || next.is_some_and(|w| REQUEST_WORDS.contains(&w) && !polite(w)) {
         return false;
     }
-    let prev = at.checked_sub(1).map(|i| words[i]).unwrap_or("");
-    !DESCRIBES.contains(&prev)
-}
-
-/// "do English" / "I'd prefer English": the name is what they asked for, when
-/// nothing else follows it. "do the English test" describes a thing.
-fn do_or_prefer(words: &[&str], at: usize, extra: usize, question: bool) -> bool {
-    let prev = at.checked_sub(1).map(|i| words[i]).unwrap_or("");
-    let next = words.get(at + extra + 1).copied().unwrap_or("");
-    if modifies_follower(next) || DESCRIBES.contains(&prev) {
-        return false;
+    match next {
+        Some(w) if !AFTER_ASKED.contains(&w) => true,
+        _ => before.is_some_and(|w| OF_WORDS.contains(&w)) && !words.iter().any(|w| speaks(w)),
     }
-    if matches!(prev, "prefer" | "rather") {
-        return true;
-    }
-    matches!(prev, "do" | "does") && (question || words.iter().any(|w| matches!(*w, "can" | "could" | "please")))
 }
 
-/// A name of Latin or Cyrillic words is what the caller asked to speak.
-fn latin_name_asked(words: &[&str], at: usize, extra: usize, question: bool, short_turn: bool) -> bool {
-    let next = words.get(at + extra + 1).copied().unwrap_or("");
-    if modifies_follower(next) {
-        return false;
-    }
-    let bare = (question && words.len() <= 3 + extra) || (short_turn && words.len() <= 2 + extra);
-    bare || verb_on_name(words, at, extra) || ask_after_name(words, at, extra) || do_or_prefer(words, at, extra, question)
-}
-
-fn strip_adverbs(s: &str) -> &str {
-    let mut s = s;
-    while let Some(c) = s.chars().next_back() {
-        if matches!(c, '也' | '都' | '還' | '还' | '真' | '很' | '只' | '才' | '又') {
-            s = &s[..s.len() - c.len_utf8()];
-        } else {
-            break;
-        }
-    }
-    s
-}
-
-/// 「跟我講」「和我說」address the listener. 「老師跟我講」does not.
-fn strip_with_me(s: &str) -> &str {
-    for tail in ["跟我", "和我", "跟您", "和您", "跟你", "和你"] {
-        if let Some(rest) = s.strip_suffix(tail) {
-            return rest;
-        }
-    }
-    s
-}
-
-/// 「說／講／會／用」right before a name asks the listener to use it. 「老師會說」
-/// and 「是用」do not: that is someone else, or a thing done in that language.
-fn weak_before_asks(before: &str) -> bool {
-    let Some(marker) = WEAK_BEFORE.iter().copied().find(|m| before.ends_with(m)) else { return false };
-    let head = strip_with_me(&before[..before.len() - marker.len()]);
-    let (subject, ability) = if head.ends_with('會') || head.ends_with('会') {
-        let cut = if head.ends_with('會') { '會' } else { '会' };
-        (&head[..head.len() - cut.len_utf8()], true)
-    } else {
-        (head, marker == "會" || marker == "会")
-    };
-    let prev = strip_adverbs(subject).chars().next_back();
-    if ability {
-        return matches!(prev, None | Some('你' | '您' | '妳'));
-    }
-    matches!(prev, None | Some('你' | '您' | '妳' | '以' | '請' | '请' | '能' | '要' | '想' | '可' | '幫' | '帮' | '再' | '就' | '來' | '来' | '給' | '给'))
-}
-
-/// Characters after a name that are a question, not a thing the name describes.
-fn cjk_request_tail(after: &str) -> bool {
-    matches!(
-        after.trim_start().chars().next(),
-        Some('嗎' | '吗' | '呢' | '吧' | '啊' | '呀' | '喔' | '哦' | '嘛' | '？' | '?' | '。' | '，' | '、' | '！' | '!')
-    )
-}
-
-/// Speaking to the caller in that language (「用英文溝通」), not a class or a
-/// form (「用英文上課」「用英文寫」).
-const TALK_IN: &[&str] = &[
-    "溝通", "沟通", "交談", "交谈", "對話", "对话", "交流", "回答", "回覆", "回复", "回應", "回应", "聊",
+/// Right after a name in Chinese letters: what the name describes, or what is done in
+/// that language that is no talk with the caller.
+const CJK_THINGS: &[&str] = &[
+    "的", "課", "课", "老師", "老师", "教師", "教师", "先生", "班", "版", "菜單", "菜单", "名字", "姓名", "導遊", "导游", "上課", "上课", "授課", "授课", "教學", "教学",
+    "教", "寫", "写", "填", "考試", "考试", "メニュー", "の先生", "のメニュー", "の授業",
+];
+/// Put into that language, right before the name.
+const CJK_INTO: &[&str] = &["翻成", "翻譯成", "翻译成", "翻到", "寫成", "写成"];
+/// Somebody else who speaks it.
+const CJK_OTHERS: &[&str] = &[
+    "老師", "老师", "教練", "教练", "店員", "店员", "員工", "员工", "同事", "醫生", "医生", "他", "她", "他們", "她們", "他们", "她们", "孩子", "小孩", "女兒", "女儿", "兒子", "儿子",
 ];
 
-/// Another verb or noun follows the name (「用英文上課」, 「韓文的導遊」).
-fn cjk_content_follows(after: &str) -> bool {
+/// The same for a name in Chinese, Japanese, Korean or Thai letters, by what is
+/// around it.
+fn cjk_mention(before: &str, after: &str) -> bool {
     let after = after.trim_start();
-    let Some(c) = after.chars().next() else { return false };
-    if cjk_request_tail(after) || after.starts_with("好不好") || TALK_IN.iter().any(|v| after.starts_with(v)) {
-        return false;
-    }
-    if STRONG_AFTER.iter().any(|m| after.starts_with(m.trim())) || WEAK_AFTER.iter().any(|m| after.starts_with(m.trim())) {
-        return false;
-    }
-    c.is_alphabetic()
-}
-
-/// 「講英文啦」: only a softening particle after a speak-word.
-fn particle_only(after: &str) -> bool {
-    let after = after.trim();
-    !after.is_empty() && after.chars().all(|c| matches!(c, '啦' | '吧' | '啊' | '呀' | '喔' | '哦' | '嘛' | '呢' | '了' | '。' | '！' | '!'))
-}
-
-/// 「換英文」「换成日文」asks to switch, unless a noun follows (「換英文課」).
-fn switch_before(before: &str) -> bool {
-    let before = before.trim_end();
-    before.ends_with('換') || before.ends_with('换') || before.ends_with("換成") || before.ends_with("换成")
-}
-
-/// 「〜로」asks to speak that language (「영어로 말해 주세요」), not to fetch a
-/// thing written in it (「영어로 된 메뉴」).
-fn korean_in_asks(rest: &str) -> bool {
-    let rest = rest.trim_start();
-    if rest.is_empty()
-        || rest.starts_with(['?', '요'])
-        || rest.starts_with("말")
-        || rest.starts_with("해")
-        || rest.starts_with("얘기")
-        || rest.starts_with("이야기")
-        || rest.starts_with("부탁")
-        || rest.starts_with("해주")
-        || rest.starts_with("해 주")
-    {
+    if CJK_THINGS.iter().any(|w| after.starts_with(w)) || CJK_INTO.iter().any(|w| before.ends_with(w)) {
         return true;
     }
-    // 「통화할」「설명해」「대화할」ask. 「설명된」「된」describe a thing.
-    let Some(stem) = ["통화", "설명", "대화"].iter().find(|s| rest.starts_with(*s)) else { return false };
-    let tail = rest[stem.len()..].trim_start();
-    if tail.starts_with("된") || tail.starts_with("서") {
-        return false;
+    // 「老師會說日文嗎」, 「老師跟我講英文嗎」.
+    let mut who = before;
+    for w in ["說", "说", "講", "讲", "用", "會", "会", "跟我", "和我", "都", "也"] {
+        who = who.strip_suffix(w).unwrap_or(who);
     }
-    tail.is_empty()
-        || tail.starts_with("해")
-        || tail.starts_with("할")
-        || tail.starts_with("부탁")
-        || tail.starts_with("좀")
-        || tail.starts_with("주")
-        || tail.starts_with("요")
-        || tail.starts_with('?')
+    if who.len() < before.len() && CJK_OTHERS.iter().any(|w| who.ends_with(w)) {
+        return true;
+    }
+    // 「日本語で話している先生」, 「영어로 된 메뉴」.
+    if ["で話している", "で話してる", "で話していた", "でしゃべっている"].iter().any(|w| after.starts_with(w)) {
+        return true;
+    }
+    let made = after.strip_prefix("으로").or_else(|| after.strip_prefix('로')).map(str::trim_start);
+    made.is_some_and(|rest| ["된", "되어", "쓴", "쓰인", "적힌", "만든", "설명된", "수업"].iter().any(|w| rest.starts_with(w)))
 }
 
-/// A weak marker after the name is a request. 「嗎」alone is one only when the
-/// clause is the name ("中文嗎"), not "翻成英文嗎".
-fn weak_after_asks(after: &str, clause: &str, name: &str) -> bool {
-    let Some(marker) = WEAK_AFTER.iter().copied().find(|m| after.starts_with(m)) else { return false };
-    let token = marker.trim();
-    if token == "嗎" || token == "吗" {
-        return words_or_letters(clause) <= words_or_letters(name) + 2;
+/// Plain requests in words the lists do not have, with nothing left after the name:
+/// "Can you do English?", 「換英文」, 「講英文啦」, 「英語にしてください」.
+fn asks_in_other_words(before: &str, after: &str, latin: Option<(&[&str], usize, usize)>) -> bool {
+    if let Some((words, at, len)) = latin {
+        let last = words[at + len..].iter().all(|w| ASK_AFTER_WORDS.contains(w) || *w == "instead");
+        return last && at.checked_sub(1).is_some_and(|i| matches!(words[i], "do" | "prefer"));
     }
-    if token == "로" || token == "으로" {
-        return korean_in_asks(&after[marker.len()..]);
+    let bare = |s: &str| s.chars().all(|c| !c.is_alphabetic() || "啦吧喔哦好了嗎吗".contains(c));
+    let changed = ["換成", "换成", "換", "换"].iter().find_map(|w| before.strip_suffix(w));
+    if changed.is_some_and(|rest| matches!(rest.trim(), "" | "請" | "请" | "可以" | "能不能")) && bare(after) {
+        return true;
     }
-    true
-}
-
-/// 「で話している先生」describes someone. 「で話してもらえますか」asks.
-fn ja_ongoing(after: &str) -> bool {
+    if matches!(before.trim(), "講" | "讲" | "說" | "说" | "用") && after.trim_start().starts_with(['啦', '吧']) && bare(after) {
+        return true;
+    }
     let after = after.trim_start();
-    let Some(rest) = after.strip_prefix("で話").or_else(|| after.strip_prefix("でしゃべ")) else { return false };
-    rest.starts_with("している") || rest.starts_with("してる") || rest.starts_with("していた")
-}
-
-/// 「英語で対応してもらえますか」「英語にしてください」ask to be answered in it.
-/// 「で対応している先生」describes someone.
-fn ja_in_language(after: &str) -> bool {
-    let after = after.trim_start();
-    if let Some(rest) = after.strip_prefix("で対応") {
-        return rest.starts_with("して") && !rest.starts_with("している") && !rest.starts_with("してる") && !rest.starts_with("していた");
-    }
-    let Some(rest) = after.strip_prefix("にして") else { return false };
-    rest.is_empty()
-        || rest.starts_with("ください")
-        || rest.starts_with("くれ")
-        || rest.starts_with("もらえ")
-        || rest.starts_with("欲しい")
-        || rest.starts_with("ほしい")
-        || rest.starts_with("お願い")
-        || rest.starts_with(['?', '？'])
-}
-
-/// A Latin request word governs a name in Chinese letters ("speak 中文", "中文 please").
-fn latin_touches(before: &str, after: &str) -> bool {
-    let prev = edge_word(before, true);
-    let next = edge_word(after, false);
-    governs_name(prev) || REQUEST_BEFORE.contains(&prev) || ASK_AFTER_WORDS.contains(&prev) || ASK_AFTER_WORDS.contains(&next) || governs_name(next)
+    after.strip_prefix("で対応して").or_else(|| after.strip_prefix("にして")).is_some_and(|rest| ["くださ", "もらえ", "いただけ", "ほしい"].iter().any(|w| rest.starts_with(w)))
 }
 
 /// The language code a clause (lower case) asks for. A "not" counts for the
 /// name it goes with only: in 「我不會講中文可以講英文嗎」 or "I don't speak
-/// Chinese can you speak English", English is asked for. A name that describes
-/// something else is not asked for.
+/// Chinese can you speak English", English is asked for.
 fn clause_asks(clause: &str, short_turn: bool) -> Option<&'static str> {
     let words: Vec<&str> = clause
         .split(|c: char| !(c.is_alphabetic() || c == '\''))
         .filter(|w| !w.is_empty())
         .collect();
     let question = clause.trim_end().ends_with(['?', '？']);
+    let request_word = words.iter().any(|w| REQUEST_WORDS.contains(w));
     let cue = question || REQUEST_CUES.iter().any(|m| clause.contains(*m));
     let spans = cjk_name_spans(clause);
     for (code, names) in *LANGUAGE_NAMES {
@@ -1120,10 +951,12 @@ fn clause_asks(clause: &str, short_turn: bool) -> Option<&'static str> {
                 }) {
                     continue;
                 }
-                // The name has to be what was asked for ("speak English", "in
-                // English", "English please"), not a word that shares the sentence
-                // with please, speak or talk ("French toast please").
-                latin_name_asked(&words, at, extra, question, short_turn)
+                let asks = request_word
+                    || (at > 0 && REQUEST_BEFORE.contains(&words[at - 1]))
+                    || (question && words.len() <= 3 + extra)
+                    || (short_turn && words.len() <= 2 + extra);
+                let len = name_words.len();
+                (asks && !latin_mention(&words, at, len)) || asks_in_other_words("", "", Some((words.as_slice(), at, len)))
             } else {
                 let Some(at) = clause.find(name) else { continue };
                 let end = at + name.len();
@@ -1153,22 +986,16 @@ fn clause_asks(clause: &str, short_turn: bool) -> Option<&'static str> {
                     continue;
                 }
                 let cue = cue || a_not_a || polite;
-                let short = (question && words_or_letters(clause) <= words_or_letters(name) + 2)
+                let asks = request_word
+                    || polite_ask
+                    || STRONG_BEFORE.iter().any(|m| before.ends_with(*m))
+                    || STRONG_AFTER.iter().any(|m| after.starts_with(*m))
+                    || (cue
+                        && (WEAK_BEFORE.iter().any(|m| before.ends_with(*m))
+                            || WEAK_AFTER.iter().any(|m| after.starts_with(*m))))
+                    || (question && words_or_letters(clause) <= words_or_letters(name) + 2)
                     || (short_turn && clause.chars().filter(|c| c.is_alphabetic()).count() <= name.chars().count());
-                // 「用英文上課」「老師會說日文」「翻成英文嗎」name the language of
-                // something else. 「請用日文」「可以說英文嗎」ask for it.
-                !modifies_follower(after)
-                    && (a_not_a
-                        || polite_ask
-                        || STRONG_BEFORE.iter().any(|m| before.ends_with(*m))
-                        || switch_before(before)
-                        || (STRONG_AFTER.iter().any(|m| after.starts_with(*m)) && !ja_ongoing(after))
-                        || ja_in_language(after)
-                        || latin_touches(before, after)
-                        || (cue && weak_before_asks(before) && !cjk_content_follows(after))
-                        || (weak_before_asks(before) && particle_only(after))
-                        || (cue && weak_after_asks(after, clause, name))
-                        || short)
+                (asks && !cjk_mention(before, after)) || asks_in_other_words(before, after, None)
             };
             if asked {
                 return Some(code);
@@ -3419,5 +3246,38 @@ mod mention_is_not_a_request {
         assert_eq!(zh.caller_turn("可以用英文溝通嗎"), Some(Spoken::Lang(Lang::En)));
         let mut ko = CallLanguage::new(Lang::Ko, Lang::Ko);
         assert_eq!(ko.caller_turn("영어로 통화할 수 있을까요?"), Some(Spoken::Lang(Lang::En)));
+    }
+
+    /// What a second reader tried on the way here: asked for before this was narrowed,
+    /// and still asked for; and things that only have the name in them.
+    #[test]
+    fn nothing_that_asked_before_stops_asking() {
+        for (said, want) in [
+            ("拜託講英文", Lang::En),
+            ("可以英文嗎", Lang::En),
+            ("用英文跟我說好嗎", Lang::En),
+            ("你們會說英文嗎", Lang::En),
+            ("有人會說英文嗎", Lang::En),
+            ("Could we switch over to English?", Lang::En),
+            ("Can you speak English slowly please?", Lang::En),
+            ("영어로 바꿔 주세요", Lang::En),
+            ("영어로 안내해 주세요", Lang::En),
+            ("영어로 대답해 주세요", Lang::En),
+            ("¿Podemos hablar en inglés?", Lang::En),
+        ] {
+            assert!(wants(asks_for_language(said), want), "{said}: {:?}", asks_for_language(said));
+        }
+        for said in [
+            "Do you do English breakfast?",
+            "I prefer English tea",
+            "Do the kids prefer English or math?",
+            "先生は英語で対応してくれました",
+            "英語にしてくれた書類を送ります",
+            "你們有會講英文的老師嗎",
+            "영어로 수업하나요?",
+            "Quisiera una clase de inglés, por favor",
+        ] {
+            assert_eq!(asks_for_language(said), None, "{said}");
+        }
     }
 }

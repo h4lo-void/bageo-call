@@ -432,112 +432,31 @@ pub fn is_hold_line(ai_said: &str) -> bool {
 }
 
 /// [is_hold_line] with only the wordings that ask the caller not to hang up or to
-/// stay on the line ("hold on", "ちょっと待って" also say "one moment" in passing).
-/// A strong line dials unless the same sentence is looking something up; see
-/// [`should_start_urgent_dial`].
+/// stay on the line ("hold on", "ちょっと待って" also say "one moment" in passing):
+/// what counts before the caller's words named an emergency.
 pub fn is_strong_hold_line(ai_said: &str) -> bool {
     hold_cues(true, ai_said)
 }
 
-/// The AI said it is reaching the owner now (the assistant's transfer line,
-/// 「我現在幫你打給他」/ "I'm calling him for you"), not that it will call the
-/// caller back later.
-pub fn says_will_reach_owner(ai_said: &str) -> bool {
-    use crate::core_pack::words::urgent_call::REACH_OWNER_CUES;
-    static FOLDED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    let cues = FOLDED.get_or_init(|| REACH_OWNER_CUES.iter().map(|c| crate::urgency::fold_compact(c)).filter(|c| !c.is_empty()).collect());
-    let said = crate::urgency::fold_compact(ai_said);
-    cues.iter().any(|c| said.contains(c.as_str()))
-}
-
-/// The same sentence is looking something up or checking a calendar, in any of
-/// the nine languages. A bare "check" is not enough: "I'll check on him" can
-/// be the transfer. These are the lookup phrases ("check the calendar",
-/// 「查一下」「確認一下」「看一下」「確認します」).
-const LOOKUP_CUES: &[&str] = &[
-    "check the", "check a", "checking", "look up", "looking up", "while i check", "let me check", "i'll check", "calendar",
-    "查一下", "帮您查", "帮你查", "确认一下", "看一下", "行事历", "日历", "查资料", "查一下资料",
-    "確認します", "確認して", "調べ", "カレンダー", "予定を", "スケジュール",
-    "확인", "달력", "일정", "조회",
-    "calendario", "consultar", "consultando", "reviso", "agenda", "verificar",
-    "calendrier", "je verifie", "je vérifie", "je regarde",
-    "kalender", "nachsehen", "ich schaue", "ich prüfe",
-    "verificar a agenda", "conferir",
+/// The calendar, a booking or a free time, in the nine languages, folded when compared.
+const CALENDAR_WORDS: &[&str] = &[
+    "行事曆", "日曆", "行程", "預約", "空檔", "時段", "calendar", "schedule", "booking", "appointment", "availability", "カレンダー", "予定", "予約", "スケジュール",
+    "달력", "캘린더", "일정", "예약", "calendario", "agenda", "calendrier", "kalender",
 ];
 
-fn looks_like_lookup(ai_said: &str) -> bool {
-    let said = crate::urgency::fold_compact(ai_said);
-    LOOKUP_CUES.iter().any(|c| {
-        let cue = crate::urgency::fold_compact(c);
-        !cue.is_empty() && said.contains(cue.as_str())
-    })
-}
-
-/// "I'm calling Alex for you" / 「去叫他」 / "Alexに電話" / "llamo a Alex": a name
-/// sits in the phrase, so a fixed cue misses it.
-fn has_folded(said: &str, cue: &str) -> bool {
-    let cue = crate::urgency::fold_compact(cue);
-    !cue.is_empty() && said.contains(&cue)
-}
-
-fn reaches_named_owner(ai_said: &str) -> bool {
-    let said = crate::urgency::fold_compact(ai_said);
-    if english_calling_named(&said) {
-        return true;
-    }
-    if has_folded(&said, "去叫他") || has_folded(&said, "马上去叫") || has_folded(&said, "马上叫他") {
-        return true;
-    }
-    let dial = crate::urgency::fold_compact("打给");
-    if let Some(i) = said.find(&dial) {
-        let after = &said[i + dial.len()..];
-        if !after.is_empty() && !after.starts_with('你') && !after.starts_with('您') {
-            return true;
-        }
-    }
-    // Folded like the utterance: 電話 becomes 电话, so the cue is folded too.
-    ["に電話", "を呼び出", "におつなぎ", "につなぎ", "에게전화", "께전화", "한테전화", "에게연결", "llamoa", "llamandoa", "llamara", "jappelle"]
-        .iter()
-        .any(|c| has_folded(&said, c))
-}
-
-fn english_calling_named(folded: &str) -> bool {
-    for verb in ["calling", "call"] {
-        let mut from = 0;
-        while let Some(rel) = folded[from..].find(verb) {
-            let i = from + rel;
-            let after = &folded[i + verb.len()..];
-            if let Some(j) = after.find("foryou") {
-                let gap = &after[..j];
-                let n = gap.chars().count();
-                if (1..=20).contains(&n) && gap.chars().all(|c| c.is_ascii_alphanumeric()) && !gap.starts_with("you") && gap != "back" {
-                    return true;
-                }
-            }
-            from = i + verb.len();
-            if from >= folded.len() {
-                break;
-            }
-        }
-    }
-    false
-}
-
-/// Whether the AI's latest words should start dialing the owner.
-///
-/// A strong "don't hang up" / "please hold" / 「先不要掛」 dials, even when the
-/// urgency keywords missed the caller: missing a real emergency is worse than
-/// one extra dial. The exception is the same sentence looking something up
-/// (a calendar, 「查一下」「確認します」). "I'm calling Alex for you" counts
-/// too, with the name in the middle.
+/// The AI's words `ai_said` are its hold-on line, and the owner is called. Once the caller
+/// has named an emergency any wording of it is; before that only one that asks them not to
+/// hang up, unless it is about looking at the calendar. Looking for the owner ("let me check
+/// if he's there, don't hang up") is no such thing: rather one call too many than an
+/// emergency missed.
 pub fn should_start_urgent_dial(caller_urgent: bool, ai_said: &str) -> bool {
-    if looks_like_lookup(ai_said) {
-        return false;
+    if caller_urgent {
+        return is_hold_line(ai_said);
     }
-    if is_strong_hold_line(ai_said) || says_will_reach_owner(ai_said) || reaches_named_owner(ai_said) {
-        return true;
-    }
-    caller_urgent && is_hold_line(ai_said)
+    static FOLDED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let calendar = FOLDED.get_or_init(|| CALENDAR_WORDS.iter().map(|w| crate::urgency::fold_compact(w)).collect());
+    let said = crate::urgency::fold_compact(ai_said);
+    is_strong_hold_line(ai_said) && !calendar.iter().any(|w| said.contains(w.as_str()))
 }
 
 use crate::core_pack::words::urgent_call::{HOLD_CUES_STRONG, HOLD_CUES_WEAK};
@@ -1781,97 +1700,44 @@ mod tests {
         assert!(!is_hold_line("Sure, what is this about?"));
     }
 
-    /// A strong "don't hang up" dials even when the urgency keywords missed the
-    /// caller. The same sentence looking something up does not. A weak "one
-    /// moment" still does not, unless the caller was already urgent.
+    /// "Please hold while I check the calendar" calls nobody. Every other line that asks the
+    /// caller not to hang up does, as before, whether or not their words named an emergency.
     #[test]
-    fn a_customer_service_hold_does_not_dial_the_owner_by_itself() {
+    fn only_a_look_at_the_calendar_keeps_a_hold_on_line_from_calling_the_owner() {
         for said in [
             "Please hold while I check the calendar.",
-            "請不要掛斷，我幫您查一下",
             "請不要掛斷，我幫您查一下行事曆",
-            "請稍候，我幫您確認一下行事曆",
-            "好的請稍等，我看一下。",
-            "One moment please.",
-            "One second, let me look up the calendar.",
+            "先不要掛，我看一下那天的預約",
             "切らないで、予定を確認します。",
             "끊지 마세요, 일정을 확인하고 있어요.",
             "No cuelgue, estoy consultando el calendario.",
-        ] {
-            assert!(!should_start_urgent_dial(false, said), "a lookup must not dial: {said}");
-        }
-        // Strong hold with no lookup dials. Missing a real emergency is worse.
-        for said in [
-            "Okay, hold on a moment, don't hang up.",
-            "Please stay on the line.",
-            "好，你等一下，先不要掛。",
-            "少々そのままお待ちください",
-        ] {
-            assert!(should_start_urgent_dial(false, said), "a strong hold with no lookup still dials: {said}");
-        }
-        let calm = "Want to grab lunch tomorrow?";
-        assert!(!crate::urgency::is_urgent(calm));
-        assert!(!should_start_urgent_dial(crate::urgency::is_urgent(calm), "Please hold while I check the calendar."));
-
-        for (caller, ai) in [
-            ("我是他姐姐，我爸爸剛被送急診，請馬上找他。", "我現在幫你打給他，請先不要掛。"),
-            ("我是他表哥，我妈妈刚被送去急诊，请马上找他。", "我现在帮你打给他，请先不要挂。"),
-            ("This is his sister, our dad was just taken to the hospital, I need to reach him right now.", "I'm calling him for you now, please don't hang up."),
-            ("This is his sister, our dad was just taken to the hospital, I need to reach him right now.", "Okay, hold on a moment, don't hang up."),
-            ("父が病院に運ばれました、本人と話したいです。", "今おつなぎします、電話を切らないでください。"),
-            ("긴급한 일이에요, 본인과 통화해야 해요.", "지금 연결해 드릴게요, 끊지 마세요."),
-            ("Es una emergencia, por favor comuníquelo ahora mismo.", "Ahora mismo le llamo, por favor no cuelgue."),
-            ("C'est urgent, passez-le-moi tout de suite.", "Je l'appelle tout de suite, ne raccrochez pas."),
-            ("Es ist ein Notfall, bitte verbinden Sie mich.", "Ich rufe ihn jetzt an, bitte legen Sie nicht auf."),
-            ("É uma emergência, por favor chame-o.", "Vou ligar para ele agora, por favor não desligue."),
-        ] {
-            assert!(crate::urgency::is_urgent(caller), "the matter is urgent: {caller}");
-            assert!(should_start_urgent_dial(true, ai), "urgent caller and a transfer line still dials: {ai}");
-        }
-        assert!(should_start_urgent_dial(false, "I'm calling him for you now, please don't hang up."));
-        assert!(should_start_urgent_dial(false, "我現在幫你打給他，請先不要掛。"));
-        assert!(!should_start_urgent_dial(true, "Sure, what is it about?"));
-    }
-
-    /// Keywords miss these emergencies. The AI's prescribed hold line, and
-    /// "I'm calling Alex", still dial. Three unlisted cousins of each kind are
-    /// here so the rule is not a list of sentences.
-    #[test]
-    fn a_missed_emergency_still_dials_unless_the_line_is_a_lookup() {
-        for caller in [
-            "他媽媽跌倒頭一直流血，拜託找他",
-            "His mum fell down the stairs and can't get up",
-            "The school here, his daughter is hurt badly",
-        ] {
-            assert!(!crate::urgency::is_urgent(caller), "keywords miss this emergency: {caller}");
-        }
-        for said in [
-            "好，你等一下，先不要掛。",
-            "Okay, hold on a moment, don't hang up.",
-            "Okay, I'm calling Alex for you now.",
-            "好的，我馬上去叫他，你先別掛電話",
-            "今からAlexに電話します。",
-            "지금 Alex에게 전화할게요.",
-            "Ahora mismo llamo a Alex.",
-            // Unlisted, same kind.
-            "I'll call Sam for you right now, don't go anywhere.",
-            "Samにすぐ電話します、切らないで。",
-            "Voy a llamar a Alex ahora, no cuelgue.",
-            "J'appelle Alex tout de suite.",
-            "Bitte nicht auflegen, ich rufe Alex jetzt an.",
-            "Não desligue, vou ligar para o Alex agora.",
-        ] {
-            assert!(should_start_urgent_dial(false, said), "missed emergency must still dial: {said}");
-        }
-        for said in [
-            "Please hold while I check the calendar.",
-            "請不要掛斷，我幫您查一下行事曆",
             "Ne quittez pas, je vérifie le calendrier.",
             "Bitte bleiben Sie dran, ich schaue in den Kalender.",
             "Não desligue, vou verificar a agenda.",
+            "One moment please.",
         ] {
-            assert!(!should_start_urgent_dial(false, said), "lookup must not dial: {said}");
+            assert!(!should_start_urgent_dial(false, said), "{said}");
         }
+        for said in [
+            "好，你等一下，先不要掛。",
+            "我幫你查一下他在哪，你先不要掛。",
+            "我看一下他在不在，你先不要掛。",
+            "好的我現在幫你打給他，我查一下號碼，先不要掛。",
+            "Okay, hold on a moment, don't hang up.",
+            "let me check if he's there, don't hang up, I'll get him",
+            "Don't hang up, I'm checking on him right now.",
+            "今本人に確認しますので、切らないでください。",
+            "지금 계신지 확인할게요, 끊지 마세요.",
+            "Voy a consultar si está, no cuelgue.",
+        ] {
+            assert!(is_strong_hold_line(said), "the line is one: {said}");
+            assert!(should_start_urgent_dial(false, said), "{said}");
+        }
+        // An emergency they named: whatever else the line is about.
+        for said in ["請不要掛斷，我幫您查一下行事曆", "Hold on, let me look at the calendar.", "好，你等一下"] {
+            assert!(should_start_urgent_dial(true, said), "{said}");
+        }
+        assert!(!should_start_urgent_dial(true, "Sure, what is it about?"));
     }
 
     #[test]
@@ -2350,17 +2216,6 @@ mod tests {
             "dito lang po kayo sa linya", "dito ka lang sa linya", "maghintay po sa linya",
             "kapatmayın", "telefonu kapatmayın", "kapatma", "hatta kalın", "hatta kal", "hatta bekleyin", "hattan ayrılmayın", "ayrılmayın",
         ];
-        const OLD_REACH: &[&str] = &[
-            "帮你打给", "帮您打给", "替你打给", "替您打给", "打给他", "打给她", "帮你转接", "帮您转接",
-            "calling him", "calling her", "calling them", "call him for you", "call her for you", "call them for you",
-            "putting you through", "put you through", "connecting you",
-            "おつなぎ", "つなぎます", "繋ぎます", "お繋ぎ",
-            "연결해", "바꿔 드",
-            "le llamo", "lo llamo", "la llamo", "les llamo",
-            "je l'appelle", "je vous le passe", "je le passe", "je la passe",
-            "rufe ihn", "rufe sie", "ich verbinde",
-            "ligar para ele", "ligar para ela", "passar para ele", "passar para ela",
-        ];
         const OLD_WEAK: &[&str] = &[
             "请稍候", "请稍等", "稍等一下", "你等一下", "等我一下", "先等一下", "hold on", "hang on", "少々お待ち", "お待ちください", "ちょっと待って", "待っててね", "待ってて",
             "잠깐만 기다려", "잠시만 기다려", "기다려 주세요", "기다려 줘", "espera un momento", "espere un momento", "patientez",
@@ -2377,12 +2232,10 @@ mod tests {
         };
         assert_eq_slice(*HOLD_CUES_STRONG, OLD_STRONG);
         assert_eq_slice(*HOLD_CUES_WEAK, OLD_WEAK);
-        assert_eq_slice(*crate::core_pack::words::urgent_call::REACH_OWNER_CUES, OLD_REACH);
         let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("urgent_call.json")).unwrap();
         let mut expected = std::collections::BTreeMap::new();
         expected.insert("HOLD_CUES_STRONG".to_string(), crate::core_pack::export::entry(&OLD_STRONG));
         expected.insert("HOLD_CUES_WEAK".to_string(), crate::core_pack::export::entry(&OLD_WEAK));
-        expected.insert("REACH_OWNER_CUES".to_string(), crate::core_pack::export::entry(&OLD_REACH));
         assert_eq!(crate::core_pack::export::render(&expected), file);
     }
 }

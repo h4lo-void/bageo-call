@@ -10638,11 +10638,9 @@ pub async fn run_session(
                                     push_tx_window(&mut turn_out_text, s_raw, 400);
                                     offer_hold.ai_words(&turn_out_text, crate::closing::says_more_than_greetings(&turn_out_text));
                                     // Whitelist urgent call: dialing is decided by the AI saying its hold-on
-                                    // line after the caller named an emergency, or by a line that says
-                                    // the owner is being reached. "Please hold" / 「請不要掛」 /
-                                    // 「そのままお待ちください」 while looking something up does not dial.
-                                    // The keyword table still lets a weak hold-on phrase ("hold on",
-                                    // "ちょっと待って") and a repeated line count once the caller was urgent.
+                                    // line ([crate::urgent_call::should_start_urgent_dial]); the keyword table
+                                    // lets weak hold-on phrases ("hold on", "ちょっと待って") and a repeated
+                                    // line count too.
                                     if let Some(ctl) = urgent_ctl.as_ref() {
                                         let caller_urgent = is_urgent_whitelist_turn(&in_tx_window);
                                         let hold = crate::urgent_call::should_start_urgent_dial(caller_urgent, &turn_out_text);
