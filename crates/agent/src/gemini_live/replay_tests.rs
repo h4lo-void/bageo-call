@@ -8883,7 +8883,8 @@ fn asked_to_cancel() -> Vec<Step> {
 }
 
 /// Declared only with the switch on; without it the setup is word for word the
-/// same. The prompt never says that there is a booking.
+/// same. A time booked on an earlier call is listed for the AI to answer about, not
+/// to bring up; nothing else of it is.
 #[tokio::test]
 async fn replay_change_function_is_declared_with_the_switch() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -8895,12 +8896,19 @@ async fn replay_change_function_is_declared_with_the_switch() {
         declared(&on),
         kinds(&["check_availability:BLOCKING", "propose_appointment:BLOCKING", "manage_booking:BLOCKING", "end_call:NON_BLOCKING"])
     );
+    let without_booked = |prompt: &str| {
+        let (from, end) = (prompt.find("\n[Booked on earlier calls]").expect("listed"), "Asking about it is no new appointment.");
+        let to = from + prompt[from..].find(end).unwrap() + end.len();
+        assert!(prompt[from..to].contains("do not bring these up yourself") && prompt[from..to].contains(&start[..10]), "{prompt}");
+        format!("{}{}", &prompt[..from], &prompt[to..])
+    };
     let prompt = sent_prompt(&on);
-    assert!(prompt.contains("never mention one yourself") && !prompt.contains(&start[..10]) && !prompt.contains("Alex"), "{prompt}");
+    let rest = without_booked(&prompt);
+    assert!(prompt.contains("never mention one yourself") && !rest.contains(&start[..10]) && !prompt.contains("Alex"), "{prompt}");
     let off = setup(w.call("direct").await).await;
     let nobodys = crate::appointments::calendar_calls::world("rw").await;
     let without = setup(nobodys.call_again("direct").await).await;
-    assert_eq!((sent_prompt(&off), declared(&off)), (sent_prompt(&without), declared(&without)));
+    assert_eq!((without_booked(&sent_prompt(&off)), declared(&off)), (sent_prompt(&without), declared(&without)));
     assert!(!off.to_string().contains("manage_booking"));
 }
 
