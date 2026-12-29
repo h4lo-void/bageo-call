@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "推銷／詐騙電話（提到：{}）",
     "s_stall_reply": "拖延了約 {}",
     "s_nothing": "不用",
+    "s_numbers_said": "通話中說過的號碼：{}（來電號碼：{}）",
     "vm_call_back_to": "要求回電：{}",
     "vm_call_back_unknown": "要求回電（號碼未知）",
     "vm_email_to": "要求回信：{}",

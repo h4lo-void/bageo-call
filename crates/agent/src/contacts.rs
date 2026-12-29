@@ -43,6 +43,8 @@ use crate::urgent_call::TransferWho;
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
     AI_PROMPT = "en/contacts_ai_prompt";
+    ZH_CALLER_NUMBER_BLOCK = "zh-TW/caller_number_block";
+    EN_CALLER_NUMBER_BLOCK = "en/caller_number_block";
     ZH_CONTACTS_URGENT_INTRO_1 = "zh-TW/contacts_urgent_intro_1";
     ZH_CONTACTS_URGENT_INTRO_2 = "zh-TW/contacts_urgent_intro_2";
     EN_CONTACTS_URGENT_INTRO = "en/contacts_urgent_intro";
@@ -1902,6 +1904,25 @@ pub(crate) fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contac
         return prompt.to_string();
     }
     with_caller_block(prompt, lang, &blk)
+}
+
+/// `prompt` with the number this call comes from, so a number the caller
+/// leaves can be checked against it. A hidden number adds nothing, nor does a
+/// blacklist or stall contact.
+pub fn with_caller_number(prompt: &str, caller_id: &str, sim_country: Option<&str>, lang: Lang) -> String {
+    let number = caller_id.trim();
+    if number.chars().filter(char::is_ascii_digit).count() < 6
+        || !number.chars().all(|c| c.is_ascii_digit() || "+ -()".contains(c))
+        || lookup_exact(number, sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall")
+    {
+        return prompt.to_string();
+    }
+    let block = match lang {
+        Lang::ZhTw => ZH_CALLER_NUMBER_BLOCK.fill(&[("number", &number)]),
+        Lang::ZhCn => crate::prompt_book::fill_in(&crate::zh_convert::to_cn(&ZH_CALLER_NUMBER_BLOCK.get()), &[("number", &number)]),
+        _ => EN_CALLER_NUMBER_BLOCK.fill(&[("number", &number)]),
+    };
+    with_caller_block(prompt, lang, &block)
 }
 
 /// The first sentence of [`urgent_block`]: who the caller is to the owner. A
@@ -4107,6 +4128,18 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join(",")
+    }
+
+    #[test]
+    fn the_prompt_carries_the_number_the_call_comes_from_unless_hidden() {
+        for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn] {
+            let with = with_caller_number("PROMPT", "+12025550143", None, lang);
+            assert!(with.contains("+12025550143") && !with.contains("{number}"), "{with}");
+            for hidden in ["", "unknown", "private", "Anonymous"] {
+                assert_eq!(with_caller_number("PROMPT", hidden, None, lang), "PROMPT", "{hidden:?}");
+            }
+        }
+        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::En).contains("Say it to this caller only"));
     }
 
     #[test]

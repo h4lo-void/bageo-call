@@ -58,6 +58,7 @@
   "s_stall_topic_kw": {"where": "summary of a sales or scam call the AI kept talking: the matter with the words named", "who": "the owner", "placeholders": ["{}"]},
   "s_stall_reply": {"where": "summary of a sales or scam call the AI kept talking: what the AI did", "who": "the owner", "placeholders": ["{}"]},
   "s_nothing": {"where": "summary line when there is nothing to do", "who": "the owner", "placeholders": []},
+  "s_numbers_said": {"where": "summary of an answered call: the phone numbers the caller said, when they differ from the caller ID or more than one was said", "who": "the owner", "placeholders": ["{}", "{}"]},
   "vm_call_back_to": {"where": "voicemail summary (older menu flow): the caller asked for a call back", "who": "the owner", "placeholders": ["{}"]},
   "vm_call_back_unknown": {"where": "voicemail summary (older menu flow): call back asked, number unknown", "who": "the owner", "placeholders": []},
   "vm_email_to": {"where": "voicemail summary (older menu flow): the caller asked for an e-mail reply", "who": "the owner", "placeholders": ["{}"]},

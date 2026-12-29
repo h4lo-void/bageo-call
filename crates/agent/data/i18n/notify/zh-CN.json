@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "推销／诈骗电话（提到：{}）",
     "s_stall_reply": "拖延了约 {}",
     "s_nothing": "不用",
+    "s_numbers_said": "通话中说过的号码：{}（来电号码：{}）",
     "vm_call_back_to": "要求回拨：{}",
     "vm_call_back_unknown": "要求回拨（号码未知）",
     "vm_email_to": "要求回信：{}",

@@ -10367,6 +10367,17 @@ fn ai_talk_tg_summary_with(
                 Some(&region),
             )
         };
+        // All they said, for the owner, where one is not the caller ID or they corrected it.
+        let numbers_said = if stalled || uncleared.is_some() || ai_failed || ai_callback || errand_call {
+            Vec::new()
+        } else {
+            let region = call_record
+                .sim_country
+                .clone()
+                .or_else(|| phone_region::country_of_code(&rt.effective_country_code()).map(str::to_string))
+                .unwrap_or_else(|| rt.default_region().to_string());
+            extract::numbers_to_show(&caller_side_text(&live_full, &remote_tx), &caller, Some(&region))
+        };
         if let Some(c) = &spoken_contact {
             let kept = calls.set_reply_contact(&call_id, &c.method, &c.contact).await;
             info!(
@@ -10619,6 +10630,12 @@ fn ai_talk_tg_summary_with(
             } else {
                 body = told(&body, note_source == "model");
             }
+        }
+
+        if !numbers_said.is_empty() && !says_sales {
+            let p = locale::notify_words();
+            let line = locale::fill(&p.s_numbers_said, &numbers_said.join(", "));
+            body.push_str(&format!("\n{}", locale::fill(&line, &display_caller_id(&caller))));
         }
 
         // A date the call fixed (delivery, appointment, callback time) becomes a

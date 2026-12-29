@@ -120,6 +120,7 @@ pub struct Words {
     // number or address, or a length.
     pub vm_call_back_to: String,
     pub vm_call_back_unknown: String,
+    pub s_numbers_said: String,
     pub vm_email_to: String,
     pub vm_email_unknown: String,
     pub vm_call_back_unchecked: String,
