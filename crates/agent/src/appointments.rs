@@ -4216,36 +4216,41 @@ impl CallAppointments {
     }
 
     /// The day the caller named last, when they counted it from the day they said it on
-    /// ("tomorrow") and did not turn it down: how many days on, the date, and the turn.
-    fn day_counted(&self, start: NaiveDateTime, now: NaiveDateTime) -> Option<(i64, chrono::NaiveDate, u64)> {
+    /// ("tomorrow") and did not turn it down. A day that may be of something else does not
+    /// take the place of `start`'s where that was settled before ([`was_named`]).
+    fn day_counted(&self, start: NaiveDateTime, now: NaiveDateTime) -> Option<Counted> {
+        let lines = lines_of_call(&self.text());
         let b = self.book();
-        b.words.iter().rev().find_map(|t| {
+        b.words.iter().enumerate().rev().find_map(|(i, t)| {
             let said_on = (now - Span::from_std(t.at.elapsed()).unwrap_or_default()).date();
             let (days, day) = match said_day::day_in(&t.said, said_on) {
                 said_day::Said::Nothing => return None,
                 said_day::Said::Otherwise => return Some(None),
                 said_day::Said::Counted(days, day) => (days, day),
             };
-            // Whatever the hour: "tomorrow at ten" does not turn tomorrow at nine down.
-            let hours: Vec<NaiveDateTime> = (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).chain([day.and_time(start.time())]).collect();
-            let clauses = || t.said.split(['.', '!', '?', '。', '！', '？', '؟', ',', '，', '、', '،', '\n']).filter(|c| matches!(said_day::day_in(c, said_on), said_day::Said::Counted(..)));
-            let refused = clauses().next().is_some() && clauses().all(|c| hours.iter().all(|at| crate::agreed::refuses(&[c], *at, &[], b.talk.lang)));
-            Some((!refused).then_some((days, day, t.caller)))
+            let in_passing = said_day::in_passing(&t.said);
+            if in_passing && day != start.date() && was_named(&said_until(&lines, &b.words[..i], t), &t.said, start, said_on, b.talk.lang) {
+                return None;
+            }
+            let refused = turns_day_down(&t.said, day.and_time(start.time()), b.talk.lang, |c| matches!(said_day::day_in(c, said_on), said_day::Said::Counted(..)));
+            Some((!refused).then_some(Counted { days, day, turn: t.caller, in_passing }))
         })?
     }
 
-    /// After the caller had named `right` in their turn `turn` the two of them went over
-    /// to `sent`: a function offered it since, the AI called it by its own word ("today
-    /// at three?"), or they were asked about it and answered. Never to today by that
-    /// last alone: that is what "tomorrow" is mistaken for.
-    fn went_over_to(&self, sent: chrono::NaiveDate, right: chrono::NaiveDate, turn: u64, now: NaiveDateTime, talk: &Talk) -> bool {
-        let offered = |b: &Book| b.put_to.iter().any(|(start, at)| *at >= turn * 2 && parse_local(start).is_some_and(|t| t.date() == sent));
+    /// After the caller had named the day `named` the two of them went over to `sent`: a
+    /// function offered it since, the AI called it by its own word ("today at three?"), or
+    /// they were asked about it and answered. Never to today by that last alone: that is
+    /// what "tomorrow" is mistaken for.
+    fn went_over_to(&self, sent: chrono::NaiveDate, named: &Counted, now: NaiveDateTime, talk: &Talk) -> bool {
+        let right = named.day;
+        let offered = |b: &Book| b.put_to.iter().any(|(start, at)| *at >= named.turn * 2 && parse_local(start).is_some_and(|t| t.date() == sent));
         if offered(&self.book()) {
             return true;
         }
         let lines = lines_of_call(&self.text());
         let today = now.date();
-        let since = lines.iter().rev().take_while(|l| !l.caller || said_day::day_in(&l.text, today) == said_day::Said::Nothing).filter(|l| !l.caller);
+        let no_day = |text: &str| said_day::day_in(text, today) == said_day::Said::Nothing || (!named.in_passing && said_day::in_passing(text));
+        let since = lines.iter().rev().take_while(|l| !l.caller || no_day(&l.text)).filter(|l| !l.caller);
         // "Tomorrow won't do. Today at three?": the last sentence with a day in it.
         let named = since.flat_map(|l| l.text.rsplit(['.', '!', '?', '。', '！', '？', '؟'])).find_map(|s| [sent, right].into_iter().find(|day| said_day::names_as(s, *day, today)));
         if let Some(day) = named {
@@ -7376,15 +7381,15 @@ impl ApptSession {
     /// for that date. One the two of them went over to since is no mistake.
     async fn wrong_day(&self, cal: &CallCalendar, args: &Value, start: NaiveDateTime, now: NaiveDateTime, dropped: &AtomicBool, talk: &Talk) -> Option<Value> {
         self.book.words_are_in(talk).await;
-        let Some((days, right, turn)) = self.book.day_counted(start, now) else {
+        let Some(named) = self.book.day_counted(start, now) else {
             return self.day_not_told(args, start, now);
         };
-        let sent = start.date();
+        let (days, right, sent) = (named.days, named.day, start.date());
         if right == sent {
             return None;
         }
         // "My appointment tomorrow, could it be on Thursday": the day of the one they have.
-        if self.is_day_of_theirs(cal, args, right, now).await || self.book.went_over_to(sent, right, turn, now, talk) {
+        if self.is_day_of_theirs(cal, args, right, now).await || self.book.went_over_to(sent, &named, now, talk) {
             return self.day_not_told(args, start, now);
         }
         if !dropped.load(Ordering::SeqCst) {
@@ -9544,6 +9549,64 @@ fn asks_to_move(text: &str) -> bool {
 fn lines_of_call(text: &str) -> Vec<Line> {
     let runs = crate::gemini_live::dialogue_runs(text.trim());
     runs.into_iter().map(|r| Line { caller: r.caller, text: r.line.split_once('：').map(|(_, t)| t.to_string()).unwrap_or_default() }).collect()
+}
+
+/// A day the caller counted from the day they said it on ([`CallAppointments::day_counted`]).
+struct Counted {
+    days: i64,
+    day: chrono::NaiveDate,
+    /// [`Turn::caller`].
+    turn: u64,
+    /// [`said_day::in_passing`].
+    in_passing: bool,
+}
+
+/// What was said before the caller's words `turn`: `lines` up to them, or as far as those
+/// are not written down the turns `before`.
+fn said_until(lines: &[Line], before: &[Turn], turn: &Turn) -> Vec<Line> {
+    let said = turn.said.trim();
+    let here = lines.iter().enumerate().rev().filter(|(_, l)| l.caller).find_map(|(i, l)| l.text.rfind(said).map(|at| (i, at)));
+    let Some((i, at)) = here else {
+        return before.iter().map(|t| Line { caller: true, text: t.said.clone() }).collect();
+    };
+    let own = Line { caller: true, text: lines[i].text[..at].to_string() };
+    lines[..i].iter().cloned().chain([own].into_iter().filter(|l| !l.text.trim().is_empty())).collect()
+}
+
+/// The day of `start` was the one spoken of before the caller's `turn`: they had named it
+/// themselves, or the AI had and they did not turn it down.
+fn was_named(before: &[Line], turn: &str, start: NaiveDateTime, today: chrono::NaiveDate, lang: Option<Lang>) -> bool {
+    let day = start.date();
+    let names = |text: &str| said_day::names(text, day);
+    for (i, l) in before.iter().enumerate().rev() {
+        if !l.caller {
+            let asked = names(&l.text) || l.text.split(['.', '!', '?', '。', '！', '？', '؟']).any(|s| said_day::names_as(s, day, today));
+            let agreed = || match before[i + 1..].iter().find(|l| l.caller) {
+                Some(answer) => !crate::agreed::refuses(&[&answer.text], start, &[], lang),
+                None => crate::agreed::agrees(&[turn], start, &[], true, lang),
+            };
+            if asked && agreed() {
+                return true;
+            }
+            continue;
+        }
+        match said_day::day_in(&l.text, today) {
+            said_day::Said::Nothing => {}
+            said_day::Said::Counted(..) if said_day::in_passing(&l.text) => {}
+            said_day::Said::Counted(_, d) => return d == day && !turns_day_down(&l.text, start, lang, |c| said_day::names_as(c, day, today)),
+            said_day::Said::Otherwise => return names(&l.text) && !turns_day_down(&l.text, start, lang, names),
+        }
+    }
+    false
+}
+
+/// Every clause of `text` that names the day of `at` (`names`) says no to it, whatever the
+/// hour: "tomorrow at ten" does not turn tomorrow at nine down. "Can we move it to
+/// tomorrow?" is no no to tomorrow.
+fn turns_day_down(text: &str, at: NaiveDateTime, lang: Option<Lang>, names: impl Fn(&str) -> bool) -> bool {
+    let hours: Vec<NaiveDateTime> = (0..48).filter_map(|n| at.date().and_hms_opt(n / 2, n % 2 * 30, 0)).chain([at]).collect();
+    let mut clauses = text.split(['.', '!', '?', '。', '！', '？', '؟', ',', '，', '、', '،', '\n']).filter(|c| names(c)).peekable();
+    clauses.peek().is_some() && clauses.all(|c| !said_day::moves_there(c) && hours.iter().all(|at| crate::agreed::refuses(&[c], *at, &[], lang)))
 }
 
 /// The caller said yes to it, and it is not booked only because the phone did not answer.
