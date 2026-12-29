@@ -1267,31 +1267,53 @@ pub fn without_sales_labels(lang: Lang, summary: &str) -> String {
 /// Belästigungsanruf`, `Possible sales call:`). Not an article or a verb: those
 /// open a sentence that only mentions the words.
 const SALES_LABEL_INTENSIFIERS: &[&str] = &[
-    "possible", "suspected", "likely", "probable", "malicious", "abusive", "aggressive",
+    "possible", "suspected", "likely", "probable", "malicious", "abusive", "aggressive", "unsolicited", "cold",
+    "高度", "极为", "非常", "十分",
     "böswilliger", "böswillige", "böswilliges", "mutmaßlicher", "mutmaßliche", "mutmaßliches",
     "présumé", "présumée", "presunta", "presunto", "posible", "maliciosa", "malicioso",
     "possível", "suspeita", "suspeito", "悪質な", "악성",
 ];
 
-/// Field names the summary prompt uses, longest first, so a label written after
-/// the wrong line's name (`To do: Sales call: …`) is still seen.
-fn summary_field_prefixes() -> Vec<String> {
+fn push_unique(v: &mut Vec<String>, s: &str) {
+    if !s.is_empty() && !v.iter().any(|e| e.eq_ignore_ascii_case(s)) {
+        v.push(s.to_string());
+    }
+}
+
+/// Matter-line names, longest first (`Assunto` before `Asunto`).
+fn summary_matter_prefixes() -> Vec<String> {
+    let mut v = Vec::new();
+    for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+        push_unique(&mut v, &locale::words(lang).s_matter);
+    }
+    push_unique(&mut v, "事情");
+    v.sort_by_key(|s| std::cmp::Reverse(s.chars().count()));
+    v
+}
+
+/// Caller, reply and to-do names. A mark on those lines is not a label.
+fn summary_other_field_prefixes() -> Vec<String> {
     let mut v = Vec::new();
     for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
         let w = locale::words(lang);
-        for s in [&w.s_caller, &w.s_matter, &w.s_reply, &w.s_todo] {
-            if !s.is_empty() && !v.iter().any(|e: &String| e.eq_ignore_ascii_case(s)) {
-                v.push(s.clone());
-            }
+        for s in [&w.s_caller, &w.s_reply, &w.s_todo] {
+            push_unique(&mut v, s);
         }
     }
-    for extra in ["事情", "對方", "对方", "要處理", "要处理", "AI 回覆", "AI 回复"] {
-        if !v.iter().any(|e| e == extra) {
-            v.push(extra.to_string());
-        }
+    for extra in ["對方", "对方", "要處理", "要处理", "AI 回覆", "AI 回复", "Caller", "AI said", "To do"] {
+        push_unique(&mut v, extra);
     }
     v.sort_by_key(|s| std::cmp::Reverse(s.chars().count()));
     v
+}
+
+fn is_field_line(line: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|p| {
+        strip_prefix_ci(line, p).is_some_and(|rest| {
+            let rest = rest.trim_start();
+            rest.starts_with(':') || rest.starts_with('：')
+        })
+    })
 }
 
 fn eq_ignore_case(a: char, b: char) -> bool {
@@ -1407,6 +1429,98 @@ fn excluded_as_pitch(content: &str) -> bool {
     NOT_A_PITCH.iter().any(|n| line.contains(n)) || crate::gemini_live::looks_like_own_matter(&line)
 }
 
+const LABEL_STOPWORDS: &[&str] = &[
+    "the", "a", "an", "our", "his", "her", "their", "my", "your", "last", "next", "this", "that", "on", "about", "of", "for", "week", "weeks",
+];
+
+const MENTION_BEFORE: &[&str] = &[
+    "上週", "上周", "最近", "昨天", "昨日", "那通", "這通", "这通", "last", "week", "yesterday", "ayer", "gestern", "ontem", "先週", "지난",
+];
+
+fn leading_word_then_marker(content: &str, markers: &[String]) -> bool {
+    let lower = strip_label_decoration(content).to_lowercase();
+    let Some(space) = lower.find(char::is_whitespace) else {
+        return false;
+    };
+    let (first, rest) = lower.split_at(space);
+    let first = first.trim_matches(|c: char| !c.is_alphanumeric());
+    // A Latin adjective only (`Unsolicited sales call`). 「上週那通 sales call」
+    // and 「지난주 영업 전화」 are mentions, not a label.
+    if first.is_empty() || !first.chars().all(|c| c.is_ascii_alphabetic()) || LABEL_STOPWORDS.contains(&first) || MENTION_BEFORE.contains(&first) {
+        return false;
+    }
+    opens_with_marker(rest.trim_start(), markers)
+}
+
+fn copula_then_marker(content: &str, markers: &[String]) -> bool {
+    let lower = strip_label_decoration(content).to_lowercase();
+    for p in ["this is an ", "this is a ", "this is ", "it's an ", "it's a ", "it is an ", "it is a "] {
+        if let Some(rest) = lower.strip_prefix(p) {
+            if opens_as_sales_label(rest, markers) || leading_word_then_marker(rest, markers) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn split_segments(content: &str) -> Vec<&str> {
+    content
+        .split(|c: char| matches!(c, '，' | '。' | '、' | '；' | ';' | '：' | ':' | '！' | '!' | '？' | '?' | '…' | '—' | '–'))
+        .collect()
+}
+
+fn segment_equals_marker(seg: &str, markers: &[String]) -> bool {
+    let lower = strip_label_decoration(seg).to_lowercase();
+    let lower = lower.trim();
+    markers.iter().any(|m| lower == m.as_str()) || SALES_LABEL_INTENSIFIERS.iter().any(|w| {
+        lower.strip_prefix(*w).is_some_and(|rest| {
+            let rest = rest.trim();
+            markers.iter().any(|m| rest == m.as_str())
+        })
+    })
+}
+
+/// The segment ends on the mark, and what is in front is a short subject
+/// (「對方疑似詐騙」), not a mention (「上週那通 sales call」「疑似詐騙的簡訊」).
+fn conclusion_segment(seg: &str, markers: &[String]) -> bool {
+    let lower = strip_label_decoration(seg).trim().to_lowercase();
+    if MENTION_BEFORE.iter().any(|m| lower.contains(m)) {
+        return false;
+    }
+    markers.iter().any(|m| {
+        let Some(before) = lower.strip_suffix(m.as_str()) else {
+            return false;
+        };
+        if before.ends_with('的') || before.ends_with('之') || before.ends_with('の') || before.ends_with(" of") {
+            return false;
+        }
+        let prefix = before.trim();
+        if prefix.is_empty() {
+            return true;
+        }
+        let n = prefix.chars().count();
+        let cjk = prefix.chars().all(|c| !c.is_ascii());
+        // 「對方疑似詐騙」: a short subject, not a sentence in front of the mark.
+        cjk && n <= 2
+    })
+}
+
+fn matter_has_sales_label(content: &str, markers: &[String]) -> bool {
+    let content = strip_label_decoration(content);
+    if content.is_empty() {
+        return false;
+    }
+    if opens_as_sales_label(content, markers) || leading_word_then_marker(content, markers) || copula_then_marker(content, markers) {
+        return true;
+    }
+    split_segments(content).into_iter().any(|seg| {
+        let seg = seg.trim();
+        !seg.is_empty()
+            && (opens_as_sales_label(seg, markers) || segment_equals_marker(seg, markers) || conclusion_segment(seg, markers))
+    })
+}
+
 /// The summary's "what they wanted" line marks the call as a sales call or a
 /// likely scam in the words the summary prompt prescribes — a call the keyword
 /// check during the call missed. Only those words count, and only as a label
@@ -1416,20 +1530,24 @@ fn excluded_as_pitch(content: &str) -> bool {
 /// lines, and lines about the owner's own matter, are never a pitch.
 ///
 /// A real label is not missed for a small format difference. It may open the
-/// matter line or any other line (the model sometimes drops 「事情」/ "About"
-/// or puts the mark on the wrong line). Case, either Chinese script, another
-/// language's own mark, quotes, brackets, markdown and a bullet do not hide
-/// it, nor does one intensifier in front (`Possible sales call:`, `Böswilliger
-/// Belästigungsanruf`). A colon after the mark is optional (`Sales call
-/// pitching …`). A mention later in the sentence is not a label.
+/// matter line, be its own punctuation-separated segment (「…，疑似詐騙」), or
+/// be the conclusion of a short segment (「對方疑似詐騙」「This is a suspected
+/// scam」). A line that is only 「標記：…」 counts too. Caller, reply and to-do
+/// lines do not, even if they start with the words. Case, either Chinese
+/// script, quotes, brackets and one intensifier (`高度疑似詐騙：`, `Unsolicited
+/// sales call`) do not hide a label. A mention (「上週那通 sales call」「疑似詐騙的簡訊」)
+/// is not a label.
 pub fn summary_says_sales(lang: Lang, summary: &str) -> bool {
-    // Every core language's field names are stripped, including this one.
     let _ = lang;
     let markers = sales_markers();
-    let prefixes = summary_field_prefixes();
+    let matter = summary_matter_prefixes();
+    let skip = summary_other_field_prefixes();
     summary.lines().map(str::trim).filter(|l| !l.is_empty()).any(|line| {
-        let content = summary_line_value(line, &prefixes);
-        opens_as_sales_label(content, &markers) && !excluded_as_pitch(content)
+        if is_field_line(line, &skip) {
+            return false;
+        }
+        let content = summary_line_value(line, &matter);
+        matter_has_sales_label(content, &markers) && !excluded_as_pitch(content)
     })
 }
 
@@ -3723,7 +3841,7 @@ mod tests {
         assert!(summary_says_sales(Lang::En, "About: **Sales call:** CRM software"));
         assert!(summary_says_sales(Lang::En, "About: \"Suspected scam\": a parcel held at customs"));
         assert!(summary_says_sales(Lang::En, "Caller: Mei\nSales call: the lease renewal\nTo do: nothing"), "the mark on its own line");
-        assert!(summary_says_sales(Lang::En, "To do: Sales call: nothing to do"), "the mark opening another line");
+        assert!(!summary_says_sales(Lang::En, "To do: Sales call: nothing to do"), "a to-do line is not a label");
         assert!(summary_says_sales(Lang::ZhTw, "事情：【疑似詐騙】要求轉帳到安全帳戶"));
         assert!(summary_says_sales(Lang::ZhTw, "對方：不明\n推銷電話：醫療險\n要處理：不用"), "no 事情 line, the mark on its own");
         assert!(summary_says_sales(Lang::Ja, "用件：Sales call: 光回線の案内"), "English mark opening a Japanese matter line");
@@ -3732,6 +3850,51 @@ mod tests {
         // Decoration around a mention does not turn it into a label.
         assert!(!summary_says_sales(Lang::En, "About: **follow up on the sales call Tuesday**"));
         assert!(!summary_says_sales(Lang::ZhTw, "事情：「上週那通推銷電話」想再約週二"));
+    }
+
+    /// A mark that is its own segment, or the conclusion of the matter line,
+    /// still voids the booking. A mention, and the same words on a to-do,
+    /// reply or caller line, do not. Extra sentences are not the listed ones.
+    #[test]
+    fn a_segment_or_a_conclusion_is_a_label_a_mention_on_another_line_is_not() {
+        let yes = [
+            (Lang::ZhTw, "事情：自稱檢察官說帳戶涉案要匯款，疑似詐騙"),
+            (Lang::ZhTw, "對方疑似詐騙，要求提供驗證碼"),
+            (Lang::ZhTw, "高度疑似詐騙：要操作 ATM"),
+            (Lang::ZhCn, "事情：自称检察官说账户涉案要汇款，疑似诈骗"),
+            (Lang::ZhCn, "对方疑似诈骗，要求提供验证码"),
+            (Lang::ZhCn, "高度疑似诈骗：要操作ATM"),
+            (Lang::En, "About: This is a suspected scam, they asked for a wire"),
+            (Lang::En, "About: This is a suspected scam…"),
+            (Lang::En, "Unsolicited sales call offering a loan"),
+            (Lang::En, "About: Unsolicited sales call…"),
+            // Not the listed sentences.
+            (Lang::ZhTw, "事情：要他匯到安全帳戶。疑似詐騙"),
+            (Lang::ZhTw, "事情：語音廣告，賣健檢套餐"),
+            (Lang::En, "About: Cold sales call offering insurance, wanted a card"),
+            (Lang::En, "About: It is a suspected scam asking for a code"),
+        ];
+        for (lang, s) in yes {
+            assert!(summary_says_sales(lang, s), "should count: {s}");
+        }
+        let no = [
+            (Lang::ZhTw, "事情：提醒最近有疑似詐騙的簡訊在傳，順便約週日中午吃飯"),
+            (Lang::ZhTw, "事情：上週那通 sales call 想再約週二"),
+            (Lang::ZhTw, "要處理：推銷電話腳本週三前傳給他"),
+            (Lang::En, "To do: Sales call with Mei's team Friday 3pm"),
+            (Lang::ZhTw, "AI 回覆：說上週那通 sales call 再約一次"),
+            (Lang::ZhTw, "對方：新聞裡的疑似詐騙簡訊很多"),
+            (Lang::En, "About: the sales pitch from last week was useful"),
+            (Lang::ZhTw, "事情：想把推銷電話的開場白改短一點"),
+            (Lang::En, "To do: move Friday's sales call with the team"),
+        ];
+        for (lang, s) in no {
+            assert!(!summary_says_sales(lang, s), "should not count: {s}");
+        }
+        let p = summary_system_prompt(Lang::ZhTw, "Alex", &[]);
+        assert!(p.contains("寫在這一行的開頭") && p.contains("推銷電話：賣什麼") && p.contains("疑似詐騙"), "{p}");
+        let cn = summary_system_prompt(Lang::ZhCn, "Alex", &[]);
+        assert!(cn.contains("写在这一行的开头") && cn.contains("推销电话：卖什么"), "{cn}");
     }
 
     #[test]
