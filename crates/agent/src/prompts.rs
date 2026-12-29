@@ -3963,7 +3963,7 @@ mod tests {
         match lang {
             Lang::ZhTw => (ZH_AI_IDENTITY_OWNER.get().to_string(), "就老實說你是代接這支電話的 AI".to_string()),
             Lang::ZhCn => (to_cn(&ZH_AI_IDENTITY_OWNER.get()), to_cn("就老實說你是代接這支電話的 AI")),
-            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "admit you're an AI, then go on as before".to_string()),
+            _ => (EN_AI_IDENTITY_OWNER.get().to_string(), "say you're an AI, then go on as before".to_string()),
         }
     }
 
