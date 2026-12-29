@@ -262,3 +262,83 @@ async fn where_theirs_may_not_be_changed_no_second_one_is_made() {
         assert_eq!(c.one_more(), Vec::<String>::new(), "{said}: nor after the call");
     }
 }
+
+/// They only asked for a time, and the model says that it is a new time of the one they
+/// have, with either function. Neither of the two ever spoke of that: the one they have
+/// stays, and they are asked which it is.
+#[tokio::test]
+async fn a_move_only_the_model_speaks_of_is_asked_about() {
+    let (old, new) = (on(3, 10), on(5, 11));
+    for (wish, lang) in [("你好，我想約{when}。", Lang::ZhTw), ("你好，我想預約{when}，兩個人。", Lang::ZhTw), ("Hi, I'd like to book {when}.", Lang::En), ("{when}に予約したいのですが。", Lang::Ja), ("{when}에 예약하고 싶어요.", Lang::Ko)] {
+        for accept in ["direct", "hold"] {
+            for (answer, told) in [("改原本那一個。", true), ("再約一個。", false)] {
+                let name = format!("{accept} {wish} {answer}");
+                let c = Again::rings(&old, accept, true).await;
+                c.caller(&wish.replace("{when}", &say_stamp(&new, lang)));
+                check(&c.s, json!({ "start": new })).await;
+                c.agrees_to(&new);
+                let v = propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": true })).await;
+                assert!(v["ask_first"] == true && tell(&v).contains("whether this is a new time for that or one more"), "{name}: {v}");
+                assert_eq!((c.w.events(), c.moves()), (vec![old.clone()], vec![]), "{name}");
+
+                c.ai(&format!("請問是要把{}的預約改到{}，還是再約一個？", say_stamp(&old, Lang::ZhTw), say_stamp(&new, Lang::ZhTw)));
+                c.caller(answer);
+                let v = propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": told })).await;
+                assert_ne!(v["ask_first"], true, "{name}: asked once: {v}");
+                let mut there = c.w.events();
+                there.sort();
+                let want = match (accept, told) {
+                    ("direct", true) => vec![new.clone()],
+                    ("direct", false) => vec![old.clone(), new.clone()],
+                    _ => vec![old.clone()],
+                };
+                assert_eq!(there, want, "{name}: {v}");
+                if accept == "hold" {
+                    let (more, moved) = (c.one_more(), c.moves());
+                    assert_eq!((more.is_empty(), moved.is_empty()), (told, !told), "{name}: {more:?} {moved:?}");
+                }
+            }
+        }
+        // The function that changes what they have.
+        let c = Again::rings(&old, "direct", true).await;
+        c.caller(&wish.replace("{when}", &say_stamp(&new, lang)));
+        check(&c.s, json!({ "start": new })).await;
+        c.agrees_to(&new);
+        let sent = json!({ "new_start": new, "confirmed_by_caller": true });
+        let v = changes::manage(&c.s, "reschedule", sent.clone()).await;
+        assert_eq!((&v["moved"], &v["ask_first"], c.w.events()), (&json!(false), &json!(true), vec![old.clone()]), "{wish}: {v}");
+        c.ai(&format!("請問是要把{}的預約改到{}嗎？", say_stamp(&old, Lang::ZhTw), say_stamp(&new, Lang::ZhTw)));
+        c.caller("對，沒錯。");
+        assert_eq!(changes::manage(&c.s, "reschedule", sent).await["status"], "moved", "{wish}");
+        assert_eq!(c.w.events(), vec![new.clone()], "{wish}");
+    }
+}
+
+/// Said by the caller, or in the question they said yes to: moved without another one.
+#[tokio::test]
+async fn a_move_one_of_them_spoke_of_is_made_at_once() {
+    let (old, new) = (on(3, 10), on(5, 11));
+    let to = |text: &str, lang| text.replace("{old}", &say_stamp(&old, lang)).replace("{when}", &say_stamp(&new, lang));
+    for (wish, question) in [
+        (to("我的預約想改到{when}。", Lang::ZhTw), to("請問是要約{when}嗎？", Lang::ZhTw)),
+        (to("我原本約{old}，想改到{when}。", Lang::ZhTw), to("請問是要改到{when}嗎？", Lang::ZhTw)),
+        (to("I need to reschedule my appointment to {when}.", Lang::En), to("So that's {when}, correct?", Lang::En)),
+        (to("予約の時間を{when}に変更したいのですが。", Lang::Ja), to("{when}でよろしいでしょうか。", Lang::Ja)),
+        // No word of it in what they said, but it was asked about as that.
+        (to("我想{when}過去。", Lang::ZhTw), to("請問是要把預約改到{when}嗎？", Lang::ZhTw)),
+    ] {
+        for manage in [false, true] {
+            let c = Again::rings(&old, "direct", true).await;
+            c.caller(&wish);
+            check(&c.s, json!({ "start": new })).await;
+            c.ai(&question);
+            c.caller("對，沒錯。");
+            let v = if manage {
+                changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await
+            } else {
+                propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": true })).await
+            };
+            assert_eq!((v["status"].as_str(), c.w.events()), (Some("moved"), vec![new.clone()]), "{wish} manage={manage}: {v}");
+        }
+    }
+}

@@ -5499,6 +5499,25 @@ impl CallAppointments {
         !b.changes.told_new && !set && !booking::wants_another(&said) && (put || asks_to_move(&said))
     }
 
+    /// The call shows that `to` is to take the place of `prior`, whatever the model says:
+    /// the caller spoke of changing or cancelling it or named when it is, or they were
+    /// asked about it.
+    fn move_is_meant(&self, prior: &Prior, to: &str, talk: &Talk) -> bool {
+        let (true, Some(at)) = (self.is_written_down(), parse_local(to)) else {
+            return true;
+        };
+        let lines = lines_of_call(&self.text());
+        let b = self.book();
+        let c = &b.changes;
+        let said = b.words.iter().map(|t| t.said.as_str()).collect::<Vec<_>>().join("\n");
+        c.answered(&prior.task.id, Some(to), talk)
+            || c.which_asked > 0
+            || c.either_asked.is_some_and(|ai| talk.answered_since(ai))
+            || crate::agreed::put_as_a_move(&lines, at, &c.theirs)
+            || b.words.iter().any(|t| booking::wants_move(&t.said) || asks_to_move(&t.said))
+            || parse_local(&prior.appt.start).is_some_and(|old| booking::speaks_of(&said, old, &[at]))
+    }
+
     /// The appointments of `list` that a time left open on a call that set
     /// nothing is a new time of ([`Self::relation`]).
     fn change_meant(&self, list: &[Prior], said: &str) -> Vec<String> {
@@ -7789,6 +7808,8 @@ impl ApptSession {
                 return self.new_or_moved(cal, p, now, dropped, talk);
             }
             (Relation::Change(theirs), _) if told != Some(false) || self.book.changes_to(&p.start) => theirs.clone(),
+            // Neither of the two spoke of that: they may just want the next one.
+            (Relation::Own, Some(true)) if self.book.is_written_down() => return OfEarlier::Unclear(list),
             (_, Some(true)) => Vec::new(),
             (Relation::Own, _) => return OfEarlier::No,
             // "One more" counts when they were asked which of the two it is.
@@ -9269,9 +9290,12 @@ impl ApptSession {
         }
         let gone = dropped.load(Ordering::SeqCst);
         let in_words = self.book.settled_in_words(talk, || self.book.words_settle(&to, Some(&prior.appt.start))).await;
+        // A yes to a time alone is none to giving up the one they have.
+        let meant = self.book.move_is_meant(prior, &to, talk);
+        let in_words = in_words && meant;
         let yes = yes || in_words;
         let asked = self.book.answered(&to, talk);
-        let mut answered = in_words || (sure && asked) || self.book.book().changes.answered(id, Some(&to), talk);
+        let mut answered = in_words || (sure && meant && asked) || self.book.book().changes.answered(id, Some(&to), talk);
         if yes && answered && !in_words {
             // Not so on a call that is written down; that is counted there.
             answered = self.book.agreed(&to, talk).await;
