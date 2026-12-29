@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -121,14 +122,17 @@ fn set_busy(slot: Slot, now: DateTime<Utc>) {
 }
 
 /// A request on its way: one dropped unanswered after [`SLOW`] marks it busy.
-struct Waiting {
+struct Waiting<'a> {
     slot: Option<Slot>,
     since: Instant,
+    /// Set when another request beside this one has answered ([`run_beside`]).
+    overtaken: Option<&'a AtomicBool>,
 }
 
-impl Drop for Waiting {
+impl Drop for Waiting<'_> {
     fn drop(&mut self) {
-        if let Some(slot) = self.slot.take().filter(|_| self.since.elapsed() >= SLOW) {
+        let overtaken = self.overtaken.is_some_and(|a| a.load(Ordering::Relaxed));
+        if let Some(slot) = self.slot.take().filter(|_| !overtaken && self.since.elapsed() >= SLOW) {
             set_busy(slot, Utc::now());
         }
     }
@@ -263,9 +267,21 @@ where
     F: FnMut(String, String) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<T>>,
 {
-    run_at(Utc::now, base, keys, models, what, budget, ask).await
+    run_at(Utc::now, base, keys, models, what, budget, None, ask).await
 }
 
+/// [`run`] for one of several requests made side by side: one dropped after
+/// `answered` was set is not busy, another just came first.
+pub(crate) async fn run_beside<M, T, F, Fut>(base: &str, keys: &[String], models: &[M], what: &str, budget: Option<Duration>, answered: &AtomicBool, ask: F) -> anyhow::Result<T>
+where
+    M: AsRef<str>,
+    F: FnMut(String, String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    run_at(Utc::now, base, keys, models, what, budget, Some(answered), ask).await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_at<M, T, F, Fut>(
     clock: impl Fn() -> DateTime<Utc>,
     base: &str,
@@ -273,6 +289,7 @@ async fn run_at<M, T, F, Fut>(
     models: &[M],
     what: &str,
     budget: Option<Duration>,
+    overtaken: Option<&AtomicBool>,
     mut ask: F,
 ) -> anyhow::Result<T>
 where
@@ -317,7 +334,7 @@ where
         if let Some(e) = last.take_if(|_| late) {
             return Err(e);
         }
-        let mut waiting = Waiting { slot: Some(slot(base, ring.key(i), model)), since: Instant::now() };
+        let mut waiting = Waiting { slot: Some(slot(base, ring.key(i), model)), since: Instant::now(), overtaken };
         let answer = ask(ring.key(i).to_string(), model.to_string()).await;
         let at = waiting.slot.take();
         let e = match answer {
@@ -417,7 +434,7 @@ mod tests {
         fails: impl Fn(usize, &str) -> Option<(u16, &'static str)>,
     ) -> (anyhow::Result<String>, Vec<(usize, String)>) {
         let asked = Mutex::new(Vec::new());
-        let r = run_at(|| now, BASE, keys, models, "test", None, |k, m| {
+        let r = run_at(|| now, BASE, keys, models, "test", None, None, |k, m| {
             let i = keys.iter().position(|x| *x == k).unwrap();
             asked.lock().unwrap().push((i, m.clone()));
             let why = fails(i, &m);
