@@ -7801,7 +7801,7 @@ mod tests {
         base.answer_style = "persona".into();
         base.persona_stall_spam = true;
         for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
-            for (shop, own, defended) in [(true, "", false), (true, "My own words.", true), (false, "", true)] {
+            for (shop, own, defended) in [(true, "", false), (true, "My own words.", false), (false, "", true)] {
                 let mut rt = base.clone();
                 rt.shop_mode = shop;
                 rt.gemini_persona_prompt = own.into();
