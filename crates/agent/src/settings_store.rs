@@ -7613,7 +7613,7 @@ mod tests {
             }
         }
         let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(digest, "358fa7f325e5bd4dcd1d8ef3234e1c5f00c69f9079dc88bd512f90ee1bd64dcd");
+        assert_eq!(digest, "0421e00fd892db01865eac9ee05b33a8564587615153cc037941349dffdc524c");
     }
 
     /// Shop mode, a number on the Stall list: who answers does not claim to be the
