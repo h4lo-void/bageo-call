@@ -14763,7 +14763,7 @@ mod kick_golden_tests {
     const ZH_TW_ANSWER: &str = "【系統指令·不是對方說的話】電話剛接起來。像平常接電話一樣只說一句很短的開頭，例如「喂？」或「喂，你好。」，說完就停，等對方開口。不要自我介紹，不要問有什麼事，不要說再見。";
     const ZH_CN_ANSWER: &str = "【系统指令·不是对方说的话】电话刚接起来。像平常接电话一样只说一句很短的开头，例如“喂？”或“喂，你好。”，说完就停，等对方开口。不要自我介绍，不要问有什么事，不要说再见。";
     const CALLBACK: &str = "[System note, not said by the other person] They have picked up and spoken (their words did not reach you). Start the call now as your instructions say: who is calling and why, the answer, then one goodbye — all of it, once.";
-    const ERRAND: &str = "[System note, not said by the other person] You placed this call and it is connected: someone has picked up and spoken. If it is a person, start as your instructions say: greet them in the language your instructions name, say who is calling and why. If it is a recording, a voice menu or music, stay silent.";
+    const ERRAND: &str = "[System note, not said by the other person] You placed this call and it is connected: someone has picked up and spoken. If it is a person, start as your instructions say: greet them in the language your instructions name, say who is calling, why, and for which day and time if the task has them, all in one go; if you already began, do not start over, say what is still unsaid. If it is a recording, a voice menu or music, stay silent.";
 
     fn en_answer(hello: &str) -> String {
         format!(
