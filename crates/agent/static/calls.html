@@ -899,7 +899,7 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
 #boCal .ec-no-events{color:var(--muted)}
 #boWaitList:not(:empty),#boOffNotes:not(:empty){margin-bottom:16px}
 .bo-wait-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
-.beer .bo-wait-row .btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.beer .bo-wait-row .btn{display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
 #boDlgInfo p{margin:6px 0 0;overflow-wrap:anywhere}
 #boDlgInfo p.bad{color:var(--bad)}
 .bo-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
@@ -12314,7 +12314,7 @@ function boRender() {
   $("boTimeOff").hidden = !(boData && S.appointment_calendar);
   $("boEmpty").hidden = !(boData && !boData.bookings.length);
   if (boData) $("boEmpty").textContent = t(boData.calendar === "off" ? "bo_empty_note" : S.appointment_accept === "hold" ? "bo_empty_cal" : "bo_empty_direct");
-  $("boDragHint").hidden = !(boData && boData.bookings.some((b) => b.can && b.can.move));
+  $("boDragHint").hidden = boViewType().startsWith("list") || !(boData && boData.bookings.some((b) => b.can && b.can.move));
   boOffRender();
   const list = boData ? boData.bookings : [];
   const wait = list.filter((b) => boGroup(b) === "wait").sort((a, b) => boAt(a) - boAt(b));
