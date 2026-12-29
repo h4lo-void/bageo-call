@@ -8989,7 +8989,7 @@ function tsRender(animate) {
     if (level === 1) tsReplay(wing, "bts-wave"); else wing.classList.remove("bts-wave");
   }
 }
-// Shop mode (set on the phone, here after a restored backup) switches sales / scam
+// Shop mode (here only by SHOP_MODE or the API: the switch is on the phone) turns sales / scam
 // protection off and keeps the saved values: they show as off, cannot be pressed, and
 // are never counted as changed.
 function syncShopScam(shop) {
