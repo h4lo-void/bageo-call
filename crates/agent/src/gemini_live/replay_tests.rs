@@ -1542,6 +1542,7 @@ fn stall_cfg(urgent: Option<Arc<crate::urgent_call::CallCtl>>, force_start: bool
         judgement: Arc::default(),
         urgent_transfer: None,
         urgent_call: urgent,
+        shop: false,
     }
 }
 
