@@ -27,6 +27,56 @@ pub(super) struct OnCall {
 pub(super) struct OnCalls {
     file: Option<PathBuf>,
     list: Vec<OnCall>,
+    /// The file has what did not read and could not be set aside: not to be written over.
+    stuck: bool,
+}
+
+/// An entry that says whose time it is and when.
+fn usable(e: &OnCall) -> bool {
+    let a = &e.appointment;
+    !a.tag.trim().is_empty() && span_of(a).is_some() && (a.hold_until.is_empty() || parse_local(&a.hold_until).is_some())
+}
+
+/// The entries of `file` that read. What does not is set aside first. Err: it could not
+/// be, so the file must not be written over.
+fn load_on_calls(file: &std::path::Path) -> (Vec<OnCall>, io::Result<()>) {
+    let text = match crate::own_events::bytes(file) {
+        Ok(Some(text)) => Some(text),
+        Ok(None) => return (Vec::new(), Ok(())),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => None,
+        Err(e) => {
+            warn!("the times set on calls not read: {e}");
+            return (Vec::new(), Err(e));
+        }
+    };
+    let entries = text.and_then(|t| serde_json::from_slice::<Vec<Value>>(&t).ok());
+    let whole = entries.is_none();
+    let entries = entries.unwrap_or_default();
+    let had = entries.len();
+    let mut list: Vec<OnCall> = entries.into_iter().filter_map(|v| serde_json::from_value(v).ok()).filter(usable).collect();
+    let damaged = whole || list.len() < had;
+    // Nobody has said yes to it: the owner's to decide, not a booking.
+    for a in list.iter_mut().map(|e| &mut e.appointment).filter(|a| a.status == BOOKED && a.time_unconfirmed) {
+        a.status = PENDING.to_string();
+        a.hold_until.clear();
+    }
+    if !damaged {
+        return (list, Ok(()));
+    }
+    warn!("{FILE_NAME} does not read, in part or whole: a copy is kept beside it");
+    let kept = crate::own_events::set_aside(file, whole).and_then(|()| if whole { Ok(()) } else { write_on_calls(file, &list) });
+    if let Err(e) = &kept {
+        warn!("{FILE_NAME} could not be set aside: {e}");
+    }
+    (list, kept)
+}
+
+fn write_on_calls(file: &std::path::Path, list: &[OnCall]) -> io::Result<()> {
+    if list.is_empty() {
+        std::fs::remove_file(file).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+    } else {
+        crate::private_file::write_atomic(file, &file.with_extension("json.tmp"), &serde_json::to_vec(list)?)
+    }
 }
 
 /// Whose calendar callers book in: Bageo's own (`here`: a computer that phones are linked
@@ -84,22 +134,18 @@ impl Desk {
 
     /// The times calls had set when the program stopped are nobody else's from the start.
     fn read_on_calls(&self, file: PathBuf) {
-        let list: Vec<OnCall> = match std::fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|e| {
-                warn!("the times set on calls do not read (line {})", e.line());
-                Vec::new()
-            }),
-            Err(e) => {
-                if e.kind() != io::ErrorKind::NotFound {
-                    warn!("the times set on calls not read: {e}");
-                }
-                Vec::new()
-            }
-        };
+        let (list, kept) = load_on_calls(&file);
         list.iter().for_each(|e| self.keep_on_call(e));
-        *self.on_calls() = OnCalls { file: Some(file), list };
+        *self.on_calls() = OnCalls { file: Some(file), list, stuck: kept.is_err() };
+        // Both files are looked at from the start.
+        self.unread();
     }
 
+    /// Something of this calendar did not read and the owner has not seen to it: nobody is
+    /// booked at once, their time is kept for the owner's yes.
+    pub fn unread(&self) -> bool {
+        self.is_here() && self.own.get().is_some_and(|file| crate::own_events::unread(file) || self.on_calls().stuck)
+    }
     /// The time of `e` is taken, unless its task says so already.
     fn keep_on_call(&self, e: &OnCall) {
         let a = &e.appointment;
@@ -132,12 +178,12 @@ impl Desk {
         if list == all.list {
             return Ok(());
         }
-        let file = all.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
-        if list.is_empty() {
-            std::fs::remove_file(file).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
-        } else {
-            crate::private_file::write_atomic(file, &file.with_extension("json.tmp"), &serde_json::to_vec(&list)?)?;
+        let file = all.file.clone().ok_or(io::ErrorKind::NotFound)?;
+        if all.stuck {
+            load_on_calls(&file).1?;
+            all.stuck = false;
         }
+        write_on_calls(&file, &list)?;
         all.list = list;
         Ok(())
     }
@@ -231,6 +277,7 @@ impl Owner<'_> {
         let (desk, file) = (self.store.desk(), own::path(self.store.root()));
         let _turn = desk.turn.lock().await;
         let now = local_now();
+        let unread = own::noted(&file);
         let event = match own::check(event, now) {
             Ok(event) => event,
             Err(bad) => return Ok(OwnPut::Bad(bad)),
@@ -245,7 +292,11 @@ impl Owner<'_> {
         if !with.is_empty() {
             return Ok(OwnPut::Conflict(with));
         }
-        Ok(own::put(&file, event, now)?.map_or_else(OwnPut::Bad, OwnPut::Kept))
+        let kept = own::put(&file, event, now)?;
+        if kept.is_ok() && unread {
+            own::seen(&file);
+        }
+        Ok(kept.map_or_else(OwnPut::Bad, OwnPut::Kept))
     }
 
     /// Each with the name it is under, else its number.

@@ -2055,6 +2055,10 @@ fn offset_here(t: NaiveDateTime) -> Option<i32> {
 }
 
 fn parse_local(s: &str) -> Option<NaiveDateTime> {
+    any_local(s).filter(crate::own_events::in_years)
+}
+
+fn any_local(s: &str) -> Option<NaiveDateTime> {
     let t = s.trim();
     for fmt in [STAMP, "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"] {
         if let Ok(dt) = NaiveDateTime::parse_from_str(t, fmt) {
@@ -2259,7 +2263,7 @@ impl Appointment {
     /// The instant of `t`, a time of this record; None: its zone is not known.
     pub(crate) fn instant(&self, t: NaiveDateTime) -> Option<chrono::DateTime<chrono::Utc>> {
         let ahead = Span::seconds(i64::from(self.utc_offset?));
-        Some(chrono::TimeZone::from_utc_datetime(&chrono::Utc, &(t - ahead)))
+        Some(chrono::TimeZone::from_utc_datetime(&chrono::Utc, &t.checked_sub_signed(ahead)?))
     }
 
     /// `t`, a time of this record, as the phone's clock reads it now.
@@ -2692,7 +2696,9 @@ impl Desk {
             return;
         };
         k.coming.push((tag.clone(), number.clone(), start));
-        let end = parse_local(&a.end).map(|e| a.here(e)).filter(|e| *e > start).unwrap_or(start + Span::hours(1));
+        let Some(end) = parse_local(&a.end).map(|e| a.here(e)).filter(|e| *e > start).or_else(|| start.checked_add_signed(Span::hours(1))) else {
+            return;
+        };
         let span = booking::Span { start, end };
         k.tasks.insert(tag.clone());
         // Accepted but not in the calendar: nothing else keeps the time free.
@@ -6609,7 +6615,7 @@ fn wanted(wish: &crate::summary::BookingWish, rules: &Rules, gone: &[String], no
         "no" if gone.is_empty() => return Wanted::No,
         _ => return Wanted::Unclear,
     }
-    let at = NaiveDateTime::parse_from_str(wish.start.trim(), STAMP).ok();
+    let at = NaiveDateTime::parse_from_str(wish.start.trim(), STAMP).ok().filter(crate::own_events::in_years);
     let day = wish.weekday.trim().parse::<chrono::Weekday>().ok();
     let reaches = |at: NaiveDateTime| if everyday { at <= now + Span::days(400) } else { rules.reaches(at.date(), now) };
     match at {
@@ -7713,7 +7719,7 @@ impl ApptSession {
         let period = args.get("period").and_then(Value::as_str).and_then(Period::parse);
         let replaces = args.get("replaces_previous").and_then(Value::as_bool).unwrap_or(true);
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").trim();
-        let as_day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok();
+        let as_day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().filter(crate::own_events::in_years);
         let mut day = as_day(text("start")).or_else(|| as_day(text("date")).filter(|_| parse_local(text("start")).is_none()));
         if self.everyday {
             // A day sent as its midnight is that day.
@@ -8821,6 +8827,8 @@ impl ApptSession {
         match cal.accept {
             Accept::Hold if cal.wants_direct => Err(CalendarError::ReadOnly.code()),
             Accept::Hold => Err(""),
+            // What did not read may be taken: the owner says yes first.
+            _ if cal.desk.unread() => Err(""),
             _ if number.is_none() => Err("hidden_number"),
             Accept::Direct => Ok(()),
             Accept::DirectContacts if (cal.is_contact)(&self.caller_id, region) => Ok(()),
@@ -8997,7 +9005,7 @@ impl SaidOfIt {
     fn read(args: &Value, now: NaiveDateTime) -> std::result::Result<Self, Value> {
         let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").trim();
         let day = text("date");
-        let mut date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok().or_else(|| parse_local(day).map(|t| t.date()));
+        let mut date = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok().filter(crate::own_events::in_years).or_else(|| parse_local(day).map(|t| t.date()));
         let bad = |why: &str| {
             json!({
                 "error": why,
@@ -10845,7 +10853,7 @@ impl Owner<'_> {
             Some(Accept::DirectContacts) => crate::contacts::is_trusted_contact(&task.caller_id, region.as_deref()),
             _ => false,
         };
-        if !direct {
+        if !direct || self.store.desk().unread() {
             return Ok(Err(Refusal::OutsideRules));
         }
         let now = local_now();
@@ -15089,7 +15097,7 @@ fn local_now() -> NaiveDateTime {
 
 fn span_of(a: &Appointment) -> Option<booking::Span> {
     let start = parse_local(&a.start)?;
-    let end = parse_local(&a.end).filter(|e| *e > start).unwrap_or(start + Span::hours(1));
+    let end = parse_local(&a.end).filter(|e| *e > start).or_else(|| start.checked_add_signed(Span::hours(1)))?;
     Some(booking::Span { start, end })
 }
 

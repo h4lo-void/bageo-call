@@ -797,3 +797,112 @@ async fn hours_are_the_computers_own() {
     let there = if zone == "Asia/Taipei" { "2030-12-02T09:00" } else { "2030-12-01T20:00" };
     assert!(taken(&store).contains(&there.to_string()), "{zone}: {:?}", taken(&store));
 }
+
+// ---- Files that do not read, whole or in part
+
+fn config(w: &World, name: &str) -> std::path::PathBuf {
+    let dir = w.root.join("config");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+/// What is in the copies kept beside `name`.
+fn copies(w: &World, name: &str) -> Vec<String> {
+    let prefix = format!("{name}.unreadable");
+    let mut all: Vec<String> = std::fs::read_dir(w.root.join("config"))
+        .unwrap()
+        .filter_map(|e| {
+            let e = e.unwrap();
+            e.file_name().to_string_lossy().starts_with(&prefix).then(|| std::fs::read_to_string(e.path()).unwrap())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// What a caller who says yes to `start` is told, with `appointment_accept` at once.
+async fn outcome_of_yes(w: &World, start: &str, number: &str) -> String {
+    let s = w.call_with(&settings("direct"), number).await;
+    agree_in(&s, start, "Ja, passt").await["status"].as_str().unwrap_or_default().to_string()
+}
+
+fn set_on_call(tag: &str, start: &str, status: &str) -> Value {
+    let appointment = Appointment { tag: tag.into(), start: start.into(), status: status.into(), ..Default::default() };
+    json!({ "call_id": "", "serial": PHONE, "caller_id": CALLER, "appointment": appointment })
+}
+
+#[tokio::test]
+async fn files_that_do_not_read_hold_bookings_until_the_owner_has_looked() {
+    for (name, bad) in [
+        ("booking_own.json", "not json".to_string()),
+        ("booking_own.json", json!({ "events": [{ "id": "a", "start": "soon", "end": "later" }] }).to_string()),
+        (".booking_calls.json", "not json".to_string()),
+        (".booking_calls.json", json!([7]).to_string()),
+    ] {
+        let w = here("old").await;
+        std::fs::write(config(&w, name), &bad).unwrap();
+        keep_calendar_here(&w.store, &w.reg, true);
+        assert_eq!(outcome_of_yes(&w, &on(2, 10), CALLER).await, "pending_owner_confirmation", "{name} {bad}");
+        assert_eq!(copies(&w, name), vec![bad.clone()], "{name}");
+        // Started again, it is still to be seen to.
+        keep_calendar_here(&w.store, &w.reg, true);
+        assert_eq!(outcome_of_yes(&w, &on(2, 11), OTHER).await, "pending_owner_confirmation", "{name} {bad}");
+        own(&w, "Trip", &on(4, 10), &on(4, 11), false).await;
+        keep_calendar_here(&w.store, &w.reg, true);
+        assert_eq!(outcome_of_yes(&w, &on(3, 10), "0912000003").await, "booked", "{name} {bad}");
+        assert_eq!(copies(&w, name), vec![bad], "{name}");
+    }
+}
+
+#[tokio::test]
+async fn one_time_that_does_not_read_leaves_the_others_taken() {
+    let w = here("old").await;
+    let good = set_on_call("one", &on(2, 10), BOOKED);
+    let far = set_on_call("two", "+262143-12-31T23:30", BOOKED);
+    let old = set_on_call("three", "1899-12-31T23:30", BOOKED);
+    let first = json!([good, far, old, set_on_call("", &on(2, 13), BOOKED), set_on_call("four", "", BOOKED), 7]).to_string();
+    std::fs::write(config(&w, ".booking_calls.json"), &first).unwrap();
+    keep_calendar_here(&w.store, &w.reg, true);
+    assert_eq!(taken(&w.store), vec![on(2, 10)]);
+    assert_eq!(copies(&w, ".booking_calls.json"), vec![first.clone()]);
+    // A second one never goes over the first.
+    std::fs::write(config(&w, ".booking_calls.json"), "[").unwrap();
+    keep_calendar_here(&w.store, &w.reg, true);
+    assert_eq!(copies(&w, ".booking_calls.json"), vec!["[".to_string(), first]);
+}
+
+/// Not booked, whatever the file says of it: the owner gets it once, however often the
+/// program starts.
+#[tokio::test]
+async fn a_time_nobody_said_yes_to_is_the_owners_to_decide() {
+    let w = here("old").await;
+    let mut entry = set_on_call("unsure", &on(2, 10), BOOKED);
+    entry["appointment"]["time_unconfirmed"] = json!(true);
+    std::fs::write(config(&w, ".booking_calls.json"), json!([entry]).to_string()).unwrap();
+    for _ in 0..3 {
+        let (store, _) = restarted(&w);
+        tasks_left_by_calls(&store, &w.calls()).await;
+        let tasks = store.list(0).await;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!((tasks[0].status, tasks[0].appointment.as_ref().unwrap().status.as_str()), (TaskStatus::Pending, PENDING));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_cannot_be_set_aside_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = here("old").await;
+    let file = config(&w, ".booking_calls.json");
+    std::fs::write(&file, "not json").unwrap();
+    let dir = file.parent().unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    keep_calendar_here(&w.store, &w.reg, true);
+    let status = outcome_of_yes(&w, &on(2, 10), CALLER).await;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(status, "pending_owner_confirmation");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not json");
+    // Writable again: the next write keeps it first.
+    assert_eq!(outcome_of_yes(&w, &on(3, 10), OTHER).await, "pending_owner_confirmation");
+    assert_eq!(copies(&w, ".booking_calls.json"), vec!["not json".to_string()]);
+}

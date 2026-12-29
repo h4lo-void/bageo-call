@@ -4612,7 +4612,9 @@ async fn closures_reason(
 /// What the owner has put into the computer's calendar ([`crate::own_events`]).
 fn own_events_json(state: &CallsState) -> Value {
     let file = crate::own_events::path(state.task_store.root());
-    json!({"ok": true, "events": crate::own_events::list(&file, chrono::Local::now().naive_local())})
+    let mut out = json!({"ok": true, "events": crate::own_events::list(&file, chrono::Local::now().naive_local())});
+    out["unreadable"] = json!(state.task_store.desk().unread());
+    out
 }
 
 /// Signed in, and the calendar is this computer's: on the phone there is none of it.
@@ -4688,6 +4690,26 @@ async fn own_events_put(
     }
 }
 
+/// `POST {}`: the owner has looked at what did not read.
+async fn own_events_seen(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Some(refused) = own_events_refused(&state, &headers, &query) {
+        return refused;
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    if serde_json::from_slice::<serde_json::Map<String, Value>>(&body).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    }
+    crate::own_events::seen(&crate::own_events::path(state.task_store.root()));
+    Json(own_events_json(&state)).into_response()
+}
+
 /// `DELETE {id}`.
 async fn own_events_remove(
     State(state): State<CallsState>,
@@ -4705,8 +4727,14 @@ async fn own_events_remove(
         return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
     };
     let file = crate::own_events::path(state.task_store.root());
+    let unread = crate::own_events::noted(&file);
     match crate::own_events::remove(&file, &gone.id, chrono::Local::now().naive_local()) {
-        Ok(Ok(())) => Json(own_events_json(&state)).into_response(),
+        Ok(Ok(())) => {
+            if unread {
+                crate::own_events::seen(&file);
+            }
+            Json(own_events_json(&state)).into_response()
+        }
         Ok(Err(bad)) => own_event_bad(bad),
         Err(e) => own_events_not_saved(e),
     }
@@ -8501,7 +8529,7 @@ pub(crate) mod tests {
             assert_eq!(send(method.clone(), None).await.0, 400, "JSON only");
             assert_eq!(send(method, Some(json!([]))).await.1["code"], "bad_request");
         }
-        assert_eq!(send(get.clone(), None).await, (200, json!({"ok": true, "events": []})));
+        assert_eq!(send(get.clone(), None).await, (200, json!({"ok": true, "events": [], "unreadable": false})));
 
         let event = |start: String, end: String| json!({"title": "看牙", "start": start, "end": end, "all_day": false});
         let (status, v) = send(post.clone(), Some(event(cal::on(2, 15), cal::on(2, 16)))).await;
@@ -8536,9 +8564,29 @@ pub(crate) mod tests {
         assert_eq!((status, v["event"]["id"] == made["id"], v["events"].as_array().unwrap().len()), (200, true, 1), "{v}");
         assert_eq!(state.task_store.get(&task.id).await.unwrap().appointment, task.appointment);
 
-        assert_eq!(send(delete.clone(), Some(json!({"id": made["id"]}))).await, (200, json!({"ok": true, "events": []})));
+        assert_eq!(send(delete.clone(), Some(json!({"id": made["id"]}))).await, (200, json!({"ok": true, "events": [], "unreadable": false})));
         let (status, v) = send(delete, Some(json!({"id": made["id"]}))).await;
         assert_eq!((status, v["code"].as_str()), (404, Some("not_found")));
+
+        // A file that does not read: said so until the owner has changed the calendar.
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(crate::own_events::path(state.task_store.root()), "not json").unwrap();
+        assert_eq!(send(get.clone(), None).await, (200, json!({"ok": true, "events": [], "unreadable": true})));
+        let (status, v) = send(post, Some(event(cal::on(2, 9), cal::on(2, 10)))).await;
+        assert_eq!((status, &v["unreadable"]), (200, &json!(false)), "{v}");
+        assert_eq!(send(get.clone(), None).await.1["unreadable"], json!(false));
+
+        // Or has said that they looked, which is fine to say with nothing to look at.
+        let seen = format!("{url}/seen");
+        assert_eq!(client.post(&seen).json(&json!({})).send().await.unwrap().status().as_u16(), 401);
+        assert_eq!(client.post(&seen).bearer_auth("own-pw").send().await.unwrap().status().as_u16(), 400, "JSON only");
+        std::fs::write(crate::own_events::path(state.task_store.root()), "not json").unwrap();
+        assert_eq!(send(get.clone(), None).await.1["unreadable"], json!(true));
+        for _ in 0..2 {
+            let v: Value = client.post(&seen).bearer_auth("own-pw").json(&json!({})).send().await.unwrap().json().await.unwrap();
+            assert_eq!(v, json!({"ok": true, "events": [], "unreadable": false}));
+        }
+        assert_eq!(send(get, None).await.1["unreadable"], json!(false));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -9895,6 +9943,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/bookings", get(bookings_list))
         .route("/api/booking/closures", get(closures_list).post(closures_add).put(closures_reason).delete(closures_end))
         .route("/api/booking/own", get(own_events_list).post(own_events_put).delete(own_events_remove))
+        .route("/api/booking/own/seen", post(own_events_seen))
         .merge(crate::book_http::router())
         .merge(crate::contacts::router())
         .merge(crate::errands::router())
