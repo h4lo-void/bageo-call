@@ -784,10 +784,24 @@ fn on_condition(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     })
 }
 
-/// "I'll ring you later" and nothing of what about.
+/// "I'll ring you later" and nothing of what about. After a sentence that is a full yes
+/// ("yes, that's right. I'll call again tomorrow") it is another matter; a mere "yes" is not
+/// enough for that.
 fn rings_back(turn: &str, at: NaiveDateTime) -> bool {
     let n = &*NOT_SURE_YET;
-    parts(turn, at).iter().any(|p| !p.asks && has(&n.rings_back, p.text) && !says_if(p.sentence) && own_words(p.text, &[&n.rings_back, &n.soon], at).is_empty())
+    let list = parts(turn, at);
+    let full_yes = |s: &str| {
+        let spaced = fold_spaced(s);
+        let long = spaced.split_whitespace().count() > 1 || (!s.is_ascii() && fold_compact(s).chars().count() > 2);
+        long && split(s).iter().any(|c| Clause::new(c, at, None).says_yes())
+    };
+    list.iter().enumerate().any(|(i, p)| {
+        !p.asks
+            && has(&n.rings_back, p.text)
+            && !says_if(p.sentence)
+            && own_words(p.text, &[&n.rings_back, &n.soon], at).is_empty()
+            && !list[..i].iter().any(|b| !std::ptr::eq(b.sentence, p.sentence) && !b.asks && full_yes(b.sentence))
+    })
 }
 
 /// A yes with this in the same turn is for the owner to settle.
