@@ -1277,7 +1277,7 @@ const TELLS_OF_ONE: &[&str] = &[
     "뉴스", "últimamente", "la semana pasada", "noticias", "la semaine dernière", "letzte woche", "nachrichten", "semana passada", "notícias",
 ];
 /// Right after it: the thing that is one.
-const ONE_OF_THEM: &[&str] = &["的簡訊", "的短信", "的電話", "的电话", "的訊息", "的消息", "的新聞", "的新闻", "簡訊", "短信", "text", "texts", "message", "messages", "email", "emails"];
+const ONE_OF_THEM: &[&str] = &["的簡訊", "的短信", "的電話", "的电话", "的訊息", "的消息", "的新聞", "的新闻", "簡訊", "短信", "電話", "电话", "text", "texts", "message", "messages", "email", "emails"];
 
 /// `mark` in `line` (lower case) marks the call. At the beginning it always does;
 /// further on not where the sentence only tells of such a call.
@@ -1295,7 +1295,11 @@ fn marks_the_call(line: &str, mark: &str) -> bool {
             let only_marks = before.split_whitespace().all(|w| w == "-" || BEFORE_MARK.contains(&w));
             return only_marks && (from == 0 || after.is_empty());
         }
-        !TELLS_OF_ONE.iter().any(|w| line[from..to].contains(w)) && !ONE_OF_THEM.iter().any(|w| after.starts_with(w))
+        // The last word of it says what the call was: "...asked for a transfer, suspected scam".
+        if after.is_empty() {
+            return !["warned", "warns", "warning about", "小心", "提防", "注意"].iter().any(|w| before.contains(w));
+        }
+        !TELLS_OF_ONE.iter().any(|w| line[from..to].contains(w)) && (before.is_empty() || !ONE_OF_THEM.iter().any(|w| after.starts_with(w)))
     })
 }
 
@@ -3588,6 +3592,8 @@ mod tests {
             (Lang::En, "Warned about a likely scam text going around; wants to have lunch on Sunday"),
             (Lang::ZhTw, "提醒最近有疑似詐騙的簡訊在傳，順便約週日中午吃飯"),
             (Lang::ZhCn, "提醒最近有疑似诈骗的短信在传，顺便约周日中午吃饭"),
+            (Lang::ZhTw, "提醒爸媽小心疑似詐騙電話"),
+            (Lang::En, "Wants to set up a sales call on Tuesday"),
             (Lang::ZhTw, "想約週三下午討論推銷電話的腳本"),
             (Lang::ZhTw, "約週三開會，推銷電話腳本要先準備"),
             (Lang::ZhTw, "上週那通 sales call 想再約週二"),
@@ -3610,6 +3616,11 @@ mod tests {
             (Lang::ZhTw, "要他加 LINE 投資，研判是疑似詐騙"),
             (Lang::ZhTw, "要他匯款,疑似詐騙"),
             (Lang::ZhTw, "要他匯款 疑似詐騙"),
+            (Lang::ZhTw, "自稱銀行提醒帳戶異常要匯款疑似詐騙"),
+            (Lang::ZhTw, "以最近刷卡異常為由要求操作 ATM 疑似詐騙"),
+            (Lang::ZhTw, "假冒健保署寄簡訊，疑似詐騙簡訊"),
+            (Lang::ZhCn, "以上周订单为由要求转账疑似诈骗"),
+            (Lang::En, "Recording warning of arrest unless paid is a likely scam"),
             (Lang::ZhCn, "自称检察官说账户涉案要汇款，疑似诈骗"),
             (Lang::En, "This is a suspected scam, they asked for a wire"),
             (Lang::En, "Asked for gift cards, suspected scam"),

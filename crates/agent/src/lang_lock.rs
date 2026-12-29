@@ -839,7 +839,7 @@ fn cjk_name_spans(clause: &str) -> Vec<(usize, usize)> {
 const AFTER_ASKED: &[&str] = &[
     "please", "with", "to", "for", "because", "instead", "so", "and", "or", "if", "now", "then", "but", "here", "is", "would", "can", "could", "will",
     "do", "me", "you", "i", "we", "thanks", "thank", "maybe", "por", "favor", "conmigo", "si", "y", "o", "pero", "puede", "s'il", "s", "avec", "si", "et",
-    "ou", "mais", "bitte", "mit", "und", "oder", "aber", "wenn", "reden", "comigo", "com", "se", "e", "ou", "mas", "per", "được", "không", "nhé", "ya", "saja",
+    "speaker", "speakers", "speaking", "only", "from", "going", "kann", "spricht", "ou", "mais", "bitte", "mit", "und", "oder", "aber", "wenn", "reden", "comigo", "com", "se", "e", "ou", "mas", "per", "được", "không", "nhé", "ya", "saja",
 ];
 
 /// "Class of Spanish, please": the thing before the name is what they want.
@@ -879,6 +879,15 @@ const CJK_OTHERS: &[&str] = &[
 /// around it.
 fn cjk_mention(before: &str, after: &str) -> bool {
     let after = after.trim_start();
+    // 「請講英文的人來接」, 「可以請他說英文嗎」: they ask for somebody who speaks it.
+    let asked = before.replace("請問", "").replace("请问", "");
+    let someone = ["的人", "的客服", "的同事"].iter().any(|w| after.starts_with(w));
+    if asked.contains(['請', '请']) && (someone || !after.starts_with('的')) && !CJK_THINGS[1..].iter().any(|w| after.starts_with(w)) {
+        return false;
+    }
+    if someone && ["找", "要", "可以"].iter().any(|w| asked.contains(w)) {
+        return false;
+    }
     if CJK_THINGS.iter().any(|w| after.starts_with(w)) || CJK_INTO.iter().any(|w| before.ends_with(w)) {
         return true;
     }
@@ -3264,10 +3273,21 @@ mod mention_is_not_a_request {
             ("영어로 안내해 주세요", Lang::En),
             ("영어로 대답해 주세요", Lang::En),
             ("¿Podemos hablar en inglés?", Lang::En),
+            ("可以找會講英文的人嗎", Lang::En),
+            ("請講英文的人來接", Lang::En),
+            ("可以請他說英文嗎", Lang::En),
+            ("請醫生說英文可以嗎", Lang::En),
+            ("可以说英文的客服吗", Lang::En),
+            ("Haben Sie jemanden, der Englisch kann?", Lang::En),
+            ("Can I get an English speaker please?", Lang::En),
+            ("English only please", Lang::En),
         ] {
             assert!(wants(asks_for_language(said), want), "{said}: {:?}", asks_for_language(said));
         }
         for said in [
+            "請問你們老師會說日文嗎",
+            "請問他的英文老師在嗎",
+            "請問英文課可以改時間嗎",
             "Do you do English breakfast?",
             "I prefer English tea",
             "Do the kids prefer English or math?",

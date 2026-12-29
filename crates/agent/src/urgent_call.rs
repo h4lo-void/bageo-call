@@ -444,6 +444,12 @@ const CALENDAR_WORDS: &[&str] = &[
     "달력", "캘린더", "일정", "예약", "calendario", "agenda", "calendrier", "kalender",
 ];
 
+/// The owner is being fetched, whatever else the line says.
+const FETCHING_WORDS: &[&str] = &[
+    "叫他", "叫她", "找他", "找她", "打給", "通知他", "通知她", "get him", "get her", "getting him", "getting her", "reaching him", "reaching her", "calling him", "calling her", "呼びます", "呼んで", "代わります",
+    "부를게", "부르겠", "바꿔", "le aviso", "la aviso", "lo llamo", "la llamo", "je l'appelle", "hole ihn", "hole sie", "rufe ihn", "rufe sie", "chamar", "chamá",
+];
+
 /// The AI's words `ai_said` are its hold-on line, and the owner is called. Once the caller
 /// has named an emergency any wording of it is; before that only one that asks them not to
 /// hang up, unless it is about looking at the calendar. Looking for the owner ("let me check
@@ -453,10 +459,14 @@ pub fn should_start_urgent_dial(caller_urgent: bool, ai_said: &str) -> bool {
     if caller_urgent {
         return is_hold_line(ai_said);
     }
-    static FOLDED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    let calendar = FOLDED.get_or_init(|| CALENDAR_WORDS.iter().map(|w| crate::urgency::fold_compact(w)).collect());
+    static FOLDED: std::sync::OnceLock<(Vec<String>, Vec<String>)> = std::sync::OnceLock::new();
+    let (calendar, fetching) = FOLDED.get_or_init(|| {
+        let fold = |l: &[&str]| l.iter().map(|w| crate::urgency::fold_compact(w)).collect::<Vec<_>>();
+        (fold(CALENDAR_WORDS), fold(FETCHING_WORDS))
+    });
     let said = crate::urgency::fold_compact(ai_said);
-    is_strong_hold_line(ai_said) && !calendar.iter().any(|w| said.contains(w.as_str()))
+    let has = |words: &[String]| words.iter().any(|w| said.contains(w.as_str()));
+    is_strong_hold_line(ai_said) && (has(fetching) || !has(calendar))
 }
 
 use crate::core_pack::words::urgent_call::{HOLD_CUES_STRONG, HOLD_CUES_WEAK};
@@ -1729,6 +1739,11 @@ mod tests {
             "今本人に確認しますので、切らないでください。",
             "지금 계신지 확인할게요, 끊지 마세요.",
             "Voy a consultar si está, no cuelgue.",
+            "先不要掛，我叫他取消行程馬上接。",
+            "Stay on the line, he's got an appointment but I'm getting him.",
+            "予定があっても呼びますので、切らないでください。",
+            "일정 중이시지만 바로 부를게요, 끊지 마세요.",
+            "No cuelgue, tiene algo en su agenda pero le aviso ya.",
         ] {
             assert!(is_strong_hold_line(said), "the line is one: {said}");
             assert!(should_start_urgent_dial(false, said), "{said}");
