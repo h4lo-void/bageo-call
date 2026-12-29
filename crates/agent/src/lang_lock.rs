@@ -243,7 +243,9 @@ impl CallLanguage {
                     return Some(Spoken::Lang(self.as_region_language(l)));
                 }
             } else if let Spoken::Lang(Lang::Ext(now)) = self.now {
-                if ext_script_of(said) == Some(now.script()) {
+                // Serbian is written in Latin letters as much as in its own.
+                let script = ext_script_of(said);
+                if script == Some(now.script()) || (now.code() == "sr" && script == Some(bageo_packs::data::Script::Latin)) {
                     return Some(self.now);
                 }
             }
@@ -292,7 +294,9 @@ impl CallLanguage {
         self.turns += 1;
         self.unsure_first = None;
         let before = self.now;
-        let asked = asks_for_language(said).map(|l| self.requested(l)).filter(|s| self.may_take(*s));
+        let asked = asks_for_language(said)
+            .map(|l| self.requested(l))
+            .filter(|s| self.may_take(*s) && !(*s != self.now && self.offered_beside_own(said)));
         self.asked = asked;
         if let Some(asked) = asked {
             self.now = asked;
@@ -433,6 +437,17 @@ impl CallLanguage {
             return None;
         }
         (self.follow_others && whole_sentence(said)).then_some(heard)
+    }
+
+    /// `said` offers the call's own language or another one (a guide "speaking
+    /// Russian or English?"): that asks the AI for no other language.
+    fn offered_beside_own(&self, said: &str) -> bool {
+        let Some(now) = self.lang() else { return false };
+        let said = said.to_lowercase();
+        ["или ", " or ", " oder ", " ou ", " o ", "還是", "还是"].iter().any(|w| said.contains(w))
+            && LANGUAGE_NAMES.iter().any(|(code, names)| {
+                Lang::parse_any(code) == Some(now) && names.iter().any(|n| said.contains(n))
+            })
     }
 
     /// Words that count for no language but read as another one than the
@@ -1379,6 +1394,20 @@ mod tests {
         let mut c = CallLanguage::new(ext("he"), ext("he"));
         c.caller_turn("معك محمود من شركة التوصيل. في شحنة باسمك بس العنوان مش واضح.");
         assert_eq!(c.ai_turn("تمام، رح أوصل الرسالة لسام عن الشحنة.", true), None);
+    }
+
+    #[test]
+    fn serbian_in_latin_letters_stays_serbian() {
+        let mut c = CallLanguage::new(ext("sr"), ext("sr"));
+        c.caller_turn("Dobar dan. Moguće je zakazati termin za četvrtak, ali to nam je poslednji radni dan u godini.");
+        assert_eq!(c.lang(), Some(ext("sr")));
+    }
+
+    #[test]
+    fn offering_two_languages_asks_for_neither() {
+        let mut c = CallLanguage::new(ext("ru"), ext("ru"));
+        assert_eq!(c.caller_turn("Уточните, пожалуйста, нужен ли вам гид, говорящий по-русски или по-английски?"), None);
+        assert_eq!(c.lang(), Some(ext("ru")));
     }
 
     #[test]

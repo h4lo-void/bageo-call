@@ -641,6 +641,15 @@ fn other_latin_stats(text: &str) -> OtherLatin {
         word_hits[8] = 0;
         unique_tokens[8] = 0;
     }
+    // Polish writes none of č, đ, š, ž: Serbian and its neighbours in Latin
+    // letters share its ć.
+    if text.chars().any(|c| matches!(c, 'č' | 'Č' | 'đ' | 'Đ' | 'š' | 'Š' | 'ž' | 'Ž'))
+        && !text.chars().any(|c| is_pl_unique_char(c) && !matches!(c, 'ć' | 'Ć'))
+    {
+        scores[4] = 0;
+        word_hits[4] = 0;
+        unique_tokens[4] = 0;
+    }
     // Hindi in Latin letters doubles its vowels too: not Finnish.
     if hindi_only >= 2 {
         scores[9] = 0;
