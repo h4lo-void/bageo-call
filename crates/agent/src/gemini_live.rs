@@ -7198,6 +7198,7 @@ pub async fn run_session(
     // The line had dropped and this session goes on with the call: the AI is told what the
     // part it did not hear came to, here or, as with the day, in the pause after the opening.
     let mut line_back_told = false;
+    let mut earlier_checked = tokio::time::Instant::now();
     if let Some(a) = appt.as_ref().filter(|a| a.book.came_back() && (!greets_kicked || warm_opening_done)) {
         line_back_told = tell_line_back(&mut sink, a, |note| note, serial).await;
     }
@@ -9540,6 +9541,31 @@ pub async fn run_session(
             if let Some(a) = appt.as_ref().filter(|a| a.book.came_back()) {
                 line_back_told = tell_line_back(&mut sink, a, |note| in_spoken_language(note, Some(call_language.spoken())), serial).await;
                 line_back_retry_at = (!line_back_told).then(|| tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+            }
+        }
+        // An earlier call of this number that was still being read when the prompt was
+        // made: what it came to by now, context only, in a pause.
+        if !stall_on
+            && (turns_done > 0 || warm_opening_done || rotations > 0)
+            && !model_generating
+            && !ai_turn_open
+            && !model_turn_pending
+            && !activity_open
+            && !goodbye_pending
+            && tool_open.is_empty()
+            && ivr_since.is_none()
+            && earlier_checked.elapsed() >= EARLIER_CHECK_EVERY
+        {
+            earlier_checked = tokio::time::Instant::now();
+            if let Some((a, (note, told))) = appt.as_ref().and_then(|a| a.earlier_news().map(|n| (a, n))) {
+                let payload = in_spoken_language(crate::stall_script::client_note(&note), Some(call_language.spoken()));
+                match send_text_before_deadline(&mut sink, payload, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini earlier calls note send").await {
+                    Ok(()) => {
+                        a.earlier_told(&told);
+                        info!("Gemini Live told of what an earlier call came to since serial={serial}");
+                    }
+                    Err(e) => warn!("Gemini Live earlier calls note failed serial={serial}: {e:#}"),
+                }
             }
         }
         // What the owner told the AI from the phone (live_feed): in the first
@@ -13331,6 +13357,9 @@ impl TurnWords {
         &self.text
     }
 }
+
+/// How often a call looks whether an earlier one of its number has come to more.
+const EARLIER_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Where the talk stands ([`crate::appointments::Talk`]). A turn of the
 /// caller's still open counts: with Gemini deciding when it ends, a function

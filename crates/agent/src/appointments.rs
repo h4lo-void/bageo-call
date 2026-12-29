@@ -127,6 +127,9 @@ crate::prompt_book::prompt_texts! {
     /// what is said when the call is picked up on another day.
     EN_APPOINTMENTS_CLOCK = "en/appointments_clock";
     EN_APPOINTMENTS_CAL_WAITING = "en/appointments_cal_waiting";
+    EN_APPOINTMENTS_CAL_EARLIER_BOOKED = "en/appointments_cal_earlier_booked";
+    EN_APPOINTMENTS_CAL_EARLIER_CHANGED = "en/appointments_cal_earlier_changed";
+    EN_APPOINTMENTS_CAL_EARLIER_GONE = "en/appointments_cal_earlier_gone";
     EN_APPOINTMENTS_NEW_DAY = "en/appointments_new_day";
     EN_APPOINTMENTS_PROMPT_NOTE_CALL = "en/appointments_prompt_note_call";
     EN_APPOINTMENTS_PROMPT_NOTE_BODY = "en/appointments_prompt_note_body";
@@ -2453,6 +2456,11 @@ struct Kept {
     coming: Vec<(String, Option<String>, NaiveDateTime)>,
     /// Tags a task has: the end of its call leaves them.
     tasks: HashSet<String>,
+    /// Those of the tasks booked on their call.
+    on_call: HashSet<String>,
+    /// (caller ID, phone, book) of every call that takes times, while its book lives:
+    /// what it has come to is known here before it has a task.
+    callers: Vec<(String, String, Weak<CallAppointments>)>,
     /// The calls under way that look at the calendar, by their tag.
     calls: Vec<(String, Weak<CallAppointments>)>,
     /// Tags that stand for nothing any more, the last [`VOID_MAX`]: an event
@@ -2529,18 +2537,54 @@ impl Desk {
         k.coming.iter().filter(|(_, n, start)| n.as_deref() == Some(number) && *start > now).map(|(t, ..)| t.clone()).collect()
     }
 
-    /// The times of `number` to come that still wait for the owner, kept for them or not.
-    fn waiting_of(&self, number: &str, now: NaiveDateTime) -> Vec<NaiveDateTime> {
+    /// The times of `number` to come that earlier calls came to, of its tasks and of the
+    /// calls that have none yet: the ones that still wait for the owner, kept for them or
+    /// not, and the ones booked on their call. `mine`: the book of the call that asks.
+    fn earlier_of(&self, number: &str, now: NaiveDateTime, mine: &Arc<CallAppointments>) -> [Vec<NaiveDateTime>; 2] {
+        let books: Vec<(String, String, Arc<CallAppointments>)> = {
+            let mut k = self.kept();
+            k.callers.retain(|(.., b)| b.strong_count() > 0);
+            k.callers.iter().filter_map(|(caller, serial, b)| b.upgrade().map(|b| (caller.clone(), serial.clone(), b))).collect()
+        };
+        // A book is never locked with `kept` held: a book that drops its times takes `kept`.
+        let mut said = Vec::new();
+        for (caller, serial, book) in books.iter().filter(|(.., b)| !Arc::ptr_eq(b, mine)) {
+            let region = book.sim_country().or_else(|| crate::phone_region::last_sim(serial)).or_else(|| self.home());
+            if booking::number_key(caller, region.as_deref()).as_deref() == Some(number) {
+                said.extend(book.said_times());
+            }
+        }
         let k = self.kept();
-        let mut times: Vec<NaiveDateTime> = k
-            .coming
-            .iter()
-            .filter(|(t, n, start)| n.as_deref() == Some(number) && *start > now && !k.booked.iter().any(|(b, ..)| b == t))
-            .map(|(.., start)| *start)
-            .collect();
-        times.sort();
-        times.dedup();
-        times
+        let [mut waiting, mut booked] = [Vec::new(), Vec::new()];
+        for (tag, n, start) in &k.coming {
+            if n.as_deref() != Some(number) {
+                continue;
+            }
+            if !k.booked.iter().any(|(b, ..)| b == tag) {
+                waiting.push(*start);
+            } else if k.on_call.contains(tag) {
+                booked.push(*start);
+            }
+        }
+        // One with a task goes by the task; one judged not wanted stands for nothing.
+        for (tag, at, is_booked) in said {
+            if tag.is_empty() || (!k.tasks.contains(&tag) && !k.void.contains(&tag)) {
+                if is_booked { &mut booked } else { &mut waiting }.push(at);
+            }
+        }
+        for times in [&mut waiting, &mut booked] {
+            times.retain(|at| *at > now);
+            times.sort();
+            times.dedup();
+        }
+        waiting.retain(|at| !booked.contains(at));
+        [waiting, booked]
+    }
+
+    fn listen_for_redial(&self, caller_id: &str, serial: &str, book: &Arc<CallAppointments>) {
+        let mut k = self.kept();
+        k.callers.retain(|(.., b)| b.strong_count() > 0);
+        k.callers.push((caller_id.to_string(), serial.to_string(), Arc::downgrade(book)));
     }
 
     fn hold(&self, hold: Hold, now: NaiveDateTime) {
@@ -2692,10 +2736,14 @@ impl Desk {
         k.booked.retain(|(.., span)| span.end > now);
         k.waits.retain(|(.., span)| span.end > now);
         k.coming.retain(|(t, _, start)| *t != tag && *start > now);
+        k.on_call.remove(&tag);
         let Some(start) = start else {
             return;
         };
         k.coming.push((tag.clone(), number.clone(), start));
+        if a.status == BOOKED {
+            k.on_call.insert(tag.clone());
+        }
         let Some(end) = parse_local(&a.end).map(|e| a.here(e)).filter(|e| *e > start).or_else(|| start.checked_add_signed(Span::hours(1))) else {
             return;
         };
@@ -2723,6 +2771,7 @@ impl Desk {
             let tag = desk_tag(task, a);
             let mut k = self.kept();
             k.tasks.remove(&tag);
+            k.on_call.remove(&tag);
             k.release(&tag);
             k.coming.retain(|(t, ..)| *t != tag);
         }
@@ -5935,6 +5984,36 @@ impl CallAppointments {
         all
     }
 
+    /// (tag, time, booked) of what the call has come to by now, the last said of each:
+    /// for a caller who rings again before it has its tasks ([`Desk::earlier_of`]).
+    fn said_times(&self) -> Vec<(String, NaiveDateTime, bool)> {
+        let b = self.book();
+        if b.discarded {
+            return Vec::new();
+        }
+        let mut all: Vec<&Appointment> = b.slots.iter().filter(|s| !s.appt.turned_down && !b.turned_down(&s.appt, s.caller_at)).map(|s| &s.appt).collect();
+        let off = |r: &Request| !r.appt.hung_up && b.changes.asks.iter().any(|a| a.task == r.task && a.to.is_none());
+        all.extend(b.changes.requests.iter().filter(|r| !r.appt.turned_down && !off(r)).map(|r| &r.appt));
+        // Sent back for the caller's yes: kept at the end of the call ([`Self::seal_unconfirmed`]).
+        let mut held: Vec<&Held> = b.held.iter().collect();
+        held.sort_by_key(|h| h.seq);
+        for h in held {
+            if all.iter().any(|a| a.settled() && a.start == h.appt.start) {
+                continue;
+            }
+            if h.replaces {
+                let same = |a: &Appointment| a.title.is_empty() || h.appt.title.is_empty() || a.title == h.appt.title;
+                all.retain(|a| a.status == BOOKED || !same(a));
+            }
+            all.push(&h.appt);
+        }
+        let replaced: Vec<&str> = all.iter().map(|a| a.replaces.as_str()).filter(|t| !t.is_empty()).collect();
+        all.iter()
+            .filter(|a| a.status != DECLINED && (a.status == BOOKED || a.tag.is_empty() || !replaced.contains(&a.tag.as_str())))
+            .filter_map(|a| parse_local(&a.start).map(|at| (a.tag.clone(), a.here(at), a.status == BOOKED)))
+            .collect()
+    }
+
     /// The number the call's appointments count for. None: it looks at no calendar.
     fn number(&self) -> Option<Option<String>> {
         let s = &self.after.get()?.0;
@@ -6504,8 +6583,6 @@ struct CallCalendar {
     changes: bool,
     /// The owner does not let callers change what they have.
     fixed: bool,
-    /// The AI is told what this number still waits for ([`ApptSession::waiting_note`]).
-    tells_waiting: bool,
     desk: Arc<Desk>,
     serial: String,
     rules: Rules,
@@ -6758,6 +6835,11 @@ pub struct ApptSession {
     ask: Vec<AskItem>,
     /// What the caller agreed to.
     pub book: Arc<CallAppointments>,
+    /// Where the times of this number's earlier calls are, and the phone of this one;
+    /// None: the AI is not told of them.
+    redial: Option<(Arc<Desk>, String)>,
+    /// What the AI was last told of them ([`Self::earlier_news`]).
+    told_earlier: Arc<std::sync::Mutex<String>>,
     /// The time a test sets for the call ([`Self::now`]).
     #[cfg(test)]
     pub(crate) clock: Arc<std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>>,
@@ -6802,6 +6884,8 @@ impl ApptSession {
             calendar: None,
             ask,
             book,
+            redial: None,
+            told_earlier: Arc::default(),
             #[cfg(test)]
             clock: Arc::default(),
         }
@@ -6810,12 +6894,14 @@ impl ApptSession {
     /// Look at the calendar of the phone `serial` during the call, when the
     /// settings and the phone allow it ([`calendar_accept`]).
     pub fn use_calendar(&mut self, rt: &RuntimeSettings, serial: &str, link: &CalendarLink) {
+        let desk = link.store.desk();
+        desk.set_home(self.home.clone());
+        desk.listen_for_redial(&self.caller_id, serial, &self.book);
+        self.redial = Some((desk.clone(), serial.to_string()));
         let Some(accept) = calendar_accept(rt, link.phone) else {
             return;
         };
-        let desk = link.store.desk();
         let _ = self.book.desk.set(desk.clone());
-        desk.set_home(self.home.clone());
         desk.open_call(&self.tag, &self.book);
         self.calendar = Some(CallCalendar {
             port: link.port.clone(),
@@ -6824,7 +6910,6 @@ impl ApptSession {
             http: link.http.clone(),
             rt: Arc::new(rt.clone()),
             changes: caller_may_change(rt, link.phone, &self.caller_id, self.region(serial).as_deref(), &desk),
-            tells_waiting: true,
             fixed: !rt.appointment_caller_changes,
             desk,
             serial: serial.to_string(),
@@ -7121,8 +7206,9 @@ impl ApptSession {
     /// Not on this call after all (a caller who is stalled from the start).
     pub fn without_changes(&mut self) {
         if let Some(c) = self.calendar.as_mut() {
-            (c.changes, c.tells_waiting) = (false, false);
+            c.changes = false;
         }
+        self.redial = None;
         self.book.book().follows_changes = false;
     }
 
@@ -7225,23 +7311,52 @@ impl ApptSession {
         self.prompt_stub() + &clock_line(&EN_APPOINTMENTS_CLOCK, now.naive_local()) + &self.waiting_note()
     }
 
-    /// What this number asked for before and the owner has not decided on; empty for
-    /// a hidden or partial number.
+    /// What earlier calls of this number came to, as the AI is told in its prompt;
+    /// empty for a hidden or partial number.
     fn waiting_note(&self) -> String {
-        let Some(cal) = self.calendar.as_ref().filter(|c| c.tells_waiting) else {
+        let note = self.earlier_block();
+        self.earlier_told(&note);
+        note
+    }
+
+    fn earlier_block(&self) -> String {
+        let Some((desk, serial)) = self.redial.as_ref() else {
             return String::new();
         };
-        let Some(number) = self.number(cal) else {
+        let Some(number) = booking::number_key(&self.caller_id, self.region(serial).as_deref()) else {
             return String::new();
         };
-        let times = cal.desk.waiting_of(&number, self.now().naive_local());
-        if times.is_empty() {
-            return String::new();
-        }
+        let [waiting, booked] = desk.earlier_of(&number, self.now().naive_local(), &self.book);
         let active = self.active();
         let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
-        let list: Vec<String> = times.into_iter().map(|at| format!("- {} ({})", say_stamp(&stamp(at), active.lang), stamp(at))).collect();
-        EN_APPOINTMENTS_CAL_WAITING.fill(&[("owner", &owner), ("list", &list.join("\n"))])
+        let fill = |text: &crate::prompt_book::Text, times: Vec<NaiveDateTime>| {
+            if times.is_empty() {
+                return String::new();
+            }
+            let list: Vec<String> = times.into_iter().map(|at| format!("- {} ({})", say_stamp(&stamp(at), active.lang), stamp(at))).collect();
+            text.fill(&[("owner", &owner), ("list", &list.join("\n"))])
+        };
+        fill(&EN_APPOINTMENTS_CAL_WAITING, waiting) + &fill(&EN_APPOINTMENTS_CAL_EARLIER_BOOKED, booked)
+    }
+
+    /// The note to send mid-call when that is no longer what the AI was told: an
+    /// earlier call was still being read. With it, what [`Self::earlier_told`] takes
+    /// once the note went out.
+    pub fn earlier_news(&self) -> Option<(String, String)> {
+        let now = self.earlier_block();
+        if *self.told_earlier.lock().unwrap_or_else(|e| e.into_inner()) == now {
+            return None;
+        }
+        let note = if now.is_empty() {
+            EN_APPOINTMENTS_CAL_EARLIER_GONE.get().into_owned()
+        } else {
+            EN_APPOINTMENTS_CAL_EARLIER_CHANGED.fill(&[("list", &now)])
+        };
+        Some((note, now))
+    }
+
+    pub fn earlier_told(&self, told: &str) {
+        *self.told_earlier.lock().unwrap_or_else(|e| e.into_inner()) = told.to_string();
     }
 
     /// The date once more, for a call picked up on another day than its prompt
@@ -7253,7 +7368,7 @@ impl ApptSession {
     /// [`Self::prompt_note`] for the prompt of a later session of the call, which
     /// has no [`Self::prompt_stub`]: with all of its rules, however long.
     pub fn session_note(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self.own_rule() + &self.not_here_rule() + &self.change_rule() + &self.waiting_note()
+        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self.own_rule() + &self.not_here_rule() + &self.waiting_note() + &self.change_rule()
     }
 
     /// What the prompt says of appointments made before the call; empty unless
@@ -17651,6 +17766,8 @@ mod tests {
             calendar: None,
             ask: Vec::new(),
             book: CallAppointments::new(),
+            redial: None,
+            told_earlier: Arc::default(),
             clock: Arc::default(),
         }
     }
@@ -26264,12 +26381,121 @@ pub(crate) mod calendar_calls {
             w.store.patch(&t.id, TaskPatch { appointment: Some(declined), ..Default::default() }).await.unwrap();
             let later = w.call_with(&rt, CALLER).await;
             assert!(!later.opening(later.now()).contains(&at));
-            // A booked one is not said to wait.
+            // A booked one is said to be booked, not to wait.
             w.had("direct", &on(3, 10), "Alex").await;
             let booked = w.call_with(&rt, CALLER).await;
-            assert!(!booked.opening(booked.now()).contains(&on(3, 10)));
+            let text = booked.opening(booked.now());
+            assert!(text.contains(&format!("({})", on(3, 10))) && text.contains("[Booked on earlier calls]") && !text.contains("None is booked"), "{text}");
         }
 
+        /// A takes a time down and hangs up; B is on the line before A has been read.
+        #[tokio::test]
+        async fn redial_before_the_last_call_is_read_knows_its_time() {
+            let w = world("rw").await;
+            let mut rt = settings("hold");
+            rt.shop_mode = false;
+            let a = w.call_with(&rt, CALLER).await;
+            let at = on(2, 16);
+            propose(&a, &at, json!({})).await;
+            assert!(w.store.list(0).await.is_empty(), "no task yet");
+            let b = w.call_with(&rt, CALLER).await;
+            for text in [b.opening(b.now()), b.session_note(b.now())] {
+                assert!(text.contains(&format!("({at})")) && text.contains("None is booked") && text.contains("on the last call"), "{text}");
+            }
+        }
+        /// What the AI of the next call hears follows the call before it until that is
+        /// read: changed, taken back, judged not wanted, and as its task has it.
+        #[tokio::test]
+        async fn redial_the_note_follows_the_last_call() {
+            let w = world("rw").await;
+            let mut rt = settings("hold");
+            rt.shop_mode = false;
+            let early = w.call_with(&rt, CALLER).await;
+            assert!(!early.opening(early.now()).contains("earlier calls") && early.earlier_news().is_none());
+            let a = w.call_with(&rt, CALLER).await;
+            let (first, second) = (on(2, 16), on(3, 17));
+            propose(&a, &first, json!({})).await;
+            let (note, told) = early.earlier_news().expect("on the line when it came up");
+            assert!(note.contains("[System note") && note.contains(&first), "{note}");
+            early.earlier_told(&told);
+            assert!(early.earlier_news().is_none(), "told once");
+            exchange_saying(&a, "いいえ、三日にしてください");
+            propose(&a, &second, json!({})).await;
+            let (note, told) = early.earlier_news().unwrap();
+            assert!(note.contains(&second) && !note.contains(&first), "{note}");
+            early.earlier_told(&told);
+            for caller in ["0912000002", "", "0912"] {
+                let other = w.call_with(&rt, caller).await;
+                assert!(!other.opening(other.now()).contains(&second), "{caller:?}");
+            }
+            let mut stalled = w.call_with(&rt, CALLER).await;
+            stalled.without_changes();
+            assert!(!stalled.opening(stalled.now()).contains(&second) && stalled.earlier_news().is_none());
+            a.book.discard();
+            let (note, _) = early.earlier_news().unwrap();
+            assert!(note.contains("no longer stands") && !note.contains(&second), "{note}");
+        }
+
+        /// The task takes over from the call, also while the call is still being read:
+        /// listed once, and not at all once the owner said no.
+        #[tokio::test]
+        async fn redial_a_task_takes_over_from_its_call() {
+            let w = world("rw").await;
+            let mut rt = settings("hold");
+            rt.shop_mode = false;
+            let a = w.call_with(&rt, CALLER).await;
+            let at = on(2, 16);
+            propose(&a, &at, json!({})).await;
+            let t = w.tasks_of(&a, CALLER).await.remove(0);
+            let b = w.call_with(&rt, CALLER).await;
+            assert_eq!(b.opening(b.now()).matches(&format!("({at})")).count(), 1);
+            let declined = Appointment { status: DECLINED.into(), ..t.appointment.clone().unwrap() };
+            w.store.patch(&t.id, TaskPatch { appointment: Some(declined), ..Default::default() }).await.unwrap();
+            assert!(!b.opening(b.now()).contains(&at));
+        }
+
+        /// Set on the spot, it is said to be booked, whether callers may change it or not.
+        #[tokio::test]
+        async fn redial_a_time_booked_on_the_call_is_said_to_be_booked() {
+            for changes in [false, true] {
+                let w = world("rw").await;
+                let mut rt = settings("direct");
+                rt.appointment_caller_changes = changes;
+                let a = w.call_with(&rt, CALLER).await;
+                let at = on(2, 10);
+                propose(&a, &at, json!({})).await;
+                exchange_saying(&a, "Yes, that works.");
+                assert_eq!(propose(&a, &at, json!({ "confirmed_by_caller": true })).await["status"], BOOKED);
+                for task in [false, true] {
+                    if task {
+                        w.tasks_of(&a, CALLER).await;
+                    }
+                    let b = w.call_with(&rt, CALLER).await;
+                    let text = b.opening(b.now());
+                    assert!(text.contains("[Booked on earlier calls]") && text.contains(&format!("({at})")) && !text.contains("None is booked"), "changes={changes} task={task}: {text}");
+                }
+            }
+        }
+
+        /// Taking times down for the owner without a calendar, the next call knows too.
+        #[tokio::test]
+        async fn redial_without_a_calendar_the_time_is_known_too() {
+            let w = world("rw").await;
+            let mut rt = settings("hold");
+            rt.appointment_calendar = false;
+            let a = w.call_with(&rt, CALLER).await;
+            assert!(!a.looks_at_calendar());
+            let at = on(2, 16);
+            propose(&a, &at, json!({})).await;
+            let b = w.call_with(&rt, CALLER).await;
+            for task in [false, true] {
+                if task {
+                    w.tasks_of(&a, CALLER).await;
+                }
+                let text = b.opening(b.now());
+                assert!(text.contains(&format!("({at})")) && text.contains("None is booked"), "task={task}: {text}");
+            }
+        }
         /// The switch is off (or the calendar may not be looked at): nothing can
         /// be changed, the AI does not say it was, and the owner sees which one it is.
         #[tokio::test]
