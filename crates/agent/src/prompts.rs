@@ -2208,6 +2208,69 @@ pub fn owner_label(lang: Lang, owner: &str) -> String {
     }
 }
 
+/// `text` with `{owner}` written in, and a title that starts with an article
+/// contracted with the preposition in front of it (`a el` → `al`). A person's
+/// name, or a title on another article, stays as written.
+fn put_owner(text: &str, lang: Lang, owner: &str) -> String {
+    let name = owner_label(lang, owner);
+    contract_title(&text.replace("{owner}", &name), &name)
+}
+
+/// The article of `title` and the words after it, when `title` is that article
+/// plus more. A bare name has none.
+fn split_article(title: &str) -> Option<(&str, &str)> {
+    let end = title.find(char::is_whitespace)?;
+    let rest = title[end..].trim_start();
+    if rest.is_empty() {
+        None
+    } else {
+        Some((&title[..end], rest))
+    }
+}
+
+/// Preposition + article title, only where the preposition is a whole word.
+/// `contracted` already ends with the space before the rest of the title.
+fn replace_prep(text: &str, prep: &str, title: &str, contracted: &str, rest: &str) -> String {
+    let from = format!("{prep} {title}");
+    let to = format!("{contracted}{rest}");
+    let mut out = String::with_capacity(text.len());
+    let mut left = text;
+    while let Some(i) = left.find(&from) {
+        let boundary = i == 0 || !left[..i].chars().next_back().is_some_and(|c| c.is_alphabetic());
+        if boundary {
+            out.push_str(&left[..i]);
+            out.push_str(&to);
+            left = &left[i + from.len()..];
+        } else {
+            let step = left[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+            out.push_str(&left[..i + step]);
+            left = &left[i + step..];
+        }
+    }
+    out.push_str(left);
+    out
+}
+
+fn contract_title(text: &str, title: &str) -> String {
+    let Some((article, rest)) = split_article(title) else {
+        return text.to_string();
+    };
+    let key = article.to_lowercase();
+    let rules: &[(&str, &str)] = match key.as_str() {
+        "el" => &[("a", "al "), ("de", "del ")],
+        "le" => &[("à", "au "), ("de", "du ")],
+        "o" => &[("a", "ao "), ("de", "do ")],
+        "il" => &[("a", "al ")],
+        "der" => &[("an", "an den "), ("für", "für den "), ("von", "vom ")],
+        _ => return text.to_string(),
+    };
+    let mut out = text.to_string();
+    for (prep, contracted) in rules {
+        out = replace_prep(&out, prep, title, contracted, rest);
+    }
+    out
+}
+
 /// A name as it may go into a prompt: no line breaks, no `{placeholder}`, 40 characters.
 fn prompt_name(name: &str) -> String {
     let n: String = name
@@ -2682,7 +2745,7 @@ pub fn about_block(lang: Lang, assistant: bool, owner: &str, about: &About, know
 pub fn default_prompt(lang: Lang, assistant: bool, owner: &str) -> String {
     let p = pack(lang);
     let base = if assistant { &p.assistant_default } else { &p.persona_default };
-    base.replace("{owner}", &owner_label(lang, owner))
+    put_owner(base, lang, owner)
 }
 
 /// The built-in prompt with `{owner}` still in it (a starting point for edits).
@@ -2704,7 +2767,10 @@ pub fn default_prompt_template(lang: Lang, assistant: bool) -> String {
 pub fn is_unedited_default(custom: &str, assistant: bool, owner: &str) -> bool {
     let c = custom.trim();
     crate::locale::ALL.iter().any(|l| {
-        c == default_prompt(*l, assistant, owner).trim() || c == default_prompt_template(*l, assistant).trim()
+        let plain = default_prompt_template(*l, assistant).replace("{owner}", &owner_label(*l, owner));
+        c == default_prompt(*l, assistant, owner).trim()
+            || c == default_prompt_template(*l, assistant).trim()
+            || c == plain.trim()
     }) || legacy_templates()
         .iter()
         .filter(|(_, a, _)| *a == assistant)
@@ -2867,7 +2933,8 @@ pub fn build_parts_with(ctx: &Ctx, calendar: bool) -> (String, String) {
         p.injection_guard, p.hello_loop_note
     )
     .replace("{owner}", &owner);
-    (base.replace("{owner}", &owner), rest)
+    // The persona is the part that says "a {owner}" in the call's language.
+    (put_owner(&base, ctx.lang, ctx.owner), contract_title(&rest, &owner))
 }
 
 /// Most characters turning `persona_stay_owner` off may add to a call's prompt
@@ -2901,7 +2968,7 @@ pub fn persona_chars(lang: Lang, assistant: bool, owner: &str, custom: &str) -> 
     } else {
         custom.trim()
     };
-    base.replace("{owner}", &owner_label(lang, owner)).chars().count()
+    put_owner(base, lang, owner).chars().count()
 }
 
 /// The instruction language of `lang`'s prompts: Chinese (Traditional,
@@ -4283,6 +4350,36 @@ mod tests {
         }
         let cn = build(&ctx(Lang::ZhCn, false, StallPrompt::Full));
         assert!(cn.contains("你就是Alex本人") && cn.contains("拜拜"));
+    }
+
+    #[test]
+    fn a_title_article_contracts_and_a_name_or_other_article_does_not() {
+        let es = default_prompt(Lang::Es, true, "");
+        assert!(es.contains("al dueño"), "{es}");
+        assert!(es.contains("del dueño"), "{es}");
+        assert!(!es.contains("a el dueño") && !es.contains("de el dueño"), "{es}");
+        let named = default_prompt(Lang::Es, true, "María");
+        assert!(named.contains("a María"), "{named}");
+        assert!(!named.contains("al María"), "{named}");
+        let lady = contract_title("se lo transmitirás a la dueña", "la dueña");
+        assert_eq!(lady, "se lo transmitirás a la dueña");
+        let fr = default_prompt(Lang::Fr, true, "");
+        assert!(fr.contains("au propriétaire") && fr.contains("du propriétaire"), "{fr}");
+        assert!(!fr.contains("à le propriétaire") && !fr.contains("de le propriétaire"), "{fr}");
+        let pt = default_prompt(Lang::Pt, true, "");
+        assert!(pt.contains("do dono"), "{pt}");
+        assert!(pt.contains("para o dono"), "{pt}");
+        assert!(!pt.contains("de o dono"), "{pt}");
+        assert!(!pt.contains("paral "), "{pt}");
+        let de = default_prompt(Lang::De, true, "");
+        assert!(de.contains("für den Besitzer"), "{de}");
+        assert!(de.contains("vom Besitzer"), "{de}");
+        assert!(de.contains("an den Besitzer"), "{de}");
+        assert!(!de.contains("für der Besitzer") && !de.contains("von der Besitzer") && !de.contains("an der Besitzer"), "{de}");
+        assert_eq!(contract_title("a il proprietario", "il proprietario"), "al proprietario");
+        assert_eq!(contract_title("a Elena", "Elena"), "a Elena");
+        let built = build(&Ctx { lang: Lang::Es, assistant: true, owner: "", ..ctx(Lang::Es, true, StallPrompt::Off) });
+        assert!(built.contains("al dueño") && !built.contains("a el dueño"), "{built}");
     }
 
     #[test]
