@@ -5797,16 +5797,11 @@ mod tests {
         assert!(!about_block(Lang::En, false, "Alex", &a, "").contains("callback"));
     }
 
-    /// The assistant passes the message on: no promise that the owner will call
-    /// or reply, no fraud advice to the caller.
+    /// Parcel spots are not to be suggested, and stalling keeps one manner per reply.
     #[test]
-    fn the_assistant_promises_no_call_back_and_gives_no_fraud_advice() {
+    fn no_parcel_spot_is_suggested_and_a_stall_reply_has_one_manner() {
         let en = build(&ctx(Lang::En, true, StallPrompt::Off));
-        assert!(en.contains("promising no call-back") && en.contains("give no fraud warnings"), "{en}");
-        assert!(!en.contains("will get back to them"), "{en}");
-        let tw = build(&ctx(Lang::ZhTw, true, StallPrompt::Off));
-        assert!(tw.contains("答應會回覆或回電") && tw.contains("也不要向對方宣導防詐"), "{tw}");
-        // One manner per reply once stalling starts, on the matter the caller raised.
+        assert!(en.contains("nor suggest/OK parcel spot/day"), "{en}");
         assert!(pack(Lang::En).history_note_stall.contains("confused in one reply"));
         assert!(pack(Lang::ZhTw).history_note_stall.contains("先拒絕又裝傻"));
     }
