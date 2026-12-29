@@ -2100,6 +2100,16 @@
     "faq_overwrite": "Écraser",
     "faq_reason_edit": "Modifier le motif",
     "faq_why_long": "Trop long. Il n'a pas été inclus.",
-    "faq_why_range": "Hors limites."
+    "faq_why_range": "Hors limites.",
+    "bo_view_month": "Mois",
+    "bo_view_week": "Semaine",
+    "bo_view_day": "Jour",
+    "bo_view_list": "Liste",
+    "bo_views": "Affichage du calendrier",
+    "bo_prev": "Précédent",
+    "bo_next": "Suivant",
+    "bo_st_past": "Passé",
+    "bo_list_none": "Aucun rendez-vous sur cette période.",
+    "bo_drag_h": "Faites glisser un rendez-vous pour changer l’heure."
   }
 }

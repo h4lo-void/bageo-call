@@ -2100,6 +2100,16 @@
     "faq_overwrite": "覆盖",
     "faq_reason_edit": "改原因",
     "faq_why_long": "太长，没放进去。",
-    "faq_why_range": "超出范围。"
+    "faq_why_range": "超出范围。",
+    "bo_view_month": "月",
+    "bo_view_week": "周",
+    "bo_view_day": "日",
+    "bo_view_list": "列表",
+    "bo_views": "日历视图",
+    "bo_prev": "往前",
+    "bo_next": "往后",
+    "bo_st_past": "已过",
+    "bo_list_none": "这段时间没有预约。",
+    "bo_drag_h": "拖动预约可改时间。"
   }
 }

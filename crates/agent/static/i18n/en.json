@@ -2100,6 +2100,16 @@
     "faq_overwrite": "Overwrite",
     "faq_reason_edit": "Edit reason",
     "faq_why_long": "Too long. It was left out.",
-    "faq_why_range": "Out of range."
+    "faq_why_range": "Out of range.",
+    "bo_view_month": "Month",
+    "bo_view_week": "Week",
+    "bo_view_day": "Day",
+    "bo_view_list": "List",
+    "bo_views": "Calendar view",
+    "bo_prev": "Earlier",
+    "bo_next": "Later",
+    "bo_st_past": "Past",
+    "bo_list_none": "Nothing in this period.",
+    "bo_drag_h": "Drag a booking to change its time."
   }
 }

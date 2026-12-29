@@ -2100,6 +2100,16 @@
     "faq_overwrite": "Sobrescribir",
     "faq_reason_edit": "Cambiar motivo",
     "faq_why_long": "Demasiado largo. No se incluyó.",
-    "faq_why_range": "Fuera de rango."
+    "faq_why_range": "Fuera de rango.",
+    "bo_view_month": "Mes",
+    "bo_view_week": "Semana",
+    "bo_view_day": "Día",
+    "bo_view_list": "Lista",
+    "bo_views": "Vista del calendario",
+    "bo_prev": "Anterior",
+    "bo_next": "Siguiente",
+    "bo_st_past": "Pasada",
+    "bo_list_none": "No hay citas en este periodo.",
+    "bo_drag_h": "Arrastra una cita para cambiar la hora."
   }
 }

@@ -2100,6 +2100,16 @@
     "faq_overwrite": "Substituir",
     "faq_reason_edit": "Mudar o motivo",
     "faq_why_long": "Longo demais. Não entrou.",
-    "faq_why_range": "Fora do intervalo."
+    "faq_why_range": "Fora do intervalo.",
+    "bo_view_month": "Mês",
+    "bo_view_week": "Semana",
+    "bo_view_day": "Dia",
+    "bo_view_list": "Lista",
+    "bo_views": "Visualização do calendário",
+    "bo_prev": "Anterior",
+    "bo_next": "Próximo",
+    "bo_st_past": "Passada",
+    "bo_list_none": "Nenhuma reserva neste período.",
+    "bo_drag_h": "Arraste uma reserva para mudar o horário."
   }
 }

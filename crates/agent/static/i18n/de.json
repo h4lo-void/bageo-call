@@ -2100,6 +2100,16 @@
     "faq_overwrite": "Überschreiben",
     "faq_reason_edit": "Grund ändern",
     "faq_why_long": "Zu lang. Wurde nicht übernommen.",
-    "faq_why_range": "Außerhalb des Bereichs."
+    "faq_why_range": "Außerhalb des Bereichs.",
+    "bo_view_month": "Monat",
+    "bo_view_week": "Woche",
+    "bo_view_day": "Tag",
+    "bo_view_list": "Liste",
+    "bo_views": "Kalenderansicht",
+    "bo_prev": "Zurück",
+    "bo_next": "Weiter",
+    "bo_st_past": "Vorbei",
+    "bo_list_none": "Keine Termine in diesem Zeitraum.",
+    "bo_drag_h": "Termin ziehen, um die Zeit zu ändern."
   }
 }

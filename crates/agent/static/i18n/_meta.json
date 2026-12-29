@@ -10919,5 +10919,55 @@
     "where": "the phone question book. English: Out of range.",
     "who": "the owner",
     "placeholders": []
+  },
+  "bo_view_month": {
+    "where": "Bookings tab (web console): button showing the calendar by month. English: Month",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_week": {
+    "where": "Bookings tab (web console): button showing the calendar by week. English: Week",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_day": {
+    "where": "Bookings tab (web console): button showing the calendar by day. English: Day",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_list": {
+    "where": "Bookings tab (web console): button showing the bookings as a list. English: List",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_views": {
+    "where": "Bookings tab (web console): screen-reader name of the group of month / week / day / list buttons. English: Calendar view",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_prev": {
+    "where": "Bookings tab (web console): arrow button: the period before the one shown. English: Earlier",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_next": {
+    "where": "Bookings tab (web console): arrow button: the period after the one shown. English: Later",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_past": {
+    "where": "Bookings tab (web console): state of a booking whose time has passed. English: Past",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_list_none": {
+    "where": "Bookings tab (web console): list view with no booking in the dates shown. English: Nothing in this period.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_drag_h": {
+    "where": "Bookings tab (web console): hint under the calendar. English: Drag a booking to change its time.",
+    "who": "the owner",
+    "placeholders": []
   }
 }
