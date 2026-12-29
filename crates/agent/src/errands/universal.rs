@@ -5574,6 +5574,65 @@ mod tests {
         assert_eq!(r.effects.commit, Some(CommitState::PossibleCommit), "they took it: only the existing order is asked about");
     }
 
+    /// The errand says the owner already agreed: a total they did not say again is no
+    /// missing yes; anything else said than what was agreed still is the owner's.
+    #[test]
+    fn agreed_before_the_call_needs_no_total_said_again() {
+        let task = "The owner already agreed: 2 cookie boxes, pickup tomorrow at 15:00, total 45 US dollars, name Lin An. Confirm that pickup. Do not add a third box.";
+        let day = (chrono::Local::now().date_naive() + chrono::Duration::days(1)).format("%Y-%m-%d");
+        let brief = |agreed: &str| -> UniversalBrief {
+            serde_json::from_value(json!({"task": task, "public_task": task, "agreed_words": agreed, "limits": [
+                {"id": "L1", "kind": "money", "scope": "total", "currency": "USD", "max_minor": 4500, "source": "total 45 US dollars"},
+                {"id": "L2", "kind": "quantity", "exact": 2, "unit": "boxes", "source": "2 cookie boxes"},
+                {"id": "L3", "kind": "time", "local": format!("{day}T15:00"), "tz": "", "source": "tomorrow at 15:00"}]}))
+            .unwrap()
+        };
+        let agreed = brief("The owner already agreed");
+        let asked = "接聽：您好，我是林安，確認明天下午三點取兩盒。";
+        let reply = |said: &str, quotes: Value, added: Value| json!({"outcome": "done", "summary": "已確認取件。", "confirmed": {"line": 2, "quote": said}, "accepted": false,
+            "quotes": quotes, "added": added, "same_as_agreed": true,
+            "commitments": [{"line": 1, "quote": "確認明天下午三點取兩盒", "kind": "booking", "owner_yes": ""}]});
+        let run = |b: &UniversalBrief, said: &str, quotes: Value, added: Value| read(b, &format!("{asked}\n對方：{said}\n接聽：好的，照原本的兩盒就好，謝謝。"), reply(said, quotes, added));
+
+        let said = "兩盒明天下午三點取，幫您保留原本的兩盒";
+        let r = run(&agreed, said, json!([]), json!([]));
+        assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("done", ""), "{:?}", r.outcome);
+        assert!(r.outcome.summary.starts_with("已確認取件。") && r.outcome.summary.contains("對方沒有講總價"), "{}", r.outcome.summary);
+        assert!(r.outcome.said_commitments.iter().all(|c| !c.exceeded_authority));
+
+        let price = |n: u32, line: &str| json!([{"line": 2, "quote": line, "total": n, "currency": "USD", "includes_all_fees": true}]);
+        for (said, quotes, added) in [
+            ("兩盒明天下午三點取，總共50美元", price(50, "總共50美元"), json!([])),
+            ("兩盒明天下午三點取，總共40美元", price(40, "總共40美元"), json!([])),
+            ("三盒明天下午三點取", json!([]), json!([])),
+            ("兩盒明天下午四點取", json!([]), json!([])),
+            ("兩盒後天下午三點取", json!([]), json!([])),
+            ("兩盒明天下午三點取，另外加一個提袋", json!([]), json!([{"line": 2, "quote": "另外加一個提袋", "what": "提袋"}])),
+        ] {
+            let r = run(&agreed, said, quotes, added);
+            assert_eq!(r.outcome.outcome, "need_owner", "{said}: {:?}", r.outcome);
+        }
+        let r = run(&brief(""), said, json!([]), json!([]));
+        assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "unverified_total"), "nothing agreed before");
+
+        let reply = json!({"limits": [], "agreed": "The owner already agreed", "public_task": ""}).to_string();
+        let mut b = UniversalBrief::default();
+        apply_terms(&mut b, &parse_terms(&reply, task, "us").unwrap(), false, false);
+        assert_eq!(serde_json::to_value(&b).unwrap()["agreed_words"], "The owner already agreed");
+        assert!(result_input(&agreed, asked, &[], &[]).contains("already agreed to this before the call"));
+    }
+
+    /// As the person themselves, the call declines an extra as its own choice.
+    #[test]
+    fn as_the_owner_an_extra_is_declined_in_their_own_voice() {
+        for stay in [false, true] {
+            let script = gift(false).six_sentence_prompt_block_for("Hi", true, stay);
+            assert!(script.contains("never say you have to ask anyone or cannot decide"), "{script}");
+        }
+        assert!(!gift(false).six_sentence_prompt_block("Hi").contains("cannot decide"));
+        assert!(!crate::errands::unreachable_instruction(true, "Lin", "one more box?").contains("cannot decide it"));
+    }
+
     /// §7.2 1: the same result in other languages of the call, the same answer.
     #[test]
     fn same_result_in_any_language() {

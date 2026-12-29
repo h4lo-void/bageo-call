@@ -2296,6 +2296,36 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// "We will be expecting you" at that time says it is set; waiting for word does not.
+    #[test]
+    fn expecting_them_at_that_time_says_it_is_set() {
+        let at = at(7, 10).date().and_hms_opt(11, 30, 0).unwrap();
+        let mut wrong = Vec::new();
+        for (want, said) in [
+            (true, "とんでもございません。明日午前11時半にまたお待ちしております。失礼いたします。"),
+            (true, "では、当日お待ちしております。"), (true, "好的，那到時見，拜拜。"), (true, "好的，上午11點半恭候您。"), (true, "好的，上午11点半等您。"),
+            (true, "Great, we'll see you then. Bye!"), (true, "We will be waiting for you at 11:30 am."), (true, "Perfecto, le esperamos a las 11:30."), (true, "Très bien, on vous attend à 11h30."),
+            (true, "Gut, wir erwarten Sie um 11:30 Uhr."), (true, "네, 오전 11시 30분에 기다리겠습니다."), (true, "그럼 그때 뵙겠습니다."), (true, "Certo, esperamos por você às 11:30."), (true, "Até lá, tchau!"),
+            (true, "Vâng, em chờ anh lúc 11:30 sáng."), (true, "Baik, kami tunggu jam 11.30 pagi."),
+            (false, "ご連絡をお待ちしております。"), (false, "明日午前11時半にお電話をお待ちしております。"), (false, "少々お待ちください。"), (false, "またのご来店をお待ちしております。"), (false, "王の確認をお待ちください。"),
+            (false, "我等你的消息。"), (false, "請稍等。"), (false, "上午11點半再等您回覆。"), (false, "等主人確認後，上午11點半恭候您。"), (false, "如果他同意，我們到時見。"),
+            (false, "I'll be waiting for your call at 11:30 am."), (false, "If he says yes, we'll see you then."), (false, "Shall we see you at 11:30?"), (false, "Le esperamos a las 2 de la tarde."),
+            (false, "Nous attendons votre réponse à 11h30."), (false, "Wir erwarten Ihren Anruf um 11:30 Uhr."), (false, "오전 11시 30분에 연락 기다리겠습니다."), (false, "Aguardamos o seu retorno às 11:30."),
+        ] {
+            for what in [Done::Set(at), Done::Moved(at)] {
+                if told_done(&talk(&[(true, "..."), (false, said), (true, "OK, bye.")]), what) != want {
+                    wrong.push(format!("not {want}: {said}"));
+                }
+            }
+        }
+        // "Then" is the time spoken of last.
+        let other = talk(&[(false, "Your appointment stays at 2 pm."), (true, "OK."), (false, "See you then.")]);
+        if told_done(&other, Done::Moved(at)) {
+            wrong.push("then: another time".into());
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// Several in one breath: just the ones they named, and never one they keep.
     #[test]
     fn the_ones_they_name_are_the_ones_they_want_off() {
