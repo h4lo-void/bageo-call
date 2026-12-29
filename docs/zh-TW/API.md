@@ -212,7 +212,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | GET | `/calls/api/booking/closures` | 臨時休息：`{ok, closures:[{id, from, to, pending}]}`，`pending` 是還沒取消的預約數。 |
 | POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`，日期 `YYYY-MM-DD`。`cancel:true` 會取消那幾天的預約並通知。回同上的清單；錯誤 400 `bad_date`、`too_many`。 |
 | DELETE | `/calls/api/booking/closures` | `{"id"}` 結束休息；已取消的不會復原。 |
-| GET | `/calls/api/booking/own` | 你自己加的行程，只有 Bageo 裝在電腦時才有（否則 404）：`{ok, events:[{id, title, start, end, all_day}]}`。時間是這台電腦的當地時間 `YYYY-MM-DDTHH:MM`，不含 `end`。結束超過 30 天的不列。這些時間不能預約，標題不會給 AI。 |
+| GET | `/calls/api/booking/own` | 你自己加的行程，只有 Bageo 裝在電腦時才有（否則 404）：`{ok, events:[{id, title, start, end, all_day}]}`。時間是這台電腦的當地時間 `YYYY-MM-DDTHH:MM`，不含 `end`。結束超過 30 天的不列。這些時間不能預約，標題不會給 AI。`unreadable: true`（只在這時出現）表示磁碟上的行事曆有部分讀不回來，原內容保留在 `config` 裡檔名含 `.unreadable` 的檔案。在你新增、修改或刪除任一筆自己的行程之前，不會直接幫來電者訂定，時間先保留、等你同意。 |
 | POST | `/calls/api/booking/own` | `{"id"?,"title","start","end","all_day","force"?}`，沒有 `id` 是新增，有 `id` 是修改那一筆。`all_day` 是整天。回 `{ok, event, events}`。跟預約或替來電者保留的時間重疊時回 409 `{ok:false, code:"conflict", with:[{start, end, name}]}`；`force:true` 照樣儲存，不動那筆預約。錯誤 400 `bad_time`、`too_long`（超過 31 天）、`too_many`，404 `not_found`。標題超過 80 個字會截短。 |
 | DELETE | `/calls/api/booking/own` | `{"id"}`。回 `{ok, events}`；沒有這一筆回 404 `not_found`。 |
 
