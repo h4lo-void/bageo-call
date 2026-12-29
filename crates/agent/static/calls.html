@@ -197,7 +197,7 @@ details.fold>summary:hover{color:var(--text)}
 details.fold>summary::-webkit-details-marker{display:none}
 details.fold>summary::before{content:"";width:6px;height:6px;border-right:1.75px solid currentColor;border-bottom:1.75px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-block:0;margin-inline:2px 4px} /* ltr-ok: corner-shaped chevron, mirrored by the [dir=rtl] rule below */
 details.fold[open]>summary::before{transform:rotate(45deg)}
-details.fold.more{margin-top:16px;padding-top:6px;border-top:1px solid var(--line)}
+details.fold.more{display:block;margin-top:16px;padding:6px 0 0;border-top:1px solid var(--line)}
 pre.block{margin:8px 0 0;max-height:340px;overflow:auto;background:var(--surface2);border:1px solid var(--line);padding:12px 14px;border-radius:var(--radius-sm);font:12.5px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word}
 pre.block.prose{font:inherit;font-size:.9rem}
 
