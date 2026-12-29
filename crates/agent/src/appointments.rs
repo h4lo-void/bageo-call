@@ -1759,6 +1759,10 @@ pub struct Appointment {
     /// What the caller left a word about ("ten minutes late").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub caller_notes: Vec<String>,
+    /// The caller spoke of this as a new time of an appointment they have, in these words,
+    /// and none was found: whatever they mean stands as it was.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub move_unfound: String,
     /// What the caller was last told and how that went.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<Notice>,
@@ -2936,6 +2940,8 @@ struct Changes {
     notes: Vec<String>,
     /// By task: the ones this call marked as wanted cancelled after the deadline.
     late: Vec<String>,
+    /// [`Appointment::move_unfound`].
+    unfound: String,
 }
 
 /// A change of the appointment of `task` that its caller agreed to before they hung
@@ -5518,6 +5524,32 @@ impl CallAppointments {
             || parse_local(&prior.appt.start).is_some_and(|old| booking::speaks_of(&said, old, &[at]))
     }
 
+    /// The words in which a caller with no appointment that is known asked for one at
+    /// another time, `start`; None: they did not. "Make it twelve" is that only before a
+    /// time of this call came up, or when the model says so too (`told`).
+    fn wish_to_move(&self, start: &str, told: Option<bool>) -> Option<String> {
+        let lines = lines_of_call(&self.text());
+        let b = self.book();
+        let c = &b.changes;
+        let said = b.words.iter().map(|t| t.said.as_str()).collect::<Vec<_>>().join("\n");
+        if booking::wants_another(&said) || !c.done.is_empty() || !c.theirs.is_empty() {
+            return None;
+        }
+        if !c.unfound.is_empty() {
+            return Some(c.unfound.clone());
+        }
+        if b.slots.iter().any(|s| !s.appt.hung_up) {
+            return None;
+        }
+        let first = b.put_to.values().min().map_or(u64::MAX, |at| at / 2);
+        let asks = |t: &&Turn| asks_to_move(&t.said);
+        let early = b.words.iter().filter(|t| t.caller <= first).find(asks);
+        let put = || parse_local(start).is_some_and(|at| crate::agreed::put_as_a_move(&lines, at, &[]));
+        let later = || b.words.iter().rev().find(asks).or_else(|| b.words.first().filter(|_| put()));
+        let words = early.or_else(|| if told == Some(true) { later() } else { None })?;
+        Some(words.said.trim().chars().take(CALLER_NOTE_MAX).collect())
+    }
+
     /// The appointments of `list` that a time left open on a call that set
     /// nothing is a new time of ([`Self::relation`]).
     fn change_meant(&self, list: &[Prior], said: &str) -> Vec<String> {
@@ -7774,6 +7806,14 @@ impl ApptSession {
         let theirs = match self.of_earlier(cal, args, &p, said_yes, now, dropped, talk).await {
             OfEarlier::No => return self.set_on_calendar(cal, args, &p, said_yes, false, now, dropped).await,
             OfEarlier::Done(answer) => return answer,
+            OfEarlier::Unfound => {
+                let mut answer = self.set_on_calendar(cal, args, &p, said_yes, true, now, dropped).await;
+                if answer["status"] == "pending_owner_confirmation" && answer["ask_first"] != true {
+                    answer["moved"] = json!(false);
+                    answer["tell_caller"] = json!(with_note(&EN_APPOINTMENTS_CAL_CHANGE_TELL_NOT_HERE, &self.active()));
+                }
+                return answer;
+            }
             OfEarlier::Unclear(theirs) => theirs,
         };
         // Asked once and still not clear: the owner clears it up.
@@ -7803,7 +7843,7 @@ impl ApptSession {
         }
         let shown = self.book.relation(&list, "", Some(&p.start));
         let theirs = match (&shown, told) {
-            _ if list.is_empty() => return OfEarlier::No,
+            _ if list.is_empty() => return self.of_none(cal, p, told, now, dropped, talk),
             (Relation::Own, None) if self.book.may_be_moved(&p.start, p.replaces) && list.iter().any(|p| !self.book.owns(&p.appt)) => {
                 return self.new_or_moved(cal, p, now, dropped, talk);
             }
@@ -7882,12 +7922,12 @@ impl ApptSession {
     /// of one is not set as one more, and the caller hears that this call cannot do
     /// it. After the call it goes to the owner as a wish to move that one.
     async fn of_fixed(&self, cal: &CallCalendar, p: &Proposal, told: Option<bool>, now: NaiveDateTime, dropped: &AtomicBool, talk: &Talk) -> OfEarlier {
-        let Some(number) = self.number(cal).filter(|_| cal.fixed) else {
-            return OfEarlier::No;
+        let list = match self.number(cal).filter(|_| cal.fixed) {
+            Some(number) => self.book.from_before(prior_bookings(&cal.store, &number, now).await),
+            None => Vec::new(),
         };
-        let list = self.book.from_before(prior_bookings(&cal.store, &number, now).await);
         if list.is_empty() {
-            return OfEarlier::No;
+            return self.of_none(cal, p, told, now, dropped, talk);
         }
         let moves = self.book.asked_to_move(&list, &p.start);
         let asked = self.book.book().changes.which_asked;
@@ -7908,6 +7948,35 @@ impl ApptSession {
             self.book.said_new();
         }
         OfEarlier::No
+    }
+
+    /// [`Self::of_earlier`] where no appointment of the caller's is known, as they made it
+    /// from another number or in person. A new time of it is not set as one more, which
+    /// they would take for the change: it is the owner's to decide, who reads what they
+    /// said ([`Appointment::move_unfound`]). They hear what a caller hears whose
+    /// appointment cannot be changed on the call, so not whether one was found.
+    fn of_none(&self, cal: &CallCalendar, p: &Proposal, told: Option<bool>, now: NaiveDateTime, dropped: &AtomicBool, talk: &Talk) -> OfEarlier {
+        let wish = self.book.wish_to_move(&p.start, told);
+        let (asked, before, set, all) = {
+            let b = self.book.book();
+            let all: String = b.words.iter().map(|t| t.said.trim()).collect::<Vec<_>>().join(" ").chars().take(CALLER_NOTE_MAX).collect();
+            (b.changes.which_asked, !b.changes.unfound.is_empty(), !b.slots.is_empty() || !b.changes.done.is_empty(), all)
+        };
+        // The words and the model do not say the same, or no list has the words.
+        let unlike = if told == Some(true) { wish.is_none() && !set } else { told == Some(false) && wish.is_some() && !before };
+        if unlike && asked == 0 {
+            return self.new_or_moved(cal, p, now, dropped, talk);
+        }
+        let words = wish.or_else(|| (told == Some(true) && !set).then_some(all));
+        let moves = words.is_some() && told != Some(false);
+        if !dropped.load(Ordering::SeqCst) {
+            self.book.book().changes.unfound = words.unwrap_or_default();
+        }
+        if !moves {
+            return OfEarlier::No;
+        }
+        info!("appointment proposal seq={} start={} left to the owner: a new time of one that is not known", p.seq, p.start);
+        OfEarlier::Unfound
     }
 
     /// A time that was looked up for a caller who has an appointment is not the time
@@ -8069,6 +8138,7 @@ impl ApptSession {
             details: p.details.clone(),
             mode: self.mode.as_str().to_string(),
             status: PENDING.to_string(),
+            move_unfound: self.book.book().changes.unfound.clone(),
             ..Default::default()
         };
         appt.zone_here();
@@ -8328,6 +8398,7 @@ impl ApptSession {
                 why => why,
             };
             let mut appt = Appointment { hung_up, one_of: times.iter().filter(|t| *t != at).map(|t| stamp(*t)).collect(), ..hung_up_at(span, self.mode, why) };
+            appt.move_unfound = self.book.wish_to_move(&appt.start, None).unwrap_or_default();
             if let Some(like) = like {
                 appt.carry(like);
             }
@@ -8419,6 +8490,7 @@ impl ApptSession {
             why => why,
         };
         let mut appt = hung_up_at(span, self.mode, why);
+        appt.move_unfound = self.book.wish_to_move(&from, None).unwrap_or_default();
         {
             let mut b = self.book.book();
             if b.discarded {
@@ -10580,6 +10652,8 @@ enum OfEarlier {
     Done(Value),
     /// It may be a new time of one of these, or one more.
     Unclear(Vec<Prior>),
+    /// A new time of one that is not known.
+    Unfound,
 }
 
 /// The model dropped the call before anything was done.
@@ -13602,6 +13676,10 @@ fn doubt_lines(appt: &Appointment) -> Vec<String> {
     }
     if appt.told_done && (appt.status == PENDING || appt.stands()) {
         out.push(OWNER_TOLD_DONE.for_owner());
+    }
+    // Until the owner has decided on it.
+    if !appt.move_unfound.is_empty() && matches!(appt.status.as_str(), PENDING | BOOKED) {
+        out.push(format!("{}{}", OWNER_MOVE_NOT_DONE.fill(lang, &[("when", &when(&appt.start))]), quoted(&appt.move_unfound)));
     }
     if appt.status != PENDING {
         return out;
@@ -26715,10 +26793,10 @@ pub(crate) mod calendar_calls {
             }
         }
 
-        /// Another number: a time is a time. The switch off: the time for the one they
-        /// have is not set as a second one.
+        /// Another number, or the switch off: a new time for the one they have is not set
+        /// as a second one, and what they hear does not say whether one was found.
         #[tokio::test]
-        async fn without_the_function_a_time_is_a_time() {
+        async fn without_the_function_a_new_time_is_no_second_one() {
             let w = world("rw").await;
             w.had("direct", &on(2, 10), "Alex").await;
             let mut rt = settings("direct");
@@ -26726,14 +26804,18 @@ pub(crate) mod calendar_calls {
             rt.appointment_caller_changes = true;
             let other = w.call_with(&rt, "0912000002").await;
             assert_eq!(plain.declarations(true, true), other.declarations(true, true), "it does not say who has one");
+            let mut told = Vec::new();
             for (s, has_one) in [(plain, true), (other, false)] {
                 says(&s, "我的預約想改時間");
                 check(&s, json!({ "start": on(4, 13) })).await;
                 says(&s, "好");
                 let v = propose(&s, &on(4, 13), json!({ "confirmed_by_caller": true, "moves_earlier": true })).await;
-                assert_eq!((v["error"] == "not_on_this_call", v["status"] == "booked"), (has_one, !has_one), "{v}");
+                assert_eq!((v["error"] == "not_on_this_call", v["status"] == "pending_owner_confirmation"), (has_one, !has_one), "{v}");
+                assert_eq!(v["moved"], false, "{v}");
+                told.push(v["tell_caller"].clone());
             }
-            assert_eq!(w.events().len(), 2);
+            assert_eq!(told[0], told[1]);
+            assert_eq!(w.events().len(), 1);
         }
 
         /// The note that goes in mid-call has the rule too, within its length, and
