@@ -20,6 +20,8 @@ use crate::booking::{cut_time, is_time_word, names_beyond, names_day_and_hour, n
 use crate::locale::Lang;
 use crate::urgency::{fold_compact, fold_spaced};
 
+mod about;
+
 /// Yes when a clause begins with it, whatever follows.
 const YES_FIRST: &[&str] = &[
     "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "all right", "alright", "absolutely", "definitely", "certainly", "exactly", "oui", "ouais", "jawohl", "jep", "genau",
@@ -1218,7 +1220,8 @@ const OF_OTHERS_GLUED: &[&str] = &["他に", "ほかに", "他の日", "他の�
 /// One just set is not to be after all, in so many words.
 const UNSET: &[&str] = &[
     "don't book", "do not book", "don't bother booking", "scrap that", "scratch that", "don't want it after all", "no la reserve", "no lo reserve", "no reserve", "no me apunte", "ne réservez pas", "ne réserve pas", "pas la peine de réserver", "doch nicht buchen", "nicht buchen", "nicht eintragen", "doch keinen termin",
-    "não marca", "não marque", "não precisa marcar", "không đặt nữa", "khỏi đặt", "đừng đặt", "thôi không đặt", "nggak jadi", "enggak jadi", "tidak jadi", "gak jadi", "jangan dipesan", "jangan dibooking", "لا تحجز", "ما تحجزش", "متحجزش", "مش عايز الحجز",
+    "não marca", "não marque", "não precisa marcar", "no need to book", "no hace falta reservar",
+    "no ho reservi", "no ho reservis", "no reservi", "no reservis", "no la reservi", "no la reservis", "no m'apunti", "no cal reservar", "không đặt nữa", "khỏi đặt", "đừng đặt", "thôi không đặt", "nggak jadi", "enggak jadi", "tidak jadi", "gak jadi", "jangan dipesan", "jangan dibooking", "لا تحجز", "ما تحجزش", "متحجزش", "مش عايز الحجز",
 ];
 const UNSET_GLUED: &[&str] = &[
     "先不要訂", "先不要約", "先不要預約", "先不訂", "先不約", "先不預約", "不要訂了", "不要約了", "不要預約了", "不用訂了", "不用約了", "不用預約了", "不訂了", "不約了", "別訂了", "別約了", "唔好訂", "唔訂", "やっぱなし", "やっぱりなし", "なしでお願い", "なしにして", "なかったことに", "予約しないで", "入れないで", "予約はやめ",
@@ -1226,6 +1229,7 @@ const UNSET_GLUED: &[&str] = &[
 ];
 /// They give something up, or want to think: whether it still stands has to be asked.
 const RETHINK: &[&str] = &[
+    "m'ho penso", "m'ho pensaré", "m'ho repenso", "m'ho he de pensar", "deixi-ho estar", "deixa-ho estar", "millor no", "he canviat d'opinió",
     "forget it", "never mind", "nevermind", "think about it", "think it over", "changed my mind", "on second thought", "not anymore", "olvídelo", "olvídalo", "déjelo", "mejor no", "lo pienso", "pensarlo", "laissez tomber", "oubliez", "finalement non", "réfléchir", "vergessen sie", "doch nicht", "lieber nicht", "überlegen", "überlege",
     "esquece", "deixa pra lá", "melhor não", "pensar melhor", "vou pensar", "thôi khỏi", "thôi bỏ", "suy nghĩ", "nghĩ lại", "lupakan", "pikir", "pikir-pikir", "pikir dulu", "fikir", "انسى", "خلاص مش", "أفكر", "هفكر", "بفكر",
 ];
@@ -1446,10 +1450,14 @@ fn wants_it_after_all(ai: &str, turn: &str, at: NaiveDateTime, lang: Option<Lang
     agrees_off(&on_it(turn), at, lang) == Some(false) && !of_something_else(ai, turn, at)
 }
 
+/// The AI's words before `talk[i]`.
+fn ai_before(talk: &[Line], i: usize) -> &str {
+    talk[..i].iter().rev().find(|l| !l.caller).map_or("", |l| l.text.as_str())
+}
+
 /// The caller's turns after `talk[i]`, each with the AI's words before it.
 fn after(talk: &[Line], i: usize) -> Vec<(&str, &str)> {
-    let ai = |n: usize| talk[..n].iter().rev().find(|l| !l.caller).map_or("", |l| l.text.as_str());
-    talk.iter().enumerate().skip(i + 1).filter(|(_, l)| l.caller).map(|(n, l)| (ai(n), l.text.as_str())).collect()
+    talk.iter().enumerate().skip(i + 1).filter(|(_, l)| l.caller).map(|(n, l)| (ai_before(talk, n), l.text.as_str())).collect()
 }
 
 /// What the caller said right after `talk[i]`, and [`after`] that. None: nothing.
@@ -1651,14 +1659,14 @@ pub fn time_settled(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime
 /// They asked by themselves to have the appointment at `at` taken off, and have not
 /// taken that back since: "cancel it, please". A mere yes is none. `only`: there is
 /// no other they can mean; else they have to name it, or say all of them, which are
-/// `count`.
+/// `count`. "The reminder, cancel that" asks for something else.
 pub fn calls_off(talk: &[Line], at: NaiveDateTime, only: bool, count: usize, lang: Option<Lang>) -> bool {
-    let asks_for_it = |turn: &str| {
+    let asks_for_it = |ai: &str, turn: &str| {
         agrees_off(turn, at, lang) == Some(true)
-            && sentences(turn, at, lang).iter().any(|s| s.clauses.iter().any(Clause::cancels))
+            && about::cancels_it(ai, turn, at)
             && (only || names_exactly(turn, at, &[]) || takes_all_off(turn) == Some(count) || takes_all_off(turn) == Some(0))
     };
-    let Some(i) = talk.iter().rposition(|l| l.caller && asks_for_it(&l.text)) else {
+    let Some(i) = (0..talk.len()).rev().find(|i| talk[*i].caller && asks_for_it(ai_before(talk, *i), &talk[*i].text)) else {
         return false;
     };
     !after(talk, i).iter().any(|(ai, turn)| wants_it_after_all(ai, turn, at, lang))
@@ -1675,13 +1683,16 @@ pub enum AfterSet {
     Doubt(String),
 }
 
-/// `talk`: from when the one at `at` was set. Their last word on it counts.
+/// `talk`: from when the one at `at` was set. Their last word on it counts. It is off only
+/// when nothing but this one can be meant ([`about::takes_off`]).
 pub fn after_set(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> AfterSet {
     for (i, l) in talk.iter().enumerate().rev().filter(|(_, l)| l.caller) {
-        let ai = talk[..i].iter().rev().find(|l| !l.caller).map_or("", |l| l.text.as_str());
+        let ai = ai_before(talk, i);
         let turn = on_it(&l.text);
-        if has(&ASKED.unset, &turn) && !is_question(&turn) {
-            return AfterSet::Off;
+        match about::takes_off(ai, &turn, at) {
+            Some(true) => return AfterSet::Off,
+            Some(false) => return AfterSet::Doubt(l.text.trim().to_string()),
+            None => {}
         }
         // "Laissez tomber", "déjelo": by itself it gives it up.
         if has(&WORDS_KEEP, &turn) && (!has(&ASKED.rethink, &turn) || wants_cancel(ai) || crate::booking::refuses_cancel(&turn)) {
