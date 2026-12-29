@@ -739,8 +739,19 @@ fn phones_equivalent(a: &str, b: &str) -> bool {
 /// A digit as said or typed, and whether it was typed (Arabic or full-width)
 /// rather than a spoken numeral (零九幺…).
 fn phone_digit(ch: char) -> Option<(char, bool)> {
+    if let Some(d) = script_digit(ch) {
+        return Some((d, true));
+    }
     let d = spoken_digit_char(ch)?;
     Some((d, ch.is_ascii_digit() || ('０'..='９').contains(&ch)))
+}
+
+/// A digit of another script's numerals, as speech-to-text may type it.
+fn script_digit(ch: char) -> Option<char> {
+    // Arabic, Persian, Devanagari, Bengali, Thai, Lao, Myanmar, Khmer.
+    const ZEROS: [u32; 8] = [0x0660, 0x06F0, 0x0966, 0x09E6, 0x0E50, 0x0ED0, 0x1040, 0x17E0];
+    let c = u32::from(ch);
+    ZEROS.iter().find(|&&z| (z..z + 10).contains(&c)).and_then(|&z| char::from_digit(c - z, 10))
 }
 
 /// Separators inside a typed number: "0912-345-678", "(415) 555-0199",
@@ -781,13 +792,61 @@ fn phone_candidate_score_in(number: &str, region: Option<&str>) -> Option<i32> {
     None
 }
 
+/// The phone numbers the caller said, each once and as said, when the owner
+/// needs to see them: one is not `caller_id`, or they said more than one (a
+/// correction). Empty otherwise. `text`: the caller's own lines.
+pub fn numbers_to_show(text: &str, caller_id: &str, region: Option<&str>) -> Vec<String> {
+    // Speech-to-text writes 。 between the groups of one number.
+    let chars: Vec<char> = text.chars().collect();
+    let joined: String = chars
+        .iter()
+        .enumerate()
+        .filter(|&(i, &c)| !(c == '。' && i > 0 && phone_digit(chars[i - 1]).is_some() && chars.get(i + 1).is_some_and(|&n| phone_digit(n).is_some())))
+        .map(|(_, &c)| c)
+        .collect();
+    let caller = normalize_phone_digits(caller_id);
+    let is_caller = |number: &str| {
+        let tail = normalize_phone_digits(number);
+        let tail = tail.trim_start_matches('0');
+        crate::contacts::same_number(number, caller_id, region) || (tail.len() >= 7 && caller.ends_with(tail))
+    };
+    let mut said: Vec<String> = Vec::new();
+    for number in phone_runs(&joined) {
+        let len = normalize_phone_digits(&number).len();
+        // A wrong or missing digit leaves no valid number: its length still tells.
+        let like_caller = !caller.is_empty() && len + 5 >= caller.len() && len <= caller.len() + 2;
+        let phone = (6..=15).contains(&len) && (like_caller || phone_candidate_score_in(&number, region).is_some());
+        if phone && !said.iter().any(|s| *s == number || crate::contacts::same_number(s, &number, region)) {
+            said.push(number);
+        }
+    }
+    if said.len() < 2 && said.iter().all(|s| is_caller(s)) {
+        said.clear();
+    }
+    said
+}
+
 /// The phone number in `text`: an unbroken run of digits (typed, spoken or
 /// mixed), where typed digits may be grouped by [`is_phone_separator`]. Runs
 /// that are no phone number ([`phone_candidate_score_in`]) are skipped.
 fn extract_phone_hint_in(text: &str, region: Option<&str>) -> Option<String> {
+    let mut best: Option<(String, i32)> = None;
+    for number in phone_runs(text) {
+        if let Some(score) = phone_candidate_score_in(&number, region) {
+            // The later of two alike: what they said after correcting.
+            if best.as_ref().map_or(true, |(_, s)| score >= *s) {
+                best = Some((number, score));
+            }
+        }
+    }
+    best.map(|(n, _)| n)
+}
+
+/// Every run of digits in `text`, with its `+`.
+fn phone_runs(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let typed = |i: usize| chars.get(i).and_then(|&c| phone_digit(c)).is_some_and(|(_, t)| t);
-    let mut best: Option<(String, i32)> = None;
+    let mut runs = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let plus = matches!(chars[i], '+' | '＋') && typed(i + 1);
@@ -817,13 +876,9 @@ fn extract_phone_hint_in(text: &str, region: Option<&str>) -> Option<String> {
             }
             break;
         }
-        if let Some(score) = phone_candidate_score_in(&number, region) {
-            if best.as_ref().map_or(true, |(_, s)| score > *s) {
-                best = Some((number, score));
-            }
-        }
+        runs.push(number);
     }
-    best.map(|(n, _)| n)
+    runs
 }
 
 /// Scan for `local@domain.tld` even when glued to CJK punctuation / words.
@@ -1297,6 +1352,30 @@ mod tests {
     fn spoken_contact_phone_chinese_separators() {
         let c = extract_spoken_contact("號碼 0912、345、678", "+886900111222").unwrap();
         assert_eq!(c.contact, "0912345678");
+    }
+
+    #[test]
+    fn numbers_the_owner_sees_are_those_that_differ_or_were_corrected() {
+        let shown = |said: &str, caller: &str| numbers_to_show(said, caller, Some("us"));
+        // The caller's own number however written: nothing to add.
+        assert!(shown("call me on (202) 555-0143", "+12025550143").is_empty());
+        assert!(shown("我的號碼是202。555。0143。", "+12025550143").is_empty());
+        // One digit lost or changed: listed.
+        assert_eq!(shown("it is 202 555 013", "+12025550143"), ["202555013"]);
+        assert_eq!(shown("it is 202 555 0193", "+12025550143"), ["2025550193"]);
+        // Corrected on the call: both, even when the last one is the caller ID.
+        assert_eq!(shown("202 555 0193\nno, 202 555 0143", "+12025550143"), ["2025550193", "2025550143"]);
+        // Another script's digits.
+        assert_eq!(shown("شماره من ۲۰۲۵۵۵۰۱۹۳", "+12025550143"), ["2025550193"]);
+        // A hidden number has nothing to compare with.
+        assert_eq!(shown("202 555 0193", ""), ["2025550193"]);
+        assert!(shown("see you at 10:30 on 2027", "+12025550143").is_empty());
+    }
+
+    #[test]
+    fn spoken_contact_takes_the_corrected_number() {
+        let c = extract_spoken_contact_in("202 555 0193\nsorry, 202 555 0194", "+12025550143", Some("us")).unwrap();
+        assert_eq!(c.contact, "2025550194");
     }
 
     #[test]

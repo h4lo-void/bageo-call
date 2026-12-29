@@ -818,7 +818,12 @@ pub(crate) fn session_system(
         let lang = prompt_lang.unwrap_or_else(|| rt.lang());
         SystemPick {
             kind: SystemKind::WithCaller,
-            system: contacts::with_caller(system, rt, caller_id, sim.as_deref(), lang, urgent),
+            system: contacts::with_caller_number(
+                &contacts::with_caller(system, rt, caller_id, sim.as_deref(), lang, urgent),
+                caller_id,
+                sim.as_deref(),
+                lang,
+            ),
         }
     } else {
         SystemPick {

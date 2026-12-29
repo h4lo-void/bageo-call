@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "Ligação de vendas / golpe (mencionou: {})",
     "s_stall_reply": "Segurou por cerca de {}",
     "s_nothing": "Nada",
+    "s_numbers_said": "Números ditos na chamada: {} (número de quem ligou: {})",
     "vm_call_back_to": "Pediu retorno: {}",
     "vm_call_back_unknown": "Pediu retorno (número desconhecido)",
     "vm_email_to": "Pediu um e-mail: {}",

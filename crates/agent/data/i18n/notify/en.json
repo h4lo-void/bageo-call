@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "Sales / scam call (mentioned: {})",
     "s_stall_reply": "Stalled for about {}",
     "s_nothing": "Nothing",
+    "s_numbers_said": "Numbers said on the call: {} (caller ID: {})",
     "vm_call_back_to": "Wants a call back: {}",
     "vm_call_back_unknown": "Wants a call back (number unknown)",
     "vm_email_to": "Wants an email reply: {}",

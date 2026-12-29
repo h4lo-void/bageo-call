@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "Werbe- / Betrugsanruf (erwähnt: {})",
     "s_stall_reply": "Etwa {} hingehalten",
     "s_nothing": "Nichts",
+    "s_numbers_said": "Im Anruf genannte Nummern: {} (Anrufernummer: {})",
     "vm_call_back_to": "Rückruf erbeten: {}",
     "vm_call_back_unknown": "Rückruf erbeten (Nummer unbekannt)",
     "vm_email_to": "E-Mail erbeten: {}",

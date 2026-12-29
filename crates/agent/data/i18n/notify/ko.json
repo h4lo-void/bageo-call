@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "영업/사기 전화 (언급: {})",
     "s_stall_reply": "약 {} 끌었습니다",
     "s_nothing": "없음",
+    "s_numbers_said": "통화 중 말한 번호: {} (발신 번호: {})",
     "vm_call_back_to": "회신 요청: {}",
     "vm_call_back_unknown": "회신 요청 (번호 모름)",
     "vm_email_to": "메일 회신 요청: {}",
