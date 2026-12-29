@@ -886,6 +886,7 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
 #boCal .ec-toolbar{display:none}
 #boCal header{padding:0!important;min-block-size:0!important}   /* the shared look pads every header */
 #boCal .ec-main{border:0}
+#boCal .ec-main :is(header,section,aside,nav,time,div){border-radius:0}   /* the shared look hands the card's round corners down to every cell */
 #boCal :where(article,header,h4,time,nav){margin:0;font-size:inherit;line-height:inherit;font-weight:inherit;box-shadow:none}
 #boCal article.ec-event{padding:2px 4px;border-radius:6px;border:1px solid transparent;border-inline-start:3px solid var(--accent);background:var(--accent-soft);color:var(--text);min-width:0}
 #boCal .ec-list article.ec-event{padding:8px 12px;border-radius:0;min-height:44px}
@@ -907,6 +908,8 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
 .beer #boOwnDlg input[type=date],.beer #boOwnDlg input[type=datetime-local]{opacity:1;position:static;inline-size:100%;block-size:auto;min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--text)}
 #boOwnDlg input::-webkit-calendar-picker-indicator{opacity:1;position:static;inline-size:auto;block-size:auto}
 #boOwnWith:not(:empty){margin:8px 0 0;padding-inline-start:20px;overflow-wrap:anywhere}
+.beer #boOwnDlg .bfld{margin:12px 0 0;padding:0;border:0}
+.beer #boOwnDlg .bsw{min-block-size:0;padding-block:4px;margin:0}
 #boOwnDel{margin-inline-end:auto}
 .bo-undo{display:flex;flex-wrap:wrap;align-items:center}
 #boDlgInfo p{margin:6px 0 0;overflow-wrap:anywhere}
