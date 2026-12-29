@@ -4781,6 +4781,50 @@
         assert_eq!(pref_known.opening, Some(Lang::Ja)); // 刻意保留
     }
 
+    /// A SIM with no language of its own, in a country that speaks the setting's
+    /// language besides its first, opens in the setting's.
+    #[test]
+    fn a_shared_country_opens_in_the_owners_language() {
+        use crate::locale::Lang;
+        let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
+        let none = std::collections::BTreeMap::new();
+        let opening = |n: &str, sim: &str, lang: Lang| super::call_lang_plan(n, Some(sim), lang, "32", &none).opening;
+        for (sim, lang, local) in [
+            ("be", ext("nl"), "0470123456"),
+            ("ch", Lang::Fr, "0791234567"),
+            ("ca", Lang::Fr, "4165550143"),
+            ("ma", Lang::Fr, "0612345678"),
+            ("dz", Lang::Fr, "0551234567"),
+            ("mr", Lang::Fr, "22123456"),
+        ] {
+            assert_eq!(opening(local, sim, lang), None, "{sim} {lang:?}");
+            assert_eq!(opening("", sim, lang), None, "{sim} hidden {lang:?}");
+        }
+        // A language the country does not share keeps the country's.
+        assert_eq!(opening("0712345678", "ke", Lang::Fr), Some(Lang::En));
+        assert_eq!(opening("0470123456", "be", Lang::En), Some(Lang::Fr));
+        // A number from abroad still opens in its own country's.
+        assert_eq!(opening("+81312345678", "be", ext("nl")), Some(Lang::Ja));
+        // The owner's choice for the SIM still wins.
+        let be_fr: std::collections::BTreeMap<String, String> =
+            [("be".to_string(), "fr".to_string())].into_iter().collect();
+        assert_eq!(super::call_lang_plan("0470123456", Some("be"), ext("nl"), "32", &be_fr).opening, Some(Lang::Fr));
+    }
+
+    /// The assistant's opening line: nobody has spoken, the owner's gender is not
+    /// guessed, and a time-of-day greeting is true or absent.
+    #[test]
+    fn the_assistants_opening_answers_nothing_and_guesses_nothing() {
+        use crate::locale::Lang;
+        for opening in [None, Some(Lang::Fr)] {
+            let en = crate::prompts::kick_open(Lang::En, true, opening);
+            assert!(en.contains("so do not open as if replying") && en.contains("guesses a gender"), "{en}");
+            assert!(en.contains("time-of-day greeting only if it fits"), "{en}");
+            let zh = crate::prompts::kick_open(Lang::ZhTw, true, opening);
+            assert!(zh.contains("開頭不要像在回答他") && zh.contains("猜性別") && zh.contains("帶時段的問候"), "{zh}");
+        }
+    }
+
     #[test]
     fn call_languages_follow_the_number_and_the_sim() {
         use crate::locale::Lang;

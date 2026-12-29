@@ -5222,6 +5222,7 @@ pub(crate) fn universal_script(
         s.push_str("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and say you will pass it on.\n");
     }
     s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
+    s.push_str("Say goodbye as people end a phone call in that language, never a face-to-face or final farewell; wish a good weekend or time of day only when it is true now.\n");
     s.push('\n');
     s.push_str(&clock_block(clock, "the person you call for"));
     s
@@ -5264,8 +5265,9 @@ struct ScriptLang {
 ///   data for: the setting's, not the SIM's country's.
 ///
 /// Where a country has more than one language (Switzerland, Belgium, Canada,
-/// India, Singapore) it is its main one; the call follows the other side into
-/// another language on a clear sentence of theirs.
+/// India, Singapore) it is its main one, or the setting's where the call's
+/// opening takes it too; the call follows the other side into another language
+/// on a clear sentence of theirs.
 #[cfg(test)]
 fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>) -> ScriptLang {
     script_lang_chosen(number, sim, setting, home_code, sims, &crate::gemini_live::Cantonese::default())
@@ -13757,6 +13759,7 @@ mod tests {
             let clock = CallClock::for_number(&e.number, sim);
             let whole = universal_script(&b, lang, None, e.identity == "owner", rig.rt.persona_stay_owner, &rig.rt.owner_name, &clock);
             assert!(whole.contains(&format!("Open the call in {}", lang.name_en())), "{whole}");
+            assert!(whole.contains("Say goodbye as people end a phone call in that language"), "{whole}");
             // The day's lines after it carry clock times; the brief's part is before.
             let s = whole.split("\nOpen the call in").next().unwrap_or_default().to_string();
             assert!(s.contains(hello), "{lang:?}: {s}");

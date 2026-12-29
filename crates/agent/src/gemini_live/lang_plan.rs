@@ -132,6 +132,25 @@ impl PartialEq for CallLangPlan {
 
 impl Eq for CallLangPlan {}
 
+/// Countries with more than one everyday language of their own: with no
+/// language set for the SIM, the owner's setting language is the one there when
+/// it is among them, not the country's first.
+const SHARED_COUNTRIES: &[(&str, &[&str])] = &[
+    ("be", &["nl", "fr", "de"]),
+    ("ch", &["de", "fr", "it"]),
+    ("lu", &["fr", "de", "lb"]),
+    ("ca", &["en", "fr"]),
+    ("fi", &["fi", "sv"]),
+    ("ma", &["ar", "fr"]),
+    ("dz", &["ar", "fr"]),
+    ("tn", &["ar", "fr"]),
+    ("mr", &["ar", "fr"]),
+];
+
+fn speaks_setting(country: &str, lang: crate::locale::Lang) -> bool {
+    SHARED_COUNTRIES.iter().any(|(c, langs)| *c == country && langs.contains(&lang.code()))
+}
+
 /// A call's languages, from the caller ID, the country of the SIM that took the
 /// call (`sim`, ISO 3166 alpha-2; `None` = the phone app does not say), the
 /// setting `language`, the owner's country calling code (`home_code`, digits:
@@ -143,9 +162,10 @@ impl Eq for CallLangPlan {}
 /// whose language the AI speaks ([`crate::locale::country_lang`]): that
 /// language; whose country answers its own way ([`crate::prompts::local_hello`]:
 /// Vietnam, Italy, Thailand…): that way, whatever the SIM's language. Otherwise
-/// the SIM's main language (`sim_languages`), else the
-/// language of the SIM's country (a Japanese SIM opens in Japanese), else
-/// `language`. Chinese never switches between its two variants. SIM unknown: a
+/// the SIM's main language (`sim_languages`), else
+/// `language` when the SIM's country speaks it besides its first
+/// ([`SHARED_COUNTRIES`]), else the language of the SIM's country (a Japanese
+/// SIM opens in Japanese), else `language`. Chinese never switches between its two variants. SIM unknown: a
 /// `+` number of another country than the owner's ([`opening_lang_for`], then
 /// the country's own way of answering). A local number, a hidden one and a
 /// `00` prefix stay on the setting.
@@ -320,7 +340,8 @@ pub(crate) fn plan_for_number(
     let opening = match sim {
         Some(_) if caller_hello.is_some() => None,
         Some(sim) => {
-            let main = sim_main.filter(|l| !(l.is_zh() && lang.is_zh())).unwrap_or(lang);
+            let own = sim_lang.is_none() && speaks_setting(sim, lang);
+            let main = sim_main.filter(|l| !own && !(l.is_zh() && lang.is_zh())).unwrap_or(lang);
             let caller = set_for_number
                 .or_else(|| number.filter(|n| n.country != sim).and_then(|n| country_lang(n.country)))
                 .filter(|l| !(l.is_zh() && main.is_zh()));

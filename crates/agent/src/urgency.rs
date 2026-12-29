@@ -542,6 +542,7 @@ fn other_latin_stats(text: &str) -> OtherLatin {
     let mut word_hits = [0i32; OTHER_LATIN_COUNT];
     let mut unique_tokens = [0usize; OTHER_LATIN_COUNT];
     let mut nb_only = 0usize;
+    let mut hindi_only = 0usize;
     for raw_tok in text
         .split(|c: char| !(c.is_alphabetic() || matches!(c, '\'' | '\u{2019}' | '\u{2018}' | '\u{60}') || ('\u{0300}'..='\u{036F}').contains(&c)))
         .filter(|t| !t.is_empty())
@@ -591,6 +592,9 @@ fn other_latin_stats(text: &str) -> OtherLatin {
         if matches!(word, "jobb" | "nå" | "kveld" | "gjerne" | "beklager" | "hjemmefra") {
             nb_only += 1;
         }
+        if matches!(word, "hoon" | "nahi" | "nahin" | "kahiye" | "boliye" | "karein" | "kariye" | "kijiye" | "aap" | "unse" | "mein" | "kya") {
+            hindi_only += 1;
+        }
         if matches!(word, "è" | "c'è") {
             scores[1] += 2;
         }
@@ -636,6 +640,12 @@ fn other_latin_stats(text: &str) -> OtherLatin {
         scores[8] = 0;
         word_hits[8] = 0;
         unique_tokens[8] = 0;
+    }
+    // Hindi in Latin letters doubles its vowels too: not Finnish.
+    if hindi_only >= 2 {
+        scores[9] = 0;
+        word_hits[9] = 0;
+        unique_tokens[9] = 0;
     }
     let Some((best_idx, &best)) = scores.iter().enumerate().max_by_key(|(_, s)| **s) else {
         return OtherLatin::default();
