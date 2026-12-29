@@ -2417,6 +2417,250 @@ async fn replay_errand_pickup_one_opening_then_answer() {
     assert_eq!(setup.pointer("/setup/realtimeInputConfig/automaticActivityDetection/silenceDurationMs"), Some(&json!(500)));
 }
 
+/// An errand picked up: its cue is answered with `first`, and then `next` comes
+/// with nobody asking. The audio the other side got (bytes), the transcript,
+/// and the turns the program asked for.
+async fn opening_then(id: &str, theirs: &str, first: &str, next: Vec<Step>) -> (u64, String, usize) {
+    let (root, store) = redial_errand(id);
+    let mut steps = vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text(theirs)), Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)), Step::Send(out_text(first)), Step::Send(turn_complete()),
+        Step::Pause(100),
+    ];
+    steps.extend(next);
+    steps.extend([Step::Pause(400), Step::Close]);
+    let fake = Fake::start(vec![steps]).await;
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let call = Call::start(Opts {
+        callback: true, server_vad: true, transcript: Some(transcript.clone()), ..errand_opts(&store, id)
+    });
+    let audio = call.downlink.clone();
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    let asked = fake.of(0, "clientContent").iter().filter(|m| m["clientContent"]["turnComplete"] == true).count();
+    let text = transcript.lock().unwrap().clone();
+    (audio.load(Ordering::Relaxed), text, asked)
+}
+
+/// Real calls: the model introduced itself, its turn ended, and 0.45 s later it
+/// went on with what it calls for in a turn of its own. That turn was dropped
+/// as the opening said again, and the shop never heard the matter.
+#[tokio::test]
+async fn replay_errand_the_matter_after_a_bare_introduction_is_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, theirs, first, next) in [
+        ("de", "Guten Tag.", "Guten Tag, hier ist ein KI-Assistent, ich rufe im Auftrag von Sam an.", "Ich würde gerne wissen, ob am Donnerstag um halb elf ein Tisch frei ist."),
+        ("es", "Buenas tardes.", "Hola, soy un asistente de IA y llamo de parte de Sam.", "Quisiera reservar una mesa para mañana a las diez y media."),
+        ("ja", "お電話ありがとうございます。", "お忙しいところ失礼いたします。Samの代わりにお電話しているAIアシスタントです。", "明日の午後二時から一時間、予約をお願いできますでしょうか。"),
+        ("ar", "ألو، أهلا.", "مرحبًا، أنا مساعد ذكاء اصطناعي أتصل نيابةً عن Sam.", "أود حجز طاولة ليوم الخميس الساعة العاشرة والنصف."),
+        ("th", "สวัสดีค่ะ", "สวัสดี นี่คือผู้ช่วย AI ที่โทรมาแทนSamนะคะ", "อยากจะจองโต๊ะพรุ่งนี้ตอนสิบโมงครึ่งค่ะ"),
+        ("ko", "여보세요?", "안녕하세요, Sam 님을 대신해 전화드린 AI 비서입니다.", "내일 오전 열 시 반에 한 시간 예약이 가능할까요?"),
+        ("zh", "喂，您好。", "您好，我是 AI 助理，替Sam打這通電話。", "想預約後天下午三點半的座位，一個小時。"),
+        // Cut off after two words, and gone on with from there.
+        ("it", "Buonasera.", "Buongiorno, sono", "un assistente IA e chiamo per conto di Sam. Vorrei prenotare per domani alle dieci."),
+        // The request was made, its day was not said yet.
+        ("nb", "Hei, hva kan jeg hjelpe med?", "Hei, dette er en AI-assistent som ringer på vegne av Sam. Jeg vil gjerne høre om det er mulig å booke en time, og hva det vil koste.",
+            "Jeg ønsker å booke en time på søndag fjerde januar klokken fjorten."),
+    ] {
+        let (bytes, text, asked) = opening_then(
+            &format!("matter-{lang}"), theirs, first,
+            vec![Step::Send(model_audio(300)), Step::Send(out_text(next)), Step::Send(turn_complete())],
+        ).await;
+        assert_eq!(bytes, 2 * 300 * 32, "{lang}: the matter is heard: {text}");
+        assert_eq!(asked, 1, "{lang}");
+    }
+}
+
+/// The same opening again, whole or with a few words changed, is still not heard.
+#[tokio::test]
+async fn replay_errand_the_same_opening_again_is_not_heard_twice() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, first, again) in [
+        ("es", "Hola, soy un asistente de IA y llamo de parte de Sam.", "Hola, soy un asistente de IA y llamo de parte de Sam."),
+        ("en", "Hello, this is an AI assistant calling on behalf of Sam. I would like to know whether a table can be booked for Thursday at half past ten, and what it costs.",
+            "Hello, this is an AI assistant calling for Sam. I would like to know if a table can be booked for Thursday at half past ten, and what it would cost."),
+        // As it went on a real call: the request alone, without the introduction.
+        ("sv", "Hej, det här är en AI-assistent som ringer å Sams vägnar. Jag skulle vilja höra om det går att boka en aktivitet den 4 januari klockan 16:00 i en timme, och vad det skulle kosta.",
+            "Jag skulle vilja boka en aktivitet för Sam den 4 januari klockan 16:00 i en timme."),
+        ("ja", "お忙しいところ失礼いたします。Samの代わりにお電話しているAIアシスタントです。明日の午後二時から一時間、予約をお願いできますでしょうか。",
+            "Samの代わりにお電話しておりますAIアシスタントです。明日の午後二時から一時間の予約をお願いできますか。"),
+        ("zh", "您好，我是 AI 助理，替Sam打這通電話。我想預約後天下午三點半的座位。", "你好，我是AI助理，幫Sam打這通電話。我想預約後天下午三點半的位子。"),
+        ("ru", "Здравствуйте, это ИИ-ассистент, звоню по поручению Sam. Можно ли забронировать стол на завтра на десять тридцать?",
+            "Здравствуйте, это ИИ-ассистент, я звоню по поручению Sam. Можно забронировать стол на завтра на десять тридцать?"),
+    ] {
+        let mut next = vec![];
+        // The words come after their audio, a few at a time.
+        for piece in again.split_inclusive([',', '.', '。', '，', '、']) {
+            next.extend([Step::Send(model_audio(200)), Step::Send(out_text(piece))]);
+        }
+        next.push(Step::Send(turn_complete()));
+        let (bytes, text, asked) = opening_then(&format!("again-{lang}"), "Hello!", first, next).await;
+        assert_eq!(bytes, 300 * 32, "{lang}: once: {text}");
+        assert_eq!(asked, 1, "{lang}");
+    }
+}
+
+/// The opening again with something new at its end: the new part is heard, and
+/// not the whole opening once more.
+#[tokio::test]
+async fn replay_errand_what_is_new_after_a_repeated_opening_is_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let first = "Hello, this is an AI assistant calling on behalf of Sam. I would like to book a table for Thursday at half past ten.";
+    let mut next = vec![];
+    for piece in ["Hello, this is an AI assistant", " calling on behalf of Sam.", " I would like to book", " a table for Thursday", " at half past ten."] {
+        next.extend([Step::Send(model_audio(1000)), Step::Send(out_text(piece))]);
+    }
+    for piece in [" Do you also have", " wheelchair access", " near the entrance?"] {
+        next.extend([Step::Send(model_audio(1000)), Step::Send(out_text(piece))]);
+    }
+    next.push(Step::Send(turn_complete()));
+    let (bytes, text, _) = opening_then("again-new", "Hello!", first, next).await;
+    let next_ms = (bytes / 32).saturating_sub(300);
+    assert!((3000..=5500).contains(&next_ms), "{next_ms} ms of the second turn heard: {text}");
+    assert!(text.contains("wheelchair access"), "{text}");
+    assert_eq!(text.matches("this is an AI assistant").count(), 1, "{text}");
+}
+
+/// The matter goes out as soon as its first words are in, with the turn still
+/// under way.
+#[tokio::test]
+async fn replay_errand_the_matter_does_not_wait_for_its_turn_to_end() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "matter-now";
+    let (root, store) = redial_errand(id);
+    let (go_on, wait) = tokio::sync::oneshot::channel();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Buenas tardes.")), Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)), Step::Send(out_text("Hola, soy un asistente de IA y llamo de parte de Sam.")),
+        Step::Send(turn_complete()), Step::Pause(100),
+        Step::Send(model_audio(300)), Step::Send(out_text("Quisiera reservar")),
+        Step::AwaitSignal(wait),
+        Step::Send(model_audio(300)), Step::Send(out_text(" una mesa para mañana.")), Step::Send(turn_complete()),
+        Step::Pause(400), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    let audio = call.downlink.clone();
+    let heard = tokio::time::timeout(Duration::from_secs(20), async {
+        while audio.load(Ordering::Relaxed) < 600 * 32 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.is_ok();
+    let _ = go_on.send(());
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(heard, "held until the turn was over");
+    assert_eq!(audio.load(Ordering::Relaxed), 900 * 32);
+    drop(fake);
+}
+
+/// Their words come in just as the model answers them: the answer is heard, and
+/// not asked for a second time.
+#[tokio::test]
+async fn replay_errand_an_answer_right_after_the_opening_is_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (bytes, text, asked) = opening_then(
+        "answer-now", "Hello.", "Hello, do you have a table for two on Friday?",
+        vec![
+            Step::Send(model_audio(300)), Step::Send(in_text("Yes, for what time?")),
+            Step::Send(out_text("At seven, please.")), Step::Send(turn_complete()),
+        ],
+    ).await;
+    assert_eq!(bytes, 2 * 300 * 32, "{text}");
+    assert_eq!(asked, 1);
+    assert!(text.contains("At seven"), "{text}");
+}
+
+/// What answered was a recording after all: its words come in while the model's
+/// next turn is looked at, and nothing of that turn is said into it.
+#[tokio::test]
+async fn replay_errand_nothing_more_is_said_into_a_recording() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (bytes, text, _) = opening_then(
+        "matter-voicemail", "Hello.", "Hello, this is an AI assistant calling on behalf of Sam.",
+        vec![
+            Step::Send(model_audio(300)), Step::Send(in_text("Please leave a message after the tone.")),
+            Step::Send(out_text("I would like to book a table for Friday.")), Step::Send(turn_complete()),
+        ],
+    ).await;
+    assert_eq!(bytes, 300 * 32, "{text}");
+}
+/// They cut in while the turn after the opening is looked at: it is gone, and
+/// the answer to them is heard.
+#[tokio::test]
+async fn replay_errand_a_cut_in_over_the_turn_after_the_opening_is_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (bytes, text, asked) = opening_then(
+        "matter-cut", "Hello.", "Hello, this is an AI assistant calling on behalf of Sam.",
+        vec![
+            Step::Send(model_audio(500)), Step::Send(json!({"serverContent": {"interrupted": true}})), Step::Send(turn_complete()),
+            Step::Send(in_text("Yes, what is it about?")),
+            Step::Send(model_audio(300)), Step::Send(out_text("I would like to book a table for Friday at seven.")), Step::Send(turn_complete()),
+        ],
+    ).await;
+    assert_eq!(bytes, 2 * 300 * 32, "{text}");
+    assert!(text.contains("table for Friday"), "{text}");
+    assert_eq!(asked, 1);
+}
+
+/// A function called in the turn after the opening: what the turn said before
+/// it goes out first, and the call is answered.
+#[tokio::test]
+async fn replay_errand_a_function_called_right_after_the_opening_is_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "matter-tool";
+    let (root, store) = redial_errand(id);
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello.")), Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)), Step::Send(out_text("Hello, this is an AI assistant calling on behalf of Sam.")),
+        Step::Send(turn_complete()), Step::Pause(100),
+        Step::Send(model_audio(300)), Step::Send(ask_owner("a1", "Is Friday all right?")),
+        Step::Await("toolResponse", 1), Step::Pause(200), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    let audio = call.downlink.clone();
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(fake.count(0, "toolResponse"), 1);
+    assert_eq!(audio.load(Ordering::Relaxed), 2 * 300 * 32);
+}
+
+/// Their voice is heard before any words of the turn after the opening are in:
+/// that turn may be the matter, and is not held any longer.
+#[tokio::test]
+async fn replay_errand_their_voice_lets_the_turn_after_the_opening_go() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "matter-voice";
+    let (root, store) = redial_errand(id);
+    let (go_on, wait) = tokio::sync::oneshot::channel();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello.")), Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)), Step::Send(out_text("Hello, this is an AI assistant calling on behalf of Sam.")),
+        Step::Send(turn_complete()), Step::Pause(100),
+        Step::Send(model_audio(300)), Step::AwaitSignal(wait),
+        Step::Send(out_text("I would like to book a table.")), Step::Send(turn_complete()), Step::Pause(200), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    let audio = call.downlink.clone();
+    // setupComplete, theirs, three of the opening, the held audio.
+    assert!(wait_until(|| fake.sent() >= 6).await);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let held = audio.load(Ordering::Relaxed);
+    call.say(caller_turn(600));
+    let heard = tokio::time::timeout(Duration::from_secs(20), async {
+        while audio.load(Ordering::Relaxed) < 600 * 32 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.is_ok();
+    let _ = go_on.send(());
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(held, 300 * 32, "looked at until its words or theirs come");
+    assert!(heard);
+}
 #[tokio::test]
 async fn replay_errand_pickup_no_cue_over_pending_audio_or_menu() {
     let _one = ONE_AT_A_TIME.lock().await;
