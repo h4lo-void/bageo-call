@@ -2110,6 +2110,23 @@
     "bo_next": "往後",
     "bo_st_past": "已過",
     "bo_list_none": "這段時間沒有預約。",
-    "bo_drag_h": "拖拉預約可改時間。"
+    "bo_drag_h": "拖拉預約可改時間。",
+    "bo_own_add": "新增行程",
+    "bo_own_edit": "改行程",
+    "bo_own_mark": "我的行程",
+    "bo_own_h": "AI 會避開，不會告訴客人名稱。",
+    "bo_own_name": "名稱（選填）",
+    "bo_own_allday": "整天",
+    "bo_own_start": "開始",
+    "bo_own_end": "結束",
+    "bo_own_taken": "這段時間已有預約：",
+    "bo_own_force": "照樣加",
+    "bo_own_deleted": "已刪除行程。",
+    "bo_own_undo": "復原",
+    "bo_own_err_time": "結束要晚於開始。",
+    "bo_own_err_long": "最長 31 天，請縮短。",
+    "bo_own_err_name": "名稱最多 80 字，請縮短。",
+    "bo_own_err_many": "行程太多，請先刪掉舊的。",
+    "bo_own_err_gone": "這筆行程已刪除，請按「取消」。"
   }
 }

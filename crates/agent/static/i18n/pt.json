@@ -2110,6 +2110,23 @@
     "bo_next": "Próximo",
     "bo_st_past": "Passada",
     "bo_list_none": "Nenhuma reserva neste período.",
-    "bo_drag_h": "Arraste uma reserva para mudar o horário."
+    "bo_drag_h": "Arraste uma reserva para mudar o horário.",
+    "bo_own_add": "Adicionar evento",
+    "bo_own_edit": "Editar evento",
+    "bo_own_mark": "Meu evento",
+    "bo_own_h": "A IA evita este horário e não revela o nome.",
+    "bo_own_name": "Nome (opcional)",
+    "bo_own_allday": "Dia inteiro",
+    "bo_own_start": "Início",
+    "bo_own_end": "Fim",
+    "bo_own_taken": "Já há reservas neste horário:",
+    "bo_own_force": "Adicionar mesmo assim",
+    "bo_own_deleted": "Evento excluído.",
+    "bo_own_undo": "Desfazer",
+    "bo_own_err_time": "Defina o fim depois do início.",
+    "bo_own_err_long": "Reduza para no máximo 31 dias.",
+    "bo_own_err_name": "Encurte o nome para 80 caracteres.",
+    "bo_own_err_many": "Eventos demais. Exclua os antigos primeiro.",
+    "bo_own_err_gone": "Este evento não existe mais. Toque em “Cancelar”."
   }
 }

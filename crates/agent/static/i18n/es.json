@@ -2110,6 +2110,23 @@
     "bo_next": "Siguiente",
     "bo_st_past": "Pasada",
     "bo_list_none": "No hay citas en este periodo.",
-    "bo_drag_h": "Arrastra una cita para cambiar la hora."
+    "bo_drag_h": "Arrastra una cita para cambiar la hora.",
+    "bo_own_add": "Añadir evento",
+    "bo_own_edit": "Editar evento",
+    "bo_own_mark": "Mi evento",
+    "bo_own_h": "La IA evita esta hora y no revela el nombre.",
+    "bo_own_name": "Nombre (opcional)",
+    "bo_own_allday": "Todo el día",
+    "bo_own_start": "Empieza",
+    "bo_own_end": "Termina",
+    "bo_own_taken": "Ya hay reservas a esta hora:",
+    "bo_own_force": "Añadir igualmente",
+    "bo_own_deleted": "Evento eliminado.",
+    "bo_own_undo": "Deshacer",
+    "bo_own_err_time": "Pon el fin después del inicio.",
+    "bo_own_err_long": "Redúcelo a 31 días como máximo.",
+    "bo_own_err_name": "Acorta el nombre a 80 caracteres.",
+    "bo_own_err_many": "Demasiados eventos. Borra antes los antiguos.",
+    "bo_own_err_gone": "Este evento ya no existe. Pulsa «Cancelar»."
   }
 }

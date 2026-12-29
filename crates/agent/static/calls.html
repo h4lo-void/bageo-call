@@ -901,6 +901,14 @@ dialog form{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflo
 #boWaitList:not(:empty),#boOffNotes:not(:empty){margin-bottom:16px}
 .bo-wait-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .beer .bo-wait-row .btn{display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
+/* the owner's own events: a mark and a double edge of their own, not only a colour */
+#boCal article.bo-own{background:var(--surface2);border:1px solid var(--line-strong);border-inline-start:5px double var(--text)}
+#boCal .ec-all-day article.ec-event{min-height:0}
+.beer #boOwnDlg input[type=date],.beer #boOwnDlg input[type=datetime-local]{opacity:1;position:static;inline-size:100%;block-size:auto;min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);color:var(--text)}
+#boOwnDlg input::-webkit-calendar-picker-indicator{opacity:1;position:static;inline-size:auto;block-size:auto}
+#boOwnWith:not(:empty){margin:8px 0 0;padding-inline-start:20px;overflow-wrap:anywhere}
+#boOwnDel{margin-inline-end:auto}
+.bo-undo{display:flex;flex-wrap:wrap;align-items:center}
 #boDlgInfo p{margin:6px 0 0;overflow-wrap:anywhere}
 #boDlgInfo p.bad{color:var(--bad)}
 .bo-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
@@ -1235,6 +1243,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
     </div>
     <div id="boOffNotes"></div>
     <div id="boWaitList"></div>
+    <div class="banner bo-undo" id="boUndo" role="status" hidden>
+      <span class="grow" data-i18n="bo_own_deleted"></span>
+      <button type="button" class="btn sm" id="boUndoBtn" data-i18n="bo_own_undo"></button>
+    </div>
     <div class="bo-bar">
       <div class="bo-group">
         <button type="button" class="btn sm" id="boPrev" data-i18n-aria="bo_prev" data-i18n-title="bo_prev">‹</button>
@@ -1248,6 +1260,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
         <button type="button" class="btn sm" data-bo-view="timeGridDay" data-i18n="bo_view_day"></button>
         <button type="button" class="btn sm" data-bo-view="listWeek" data-i18n="bo_view_list"></button>
       </div>
+      <button type="button" class="btn sm primary" id="boOwnAdd" data-i18n="bo_own_add" hidden></button>
       <button type="button" class="btn sm" id="boTimeOff" data-i18n="bo_timeoff" hidden></button>
     </div>
     <p class="help" id="boEmpty" hidden></p>
@@ -2218,6 +2231,23 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
     <div class="dlg-btns">
       <button type="button" class="btn" id="boOffNo"></button>
       <button type="submit" class="btn primary" id="boOffOk"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="boOwnDlg" aria-labelledby="boOwnTitle">
+  <form method="dialog" id="boOwnForm" novalidate>
+    <h2 id="boOwnTitle"></h2>
+    <p data-i18n="bo_own_h"></p>
+    <div class="bfld"><label for="boOwnName" data-i18n="bo_own_name"></label><input type="text" id="boOwnName" dir="auto" autocomplete="off" /></div>
+    <div class="bfld"><label class="bsw" id="boOwnAllLab"><span data-i18n="bo_own_allday"></span><input type="checkbox" id="boOwnAll" /></label></div>
+    <div class="bfld"><label for="boOwnStart" data-i18n="bo_own_start"></label><input type="datetime-local" id="boOwnStart" required /></div>
+    <div class="bfld"><label for="boOwnEnd" data-i18n="bo_own_end"></label><input type="datetime-local" id="boOwnEnd" required /></div>
+    <div class="dlg-err" id="boOwnErr" role="alert" hidden></div>
+    <ul id="boOwnWith"></ul>
+    <div class="dlg-btns">
+      <button type="button" class="btn danger" id="boOwnDel" data-i18n="ct_delete"></button>
+      <button type="button" class="btn" id="boOwnNo" data-i18n="cancel"></button>
+      <button type="submit" class="btn primary" id="boOwnOk"></button>
     </div>
   </form>
 </dialog>
@@ -12069,7 +12099,7 @@ const boComing = () => apptTasks.some((tk) => {
   return !a.moved_to && !(a.status === "declined" && !a.cancelled) && !!at && at.getTime() > Date.now();
 });
 const boMode = () => !!S && !boHidden() && (S.appointment_mode === "confirm" || boComing());
-const BO_DIALOGS = ["boDlg", "boAskDlg", "boOffDlg"];
+const BO_DIALOGS = ["boDlg", "boAskDlg", "boOffDlg", "boOwnDlg"];
 const boHeld = () => boDragging || BO_DIALOGS.some((id) => $(id).open);
 // The settings or the appointments changed: the tab comes and goes with them.
 function boSync() {
@@ -12080,6 +12110,7 @@ function boSync() {
   if (on !== was) navInd();
   if (!on) {
     boData = null;
+    boOwnGone = null;
     for (const id of BO_DIALOGS) if ($(id).open) $(id).close();
     if (view === "bookings" && S && (boHidden() || boTasksKnown)) setHash("calls", true);
     else if (view === "bookings" && S) loadAppts();
@@ -12102,12 +12133,13 @@ async function loadBookings() {
   if (!boMode()) return;
   const seq = ++boSeq;
   try {
-    const [d, off] = await Promise.all([api("/bookings"), S.appointment_calendar ? api("/booking/closures").catch(() => null) : null]);
+    const [d, off, own] = await Promise.all([api("/bookings"), S.appointment_calendar ? api("/booking/closures").catch(() => null) : null, boOwnLoad()]);
     if (seq !== boSeq) return;
     if (!d || d.ok === false || !Array.isArray(d.bookings)) throw new Error(t("err_try_again"));
     d.closures = (off && off.closures) || (S.appointment_calendar && boData && boData.closures) || [];
+    d.own = own.events === undefined ? (boData && boData.own) || null : own.events;
     boData = d;
-    boError = "";
+    boError = own.error;
   } catch (e) {
     if (seq !== boSeq) return;
     boError = e.status === 0 ? t("err_network") : e.message;
@@ -12233,9 +12265,10 @@ function boEvents(type) {
       events.push({ id: "off:" + c.id, start: from, end: to, allDay: !timed, display: "background", title: t("bo_timeoff") });
     }
   }
-  return events;
+  return events.concat(boOwnEvents());
 }
 function boEventContent(info) {
+  if (info.event.extendedProps.own) return boOwnContent(info);
   const b = boData && boData.bookings.find((x) => x.id === info.event.extendedProps.bid);
   if (!b) return { domNodes: [h("span", { class: "bo-ev-in", text: String(info.event.title || "") })] };
   const s = parseStamp(b.start);
@@ -12271,6 +12304,7 @@ async function boPaint() {
     firstDay: boFirstDay(),
     height: type.startsWith("timeGrid") ? "70vh" : "auto",
     events: boEvents(type),
+    allDaySlot: ((boData && boData.own) || []).some((ev) => ev.all_day),
     noEventsContent: t("bo_list_none"),
   };
   if (!boEc) {
@@ -12278,9 +12312,13 @@ async function boPaint() {
       ...options,
       headerToolbar: { start: "", center: "", end: "" },
       editable: false, eventStartEditable: false, eventDurationEditable: false,
-      allDaySlot: false, nowIndicator: true, scrollTime: "08:00:00", longPressDelay: 500,
+      nowIndicator: true, scrollTime: "08:00:00", longPressDelay: 500,
       eventContent: boEventContent,
-      eventClick: (info) => { if (info.event.extendedProps.bid) boOpenDetail(info.event.extendedProps.bid); },
+      eventClick: (info) => {
+        if (info.event.extendedProps.own) boOwnEdit(info.event.extendedProps.own);
+        else if (info.event.extendedProps.bid) boOpenDetail(info.event.extendedProps.bid);
+      },
+      dateClick: boOwnClick,
       eventDragStart: () => { boDragging = true; },
       eventDragStop: () => { boDragging = false; setTimeout(boRelease, 0); },
       eventDrop: boDropped,
@@ -12301,7 +12339,7 @@ function boRelease() {
 function boRender() {
   if (view !== "bookings" || !boMode()) return;
   if (boHeld()) { boStale = true; return; }
-  const sig = JSON.stringify([boData && [boData.bookings, boData.calendar, boData.closures], boError, lang, boViewType(), S.appointment_accept, S.appointment_calendar, Array.from(boBusy), boIsoDay(new Date())]);
+  const sig = JSON.stringify([boData && [boData.bookings, boData.calendar, boData.closures, boData.own], boError, lang, boViewType(), S.appointment_accept, S.appointment_calendar, Array.from(boBusy), boIsoDay(new Date())]);
   if (sig === boSig) return;
   boSig = sig;
   const cal = boData && !boError ? boData.calendar : "off";
@@ -12314,6 +12352,8 @@ function boRender() {
   for (const btn of $("boViews").querySelectorAll("[data-bo-view]")) btn.setAttribute("aria-pressed", String(btn.dataset.boView === boViewType()));
   $("boTimeOff").hidden = !(boData && S.appointment_calendar);
   $("boEmpty").hidden = !(boData && !boData.bookings.length);
+  $("boOwnAdd").hidden = !(boData && boData.own);
+  $("boUndo").hidden = !(boData && boData.own && boOwnGone);
   if (boData) $("boEmpty").textContent = t(boData.calendar === "off" ? "bo_empty_note" : S.appointment_accept === "hold" ? "bo_empty_cal" : "bo_empty_direct");
   $("boDragHint").hidden = boViewType().startsWith("list") || !(boData && boData.bookings.some((b) => b.can && b.can.move));
   boOffRender();
@@ -12479,6 +12519,7 @@ function boAsk(b, action, start) {
 // Dropped somewhere else: ask first. Until Bageo has moved it, leaving puts it back.
 function boDropped(info) {
   boDragging = false;
+  if (info.event.extendedProps.own) { boOwnDropped(info); return; }
   const b = boData && boData.bookings.find((x) => x.id === info.event.extendedProps.bid);
   if (!b || !(b.can && b.can.move)) { info.revert(); return; }
   const start = boStamp(info.event.start);
@@ -12645,6 +12686,250 @@ document.addEventListener("visibilitychange", () => {
   boCheckSettings();
   if (view === "bookings") loadBookings();
 });
+
+// ---- the owner's own events (/booking/own): times the AI must keep free
+// A title is the owner's own words and only ever goes in as text. An Bageo without
+// this API answers 404: adding is then not offered and the calendar is as before.
+let boOwnGone = null;       // the event just deleted, to put back
+let boOwnNow = null;        // what the dialog is about
+let boOwnSending = false;
+const BO_OWN_ERR = { bad_time: "bo_own_err_time", too_long: "bo_own_err_long", too_many: "bo_own_err_many", not_found: "bo_own_err_gone" };
+const boOwnErrText = (e) => {
+  const code = String((e.data && e.data.code) || "");
+  return BO_OWN_ERR[code] ? t(BO_OWN_ERR[code]) : t(e.status === 0 ? "err_network" : "err_try_again");
+};
+async function boOwnLoad() {
+  try {
+    const d = await api("/booking/own");
+    if (d && Array.isArray(d.events)) return { events: d.events, error: "" };
+    return { error: t("err_try_again") };
+  } catch (e) {
+    return e.status === 404 ? { events: null, error: "" } : { error: boOwnErrText(e) };
+  }
+}
+const boOwnTitleOf = (ev) => String(ev.title || "").trim();
+function boOwnEvents() {
+  const out = [];
+  for (const ev of (boData && boData.own) || []) {
+    const s = parseStamp(ev.start), e = parseStamp(ev.end);
+    if (!s || !e) continue;
+    out.push({
+      id: "own:" + ev.id, start: s, end: e, allDay: !!ev.all_day, title: boOwnTitleOf(ev) || t("bo_own_mark"),
+      startEditable: true, classNames: ["bo-own"], extendedProps: { own: ev.id },
+    });
+  }
+  return out;
+}
+function boOwnContent(info) {
+  const ev = ((boData && boData.own) || []).find((x) => x.id === info.event.extendedProps.own);
+  if (!ev) return { domNodes: [h("span", { class: "bo-ev-in", text: String(info.event.title || "") })] };
+  const s = parseStamp(ev.start);
+  const title = boOwnTitleOf(ev);
+  return {
+    domNodes: [h("span", { class: "bo-ev-in" },
+      h("span", { class: "bo-ev-state", text: "◆ " + t("bo_own_mark") }),
+      h("span", {}, h("bdi", { text: ev.all_day ? t("bo_own_allday") : s ? boTime(s) : "" }), title ? " " : null, title ? h("bdi", { class: "bo-ev-who", text: title }) : null))],
+  };
+}
+// The dialog holds the first and the last day of a whole-day event; `end` on the wire is not included.
+const boOwnDayAdd = (day, n) => {
+  const d = parseStamp(day + "T00:00");
+  d.setDate(d.getDate() + n);
+  return boIsoDay(d);
+};
+const boOwnLastDay = (ev) => {
+  const end = String(ev.end).slice(0, 10), first = String(ev.start).slice(0, 10);
+  const last = String(ev.end).slice(11, 16) === "00:00" ? boOwnDayAdd(end, -1) : end;
+  return last < first ? first : last;
+};
+function boOwnShow(err, taken) {
+  $("boOwnErr").textContent = err || "";
+  $("boOwnErr").hidden = !err;
+  clear($("boOwnWith")).append(...(taken || []).map((b) => {
+    const e = parseStamp(b.end);
+    return h("li", {}, h("bdi", { text: boShort(b.start) + (e ? "–" + boTime(e) : "") }), " ", h("bdi", { text: String(b.name || "") }));
+  }));
+  boOwnNow.force = !!taken;
+  $("boOwnOk").textContent = t(taken ? "bo_own_force" : boOwnNow.id ? "ct_save" : "ct_add");
+}
+function boOwnFields(allDay, start, end) {
+  const from = $("boOwnStart"), to = $("boOwnEnd");
+  from.type = to.type = allDay ? "date" : "datetime-local";
+  from.value = start;
+  to.value = end;
+  boOwnNow.from = start;
+}
+function boOwnOpen(ev) {
+  const d = $("boOwnDlg");
+  if (typeof d.showModal !== "function" || d.open || !(boData && boData.own)) return false;
+  applyI18n(d);
+  boOwnNow = { id: ev.id || "", force: false };
+  boOwnSending = false;
+  $("boOwnTitle").textContent = t(ev.id ? "bo_own_edit" : "bo_own_add");
+  $("boOwnName").value = String(ev.title || "");
+  $("boOwnAll").checked = !!ev.all_day;
+  boOwnFields(!!ev.all_day, ev.all_day ? String(ev.start).slice(0, 10) : String(ev.start).slice(0, 16),
+    ev.all_day ? boOwnLastDay(ev) : String(ev.end).slice(0, 16));
+  $("boOwnDel").hidden = !ev.id;
+  for (const id of ["boOwnOk", "boOwnDel", "boOwnNo"]) $(id).disabled = false;
+  boOwnShow("");
+  d.showModal();
+  return true;
+}
+// A new event of one hour; without a time, from the next full hour.
+function boOwnNew(start, allDay) {
+  const s = start || new Date(Math.ceil((Date.now() + 60000) / 3600000) * 3600000);
+  const e = new Date(s.getTime() + 3600000);
+  boOwnOpen(allDay
+    ? { start: boIsoDay(s) + "T00:00", end: boOwnDayAdd(boIsoDay(s), 1) + "T00:00", all_day: true }
+    : { start: boStamp(s), end: boStamp(e), all_day: false });
+}
+function boOwnClick(info) {
+  if (!(boData && boData.own)) return;
+  const month = info.view.type.startsWith("dayGrid");
+  const s = new Date(info.date);
+  if (month) s.setHours(9, 0, 0, 0);
+  boOwnNew(s, !month && info.allDay);
+}
+function boOwnEdit(id) {
+  const ev = boData && (boData.own || []).find((x) => x.id === id);
+  if (ev) boOwnOpen(ev);
+}
+// The list Bageo answered with; a load already on its way would show the old one.
+function boOwnSet(events) {
+  boSeq++;
+  if (boData && Array.isArray(events)) boData.own = events;
+  boSig = "";
+  boRender();
+  loadBookings();
+}
+// Put back where it was at once; what stands in the way is said in the dialog, at the new time.
+async function boOwnDropped(info) {
+  const ev = boData && (boData.own || []).find((x) => x.id === info.event.extendedProps.own);
+  const s = info.event.start, e = info.event.end;
+  if (!ev || !s || !e) { info.revert(); return; }
+  const body = { id: ev.id, title: ev.title || "", start: boStamp(s), end: boStamp(e), all_day: !!info.event.allDay };
+  if (body.start === String(ev.start).slice(0, 16) && body.end === String(ev.end).slice(0, 16)) return;
+  boDragging = true;
+  try {
+    const d = await api("/booking/own", jsonBody("POST", body));
+    boDragging = false;
+    boOwnGone = null;
+    boOwnSet(d.events);
+  } catch (err) {
+    boDragging = false;
+    info.revert();
+    if (!boOwnOpen(body)) return;
+    const taken = err.status === 409 && err.data && err.data.code === "conflict";
+    boOwnShow(taken ? t("bo_own_taken") : boOwnErrText(err), taken ? err.data.with || [] : null);
+  }
+}
+function boOwnBody() {
+  const allDay = $("boOwnAll").checked;
+  const from = $("boOwnStart").value, to = $("boOwnEnd").value;
+  if (!from || !to) return null;
+  const body = {
+    title: $("boOwnName").value.trim(), all_day: allDay,
+    start: allDay ? from + "T00:00" : from.slice(0, 16),
+    end: allDay ? boOwnDayAdd(to, 1) + "T00:00" : to.slice(0, 16),
+  };
+  if (boOwnNow.id) body.id = boOwnNow.id;
+  return body;
+}
+const boGraphemes = (s) => window.Intl && Intl.Segmenter ? Array.from(new Intl.Segmenter().segment(s)).length : Array.from(s).length;
+function boOwnBusy(on) {
+  boOwnSending = on;
+  for (const id of ["boOwnOk", "boOwnDel", "boOwnNo"]) $(id).disabled = on;
+}
+$("boOwnForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (boOwnSending) return;
+  const body = boOwnBody();
+  if (!body || body.end <= body.start) { boOwnShow(t("bo_own_err_time")); $("boOwnEnd").focus(); return; }
+  if (boGraphemes(body.title) > 80) { boOwnShow(t("bo_own_err_name")); $("boOwnName").focus(); return; }
+  if (boOwnNow.force) body.force = true;
+  const now = boOwnNow;
+  boOwnBusy(true);
+  try {
+    const d = await api("/booking/own", jsonBody("POST", body));
+    if (now !== boOwnNow) return;
+    boOwnBusy(false);
+    boOwnGone = null;
+    $("boOwnDlg").close();
+    boOwnSet(d.events);
+    if (document.activeElement === document.body) $("boOwnAdd").focus();
+  } catch (err) {
+    if (now !== boOwnNow) return;
+    boOwnBusy(false);
+    const taken = err.status === 409 && err.data && err.data.code === "conflict";
+    boOwnShow(taken ? t("bo_own_taken") : boOwnErrText(err), taken ? err.data.with || [] : null);
+    $("boOwnOk").focus();
+  }
+});
+$("boOwnDel").addEventListener("click", async () => {
+  if (boOwnSending) return;
+  const now = boOwnNow;
+  const ev = boData && (boData.own || []).find((x) => x.id === now.id);
+  boOwnBusy(true);
+  try {
+    const d = await api("/booking/own", jsonBody("DELETE", { id: now.id }));
+    if (now !== boOwnNow) return;
+    boOwnBusy(false);
+    boOwnGone = ev || null;
+    $("boOwnDlg").close();
+    boOwnSet(d.events);
+    if (!$("boUndo").hidden) $("boUndoBtn").focus();
+  } catch (err) {
+    if (now !== boOwnNow) return;
+    boOwnBusy(false);
+    boOwnShow(boOwnErrText(err));
+  }
+});
+// Added again as it was; a booking made there in the meantime is asked about first.
+$("boUndoBtn").addEventListener("click", async () => {
+  const ev = boOwnGone;
+  if (!ev) return;
+  const body = { title: ev.title || "", start: ev.start, end: ev.end, all_day: !!ev.all_day };
+  $("boUndoBtn").disabled = true;
+  try {
+    const d = await api("/booking/own", jsonBody("POST", body));
+    boOwnGone = null;
+    boOwnSet(d.events);
+    $("boOwnAdd").focus();
+  } catch (err) {
+    if (boOwnOpen(body)) {
+      boOwnGone = null;
+      $("boUndo").hidden = true;
+      const taken = err.status === 409 && err.data && err.data.code === "conflict";
+      boOwnShow(taken ? t("bo_own_taken") : boOwnErrText(err), taken ? err.data.with || [] : null);
+    }
+  }
+  $("boUndoBtn").disabled = false;
+});
+$("boOwnAll").addEventListener("change", () => {
+  const allDay = $("boOwnAll").checked;
+  const from = $("boOwnStart").value, to = $("boOwnEnd").value;
+  if (allDay) boOwnFields(true, from.slice(0, 10), to.slice(0, 10) || from.slice(0, 10));
+  else boOwnFields(false, from ? from + "T09:00" : "", from ? (to || from) + "T10:00" : "");
+});
+// The end follows the start, keeping the length.
+$("boOwnStart").addEventListener("change", () => {
+  const from = $("boOwnStart").value, to = $("boOwnEnd").value, allDay = $("boOwnAll").checked;
+  const at = (v) => parseStamp(allDay ? v + "T00:00" : v);
+  const a = at(boOwnNow.from), b = at(from), c = at(to);
+  if (a && b && c) {
+    if (allDay) $("boOwnEnd").value = boOwnDayAdd(from, Math.round((c - a) / 86400000));
+    else $("boOwnEnd").value = boStamp(new Date(b.getTime() + (c - a)));
+  }
+  boOwnNow.from = from;
+});
+// Another time or name: what was said about the last try no longer holds.
+$("boOwnForm").addEventListener("input", () => boOwnShow(""));
+$("boOwnForm").addEventListener("change", () => boOwnShow(""));
+$("boOwnNo").addEventListener("click", () => $("boOwnDlg").close());
+$("boOwnDlg").addEventListener("close", () => { if (!$("boOwnDlg").open) setTimeout(boRelease, 0); });
+$("boOwnAdd").addEventListener("click", () => boOwnNew(null, false));
+$("boOwnAllLab").append(bswitch($("boOwnAll")));
 
 // ---------------------------------------------------------------- the first password
 // Bageo has no password yet: nothing works until one is set (no "Not now"). One

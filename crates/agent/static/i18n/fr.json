@@ -2110,6 +2110,23 @@
     "bo_next": "Suivant",
     "bo_st_past": "Passé",
     "bo_list_none": "Aucun rendez-vous sur cette période.",
-    "bo_drag_h": "Faites glisser un rendez-vous pour changer l’heure."
+    "bo_drag_h": "Faites glisser un rendez-vous pour changer l’heure.",
+    "bo_own_add": "Ajouter un événement",
+    "bo_own_edit": "Modifier l’événement",
+    "bo_own_mark": "Mon événement",
+    "bo_own_h": "L’IA évite ce créneau et garde le nom privé.",
+    "bo_own_name": "Nom (facultatif)",
+    "bo_own_allday": "Toute la journée",
+    "bo_own_start": "Début",
+    "bo_own_end": "Fin",
+    "bo_own_taken": "Des réservations existent à cette heure :",
+    "bo_own_force": "Ajouter quand même",
+    "bo_own_deleted": "Événement supprimé.",
+    "bo_own_undo": "Annuler la suppression",
+    "bo_own_err_time": "Placez la fin après le début.",
+    "bo_own_err_long": "Limitez-le à 31 jours.",
+    "bo_own_err_name": "Limitez le nom à 80 caractères.",
+    "bo_own_err_many": "Trop d’événements. Supprimez d’abord les anciens.",
+    "bo_own_err_gone": "Cet événement n’existe plus. Touchez « Annuler »."
   }
 }

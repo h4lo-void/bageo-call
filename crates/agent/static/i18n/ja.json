@@ -2110,6 +2110,23 @@
     "bo_next": "次へ",
     "bo_st_past": "終了",
     "bo_list_none": "この期間の予約はありません。",
-    "bo_drag_h": "予約をドラッグして時間を変更できます。"
+    "bo_drag_h": "予約をドラッグして時間を変更できます。",
+    "bo_own_add": "予定を追加",
+    "bo_own_edit": "予定を編集",
+    "bo_own_mark": "自分の予定",
+    "bo_own_h": "AI はこの時間を避け、名前はお客様に伝えません。",
+    "bo_own_name": "名前（任意）",
+    "bo_own_allday": "終日",
+    "bo_own_start": "開始",
+    "bo_own_end": "終了",
+    "bo_own_taken": "この時間にはすでに予約があります：",
+    "bo_own_force": "それでも追加",
+    "bo_own_deleted": "予定を削除しました。",
+    "bo_own_undo": "元に戻す",
+    "bo_own_err_time": "終了は開始より後にしてください。",
+    "bo_own_err_long": "31日以内にしてください。",
+    "bo_own_err_name": "名前は80文字以内にしてください。",
+    "bo_own_err_many": "予定が多すぎます。古いものを削除してください。",
+    "bo_own_err_gone": "この予定は削除されています。「キャンセル」を押してください。"
   }
 }

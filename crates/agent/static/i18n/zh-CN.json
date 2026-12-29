@@ -2110,6 +2110,23 @@
     "bo_next": "往后",
     "bo_st_past": "已过",
     "bo_list_none": "这段时间没有预约。",
-    "bo_drag_h": "拖动预约可改时间。"
+    "bo_drag_h": "拖动预约可改时间。",
+    "bo_own_add": "添加日程",
+    "bo_own_edit": "修改日程",
+    "bo_own_mark": "我的日程",
+    "bo_own_h": "AI 会避开，不会告诉客户名称。",
+    "bo_own_name": "名称（选填）",
+    "bo_own_allday": "全天",
+    "bo_own_start": "开始",
+    "bo_own_end": "结束",
+    "bo_own_taken": "这段时间已有预约：",
+    "bo_own_force": "仍然添加",
+    "bo_own_deleted": "已删除日程。",
+    "bo_own_undo": "撤销",
+    "bo_own_err_time": "结束时间要晚于开始时间。",
+    "bo_own_err_long": "最长 31 天，请缩短。",
+    "bo_own_err_name": "名称最多 80 字，请缩短。",
+    "bo_own_err_many": "日程太多，请先删除旧的。",
+    "bo_own_err_gone": "这条日程已删除，请点“取消”。"
   }
 }
