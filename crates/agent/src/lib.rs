@@ -8125,6 +8125,7 @@ fn calendar_link(state: &AppState, phone: Option<phone_calendar::Capability>) ->
 /// Stalling stays on for an answered call only for its hang-up on a recording or
 /// voice menu: no verdict ever comes to stall on.
 fn without_scam_defence(mut c: gemini_live::StallCfg, errand: bool) -> gemini_live::StallCfg {
+    c.shop = true;
     c.play_along |= !errand;
     c.review_without_keywords = false;
     let known = c.caller_context.take();
@@ -8295,6 +8296,7 @@ fn start_gemini_session_core(
                 }))
             }),
             urgent_call: urgent_ctl.clone(),
+            shop: rt.shop_mode,
         }
     });
     let stall_cfg = stall_cfg.map(|c| if scam_defence { c } else { without_scam_defence(c, errand.is_some()) });
@@ -18776,6 +18778,7 @@ mod call_flow_b_tests {
             judgement: Default::default(),
             urgent_transfer: None,
             urgent_call: None,
+            shop: false,
         };
         let read = |c: &gemini_live::StallCfg| (c.caller_context.as_ref().unwrap().0)();
         assert!(!read(&cfg).trusted(false), "a stranger is looked at with shop mode off");

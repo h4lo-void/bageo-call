@@ -43,7 +43,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
     let b = builtin_book();
     assert!(b.errors.is_empty(), "{:?}", b.errors);
     assert_eq!(b.langs.len(), BUILTIN_FILES.len());
-    let hold = ["short_text_hold", "short_text_hold_cal", "short_text_not_human"];
+    let hold = ["short_text_hold", "short_text_hold_cal", "short_text_not_human", "shop_stall_who"];
     for (lang, keys) in [
         (
             "zh-TW",
@@ -76,6 +76,8 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "shop_kick_name",
                 "shop_guard_swaps",
                 "shop_owner_names",
+                "shop_contact_caller",
+                "shop_stall_who",
                 "faq_block",
                 "faq_partial",
                 "faq_address_swaps",
@@ -167,6 +169,8 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "shop_kick_name",
                 "shop_guard_swaps",
                 "shop_owner_names",
+                "shop_contact_caller",
+                "shop_stall_who",
                 "faq_block",
                 "faq_partial",
                 "faq_address_swaps",

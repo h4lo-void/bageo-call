@@ -2383,6 +2383,10 @@ pub struct StallCfg {
     /// AI while the phone dials the owner, ends the session once merged, or has the
     /// AI say the owner did not answer.
     pub urgent_call: Option<Arc<crate::urgent_call::CallCtl>>,
+    /// Shop mode as the session started ([`crate::settings_store::RuntimeSettings::shop_mode`]).
+    /// A shop's call does not guess a courier or a card desk from the caller's words,
+    /// and a repeat after the AI has spoken is not a recording.
+    pub shop: bool,
 }
 
 /// Same setup, another system prompt (the rotated stall session).
@@ -7712,6 +7716,9 @@ pub async fn run_session(
     // Stalling is on (setting persona_stall_spam). Off, a judged call is marked;
     // if it was given the question book, that block is taken out on one swap.
     let stall_play = stall.as_ref().is_some_and(|c| c.play_along || c.force_start);
+    // Shop mode as this session started. Not the setting as it is now: a save
+    // during the call is the next call's.
+    let shop_call = stall.as_ref().is_some_and(|c| c.shop);
     // Calls no keyword flagged are looked at too (setting scam_review_without_keywords).
     let blind_looks = stall.as_ref().is_some_and(|c| c.review_without_keywords);
     let mut stall_engage_now: Option<crate::calls::ScamJudgement> = stall
@@ -11145,7 +11152,7 @@ pub async fn run_session(
                                     if persona && stall_play && ivr_since.is_none() && ivr_enter.is_none() {
                                         if crate::stall_review::ivr_cue(&in_tx_window) {
                                             ivr_enter = Some("menu words");
-                                        } else if crate::stall_review::repeated_recording(&in_tx_window) {
+                                        } else if crate::stall_review::recording_replay(shop_call, &in_tx_window, &caller_turn_text) {
                                             ivr_enter = Some("message played again");
                                         }
                                     }
@@ -11661,7 +11668,7 @@ pub async fn run_session(
                                         // Stalling sends no cue: the whole call is not read
                                         // again at every turn of an hours-long stall.
                                         if !carrier_only && persona && errand.is_none() && !stall_on {
-                                            let guess = crate::scenario::local_guess(&caller_side(&transcript_out));
+                                            let guess = crate::scenario::guess_for_call(shop_call, &caller_side(&transcript_out));
                                             let action = scenario_router.on_local(
                                                 guess,
                                                 stall_on || stall_detected || stall_engage_now.is_some(),

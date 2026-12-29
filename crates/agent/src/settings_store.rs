@@ -2453,9 +2453,24 @@ impl RuntimeSettings {
         if self.shop_mode {
             prompt = crate::prompts::with_shop_guard(&prompt, &ctx, calendar);
         }
+        // A stall-list call's who-you-are must not contradict the shop guard.
+        if self.shop_mode && stall == crate::gemini_live::StallPrompt::Full {
+            prompt = crate::prompts::with_shop_stall_who(&prompt, lang);
+        }
+        // A sales call is an ordinary one. Money, a transfer, personal details
+        // and a code stay refused. A stall script already took the sentence out.
+        if self.shop_mode && stall != crate::gemini_live::StallPrompt::Full {
+            prompt = crate::prompts::without_shop_sales_reject(&prompt, lang);
+        }
         // A caller kept talking as sales or scam is told no name at all.
         if self.shop_mode && stall != crate::gemini_live::StallPrompt::Full {
-            prompt = crate::prompts::with_shop_owner_names(&prompt, lang, &self.owner_name, &self.owner_aliases);
+            prompt = crate::prompts::with_shop_owner_names_for(
+                &prompt,
+                lang,
+                &self.owner_name,
+                &self.owner_aliases,
+                &crate::prompts::shop_label(&self.shop_name),
+            );
         }
         let mut prompt = match self.shop() {
             // A call judged sales / scam is not answered as a shop's customer.
@@ -2703,7 +2718,13 @@ impl RuntimeSettings {
             &self.owner_status_text,
         );
         if self.shop_mode {
-            return crate::prompts::with_shop_owner_names(&prompt, crate::locale::Lang::ZhTw, &self.owner_name, &self.owner_aliases);
+            return crate::prompts::with_shop_owner_names_for(
+                &prompt,
+                crate::locale::Lang::ZhTw,
+                &self.owner_name,
+                &self.owner_aliases,
+                &crate::prompts::shop_label(&self.shop_name),
+            );
         }
         prompt
     }
@@ -7591,6 +7612,80 @@ mod tests {
         }
         let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(digest, "21c8a3487693487b9255aefa15ebe70fe85766b272d288fa8efd9494fed39e3f");
+    }
+
+    /// Shop mode, a number on the Stall list: who answers does not claim to be the
+    /// owner and does not deny it, and the owner's name is not in the prompt.
+    /// Not a shop: the old line stays.
+    #[test]
+    fn m277_shop_stall_who_does_not_contradict() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        let mut shop = answers_as("persona", Some("Sunny Cafe"));
+        let mut off = answers_as("persona", None);
+        shop.persona_stall_spam = true;
+        off.persona_stall_spam = true;
+        for lang in SHOP_LANGS {
+            let on = shop.call_prompt(StallPrompt::Full, Some(lang), false);
+            let was = off.call_prompt(StallPrompt::Full, Some(lang), false);
+            let who = crate::prompts::shop_stall_who(lang);
+            assert!(on.contains(&who), "{lang:?} missing shop stall who: {on}");
+            assert!(!on.contains("王小明"), "{lang:?} names the owner");
+            assert!(!on.contains("對，我是") && !on.contains("对，我是"), "{lang:?} still admits it");
+            assert!(was.contains("王小明") || was.contains("Alex") || was.contains("the owner") || lang.is_zh() || was.contains("{owner}") || was.chars().count() > 20, "{lang:?}");
+            if lang.is_zh() {
+                assert!(was.contains("對，我是") || was.contains("对，我是"), "not a shop still admits it: {was}");
+            } else {
+                assert!(was.contains("answering your own phone") || was.contains("自分の電話") || was.contains("자기 전화") || was.contains("tu propio") || was.contains("ton téléphone") || was.contains("eigenes Telefon") || was.contains("seu telefone") || was.contains("You are"), "not a shop: {was}");
+            }
+        }
+    }
+
+    /// Shop mode does not tell the AI to turn a sales call away. Money, a
+    /// transfer, personal details and a code stay refused. Not a shop: the old
+    /// sentence stays.
+    #[test]
+    fn m277_shop_does_not_reject_sales_calls() {
+        use crate::gemini_live::StallPrompt;
+        for (style, lang) in [("persona", crate::locale::Lang::ZhTw), ("assistant", crate::locale::Lang::En), ("persona", crate::locale::Lang::Ja)] {
+            let on = answers_as(style, Some("Sunny Cafe"));
+            let off = answers_as(style, None);
+            let shop = on.call_prompt(StallPrompt::Off, Some(lang), false);
+            let was = off.call_prompt(StallPrompt::Off, Some(lang), false);
+            let note = crate::prompts::shop_sales_note(lang);
+            let old = if lang.is_zh() { "簡單回絕就好" } else if lang == crate::locale::Lang::Ja { "短く断って" } else { "decline briefly" };
+            assert!(shop.contains(&note), "{style} {lang:?}: {shop}");
+            assert!(!shop.contains(old), "{style} {lang:?} still rejects sales");
+            assert!(was.contains(old), "not a shop: {was}");
+            if lang.is_zh() {
+                assert!(shop.contains("驗證碼") || shop.contains("验证码"), "{shop}");
+                assert!(shop.contains("轉帳") || shop.contains("转账") || shop.contains("錢"), "{shop}");
+            } else if lang == crate::locale::Lang::Ja {
+                assert!(shop.contains("お金") || shop.contains("認証") || shop.contains("パスワード"), "{shop}");
+            } else {
+                let low = shop.to_lowercase();
+                assert!(low.contains("money") && (low.contains("agree to nothing") || low.contains("personal details") || low.contains("code")), "{shop}");
+            }
+        }
+    }
+
+    /// A shop name that contains the owner's name is said. One that does not
+    /// does not grow that sentence.
+    #[test]
+    fn m277_shop_name_containing_the_owner_is_said() {
+        use crate::gemini_live::StallPrompt;
+        use crate::locale::Lang;
+        let mut named = answers_as("persona", Some("王小明早餐店"));
+        named.owner_aliases = vec!["小明".into()];
+        let plain = answers_as("persona", Some("Sunny Cafe"));
+        for lang in [Lang::ZhTw, Lang::En] {
+            let on = named.call_prompt(StallPrompt::Off, Some(lang), false);
+            let off = plain.call_prompt(StallPrompt::Off, Some(lang), false);
+            let said = if lang.is_zh() { "店名裡有的照唸" } else { "shop's name is said" };
+            assert!(on.contains(said), "{lang:?}: {on}");
+            assert!(!off.contains(said), "{lang:?}: {off}");
+            assert!(on.contains("王小明早餐店") || on.contains("早餐店"), "{on}");
+        }
     }
 
     /// A shop's caller does not know the owner: who answers and the first line are

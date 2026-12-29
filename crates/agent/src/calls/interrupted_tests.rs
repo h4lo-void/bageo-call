@@ -82,6 +82,34 @@ fn an_end_that_is_stuck_is_not_waited_for() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// The mark that a call was not defended is in the index at connect. A hard
+/// stop still has it. A call that never got the mark does not grow one.
+#[tokio::test]
+async fn m277_defence_off_mark_survives_a_hard_stop() {
+    let root = temp_root("defence");
+    let store = CallStore::new(root.clone(), true, false);
+    let marked = store.start("pixel-1", "+15555550100", 16_000, "active").await.unwrap();
+    let plain = store.start("pixel-2", "+15555550101", 16_000, "active").await.unwrap();
+    let (marked_id, plain_id) = (marked.id.clone(), plain.id.clone());
+    store.note_live(&marked_id, crate::SCAM_DEFENCE_OFF).await;
+    std::mem::forget((marked, plain));
+    for _ in 0..200 {
+        let text = fs::read_to_string(index_path(&root)).unwrap_or_default();
+        if text.contains(crate::SCAM_DEFENCE_OFF) && text.contains(&plain_id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let again = CallStore::new(root.clone(), true, false);
+    let kept = again.get(&marked_id).await.unwrap();
+    assert!(kept.events.iter().any(|e| e == crate::SCAM_DEFENCE_OFF), "{:?}", kept.events);
+    assert!(kept.events.iter().any(|e| e == "interrupted"), "{:?}", kept.events);
+    let old = again.get(&plain_id).await.unwrap();
+    assert!(!old.events.iter().any(|e| e == crate::SCAM_DEFENCE_OFF), "no mark stays no mark: {:?}", old.events);
+    assert!(old.events.iter().any(|e| e == "interrupted"));
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn a_call_that_ended_normally_is_left_as_it_was() {
     let root = temp_root("normal");
