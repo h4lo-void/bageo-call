@@ -159,6 +159,41 @@ async fn past_the_deadline_the_owners_voice_agrees_to_nothing() {
     }
 }
 
+/// Where callers may not change what they have, the answer and the rule from the start
+/// say so plainly: not whether there is one, and no promise of an answer. It is the
+/// same for a caller who has none.
+#[tokio::test]
+async fn a_call_that_cannot_change_theirs_says_just_that() {
+    for (style, note) in [("persona", "written down what they want"), ("assistant", "you will pass what they want on to")] {
+        for shop in [false, true] {
+            let rt = rt(style, shop, "hold", false);
+            let was = locale::set_thread_active(Some(rt.locale_active()));
+            let w = world("rw").await;
+            let none = w.call_with(&rt, CALLER).await;
+            w.had("direct", &on(3, 10), "Alex").await;
+            let one = w.call_with(&rt, CALLER).await;
+            let mut said = Vec::new();
+            for s in [&none, &one] {
+                let v = propose(s, &on(3, 10), json!({ "withdraw": true, "confirmed_by_caller": true })).await;
+                assert!(v["error"] == "nothing_to_withdraw" && !v.to_string().contains("Alex"), "{v}");
+                let tell = words(&v);
+                assert!(tell.contains("can be neither changed nor cancelled on this call") && tell.contains(note), "{style}: {tell}");
+                assert!(tell.contains("not that none is found") && tell.contains("Promise no answer"), "{style}: {tell}");
+                for back in ["text them", "call them back", "you'll"] {
+                    assert!(!tell.contains(back), "{style} {back}: {tell}");
+                }
+                let stub = s.prompt_stub();
+                assert!(stub.contains("can be neither changed nor cancelled on it") && stub.contains(note) && !stub.contains(MANAGE) && !stub.contains('{'), "{stub}");
+                assert!(s.session_note(chrono::Local::now()).contains("can be neither changed nor cancelled on it"));
+                said.push((tell, stub));
+            }
+            assert_eq!(said[0], said[1], "it does not show who has one");
+            assert_eq!(w.events().len(), 1);
+            locale::set_thread_active(was);
+        }
+    }
+}
+
 /// The two wordings of a text take the same values, and both are rules of the product
 /// where the first is.
 #[test]
