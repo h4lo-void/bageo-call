@@ -2099,8 +2099,8 @@
     "faq_why_range": "超出范围。",
     "appt_pc_offline": "手机没连接，请打开手机上的 Bageo",
     "appt_pc_old": "请更新手机上的 Bageo",
-    "appt_pc_need": "请在手机上允许日历权限",
-    "appt_pc_readonly": "只能查空档，请在手机上允许写入日历",
+    "appt_pc_need": "在手机 Bageo「高级 → 应用权限 → 日历」点「允许」",
+    "appt_pc_readonly": "只能查空档。在手机 Bageo「高级 → 应用权限 → 日历」点「允许」",
     "appt_pc_none": "请在手机的日历 App 里开启显示日历",
     "appt_pc_err": "读不到日历，请打开手机上的 Bageo"
   }

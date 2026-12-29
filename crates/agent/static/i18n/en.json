@@ -2099,8 +2099,8 @@
     "faq_why_range": "Out of range.",
     "appt_pc_offline": "Open Bageo on the phone",
     "appt_pc_old": "Update Bageo on the phone",
-    "appt_pc_need": "Allow calendar access on the phone",
-    "appt_pc_readonly": "Read only. Allow calendar writing on the phone",
+    "appt_pc_need": "Bageo: Advanced → App permissions → Calendar → Allow",
+    "appt_pc_readonly": "Read only. Bageo: Advanced → App permissions → Calendar → Allow",
     "appt_pc_none": "Show a calendar in the phone's calendar app",
     "appt_pc_err": "Can't read the calendar. Open Bageo on the phone"
   }

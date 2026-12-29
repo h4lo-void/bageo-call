@@ -2099,8 +2099,8 @@
     "faq_why_range": "Hors limites.",
     "appt_pc_offline": "Ouvrez Bageo sur le téléphone",
     "appt_pc_old": "Mettez à jour Bageo sur le téléphone",
-    "appt_pc_need": "Autorisez l'agenda sur le téléphone",
-    "appt_pc_readonly": "Lecture seule. Autorisez l'écriture sur le téléphone",
+    "appt_pc_need": "Bageo : Avancé → Autorisations de l'application → Agenda → Autoriser",
+    "appt_pc_readonly": "Lecture seule. Bageo : Avancé → Autorisations de l'application → Agenda → Autoriser",
     "appt_pc_none": "Affichez un agenda dans l'appli du téléphone",
     "appt_pc_err": "Agenda illisible. Ouvrez Bageo sur le téléphone"
   }

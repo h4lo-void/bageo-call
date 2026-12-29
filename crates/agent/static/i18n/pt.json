@@ -2099,8 +2099,8 @@
     "faq_why_range": "Fora do intervalo.",
     "appt_pc_offline": "Abra o Bageo no celular",
     "appt_pc_old": "Atualize o Bageo no celular",
-    "appt_pc_need": "Permita a agenda no celular",
-    "appt_pc_readonly": "Somente leitura. Permita gravar no celular",
+    "appt_pc_need": "No Bageo: Avançado → Permissões do app → Agenda → Permitir",
+    "appt_pc_readonly": "Somente leitura. Bageo: Avançado → Permissões do app → Agenda → Permitir",
     "appt_pc_none": "Exiba uma agenda no app do celular",
     "appt_pc_err": "Não foi possível ler a agenda. Abra o Bageo no celular"
   }

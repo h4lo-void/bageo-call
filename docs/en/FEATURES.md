@@ -76,7 +76,7 @@ A chat can ask it to call too. See [Chat commands](CHAT_COMMANDS.md).
 
 *Booking calls* under *Settings → Summary & calendar* is off by default. After you change it to *Take a note and ask me*, if the caller wants to set a time, the AI takes it down without agreeing and you decide. You can also pick *Check phone calendar*. In the standalone phone app it is under *Settings → Appointments & calendar*.
 
-**Check phone calendar** is off by default and needs calendar access on the phone. With a computer, the phone must be connected, and bookings go into its primary calendar. During the call the AI checks whether a time works and offers other times if not, without saying what you are doing. *When free* has three choices:
+**Check phone calendar** is off by default and needs calendar access on the phone. With a computer, the phone must be connected, and bookings go into its primary calendar, or else the first one that can be written. Allow access in Bageo on the phone under *Advanced → App permissions → Calendar → Allow*. During the call the AI checks whether a time works and offers other times if not, without saying what you are doing. *When free* has three choices:
 
 - **Hold until I accept** (default): the time is held for the caller and written into your calendar only when you press *Accept*.
 - **Book right away**: written into your calendar during the call, and you are told.
@@ -94,7 +94,7 @@ For an appointment that is not in the phone's calendar, after you accept you can
 
 When you change phones, include *Settings* and *To do items and bookings* in the backup. The question book, hours, address and time off are in *Settings*. Saved bookings are in *To do items and bookings*.
 
-After an import or a restore, the new phone has a different calendar. In the standalone phone app, under Settings, *Appointments & calendar*, choose again which calendar to write to; with a computer, the phone's primary calendar is used.
+After an import or a restore, the new phone has a different calendar. In the standalone phone app, under Settings, *Appointments & calendar*, choose again which calendar to write to; with a computer, the phone's primary calendar is used, or else the first one that can be written.
 
 ## Contacts
 

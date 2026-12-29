@@ -2099,8 +2099,8 @@
     "faq_why_range": "範囲の外です。",
     "appt_pc_offline": "スマホで Bageo を開いてください",
     "appt_pc_old": "スマホの Bageo を更新してください",
-    "appt_pc_need": "スマホでカレンダーを許可してください",
-    "appt_pc_readonly": "読み取り専用です。スマホで書き込みを許可してください",
+    "appt_pc_need": "スマホの Bageo「詳細設定 → アプリの権限 → カレンダー」で「許可」",
+    "appt_pc_readonly": "読み取り専用です。Bageo「詳細設定 → アプリの権限 → カレンダー」で「許可」",
     "appt_pc_none": "スマホのカレンダーアプリで表示をオンにしてください",
     "appt_pc_err": "カレンダーを読めません。スマホで Bageo を開いてください"
   }

@@ -166,7 +166,7 @@ After each call the AI writes a short summary. There is normally nothing else to
 | Text the caller | After you decide, the phone that took the call texts them (mobile numbers only). Off: the AI calls them back instead. |
 | Default reply | **Automatic (by number)**: a text to a mobile, an AI call-back to a landline. You can also choose Always a text, or Always an AI call-back. A number that cannot be called back (abroad, a toll-free number, and the like) and a hidden number are not told. |
 
-**Check the phone calendar.** On the computer console, pick it under *Settings → Summary & calendar*, *Booking calls*; in the standalone phone app, under *Settings → Appointments & calendar*. The phone needs calendar access. With a computer, the phone must be connected, bookings go into its primary calendar, and when the AI cannot check, it takes a note and waits for you.
+**Check the phone calendar.** On the computer console, pick it under *Settings → Summary & calendar*, *Booking calls*; in the standalone phone app, under *Settings → Appointments & calendar*. The phone needs calendar access (with a computer: in Bageo on the phone, *Advanced → App permissions → Calendar → Allow*). With a computer, the phone must be connected, bookings go into its primary calendar (or else the first one that can be written), and when the AI cannot check, it takes a note and waits for you.
 
 | Setting | What it does |
 |---|---|

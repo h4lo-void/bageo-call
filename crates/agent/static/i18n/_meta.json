@@ -10911,12 +10911,12 @@
     "placeholders": []
   },
   "appt_pc_need": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Allow calendar access on the phone",
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Bageo: Advanced → App permissions → Calendar → Allow",
     "who": "the owner",
     "placeholders": []
   },
   "appt_pc_readonly": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Read only. Allow calendar writing on the phone",
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Read only. Bageo: Advanced → App permissions → Calendar → Allow",
     "who": "the owner",
     "placeholders": []
   },
