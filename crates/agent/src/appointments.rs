@@ -26116,7 +26116,7 @@ pub(crate) mod calendar_calls {
 
             let again = w.call_with(&rt, CALLER).await;
             for text in [again.opening(again.now()), again.session_note(again.now())] {
-                assert!(text.contains(&format!("({at})")) && text.contains("not booked"), "{text}");
+                assert!(text.contains(&format!("({at})")) && text.contains("None is booked"), "{text}");
             }
             for caller in ["0912000002", "", "0912"] {
                 let other = w.call_with(&rt, caller).await;
