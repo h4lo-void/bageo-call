@@ -1406,10 +1406,19 @@ fn just_made(task: &TaskRecord, appt: &Appointment, asked: NaiveDateTime) -> boo
     !task.call_id.is_empty() && !appt.owner_set && appt.change_from.is_empty() && local_of(&task.created_at).is_some_and(near)
 }
 
+/// `appt` is where its caller moved it on the call that began at `asked`, or just before
+/// that one, and where it was before was in time.
+fn just_moved_in_time(rt: &RuntimeSettings, appt: &Appointment, asked: NaiveDateTime) -> bool {
+    let Some(moved) = appt.caller_moved.as_ref().filter(|m| m.to == appt.start && m.recent(asked)) else {
+        return false;
+    };
+    parse_local(&moved.from).is_some_and(|from| caller_timing(rt.appointment_cancel_notice_minutes, from, asked, None) != Timing::LateNotice)
+}
+
 /// The owner's deadline in minutes, as it holds `appt` on the call that began at `asked`;
 /// 0: it does not.
 fn notice_for(rt: &RuntimeSettings, task: &TaskRecord, appt: &Appointment, asked: NaiveDateTime) -> u32 {
-    if just_made(task, appt, asked) { 0 } else { rt.appointment_cancel_notice_minutes }
+    if just_made(task, appt, asked) || just_moved_in_time(rt, appt, asked) { 0 } else { rt.appointment_cancel_notice_minutes }
 }
 
 /// The owner's deadline for cancelling or changing `appt` had passed when the
@@ -1548,6 +1557,24 @@ fn known_why(s: &str) -> Option<&str> {
 fn cancel_why_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
     Ok(known_why(&s).unwrap_or("").to_string())
+}
+
+/// Moves of an appointment by its caller, one soon after another.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallerMoved {
+    /// Where it was before the first of them, as this computer counts time.
+    pub from: String,
+    /// [`Appointment::start`] after the last: changed since, this says nothing.
+    pub to: String,
+    /// When the last was made.
+    pub at: String,
+}
+
+impl CallerMoved {
+    /// The last was made after `asked`, or just before.
+    fn recent(&self, asked: NaiveDateTime) -> bool {
+        parse_local(&self.at).is_some_and(|at| asked - at <= Span::minutes(JUST_MADE_MINUTES))
+    }
 }
 
 /// A time agreed with a caller.
@@ -1760,6 +1787,9 @@ pub struct Appointment {
     /// cancelled: from then on it is not one its caller has just made ([`just_made`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_set: bool,
+    /// Its caller moved it ([`just_moved_in_time`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_moved: Option<CallerMoved>,
     /// What the caller left a word about ("ten minutes late").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub caller_notes: Vec<String>,
@@ -15532,6 +15562,7 @@ impl<'a> Owner<'a> {
         appt.cancelled.clear();
         appt.was.clear();
         (appt.owner_changed, appt.owner_set) = (false, true);
+        appt.caller_moved = None;
         (appt.off_day, appt.tell_later) = (false, false);
         appt.left_to_do.clear();
         match reach {
@@ -15651,6 +15682,13 @@ impl<'a> Owner<'a> {
         }
         let placed = on_phone(&appt.event_id);
         set_span(&mut appt, to);
+        appt.caller_moved = for_caller.and_then(|_| {
+            let was = old.here_span()?.start;
+            // Allowed only by where it was before ([`just_moved_in_time`]), that stays what counts.
+            let late = caller_timing(self.rt.appointment_cancel_notice_minutes, was, now, None) == Timing::LateNotice;
+            let first = old.caller_moved.as_ref().filter(|m| m.to == old.start && (late || m.recent(now)));
+            Some(CallerMoved { from: first.map_or_else(|| stamp(was), |m| m.from.clone()), to: appt.start.clone(), at: stamp(now) })
+        });
         appt.owner_changed = false;
         appt.cancel_asked = false;
         appt.cancel_why.clear();

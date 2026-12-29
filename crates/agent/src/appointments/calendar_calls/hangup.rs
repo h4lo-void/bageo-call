@@ -3171,3 +3171,83 @@ async fn m277_c_any_wish_of_an_earlier_call_is_taken_back_by_keep() {
         }
     }
 }
+/// Moves it on the call, after the AI asked and they said yes.
+async fn moves_to(c: &Call, to: &str) -> Value {
+    c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(to, Lang::ZhTw)), "好，沒問題。"]);
+    changes::manage(&c.s, "reschedule", json!({ "new_start": to, "confirmed_by_caller": true })).await
+}
+
+/// The last move of their appointment was `minutes` ago.
+async fn moved_ago(c: &Call, minutes: i64) {
+    let (id, a) = c.prior().await;
+    let mut kept = json!(a);
+    if kept["caller_moved"].is_object() {
+        kept["caller_moved"]["at"] = json!(stamp(chrono::Local::now().naive_local() - chrono::Duration::minutes(minutes)));
+    }
+    c.w.store.patch(&id, TaskPatch { appointment: Some(serde_json::from_value(kept).unwrap()), ..Default::default() }).await.unwrap();
+}
+
+/// Just moved to a time within the deadline by its caller, it can be moved back or taken
+/// off: the deadline is counted from where it was.
+#[tokio::test]
+async fn m277_g_a_move_just_made_can_be_undone() {
+    let (old, soon) = (next(Weekday::Mon, 10), on(1, 11));
+    for redial in [false, true] {
+        for what in ["back", "cancel"] {
+            let c = rings(&old, "direct", deadline(&old, false)).await;
+            let v = moves_to(&c, &soon).await;
+            assert_eq!(v["status"], "moved", "{v}");
+            let c = if redial {
+                c.over().await;
+                Call::new(c.w, &with_deadline("direct", deadline(&old, false)), Lang::ZhTw).await
+            } else {
+                c.ai("改好了。");
+                c
+            };
+            if what == "back" {
+                let v = moves_to(&c, &old).await;
+                assert_eq!((v["status"].as_str(), c.w.events()), (Some("moved"), vec![old.clone()]), "redial={redial}: {v}");
+            } else {
+                c.goes(&["那幫我取消。", &format!("要取消{}的預約嗎？", say(&soon, Lang::ZhTw)), "對，取消。"]);
+                let v = changes::manage(&c.s, "cancel", json!({ "confirmed_by_caller": true })).await;
+                assert_eq!((v["status"].as_str(), c.w.events()), (Some("cancelled"), vec![]), "redial={redial}: {v}");
+            }
+        }
+    }
+}
+
+/// Moves one after another do not get round the deadline: it is counted from where it was
+/// before the first. Not for long after, nor after the owner has moved it.
+#[tokio::test]
+async fn m277_g_moves_do_not_get_round_the_deadline() {
+    let (old, soon, sooner) = (next(Weekday::Mon, 10), on(1, 12), on(1, 11));
+    for how in ["chain", "first one late by now", "long after", "owner moved"] {
+        let c = rings(&old, "direct", deadline(&old, false)).await;
+        assert_eq!(moves_to(&c, &soon).await["status"], "moved");
+        c.over().await;
+        if how == "owner moved" {
+            let (rt, calls) = (usual("direct"), c.w.calls());
+            assert!(c.w.owner(&rt, &calls).move_to(&c.prior().await.0, &sooner, Some(Reply::None), false).await.unwrap().is_ok());
+        }
+        if how == "long after" {
+            moved_ago(&c, 11).await;
+        }
+        let notice = deadline(&old, how == "first one late by now");
+        let c = Call::new(c.w, &with_deadline("direct", notice), Lang::ZhTw).await;
+        if how == "chain" {
+            assert_eq!(moves_to(&c, &sooner).await["status"], "moved");
+            assert_eq!(c.w.events(), vec![sooner.clone()]);
+            c.over().await;
+            // Now where it was at first is within the deadline: the owner's, however often it moved.
+            let c = Call::new(c.w, &with_deadline("direct", deadline(&old, true)), Lang::ZhTw).await;
+            c.caller("我想取消預約。");
+            let v = changes::manage(&c.s, "cancel", json!({})).await;
+            assert_eq!((v["status"].as_str(), c.w.events()), (Some("owner_decides"), vec![sooner.clone()]), "{v}");
+        } else {
+            let at = c.prior().await.1.start;
+            c.caller("我想取消預約。");
+            let v = changes::manage(&c.s, "cancel", json!({})).await;
+            assert_eq!((v["status"].as_str(), c.w.events()), (Some("owner_decides"), vec![at]), "{how}: {v}");
+        }
+    }
+}
