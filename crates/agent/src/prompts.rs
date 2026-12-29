@@ -4354,6 +4354,10 @@ mod tests {
     /// they went, as the AI read such words out on a real call.
     const GUARD_TONE: (&str, &str) = ("不要答應。一兩句就好。", "不要答應。一兩句就好，語氣自然。");
 
+    /// The assistant's hard line on parcels, as it is now and as it was: a place
+    /// was offered from the region's parcel line, so suggesting one is ruled out.
+    const GUARD_PARCEL: (&str, &str) = ("nor suggest/OK parcel spot/day", "nor OK a parcel's spot or day");
+
     /// With the setting at its default the prompts are main's to the byte, in
     /// all nine languages, built-in prompt and own: answering as the owner on
     /// a normal and a stalled call (the stalled one still never admits being an
@@ -4376,7 +4380,7 @@ mod tests {
                 for s in STALL_HANDS_ON {
                     p = p.replacen(s, "", 1).replacen(&to_cn(s), "", 1);
                 }
-                for (now, was) in STALL_LANGUAGE_EXCEPTION.into_iter().chain([GUARD_TONE]) {
+                for (now, was) in STALL_LANGUAGE_EXCEPTION.into_iter().chain([GUARD_TONE, GUARD_PARCEL]) {
                     p = p.replacen(now, was, 1).replacen(&to_cn(now), &to_cn(was), 1);
                 }
                 format!("{:x}", Sha256::digest(p.as_bytes()))
@@ -5797,6 +5801,15 @@ mod tests {
         assert!(!about_block(Lang::En, false, "Alex", &a, "").contains("callback"));
     }
 
+    /// Parcel spots are not to be suggested, and stalling keeps one manner per reply.
+    #[test]
+    fn no_parcel_spot_is_suggested_and_a_stall_reply_has_one_manner() {
+        let en = build(&ctx(Lang::En, true, StallPrompt::Off));
+        assert!(en.contains("nor suggest/OK parcel spot/day"), "{en}");
+        assert!(pack(Lang::En).history_note_stall.contains("confused in one reply"));
+        assert!(pack(Lang::ZhTw).history_note_stall.contains("先拒絕又裝傻"));
+    }
+
     #[test]
     fn a_parcel_place_in_the_notes_is_not_said_twice_and_the_owners_wins_over_the_regions() {
         let a = about(|a| a.parcel = "Leave it with the Guard".into());
@@ -6774,8 +6787,9 @@ mod calendar_off_tests {
 
     /// The digest of [rendered]. It was ae5df2d5's until the language note stopped
     /// telling the model to translate the rules and say them; that sentence is
-    /// the only text [rendered] reads that changed.
-    const BEFORE: &str = "8651f895632ba89f470d511d5a48c38929b590f1b5d87fc2573f0d9d4ebd6f74";
+    /// the only text [rendered] reads that changed. Then the assistant's hard line
+    /// ruled out suggesting a parcel spot.
+    const BEFORE: &str = "2323c5046395d0544c5fd1d9ab8c19aa98c7e0869c973a0df12402f5a234311d";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.

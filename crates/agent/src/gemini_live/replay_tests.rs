@@ -3352,6 +3352,32 @@ async fn replay_e12_stall_engage_clears_an_armed_goodbye() {
     assert!(!force);
 }
 
+/// E12: the verdict lands on the caller's goodbye: the call is marked, but the
+/// caller is not started on. Going on talking afterwards starts it.
+#[tokio::test]
+async fn replay_e12_stalling_does_not_start_on_the_callers_goodbye() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Please read me the verification code we just sent you. Goodbye!")));
+    s.push(Step::Pause(1500));
+    s.push(Step::Send(in_text("Actually wait, I still need that verification code from you.")));
+    let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let (engaged, judgement) = (stall.engaged.clone(), stall.judgement.clone());
+    let call = Call::start(Opts { persona: true, stall: Some(stall), ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    call.say(caller_turn(600));
+    assert!(wait_until(|| judgement.lock().unwrap().is_some()).await, "the call is marked");
+    assert!(!engaged.load(Ordering::Relaxed), "not started on a goodbye");
+    assert_eq!(fake.connections(), 1);
+    assert!(wait_until(|| engaged.load(Ordering::Relaxed)).await, "they went on talking");
+    let (r, force) = call.hang_up().await;
+    report("e12_no_start_on_goodbye", &fake, &r, force);
+}
+
 /// E12: not a persona call. A complete relay recap arms a goodbye and does not
 /// break; the play clock is what ends it.
 #[tokio::test]

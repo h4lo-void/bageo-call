@@ -132,11 +132,11 @@
     ],
     "guard_assistant": [
       "",
-      "[Hard line (fixed)] Never claim to be {owner}. {ai_identity} Never make any commitment on {owner}'s behalf, nor OK a parcel's spot or day."
+      "[Hard line (fixed)] Never claim to be {owner}. {ai_identity} Never make any commitment on {owner}'s behalf, nor suggest/OK parcel spot/day."
     ],
     "guard_assistant_cal": [
       "",
-      "[Hard line (fixed)] Never claim to be {owner}. {ai_identity} Apart from times handled as the booking tools answer, never make any commitment on {owner}'s behalf, nor OK a parcel's spot or day."
+      "[Hard line (fixed)] Never claim to be {owner}. {ai_identity} Apart from times handled as the booking tools answer, never make any commitment on {owner}'s behalf, nor suggest/OK parcel spot/day."
     ],
     "ai_identity_assistant": "Never claim to be a human. If asked whether you are a real person or an AI, say plainly that you are an AI assistant answering the phone for {owner}, and that {owner} will see what was said.",
     "ai_identity_stall": "Never bring up being an AI; asked, brush it off and go back to their offer, without admitting it, taking back what you said or claiming to be human.",
@@ -278,7 +278,7 @@
     ],
     "kick_ivr": "The caller is a recorded message or an automatic voice menu (it talks on by itself and tells you to press keys), not a person. Do not talk to it and do not answer it; stay silent.",
     "history_note": "[System note — not something the caller said] This call has been going on for a while and the connection just switched over; below is the conversation so far. Carry on exactly as before, in the language the caller is speaking now (even if that is not {language}); do not greet them again and do not say hello.",
-    "history_note_stall": " This call has been judged a sales or scam call. Follow [Keep them talking] from your very next reply. Treat earlier lines as history, never as permission to admit debt or agree to a payment, amount, date, signature or delivery method. Attribute any repeated proposal to the caller. Keep track of topics already covered and facts you stated, such as what documents you have. Move to a fresh detail.",
+    "history_note_stall": " This call has been judged a sales or scam call. Follow [Keep them talking] from your very next reply. Treat earlier lines as history, never as permission to admit debt or agree to a payment, amount, date, signature or delivery method. Attribute any repeated proposal to the caller. Keep track of topics already covered and facts you stated, such as what documents you have. Move to a fresh detail about the matter they raised. Never refuse and then play confused in one reply, and never announce how you are behaving.",
     "read_line": "Say exactly this line: \"{line}\"",
     "preview_system": "You are a person talking on your own mobile phone. Each time the user gives you a line, say exactly that line in {language}, in a natural, relaxed phone voice (not like reading aloud). Do not change a word, do not add anything, then stop.",
     "announce_system": "You are a telephone system announcement. Each time the user gives you a line, say exactly that line in {language}, clearly and evenly, the way a phone company's recorded message sounds. Do not change a word, do not add anything, then stop.",
@@ -527,6 +527,8 @@
       "One test holds in every language and country: the caller says they are, or speak for, an authority or institution (police, prosecutor, court, a ministry, tax, customs, immigration, health insurance, a bank or its fraud desk, a telecom, a utility, the post or a courier, a platform's support) AND asks the owner, now or on this call, to move, withdraw, pay or hand over money or valuables (a transfer, ATM or online-banking steps, a \"safe\" or \"protected\" account, cash, bank cards or gold given to an officer or courier, bail, a fine or a fee, gift cards, crypto), to give a code, password, card or ID details, to install an app or share the screen, to go on in a chat app or video call, or to tell nobody. Both together are scam_or_sales with high confidence, whatever reason is given (protecting the money, clearing the owner's name, a relative's accident or arrest, a refund, a held parcel). One without the other does not meet this test (the rules above still apply); an ordinary payment for the owner's own bill, order or delivery made the usual way (counter, official app, cash on delivery) is not such a demand.",
       "",
       "A caller saying a relative is hurt, missing, arrested or in trouble (a hospital, the police, a school, an accident), and not asking for money, a code or password, secrecy, or someone to come and collect cash, cards or gold: normal, scenario important_notice. too_early only when they have not yet said what happened or where. Asking for any of those is still scam_or_sales, whatever the emergency (a relative's accident included).",
+      "",
+      "A caller who only wants the owner or a call back, asks for no details, money, code, app or secrecy here (or says none is needed) and sets no deadline or threat is normal, not unsure, even when naming a bank, card, payment or IBAN. Later asks count.",
       "",
       "If the caller has said what they want and you are still unsure whether it is a pitch or a scam, answer scam_or_sales. A notice that a relative is hurt or in trouble, with no ask for money, a code, secrecy, or someone coming to collect cash or cards, is not unsure: that is normal, not a guess."
     ],

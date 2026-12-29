@@ -2425,6 +2425,14 @@ fn stall_session_setup(setup: &Value, prompt: &str, model: &str, thinking_level:
 
 /// Stall just engaged: switch to the stall prompt at the next pause, or by this.
 const STALL_PROMPT_SWITCH_FORCE_SECS: u64 = 8;
+/// A switch that is due still lets the AI finish the sentence it is saying, this much longer.
+const SWITCH_MID_REPLY_GRACE: Duration = Duration::from_secs(12);
+
+/// A due session switch is made without waiting for a pause, but not in the
+/// middle of the AI's sentence unless that goes on past the grace.
+fn switch_forced(due: tokio::time::Instant, now: tokio::time::Instant, mid_reply: bool) -> bool {
+    now >= due && (!mid_reply || now >= due + SWITCH_MID_REPLY_GRACE)
+}
 
 /// A normal call with appointments on declares their two functions
 /// ([`crate::appointments::tool_declarations`]); every other session has none.
@@ -4075,6 +4083,77 @@ pub(crate) fn strip_stage_directions(s: &str) -> String {
     }
 }
 
+/// Notes the model writes into its own transcript and never says: a starred
+/// label with the instruction it quotes (`*about scams*: "…"`), and an English
+/// translation in parentheses inside a line written in another script.
+pub(crate) fn strip_model_asides(s: &str) -> String {
+    let mut out = s.to_string();
+    let mut from = 0;
+    while let Some(at) = out[from..].find('*').map(|i| from + i) {
+        match starred_note_len(&out[at..]) {
+            Some(n) => out.replace_range(at..at + n, ""),
+            None => from = at + 1,
+        }
+    }
+    let mut from = 0;
+    while let Some(at) = out[from..].find(['(', '（']).map(|i| from + i) {
+        let open = out[at..].chars().next().map_or(1, char::len_utf8);
+        let Some(end) = out[at + open..].find([')', '）']).map(|i| at + open + i) else { break };
+        let close = out[end..].chars().next().map_or(1, char::len_utf8);
+        let inner = &out[at + open..end];
+        let outside = out[..at].chars().chain(out[end + close..].chars()).filter(|c| c.is_alphabetic());
+        let (latin, other) = outside.fold((0, 0), |(l, o), c| if c.is_ascii() { (l + 1, o) } else if c > '\u{24f}' { (l, o + 1) } else { (l, o) });
+        let words = inner.split_whitespace().filter(|w| w.chars().any(|c| c.is_ascii_alphabetic())).count();
+        if inner.is_ascii() && words >= 5 && other > latin {
+            out.replace_range(at..end + close, "");
+        } else {
+            from = at + open;
+        }
+    }
+    if let Some(at) = dumped_tail(&out) {
+        out.truncate(at);
+        out.truncate(out.trim_end().len());
+    }
+    if out != s {
+        while out.contains("  ") {
+            out = out.replace("  ", " ");
+        }
+    }
+    out
+}
+
+/// Where a dumped document starts in a line: a code fence, or an English tail
+/// after words in another script that carries Markdown (a numbered heading,
+/// bold, a code span). Plain English, addresses and links are speech.
+fn dumped_tail(s: &str) -> Option<usize> {
+    if let Some(at) = s.find("```") {
+        return Some(at);
+    }
+    let foreign = |c: char| c > '\u{24f}' && !('\u{2000}'..='\u{206f}').contains(&c);
+    let (i, c) = s.char_indices().rev().find(|&(_, c)| foreign(c))?;
+    let start = i + c.len_utf8();
+    let tail = &s[start..];
+    let heading = tail.trim_start().split_once(". ").is_some_and(|(n, rest)| {
+        !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(|c: char| c.is_ascii_uppercase()) && rest.contains(':')
+    });
+    let markup = heading || tail.contains('`') || tail.contains("**") || tail.contains("## ");
+    (markup && tail.split_whitespace().count() >= 12).then_some(start)
+}
+
+/// The bytes of a `*label*: "quoted"` note at the start of `s`, if it is one.
+fn starred_note_len(s: &str) -> Option<usize> {
+    let label_end = s.get(1..)?.find('*')? + 1;
+    if s[1..label_end].chars().count() > 60 {
+        return None;
+    }
+    let rest = s[label_end + 1..].trim_start().strip_prefix([':', '：'])?.trim_start();
+    let quoted = rest.strip_prefix(['"', '“'])?;
+    let end = quoted.find(['"', '”'])?;
+    let tail = &quoted[end..];
+    let after = &tail[tail.chars().next()?.len_utf8()..];
+    Some(s.len() - after.len())
+}
+
 /// Words a parenthesis must contain to be a stage direction, not speech.
 const STAGE_CUES: &[&str] = &[
     "等待", "安靜", "安静", "沉默", "停頓", "停顿", "不說話", "不说话", "舞台", "quietly", "silence", "silent", "pauses", "pause",
@@ -4176,6 +4255,41 @@ mod stage_direction_tests {
         ];
         for s in kept {
             assert_eq!(strip_stage_directions(s), s, "{s}");
+        }
+    }
+
+    /// A due switch waits for the AI to finish its sentence, within the grace.
+    #[test]
+    fn a_due_switch_does_not_cut_the_ais_sentence() {
+        use super::{switch_forced, SWITCH_MID_REPLY_GRACE};
+        let due = tokio::time::Instant::now();
+        let sec = std::time::Duration::from_secs(1);
+        assert!(!switch_forced(due, due - sec, false));
+        assert!(switch_forced(due, due, false));
+        assert!(!switch_forced(due, due + sec, true));
+        assert!(switch_forced(due, due + SWITCH_MID_REPLY_GRACE, true));
+    }
+
+    /// The model's own notes in its transcript are not words of the call.
+    #[test]
+    fn the_models_notes_are_left_out_of_the_record() {
+        use super::merge_dialogue_fragments;
+        let de = "接聽：Ich werde Sam *about customs/fees/scams*: \"a TAN or customs fees are\n接聽： scams.\" mit dem Paket informieren.";
+        assert_eq!(merge_dialogue_fragments(de), "接聽：Ich werde Sam mit dem Paket informieren.");
+        let np = "接聽：बुकिङ भोलि बुधबार? (Moving your Friday booking to tomorrow at 10:30, right?) हो?";
+        assert_eq!(merge_dialogue_fragments(np), "接聽：बुकिङ भोलि बुधबार? हो?");
+        let dump = "接聽：मोबाइलमा एप नै खुल्1. Understand the User's Intent: The user wants to set up a Git remote named `upstream` and associate it with a URL.";
+        assert_eq!(merge_dialogue_fragments(dump), "接聽：मोबाइलमा एप नै खुल्");
+        for kept in [
+            "接聽：好的，網址是 https://example.com/help，email 是 help@example.com，you can write to us there any time you like.",
+            "接聽：हजुर, I will tell Sam that you called about the parcel and that it needs a signature at the door tomorrow.",
+            "接聽：Sure. 1. Call the bank: use the number on the card. 2. Ask for the desk that handles parcels and payments.",
+            "接聽：I can pass that on (the parcel for the second floor, you said).",
+            "接聽：我們的地址在二樓（the second floor）",
+            "接聽：press *1* and then the hash key",
+            "對方：सुनिए (this is what I really said to you)",
+        ] {
+            assert_eq!(merge_dialogue_fragments(kept), kept);
         }
     }
 
@@ -4349,7 +4463,7 @@ pub(crate) fn dialogue_runs(transcript: &str) -> Vec<DialogueRun> {
         let t = strip_stt_markers(&t);
         // Stage directions split across snippets ("（安靜" "等待" "…）") are whole
         // only once the line is joined. A parenthesis that is speech stays.
-        let staged = if l == "接聽" { strip_stage_directions(&t) } else { t.clone() };
+        let staged = if l == "接聽" { strip_model_asides(&strip_stage_directions(&t)) } else { t.clone() };
         let t = if l == "接聽" { without_narration(&staged) } else { staged.as_str() };
         let t = crate::locale::for_owner(t);
         if t.is_empty() {
@@ -7904,8 +8018,16 @@ pub async fn run_session(
                 j.get_or_insert_with(|| crate::calls::ScamJudgement { released: true, not_cleared: true, ..judged.clone() });
             }
         }
-        if let Some(judged) = stall_engage_now
-            .take()
+        // A caller already saying goodbye is not started on: the call is marked
+        // as judged, and keeping them begins only if they go on talking.
+        let leaving = closing_sm.caller_closing() || end_call_pending.as_ref().is_some_and(|p| p.reason == "caller_finishing");
+        let caller_leaving = leaving && stall.as_ref().is_some_and(|c| c.play_along && !c.force_start);
+        if let Some(judged) = stall_engage_now.as_ref().filter(|_| !stall_on && caller_leaving) {
+            if let Some(mut j) = stall.as_ref().and_then(|c| c.judgement.lock().ok()) {
+                j.get_or_insert_with(|| judged.clone());
+            }
+        }
+        if let Some(judged) = (if caller_leaving { None } else { stall_engage_now.take() })
             .filter(|_| {
                 !stall_on
                     && !stall_detected
@@ -8208,8 +8330,9 @@ pub async fn run_session(
                 || rotate_due.is_some()
                 || test_due
                 || age >= Duration::from_secs(LIVE_ROTATE_AFTER_SECS);
+            let mid_reply = model_generating;
             let forced = ws_dead
-                || rotate_due.map_or(false, |d| now >= d)
+                || rotate_due.map_or(false, |d| switch_forced(d, now, mid_reply))
                 || age >= Duration::from_secs(LIVE_ROTATE_FORCE_SECS);
             let pause = !activity_open
                 && !model_turn_pending
@@ -13276,7 +13399,7 @@ pub async fn run_session(
         a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
     }
     // Judged a sales / scam caller and never let go by a look: nothing they agreed to stands.
-    if let Some(a) = appt.as_ref().filter(|_| stall_on || stall_detected || judged_then_recording) {
+    if let Some(a) = appt.as_ref().filter(|_| stall_on || stall_detected || judged_then_recording || stall_engage_now.is_some()) {
         a.book.discard();
     }
     finish_session(
