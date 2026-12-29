@@ -416,3 +416,150 @@ async fn with_no_other_day_tomorrow_is_tomorrow() {
         assert!(is_sent_back(&c.sets("2030-12-24T10:00").await, "2030-12-25") && c.nothing_set(), "{said}");
     }
 }
+
+/// Friday the 27th at ten, the AI's question about it, and their yes.
+const FRIDAY: [(&str, &str, &str); 13] = [
+    ("我想約12月27號禮拜五早上十點。", "請問是要約12月27號（週五）上午10點嗎？", "對，就那天。"),
+    ("我想约12月27号礼拜五早上十点。", "请问是要约12月27号（周五）上午10点吗？", "对，就那天。"),
+    ("12月27日金曜日の午前10時に予約したいのですが。", "12月27日金曜日の午前10時でよろしいでしょうか。", "はい、それでお願いします。"),
+    ("I'd like to book Friday, December 27 at 10 a.m.", "So that's Friday, December 27 at 10:00 a.m., correct?", "Yes, that's right."),
+    ("12월 27일 금요일 오전 10시에 예약하고 싶어요.", "12월 27일 금요일 오전 10시 맞으실까요?", "네, 맞아요."),
+    ("Quiero reservar el viernes 27 de diciembre a las 10 de la mañana.", "¿Entonces el viernes 27 de diciembre a las 10:00 de la mañana, correcto?", "Sí, correcto."),
+    ("Je voudrais réserver le vendredi 27 décembre à 10 heures.", "Donc le vendredi 27 décembre à 10 h 00, c'est bien ça ?", "Oui, c'est ça."),
+    ("Ich möchte am Freitag, den 27. Dezember um 10 Uhr reservieren.", "Also Freitag, der 27. Dezember um 10:00 Uhr, richtig?", "Ja, genau."),
+    ("Quero reservar sexta-feira, 27 de dezembro, às 10 horas.", "Então sexta-feira, 27 de dezembro, às 10:00, certo?", "Sim, isso mesmo."),
+    ("ขอจองวันศุกร์ที่ 27 ธันวาคม 10 โมงครับ", "จองวันศุกร์ที่ 27 ธันวาคม 10 โมงเช้า ใช่ไหมคะ", "ใช่ครับ"),
+    ("Tôi muốn đặt lịch thứ sáu ngày 27 tháng 12 lúc 10 giờ.", "Dạ, vậy là thứ sáu ngày 27 tháng 12, lúc 10 giờ sáng đúng không ạ?", "Dạ đúng rồi."),
+    ("Saya mau booking hari Jumat tanggal 27 Desember jam 10.", "Jadi hari Jumat tanggal 27 Desember jam 10 pagi, betul?", "Iya, betul."),
+    ("عايز أحجز يوم الجمعة 27 ديسمبر الساعة 10 الصبح", "يعني يوم الجمعة 27 ديسمبر الساعة 10 الصبح، صح؟", "أيوه، صح."),
+];
+
+/// The call in the language `n` of these, as far as their yes; `looked`: the calendar was
+/// asked before the AI did.
+async fn settled_on_friday(n: usize, looked: bool) -> Call {
+    let (wish, question, yes) = FRIDAY[n];
+    let c = Call::at(NOW).await;
+    c.caller(wish);
+    if looked {
+        assert_eq!(c.runs(CHECK, json!({ "start": "2030-12-27T10:00", "day_said": "other" })).await["free"], true, "{wish}");
+    }
+    c.ai(question);
+    c.caller(yes);
+    c
+}
+
+/// "I may come again next week" names no day: the one they agreed to is still the one.
+#[tokio::test]
+async fn next_week_does_not_hide_the_day_they_agreed_to() {
+    let mut wrong = Vec::new();
+    for (n, (again, asks)) in [
+        ("我下週也可能再來一趟。", "你們今天打烊了嗎？"), ("我下周也可能再来一趟。", "你们今天打烊了吗？"), ("来週もまた伺うかもしれません。", "今日はもう閉店しましたか。"), ("I may come again next week as well.", "Are you closed already today?"), ("다음 주에도 또 갈지 몰라요.", "오늘 영업 끝났어요?"),
+        ("La semana que viene quizá vuelva también.", "¿Ya han cerrado hoy?"), ("Je reviendrai peut-être la semaine prochaine aussi.", "Vous êtes déjà fermés aujourd'hui ?"), ("Nächste Woche komme ich vielleicht auch noch mal.", "Haben Sie heute schon geschlossen?"),
+        ("Semana que vem talvez eu volte também.", "Vocês já fecharam hoje?"), ("อาทิตย์หน้าผมอาจจะมาอีก", "วันนี้ร้านปิดแล้วหรือยังครับ"), ("Tuần sau có thể tôi lại đến nữa.", "Hôm nay bên mình đóng cửa chưa ạ?"), ("Minggu depan mungkin saya datang lagi.", "Hari ini sudah tutup?"),
+        ("الأسبوع الجاي ممكن أجي تاني.", "إنتو قفلتوا النهارده؟"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for told in ["other", "today"] {
+            let c = settled_on_friday(n, true).await;
+            c.ai("...");
+            c.caller(again);
+            c.ai("...");
+            c.caller(asks);
+            let v = c.runs(CHECK, json!({ "start": "2030-12-27T10:00", "day_said": told })).await;
+            if v["free"] != true {
+                wrong.push(format!("{asks} {told}: {v}"));
+            }
+        }
+    }
+    // Next month, and a wish for some time next week.
+    for again in ["下個月我媽媽也要來。", "I'm away next month.", "那改到下週可以嗎？"] {
+        let c = settled_on_friday(0, true).await;
+        c.ai("...");
+        c.caller(again);
+        c.ai("...");
+        c.caller("你們今天打烊了嗎？");
+        let v = c.runs(CHECK, json!({ "start": "2030-12-27T10:00", "day_said": "other" })).await;
+        if v["free"] != true {
+            wrong.push(format!("{again}: {v}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Another day they named since is another day.
+#[tokio::test]
+async fn but_another_day_since_does() {
+    let mut wrong = Vec::new();
+    for since in ["還是禮拜四好了。", "Thursday would be better.", "やっぱり木曜日にしてください。", "Mejor el jueves.", "明天比較好。", "Lieber morgen."] {
+        let c = settled_on_friday(0, true).await;
+        c.ai("...");
+        c.caller(since);
+        c.ai("...");
+        c.caller("我下週也可能再來一趟。");
+        c.ai("...");
+        c.caller("你們今天打烊了嗎？");
+        let v = c.runs(CHECK, json!({ "start": "2030-12-27T10:00", "day_said": "other" })).await;
+        if v["error"] != "day_mismatch" {
+            wrong.push(format!("{since}: {v}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "Tomorrow at ten, I'm just letting you know today": tomorrow is the day.
+#[tokio::test]
+async fn of_two_days_the_one_with_the_hour_counts() {
+    let mut wrong = Vec::new();
+    for said in [
+        "明天早上十點可以嗎，今天先跟你說一聲。", "今天先跟你說一聲，明天早上十點可以嗎？", "明天早上十点可以吗，今天先跟你说一声。", "明日の朝10時は空いていますか。今日は先にお伝えしておきます。", "Would tomorrow at ten work? I'm just letting you know today.", "내일 오전 10시 돼요? 오늘은 미리 말씀드리는 거예요.",
+        "¿Puede ser mañana a las 10? Hoy solo le aviso.", "Demain à 10 heures, c'est possible ? Aujourd'hui je vous préviens juste.", "Geht es morgen um 10 Uhr? Heute sage ich nur kurz Bescheid.", "Pode ser amanhã às 10? Hoje só estou avisando.", "พรุ่งนี้ 10 โมงได้ไหมครับ วันนี้แจ้งไว้ก่อน",
+        "Ngày mai 10 giờ được không, hôm nay tôi báo trước thôi.", "Besok jam 10 bisa? Hari ini saya cuma memberi tahu dulu.", "بكرة الساعة 10 الصبح ينفع؟ النهارده بس ببلغكم بدري",
+        // The day it is moved to or booked for, without an hour.
+        "幫我改到明天，今天先跟你說一聲。", "我想約在明天，今天先跟你說一聲。", "明日に変更してください。今日は先にお伝えしておきます。", "Please move it to tomorrow, I'm just letting you know today.", "내일로 바꿔 주세요. 오늘은 미리 말씀드리는 거예요.", "Quiero reservar para mañana, hoy solo le aviso.",
+        "Je voudrais réserver pour demain, aujourd'hui je vous préviens juste.", "Verschieben Sie es auf morgen, heute sage ich nur kurz Bescheid.", "Quero marcar para amanhã, hoje só estou avisando.", "เลื่อนไปพรุ่งนี้, วันนี้แจ้งไว้ก่อนครับ", "Đổi sang ngày mai, hôm nay tôi báo trước thôi.", "Pindah ke besok, hari ini saya cuma memberi tahu dulu.",
+        "غير الموعد لبكرة، النهارده بس ببلغكم بدري",
+        // Said without a stop, and other things about today.
+        "明天早上十點今天先跟你說一聲", "明天早上十點可以嗎？你們今天開到九點嗎？", "Tomorrow at ten, please. How late are you open today?", "Tomorrow at ten I just wanted to let you know today", "今天太突然了不好意思，明天早上十點可以嗎？", "I know today is short notice, but could I come tomorrow at ten?",
+    ] {
+        for told in ["today", "other"] {
+            let c = Call::at(NOW).await;
+            c.caller(said);
+            let v = c.runs(CHECK, json!({ "start": "2030-12-24T10:00", "day_said": told })).await;
+            if !is_sent_back(&v, "2030-12-25") {
+                wrong.push(format!("{said} {told}: {v}"));
+            }
+            let v = c.runs(CHECK, json!({ "start": "2030-12-25T10:00", "day_said": "tomorrow" })).await;
+            if v["free"] != true {
+                wrong.push(format!("{said}: {v}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Two days they weigh against each other are the model's to tell apart, and so is one that
+/// is turned down.
+#[tokio::test]
+async fn of_two_days_they_compare_neither_is_taken() {
+    let mut wrong = Vec::new();
+    for said in [
+        "明天十點還是今天十點？", "明天十点还是今天十点？", "明日の10時か今日の10時は空いていますか。", "Tomorrow at ten, or today at ten?", "내일 10시나 오늘 10시 돼요?", "¿Mañana a las 10 o hoy a las 10?", "Demain à 10 heures ou aujourd'hui à 10 heures ?", "Morgen um 10 Uhr oder heute um 10 Uhr?", "Amanhã às 10 ou hoje às 10?",
+        "พรุ่งนี้ 10 โมงหรือวันนี้ 10 โมงครับ", "Ngày mai 10 giờ hay hôm nay 10 giờ?", "Besok jam 10 atau hari ini jam 10?", "بكرة الساعة 10 ولا النهارده الساعة 10؟",
+        // Only one of them with an hour.
+        "Tomorrow at ten, or maybe today", "明天十點，或者今天也可以", "今天晚一點還是明天十點", "Mañana a las diez, o quizá hoy", "Morgen um zehn, vielleicht auch heute", "明日の10時、または今日でもいいです", "Demain à dix heures, ou peut-être aujourd'hui", "내일 10시, 아니면 오늘요", "Besok jam 10, atau mungkin hari ini", "Ngày mai 10 giờ, hoặc hôm nay",
+        // Tomorrow at ten it is not to be.
+        "明天十點不行，我今天先跟你說一聲。", "Tomorrow at ten doesn't work, I'm just letting you know today.",
+    ] {
+        for (start, told) in [("2030-12-24T10:00", "today"), ("2030-12-26T10:00", "other")] {
+            let c = Call::at(NOW).await;
+            c.caller(said);
+            let v = c.runs(CHECK, json!({ "start": start, "day_said": told })).await;
+            if v["free"] != true {
+                wrong.push(format!("{said} {start}: {v}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

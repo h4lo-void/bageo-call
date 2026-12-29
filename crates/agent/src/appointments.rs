@@ -4261,7 +4261,9 @@ impl CallAppointments {
     fn day_counted(&self, start: NaiveDateTime, now: NaiveDateTime) -> Option<Counted> {
         let lines = lines_of_call(&self.text());
         let b = self.book();
-        b.words.iter().enumerate().rev().find_map(|(i, t)| {
+        // The turn with a day of something else, `start`'s being settled before it.
+        let mut settled = None;
+        let named = b.words.iter().enumerate().rev().find_map(|(i, t)| {
             let said_on = (now - Span::from_std(t.at.elapsed()).unwrap_or_default()).date();
             let (days, day) = match said_day::day_in(&t.said, said_on) {
                 said_day::Said::Nothing => return None,
@@ -4270,11 +4272,16 @@ impl CallAppointments {
             };
             let in_passing = said_day::in_passing(&t.said);
             if in_passing && day != start.date() && was_named(&said_until(&lines, &b.words[..i], t), &t.said, start, said_on, b.talk.lang) {
+                settled.get_or_insert(t.caller);
                 return None;
             }
-            let refused = turns_day_down(&t.said, day.and_time(start.time()), b.talk.lang, |c| matches!(said_day::day_in(c, said_on), said_day::Said::Counted(..)));
+            let named = |c: &str| matches!(said_day::day_in(c, said_on), said_day::Said::Counted(n, _) if n == days);
+            // Beside another day "tomorrow at ten won't do" leaves open which it is to be.
+            let refused = turns_day_down(&t.said, day.and_time(start.time()), b.talk.lang, named) || (said_day::names_several(&t.said) && turns_hour_down(&t.said, day, b.talk.lang, named));
             Some((!refused).then_some(Counted { days, day, turn: t.caller, in_passing }))
-        })?
+        });
+        let stays = || settled.map(|turn| Counted { days: (start.date() - now.date()).num_days(), day: start.date(), turn, in_passing: true });
+        named.flatten().or_else(stays)
     }
 
     /// After the caller had named the day `named` the two of them went over to `sent`: a
@@ -9732,7 +9739,10 @@ fn was_named(before: &[Line], turn: &str, start: NaiveDateTime, today: chrono::N
             said_day::Said::Nothing => {}
             said_day::Said::Counted(..) if said_day::in_passing(&l.text) => {}
             said_day::Said::Counted(_, d) => return d == day && !turns_day_down(&l.text, start, lang, |c| said_day::names_as(c, day, today)),
-            said_day::Said::Otherwise => return names(&l.text) && !turns_day_down(&l.text, start, lang, names),
+            said_day::Said::Otherwise if names(&l.text) => return !turns_day_down(&l.text, start, lang, names),
+            // "I may come again next week" is no other day.
+            said_day::Said::Otherwise if !said_day::names_a_day(&l.text, today) => {}
+            said_day::Said::Otherwise => return false,
         }
     }
     false
@@ -9742,9 +9752,28 @@ fn was_named(before: &[Line], turn: &str, start: NaiveDateTime, today: chrono::N
 /// hour: "tomorrow at ten" does not turn tomorrow at nine down. "Can we move it to
 /// tomorrow?" is no no to tomorrow.
 fn turns_day_down(text: &str, at: NaiveDateTime, lang: Option<Lang>, names: impl Fn(&str) -> bool) -> bool {
-    let hours: Vec<NaiveDateTime> = (0..48).filter_map(|n| at.date().and_hms_opt(n / 2, n % 2 * 30, 0)).chain([at]).collect();
-    let mut clauses = text.split(['.', '!', '?', '。', '！', '？', '؟', ',', '，', '、', '،', '\n']).filter(|c| names(c)).peekable();
-    clauses.peek().is_some() && clauses.all(|c| !said_day::moves_there(c) && hours.iter().all(|at| crate::agreed::refuses(&[c], *at, &[], lang)))
+    let mut clauses = text.split(CLAUSE_ENDS).filter(|c| names(c)).peekable();
+    clauses.peek().is_some() && clauses.all(|c| no_to_day(c) && half_hours(at.date()).chain([at]).all(|at| crate::agreed::refuses(&[c], at, &[], lang)))
+}
+
+/// A clause of `text` that names `day` (`names`) says no to the hour in it. "Ten in the
+/// morning" is a no to ten at night alone.
+fn turns_hour_down(text: &str, day: chrono::NaiveDate, lang: Option<Lang>, names: impl Fn(&str) -> bool) -> bool {
+    text.split(CLAUSE_ENDS).filter(|c| names(c) && no_to_day(c)).any(|c| {
+        let mut said = half_hours(day).filter(|at| booking::names_time(c, *at)).peekable();
+        said.peek().is_some() && said.all(|at| crate::agreed::refuses(&[c], at, &[], lang))
+    })
+}
+
+const CLAUSE_ENDS: [char; 12] = ['.', '!', '?', '。', '！', '？', '؟', ',', '，', '、', '،', '\n'];
+
+fn half_hours(day: chrono::NaiveDate) -> impl Iterator<Item = NaiveDateTime> {
+    (0..48).filter_map(move |n| day.and_hms_opt(n / 2, n % 2 * 30, 0))
+}
+
+/// A no in `clause` can be one to the day in it.
+fn no_to_day(clause: &str) -> bool {
+    !said_day::moves_there(clause) && !said_day::asks_with_no(clause)
 }
 
 /// The caller said yes to it, and it is not booked only because the phone did not answer.

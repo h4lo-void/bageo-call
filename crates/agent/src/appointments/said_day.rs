@@ -138,8 +138,13 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
                 compact = compact.replace(&fold_compact(w), "|");
             }
         }
-        // Two days in one breath: each has the words up to the other.
-        let hour = |alone: bool, words: &str| aside::has_hour(if alone { clause } else { words });
+        // Two days in one breath: each has the words up to the other, and an hour between
+        // them is that of the first.
+        let hour = |alone: bool, taken: bool, words: &str, after: &str| aside::has_hour(match (alone, taken) {
+            (true, _) => clause,
+            (_, true) => after,
+            _ => words,
+        });
 
         let list: Vec<&str> = spaced.split_whitespace().collect();
         let mut found: Vec<(usize, usize, i64)> = Vec::new();
@@ -158,10 +163,13 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
             }
         }
         found.sort_unstable();
+        let mut taken = false;
         for (n, (from, to, days)) in found.iter().enumerate() {
             let start = n.checked_sub(1).map_or(0, |n| found[n].1);
             let end = found.get(n + 1).map_or(list.len(), |next| next.0);
-            let hour = hour(found.len() == 1, &list[start..end].join(" "));
+            let after = list[*to..end].join(" ");
+            let hour = hour(found.len() == 1, taken, &list[start..end].join(" "), &after);
+            taken = aside::has_hour(&after);
             out.push((*days, aside::in_words(&list[start..end], from - start, to - start, *days, hour)));
         }
         last = list.last().map(|w| w.to_string()).unwrap_or(last);
@@ -179,10 +187,13 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
             }
         }
         found.sort_unstable();
+        let mut taken = false;
         for (n, (from, to, days)) in found.iter().enumerate() {
             let start = n.checked_sub(1).map_or(0, |n| found[n].1);
             let end = found.get(n + 1).map_or(compact.len(), |next| next.0);
-            let hour = hour(found.len() == 1, &compact[start..end]);
+            let after = &compact[*to..end];
+            let hour = hour(found.len() == 1, taken, &compact[start..end], after);
+            taken = aside::has_hour(after);
             out.push((*days, aside::in_glued(&compact[start..*from], &compact[*to..end], *days, hour)));
         }
     }
@@ -198,11 +209,48 @@ fn days_named(text: &str) -> Vec<i64> {
     out
 }
 
+/// The same, and only the one they want where one alone has an hour, or is booked or moved
+/// to, and the others are said of something else: "tomorrow at ten, I'm just letting you
+/// know today". Two they may be weighing against each other stay two.
+fn days_wanted(text: &str) -> Vec<i64> {
+    let list = mentions(text);
+    let of = |wanted: fn(&Of) -> bool| list.iter().filter(|(_, of)| wanted(of)).map(|(days, _)| *days).collect::<Vec<i64>>();
+    let firm = of(|of| matches!(of, Of::Time | Of::Goal));
+    match firm.first() {
+        Some(day) if firm.iter().chain(&of(|of| matches!(of, Of::Open | Of::Either))).all(|d| d == day) => vec![*day],
+        _ => days_named(text),
+    }
+}
+
 /// The day [`day_in`] finds in `text` may be of something else: "I have to ask my husband
 /// tomorrow", "how late are you open today?".
 pub(super) fn in_passing(text: &str) -> bool {
     let list = mentions(text);
-    list.iter().any(|(_, of)| *of == Of::Unclear) && !list.iter().any(|(_, of)| matches!(of, Of::Time | Of::Goal))
+    list.iter().any(|(_, of)| matches!(of, Of::Unclear | Of::Either)) && !list.iter().any(|(_, of)| matches!(of, Of::Time | Of::Goal | Of::Open))
+}
+
+/// `text` names a weekday, a date or a day they may want: more than "next week".
+pub(super) fn names_a_day(text: &str, today: NaiveDate) -> bool {
+    mentions(text).iter().any(|(_, of)| matches!(of, Of::Time | Of::Goal | Of::Open)) || names_another(text, None, today)
+}
+
+/// It names more than one of them, whichever [`day_in`] takes.
+pub(super) fn names_several(text: &str) -> bool {
+    days_named(text).len() > 1
+}
+
+/// "Còn bàn không", "đóng cửa chưa": the no at the end of a clause asks in Vietnamese.
+pub(super) fn asks_with_no(clause: &str) -> bool {
+    let low = clause.to_lowercase();
+    let mut words: Vec<&str> = low.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+    while words.last().is_some_and(|w| ["ạ", "vậy", "em", "anh", "chị", "bạn", "nhỉ", "hả"].contains(w)) {
+        words.pop();
+    }
+    match words.pop() {
+        Some("chưa") => true,
+        Some("không") => words.iter().any(|w| ["còn", "có", "được"].contains(w)),
+        _ => false,
+    }
 }
 
 /// "Can we make it tomorrow?": the day is where they want it moved to.
@@ -289,7 +337,7 @@ pub(super) enum Said {
 
 /// `today`: the date when it was said.
 pub(super) fn day_in(text: &str, today: NaiveDate) -> Said {
-    let days = days_named(text);
+    let days = days_wanted(text);
     match days[..] {
         [] if names_longer(text) || names_another(text, None, today) => Said::Otherwise,
         [] => Said::Nothing,
@@ -424,6 +472,23 @@ mod tests {
         }
         for said in ["lần thứ hai tôi gọi", "tháng sau", "minggu ini", "10 โมงได้ไหม", "Ngày mai 10 giờ"] {
             assert!((0..7).all(|n| !names(said, friday + Duration::days(n))), "{said}");
+        }
+    }
+
+    #[test]
+    fn of_several_days_the_one_with_an_hour_is_meant() {
+        let today = date(2026, 12, 29);
+        for said in [
+            "明天早上十點可以嗎，今天先跟你說一聲", "明日の10時に。今日は先にお伝えしておきます", "tomorrow at ten, just letting you know today", "내일 10시요. 오늘은 미리 말씀드리는 거예요", "mañana a las diez, hoy solo le aviso", "demain à dix heures, aujourd'hui je vous préviens juste", "demain à 10 heures, aujourd'hui je vous préviens juste",
+            "morgen um zehn, heute sage ich nur kurz Bescheid", "amanhã às dez, hoje só estou avisando", "พรุ่งนี้ 10 โมงครับ วันนี้แจ้งไว้ก่อน", "ngày mai lúc 10 giờ, hôm nay tôi báo trước thôi", "besok jam 10, hari ini saya cuma memberi tahu dulu", "بكرة الساعة 10، النهارده بس ببلغكم بدري",
+        ] {
+            assert!(day_in(said, today) == Said::Counted(1, date(2026, 12, 30)) && !in_passing(said), "{said}: {:?}", mentions(said));
+        }
+        for said in ["明天十點或今天", "tomorrow at ten or today", "tomorrow at ten, or some time later today if that is easier", "mañana a las diez u hoy", "demain, aujourd'hui je vous préviens juste", "завтра в десять, сегодня я просто предупреждаю"] {
+            assert_eq!(day_in(said, today), Said::Otherwise, "{said}: {:?}", mentions(said));
+        }
+        for (said, asks) in [("Hôm nay còn bàn không", true), ("Ngày mai 10 giờ được không ạ", true), ("Hôm nay đóng cửa chưa", true), ("Ngày mai không được", false), ("Hôm nay thì không", false), ("tomorrow, no", false)] {
+            assert_eq!(asks_with_no(said), asks, "{said}");
         }
     }
 
