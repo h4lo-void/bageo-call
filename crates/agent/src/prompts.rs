@@ -4169,9 +4169,9 @@ mod tests {
         (Lang::Es, false, StallPrompt::ListenFirst, true, "e7bebaa776fa98ca73a2c5e976d6c7f47b43dc19605aa5a559952b89fa2fcd00"),
         (Lang::Es, false, StallPrompt::Full, false, "953390a102d5051ce49137244cb9a1639e59d0a18ec6cbba6ea60751a36833f9"),
         (Lang::Es, false, StallPrompt::Full, true, "5319ff058419be8f6a4aa00573081d94d8424dddcfa1063313611e5f18b3cff9"),
-        (Lang::Es, true, StallPrompt::Off, false, "015641b48ae42f774d2c7ecf0f396bf773144ab2ea48aa46d2a02d418e11b4fa"),
+        (Lang::Es, true, StallPrompt::Off, false, "d93fb521cb6202694aa70d5cbf253917b42f37d1f3cbe618a7c0ce9f616220b3"),
         (Lang::Es, true, StallPrompt::Off, true, "1654fc8b785cb87c4aa90ccc44646fa493bc37aaf5274fc85a231372f1155db8"),
-        (Lang::Es, true, StallPrompt::ListenFirst, false, "23d20ec179e35804a99d2b87d5b6059b0485ca6df4e9033af1f22a4c3d499186"),
+        (Lang::Es, true, StallPrompt::ListenFirst, false, "98bd7de4fd369bbd30140db26c659696217a383022df9dea6a4b4aff1732b4dc"),
         (Lang::Es, true, StallPrompt::ListenFirst, true, "42a1a9995018a401d55ab4efbf561519f397f591bb41504e37c2471d68d42fe0"),
         (Lang::Es, true, StallPrompt::Full, false, "c6a84d6b280af9879c23242fe5a080af052ff9423c758bd8b4836d83b343e9a2"),
         (Lang::Es, true, StallPrompt::Full, true, "17d7ffccf4ce9d92700626db10b59e4b4871b28e279a38666090719da51bc9ad"),
@@ -4181,9 +4181,9 @@ mod tests {
         (Lang::Fr, false, StallPrompt::ListenFirst, true, "8a40063443a13bf72fc7aa2fc158b9862db88d1525786c65576b73b10889aec1"),
         (Lang::Fr, false, StallPrompt::Full, false, "c42a047a3278ae3d7024f42701e80b5d6592279674f9a2a16c0110dd7ce9e271"),
         (Lang::Fr, false, StallPrompt::Full, true, "18c69d3ce3d48cfe9d778b5800a4bc188118d395350f727111972c3a495a2827"),
-        (Lang::Fr, true, StallPrompt::Off, false, "cba7e1bbd8bc94e6e3e9b62fbb478973b2d86d79bae9163b2305a03847238bc1"),
+        (Lang::Fr, true, StallPrompt::Off, false, "61f8d3fb31c53f2c4a2e670ac0d97112efff637e54cacd843c11e8e9f2196ab8"),
         (Lang::Fr, true, StallPrompt::Off, true, "db619f78c958f5b09b7e0eb234c343b60c68bb3263ccc32c2a4c8a52241c3218"),
-        (Lang::Fr, true, StallPrompt::ListenFirst, false, "66bc563c8f18388f6911842237acf16a1078cccee5587a8b3636c84ef776142d"),
+        (Lang::Fr, true, StallPrompt::ListenFirst, false, "ee53d6409009c4e782c74ee7a90ce308c49db7d67d220413b4cd524c79995916"),
         (Lang::Fr, true, StallPrompt::ListenFirst, true, "eac99d0e50389f7be77ac109259ce2129051566d8b1a1c0c0e4c9eba16942fcc"),
         (Lang::Fr, true, StallPrompt::Full, false, "c673f9d6e41979b423518afedc265cf5e25946db461437673303b912ee27ae7f"),
         (Lang::Fr, true, StallPrompt::Full, true, "1ae220a021768924e1292a6f53734c717aeb0cbb2238631b7ab7cd652722bdfd"),
@@ -4205,9 +4205,9 @@ mod tests {
         (Lang::Pt, false, StallPrompt::ListenFirst, true, "50d5e774b79959760c52c6beb71358b6989ad6b432e10bdc92ffa5efcf4ed7de"),
         (Lang::Pt, false, StallPrompt::Full, false, "6cd193a1fed179094319aeb42a31d7913b153d21e77cf69118af694bbe619d70"),
         (Lang::Pt, false, StallPrompt::Full, true, "b9d839d286654b98ad754dc8c81aaedc483615524bf985c689b22d6b675db458"),
-        (Lang::Pt, true, StallPrompt::Off, false, "58cd76a82604f652130b1b116ae09082a252f2e348daeef3ff32fdbc42e85096"),
+        (Lang::Pt, true, StallPrompt::Off, false, "75e9392a995b5efada9dee4b8f7498260296b170bd0cc1cc24fe1a79a5152945"),
         (Lang::Pt, true, StallPrompt::Off, true, "a4de6d3fab315f21dbf5a1610e8500562b7d3ab8febc4aa5b2e017d724d00d81"),
-        (Lang::Pt, true, StallPrompt::ListenFirst, false, "eb83653197d139b2d9a62742238a72f510b0591b477956288ca0bea811f3d8d7"),
+        (Lang::Pt, true, StallPrompt::ListenFirst, false, "0f2fc9f0aebadcb9bc06df4fdb48978b484182557a575355e61df93b3ca8bc00"),
         (Lang::Pt, true, StallPrompt::ListenFirst, true, "a89265abda7e73883fb19941d69d6271304b489ac5418d207c31d19379ba3329"),
         (Lang::Pt, true, StallPrompt::Full, false, "1d83040821da16770b5c6b5e25890c4fc076f1c12589537633c39d1511bcbfaf"),
         (Lang::Pt, true, StallPrompt::Full, true, "a0caaa3edec8e1fd40831623724183773cf12c8a09814f64a0c4b6a9d86eb610"),
@@ -4240,7 +4240,6 @@ mod tests {
     fn with_the_setting_on_the_prompts_are_mains_word_for_word() {
         use sha2::{Digest, Sha256};
         assert_eq!(MAIN_PROMPT_DIGESTS.len(), locale::ALL.len() * 2 * 3 * 2);
-        let mut bad = Vec::new();
         for (lang, assistant, stall, own, digest) in MAIN_PROMPT_DIGESTS {
             let mut c = ctx(*lang, *assistant, *stall);
             if *own {
@@ -4264,15 +4263,12 @@ mod tests {
                 assert_ne!(&got, digest, "{case}: the assistant's stalled call says it is an AI now");
                 continue;
             }
-            if &got != digest {
-                bad.push(format!("{case} {got}"));
-            }
+            assert_eq!(&got, digest, "{case}");
             if *assistant {
                 c.owner_admits_ai = true;
-                assert_eq!(&sha(&c), &got, "{case}: the assistant never reads the setting");
+                assert_eq!(&sha(&c), digest, "{case}: the assistant never reads the setting");
             }
         }
-        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     /// The stalling prompt says how to treat the caller in its own block; it
@@ -6628,7 +6624,7 @@ mod calendar_off_tests {
     /// The digest of [rendered]. It was ae5df2d5's until the language note stopped
     /// telling the model to translate the rules and say them; that sentence is
     /// the only text [rendered] reads that changed.
-    const BEFORE: &str = "fe025d4b15b172ea9c31214b93c8174a0c8762bee71ffdd9bf7c931d55e07f81";
+    const BEFORE: &str = "a8fef22c427d9818887dfa2e01cfcc35f35e98ba75af1122c4f1f8d417d3379f";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.

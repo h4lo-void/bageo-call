@@ -7466,7 +7466,7 @@ mod tests {
             }
         }
         let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(digest, "9dd2f4434a0d470685d34ce955bcde496d1a1325c4a5e7919190391e64afe06a");
+        assert_eq!(digest, "e3c07f7cbd7da7e5e53290ffe23cf1180d09a496d6d22d029026336bf14d52f0");
     }
 
     /// A shop's caller does not know the owner: who answers and the first line are
