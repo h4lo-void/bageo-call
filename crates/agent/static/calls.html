@@ -12306,6 +12306,7 @@ async function boPaint() {
     events: boEvents(type),
     allDaySlot: ((boData && boData.own) || []).some((ev) => ev.all_day),
     noEventsContent: t("bo_list_none"),
+    allDayContent: t("bo_own_allday"),
   };
   if (!boEc) {
     boEc = window.EventCalendar.create($("boCal"), {
