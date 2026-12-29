@@ -3130,3 +3130,44 @@ async fn m277_a_cancelling_what_the_caller_asked_is_not_apologised_for() {
         assert_eq!((call.contains("apologize politely"), call.contains("cannot keep it"), call.contains("as they asked")), (!sorry, !sorry, sorry), "{how}: {call}");
     }
 }
+/// Wanted off on one call, for whatever reason, and left as it is on the next: no mark is
+/// left for the owner to cancel by, and they are told once. Words alone, with no function
+/// called, leave the mark for the owner to decide.
+#[tokio::test]
+async fn m277_c_any_wish_of_an_earlier_call_is_taken_back_by_keep() {
+    let at = next(Weekday::Mon, 10);
+    for how in ["", "waited", "taken_back", "left", "none"] {
+        for tool in [true, false] {
+            let c = rings(&at, "direct", 0).await;
+            patched(&c, |a| {
+                if how != "none" {
+                    wished(a, how);
+                }
+                if how == "" {
+                    a.caller_notes.push(OWNER_CANCEL_NOT_DONE.for_owner());
+                }
+            })
+            .await;
+            let again = Call::new(c.w, &with_deadline("direct", 0), Lang::ZhTw).await;
+            again.caller("那個不用取消了，照原本的就好。");
+            if tool {
+                for _ in 0..2 {
+                    let v = changes::manage(&again.s, "keep", json!({})).await;
+                    assert_eq!(v["status"], "unchanged", "{how}: {v}");
+                }
+            } else {
+                again.ai("好的，預約照舊。");
+            }
+            again.over().await;
+            let a = again.prior().await.1;
+            let marked = a.cancel_asked || !a.taken_back.is_empty() || !a.left_to_do.is_empty();
+            assert_eq!(marked, !tool && how != "none", "{how} tool={tool}: {a:?}");
+            if tool {
+                assert!(a.caller_notes.is_empty(), "{how}: {a:?}");
+                assert_eq!(change_notices(&again), usize::from(how != "none"), "{how}: {:?}", notices_of(&again));
+                assert!(how == "none" || told_it_stays(&again), "{how}: {:?}", notices_of(&again));
+            }
+            assert_eq!(again.w.events(), vec![at.clone()], "{how}");
+        }
+    }
+}

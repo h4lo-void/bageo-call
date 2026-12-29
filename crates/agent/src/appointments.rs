@@ -9168,9 +9168,13 @@ impl ApptSession {
             return;
         }
         if cal.owner().forget_late(id).await && kept {
-            let line = who_and_when(&texts().ap_late_kept, &prior.appt, &self.caller_id);
-            self.tell_owner_now(cal, id, texts().ap_stays.to_string(), vec![line]);
+            self.tell_owner_kept(cal, prior);
         }
+    }
+
+    fn tell_owner_kept(&self, cal: &CallCalendar, prior: &Prior) {
+        let line = who_and_when(&texts().ap_late_kept, &prior.appt, &self.caller_id);
+        self.tell_owner_now(cal, &prior.task.id, texts().ap_stays.to_string(), vec![line]);
     }
 
     /// It could not be changed. Off already (the owner was first), or it stands
@@ -9198,6 +9202,10 @@ impl ApptSession {
         };
         self.book.drop_change(id);
         self.forget_late(cal, prior, true).await;
+        // Whatever an earlier call left. Words alone, with no call of this, leave it to the owner.
+        if cal.owner().forget_wish(id).await {
+            self.tell_owner_kept(cal, prior);
+        }
         {
             let mut b = self.book.book();
             b.left_open.clear();
@@ -9745,6 +9753,28 @@ impl Owner<'_> {
         }
         let told = !appt.tell_by_day;
         want_on(&mut appt);
+        let kept = self.save(&task, &appt, None).await;
+        if let Err(e) = &kept {
+            warn!("appointment wish to cancel not taken back task_id={task_id}: {e:#}");
+        }
+        told && kept.is_ok()
+    }
+
+    /// [`Self::forget_late`] for any reason they wanted it off, or took it back.
+    async fn forget_wish(&self, task_id: &str) -> bool {
+        let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
+            return false;
+        };
+        let left = appt.left_to_do.what == LEFT_CANCEL;
+        if appt.status == DECLINED || !(appt.cancel_asked || !appt.taken_back.is_empty() || left) {
+            return false;
+        }
+        let told = !appt.tell_by_day;
+        want_on(&mut appt);
+        (appt.taken_back, appt.told_done) = (String::new(), false);
+        if left {
+            appt.left_to_do.clear();
+        }
         let kept = self.save(&task, &appt, None).await;
         if let Err(e) = &kept {
             warn!("appointment wish to cancel not taken back task_id={task_id}: {e:#}");
