@@ -173,11 +173,14 @@ pub struct PublicFacts {
     pub extra: Vec<(String, String)>,
 }
 
+/// The label of [PublicFacts::owner_ref] for the call.
+const OWNER_REF_LABEL: &str = "How to refer to the person you call for";
+
 impl PublicFacts {
     /// Every fact with its label for the call, empty ones left out.
     pub fn pairs(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = [
-            ("How to refer to the person you call for", &self.owner_ref),
+            (OWNER_REF_LABEL, &self.owner_ref),
             ("Booking name", &self.booking_name),
             ("Callback number", &self.callback_number),
         ]
@@ -307,7 +310,7 @@ const SIX_LINES: [&str; 6] = [
     "You are an AI assistant calling for someone; when asked, say so. Introduce yourself with this line: {identity}",
     "Do only what the list below allows. Promise nothing else for the person you call for: pass it on or ask them. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
     "Use only the facts in the task and the details you may give out; for anything else, say you do not have it and will pass the question on, and make up no name, address or number. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know; ask the person you call for only what only they know and the other side cannot do without.",
-    "When a date, time, amount or code differs from the task or may have been misheard, ask before you accept it, and repeat the important ones once.",
+    "When they say back a date, time, amount or code of the task as another one, say the right one at once, before anything else. When one they name themselves may have been misheard, ask before you accept it, and repeat the important ones once.",
     "End only with thanks; do not say who will do what next.",
 ];
 
@@ -327,6 +330,40 @@ const ASK_FIRST_LINES: [&str; 2] = [
 /// until half past seven" to "please keep the table" is no offer to ask them
 /// about (in Chinese the AI asked the owner whether to accept it).
 const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before the person you call for has said yes. The yes that is waited for is theirs, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
+
+/// The third line of [SIX_LINES] as the person themselves, in place of
+/// [ASK_FIRST_LINES]'s and of [ORDER_FIRST_LINE]. Told of "the person you call
+/// for", the AI said on calls as the owner that it had to ask the person it was
+/// calling for, and that nobody had told it.
+const OWN_ASK_FIRST_LINE: &str = "Nothing beyond the task below is agreed on this call until a note says yes to it. What the task has you ask or pass on is yours already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say you have not decided and have only noted what they offered, and agree to it only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: ask the other side whether they can hold it, and until when.";
+const OWN_ORDER_FIRST_LINE: &str = "You call to find out, and you decide afterwards, whatever the task below says. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before you have said yes. The yes that is waited for is yours, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before a note says yes: tell them first that you have not decided and it must not be placed yet, and give no name or number for it. Agree to an offer only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: tell the other side you have not decided yet and not to place it, and that you have only noted what they offered. Do not promise to call back, or when. If they ask whether you will call back, answer honestly that you do not know yet; never ask them to hold, keep or reserve it meanwhile.";
+/// The fourth and the last of them as the person themselves.
+const OWN_FACTS_LINE: &str = "Use only the facts in the task and the details you may give out, as your own. For anything else they ask of you (how many, an address, a number, a choice), say you do not have it at hand and have to check it first; make up no name, address or number, and never leave it to them to choose. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you still have to look at that. Ask the other side what only they know; hand to ask_owner only what they cannot do without.";
+const OWN_END_LINE: &str = "End with thanks. Do not promise to call back, or when. Only while an offer is still without an answer, say that you have not decided and have noted it; once it is settled, or when nothing was to be decided, never say it is not decided.";
+/// Who speaks, in the second line as the person themselves.
+const OWN_SELF: &str = "Say \"I\" and \"my\" all through: nobody sent you, told you or left something out, and nobody else decides. A question about who you are is answered first, never passed over or taken for one about the matter.";
+
+/// What the program tells the call in the words of someone who calls for
+/// another, and the same to the person themselves: the wordings the AI would
+/// say aloud first, the bare name of that person last.
+const OWN_VOICE_SWAPS: [(&str, &str); 11] = [
+    ("and you are asking the person you call for right now", "and you need a moment to think it over"),
+    ("This offer is with the person you call for now", "This offer is being looked at now"),
+    ("The person you call for already has this very offer and has not answered yet", "This very offer is being looked at already, with no answer yet"),
+    ("This very offer is on its way to the person you call for", "This very offer is about to be looked at"),
+    ("The person you call for agreed to this exact offer", "You agree to this exact offer"),
+    ("The person you call for does not accept this offer", "You do not accept this offer"),
+    ("This is what the person you call for said about that offer", "This is your own word on that offer"),
+    ("No answer from the person you call for: that is", "You have not decided on it: that is"),
+    ("This did not go to the person you call for: its conditions do not fit on their card, and they have to read every one", "This did not go through: it is too long to be read"),
+    ("The offer the person you call for said yes to", "The offer you said yes to"),
+    ("the person you call for", "the real you"),
+];
+
+/// `text`, written for a call for someone, as the person themselves hears it.
+pub fn in_own_voice(text: &str) -> String {
+    OWN_VOICE_SWAPS.iter().fold(text.to_string(), |t, (from, to)| t.replace(from, to))
+}
 
 impl UniversalBrief {
     /// The owner's words a call must never hear: a price limit, a most or a
@@ -459,12 +496,22 @@ impl UniversalBrief {
         for (i, line) in SIX_LINES.iter().enumerate() {
             // In their own voice there is nobody to ask and nothing they cannot decide.
             const OWN_VOICE: &str = "To an extra they offer, say no or that it stays as it is, as your own choice: never say you have to ask anyone or cannot decide.";
+            let own = match i {
+                2 if ai_may_decide() => None,
+                2 if self.only_asks => Some(OWN_ASK_FIRST_LINE),
+                2 => Some(OWN_ORDER_FIRST_LINE),
+                3 => Some(OWN_FACTS_LINE),
+                5 if !ai_may_decide() => Some(OWN_END_LINE),
+                _ => None,
+            };
             let text = if i == 1 && as_owner {
                 if stay_owner {
-                    format!("You are calling as the person themselves. {OWN_VOICE} Introduce yourself with this line: {identity}")
+                    format!("You are calling as the person themselves. {OWN_SELF} {OWN_VOICE} Introduce yourself with this line: {identity}")
                 } else {
-                    format!("You are calling as the person themselves; if seriously asked whether you are an AI, say you are an AI. {OWN_VOICE} Introduce yourself with this line: {identity}")
+                    format!("You are calling as the person themselves; if seriously asked whether you are an AI, say you are an AI. {OWN_SELF} {OWN_VOICE} Introduce yourself with this line: {identity}")
                 }
+            } else if let Some(own) = own.filter(|_| as_owner) {
+                own.to_string()
             } else {
                 let line = match i {
                     2 if !ai_may_decide() && !self.only_asks => ORDER_FIRST_LINE,
@@ -477,7 +524,9 @@ impl UniversalBrief {
             s.push_str(&format!("{}. {}\n", i + 1, text));
         }
         s.push_str(&format!("\nWhat to get done: {}\n", o.task));
-        if o.allowed_actions.is_empty() {
+        if o.allowed_actions.is_empty() && as_owner {
+            s.push_str("What you may agree to on your own: nothing. Only ask, and note what they say.\n");
+        } else if o.allowed_actions.is_empty() {
             s.push_str("You decide for them: nothing. Only ask and pass things on.\n");
         } else {
             s.push_str("What you may decide on your own:\n");
@@ -485,13 +534,18 @@ impl UniversalBrief {
                 s.push_str(&format!("- {a}\n"));
             }
         }
+        let missing = if as_owner { "say you do not have it at hand" } else { "say you do not have it" };
         if o.facts.is_empty() {
-            s.push_str("Details you may give out: none. For anything asked, say you do not have it, and make nothing up.\n");
+            s.push_str(&format!("Details you may give out: none. For anything asked, {missing}, and make nothing up.\n"));
         } else {
-            s.push_str("Details you may give out (anything not listed: say you do not have it, and make nothing up):\n");
+            s.push_str(&format!("Details you may give out (anything not listed: {missing}, and make nothing up):\n"));
             for (k, v) in &o.facts {
+                let k = if as_owner && k == OWNER_REF_LABEL { "Your name" } else { k };
                 s.push_str(&format!("- {k}: {v}\n"));
             }
+        }
+        if as_owner {
+            s = in_own_voice(&s);
         }
         if !o.call_lang.is_empty() {
             s.push_str(&format!("Call language: {}\n", o.call_lang));
@@ -5744,6 +5798,62 @@ mod tests {
         apply_terms(&mut b, &parse_terms(&reply, task, "us").unwrap(), false, false);
         assert_eq!(serde_json::to_value(&b).unwrap()["agreed_words"], "The owner already agreed");
         assert!(result_input(&agreed, asked, &[], &[]).contains("already agreed to this before the call"));
+    }
+
+    /// As the person themselves, nothing the program tells the call speaks of
+    /// somebody it calls for: on real calls the AI said that it had to ask the
+    /// person it was calling for, and that nobody had told it a number.
+    #[test]
+    fn as_the_owner_the_call_hears_of_nobody_it_calls_for() {
+        let mut only_asks = gift(false);
+        only_asks.only_asks = true;
+        let mut named = gift(false);
+        named.public_facts.owner_ref = "Lin".into();
+        for b in [gift(false), only_asks, named] {
+            for stay in [false, true] {
+                let script = b.six_sentence_prompt_block_for("Hi", true, stay);
+                for not in ["person you call for", "for them", "pass things on", "pass the question on", "pass it on"] {
+                    assert!(!script.contains(not), "{not}: {script}");
+                }
+                assert!(script.contains("nobody sent you, told you") && script.contains("have to check it first"), "{script}");
+                assert_eq!(script.contains("say you are an AI"), !stay, "who it says it is stays the setting's: {script}");
+                assert!(!script.contains("a real person"), "{script}");
+            }
+        }
+        // For another the words stay as they were.
+        assert!(gift(false).six_sentence_prompt_block("Hi").contains("for the person you call for"));
+        let q = OwnerQuestion { text: "50?".into(), accept: "Accept".into(), decline: "Decline".into() };
+        let p = Proposal::default();
+        let b = gift(false);
+        let told = [
+            with_owner_live_json(),
+            same_offer_live_json(true),
+            same_offer_live_json(false),
+            ProposalVerdict::TooLong.to_live_json(),
+            owner_reply_about(&b, &OwnerReply::Approved, &q, &p),
+            owner_reply_about(&b, &OwnerReply::Declined, &q, &p),
+            owner_reply_about(&b, &OwnerReply::Said("two only".into()), &q, &p),
+            owner_reply_about(&b, &OwnerReply::None, &q, &p),
+        ];
+        let mut all = String::new();
+        for t in told {
+            all.push_str(&t.to_string());
+            assert_eq!(crate::errands::own_voice(false, t.clone()), t);
+            let mine = crate::errands::own_voice(true, t).to_string();
+            assert!(!mine.to_lowercase().contains("person you call for") && !mine.contains("you are asking"), "{mine}");
+        }
+        for as_owner in [false, true] {
+            let more = format!("{} {}", crate::errands::offer_first_client_content(as_owner, true), crate::errands::check_proposal_declaration(false, as_owner));
+            assert_eq!(more.contains("person you call for"), !as_owner, "{more}");
+            all.push_str(&more);
+            assert_eq!(crate::errands::history_note(as_owner).contains("person you call for"), !as_owner);
+        }
+        for (from, _) in OWN_VOICE_SWAPS {
+            assert!(all.contains(from), "no text says {from:?} any more");
+        }
+        // A detail that was not given is the owner's own to look up.
+        let note = crate::errands::unreachable_instruction(true, "Lin", "a number to call back?");
+        assert!(!note.contains("Lin") && note.contains("do not have at hand") && note.contains("up to them"), "{note}");
     }
 
     /// As the person themselves, the call declines an extra as its own choice.

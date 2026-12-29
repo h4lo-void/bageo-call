@@ -269,6 +269,9 @@ crate::prompt_book::prompt_texts! {
     /// of a shop's phone in each language.
     ZH_EVERYDAY_BLOCK = "zh-TW/everyday_block";
     EN_EVERYDAY_BLOCK = "en/everyday_block";
+    /// The same answering as the owner: there is nobody to pass a message on to.
+    ZH_EVERYDAY_BLOCK_SELF = "zh-TW/everyday_block_self";
+    EN_EVERYDAY_BLOCK_SELF = "en/everyday_block_self";
     /// Shop mode: the parts of the hard line and of who-you-are that name the
     /// owner, and what stands there instead ([with_shop_guard]).
     ZH_SHOP_OWNER_NAMES = "zh-TW/shop_owner_names";
@@ -319,6 +322,15 @@ crate::prompt_book::prompt_texts! {
     EN_SHOP_CALLBACK_AI_DISCLOSURE = "en/appointments_callback_ai_disclosure_shop";
     ZH_SHOP_BLOCK = "zh-TW/shop_block";
     ZH_SHOP_BLOCK_NAME = "zh-TW/shop_block_name";
+    /// Only on the calls they are true of ([with_shop_missing], [with_shop_number]).
+    ZH_SHOP_NO_FACTS = "zh-TW/shop_no_facts";
+    ZH_SHOP_NO_BOOKING = "zh-TW/shop_no_booking";
+    ZH_SHOP_NUMBER_KNOWN = "zh-TW/shop_number_known";
+    ZH_SHOP_NUMBER_HIDDEN = "zh-TW/shop_number_hidden";
+    EN_SHOP_NO_FACTS = "en/shop_no_facts";
+    EN_SHOP_NO_BOOKING = "en/shop_no_booking";
+    EN_SHOP_NUMBER_KNOWN = "en/shop_number_known";
+    EN_SHOP_NUMBER_HIDDEN = "en/shop_number_hidden";
     ZH_SHOP_KICK = "zh-TW/shop_kick";
     ZH_SHOP_KICK_IN = "zh-TW/shop_kick_in";
     ZH_SHOP_KICK_NAME = "zh-TW/shop_kick_name";
@@ -1613,6 +1625,33 @@ pub fn with_shop(prompt: &str, lang: Lang, assistant: bool, owner: &str, shop: &
     insert_before_guard(&prompt, lang, &block)
 }
 
+/// `prompt` of [with_shop] with what this very call does not have: `no_facts`,
+/// the owner wrote nothing about the shop; `no_booking`, no booking function.
+/// Told in general only, the model made up a week of opening hours and said an
+/// order had been changed in the system.
+pub fn with_shop_missing(prompt: &str, lang: Lang, no_facts: bool, no_booking: bool) -> String {
+    let text = |tw: &Text, en: &Text| if zh_ins(lang) { zh_text(lang, tw.get().to_string()) } else { en.get().to_string() };
+    let mut block = String::new();
+    if no_facts {
+        block.push_str(&text(&ZH_SHOP_NO_FACTS, &EN_SHOP_NO_FACTS));
+    }
+    if no_booking {
+        block.push_str(&text(&ZH_SHOP_NO_BOOKING, &EN_SHOP_NO_BOOKING));
+    }
+    if block.is_empty() { prompt.to_string() } else { insert_before_guard(prompt, lang, &block) }
+}
+
+/// `prompt` with how a shop's caller is reached back: on the number they call
+/// from, when it shows (`known`). Unchanged unless it is a prompt of [with_shop].
+pub fn with_shop_number(prompt: &str, lang: Lang, known: bool) -> String {
+    let text = |tw: &Text, en: &Text| if zh_ins(lang) { zh_text(lang, tw.get().to_string()) } else { en.get().to_string() };
+    if !prompt.contains(text(&ZH_SHOP_BLOCK, &EN_SHOP_BLOCK).trim()) {
+        return prompt.to_string();
+    }
+    let note = if known { text(&ZH_SHOP_NUMBER_KNOWN, &EN_SHOP_NUMBER_KNOWN) } else { text(&ZH_SHOP_NUMBER_HIDDEN, &EN_SHOP_NUMBER_HIDDEN) };
+    insert_before_guard(prompt, lang, &note)
+}
+
 /// `prompt`, built from `ctx`, of a call in shop mode, the owner's own prompt
 /// included: its hard line never names the owner or has the AI pass for them.
 /// Only those parts change; the rest of the line stays.
@@ -1825,13 +1864,15 @@ fn with_section(prompt: &str, section: &str) -> String {
 }
 
 /// `prompt` of an answered call with shop mode off: most callers know the owner,
-/// and are spoken to that way.
-pub fn with_everyday(prompt: &str, lang: Lang, owner: &str) -> String {
+/// and are spoken to that way. `assistant`: by the owner's assistant, who passes
+/// things on; as the owner there is nobody to pass them on to.
+pub fn with_everyday(prompt: &str, lang: Lang, assistant: bool, owner: &str) -> String {
     let owner = owner_label(lang, owner);
+    let (tw, en) = if assistant { (&ZH_EVERYDAY_BLOCK, &EN_EVERYDAY_BLOCK) } else { (&ZH_EVERYDAY_BLOCK_SELF, &EN_EVERYDAY_BLOCK_SELF) };
     let block = if zh_ins(lang) {
-        crate::prompt_book::fill_in(&zh_text(lang, ZH_EVERYDAY_BLOCK.get().to_string()), &[("owner", &owner)])
+        crate::prompt_book::fill_in(&zh_text(lang, tw.get().to_string()), &[("owner", &owner)])
     } else {
-        EN_EVERYDAY_BLOCK.fill(&[("owner", &owner)])
+        en.fill(&[("owner", &owner)])
     };
     insert_before_guard(prompt, lang, &block)
 }

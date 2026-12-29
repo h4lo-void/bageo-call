@@ -1875,7 +1875,11 @@ pub fn with_caller(
 ) -> String {
     // The contact's note and the contacts-only knowledge go to its very number only.
     let c = lookup_exact(caller_id, sim_country);
-    with_contact(prompt, rt, c.as_ref(), lang, urgent)
+    let prompt = with_contact(prompt, rt, c.as_ref(), lang, urgent);
+    if rt.shop().is_none() {
+        return prompt;
+    }
+    crate::prompts::with_shop_number(&prompt, lang, crate::booking::number_key(caller_id, sim_country).is_some())
 }
 
 /// [`with_caller`] for the contact `c` the number belongs to (None: not in the contacts).
@@ -4817,6 +4821,36 @@ mod tests {
                 assert!(off.contains("喂？"), "not a shop: {off}");
             } else {
                 assert!(off.contains("short hello") || off.contains("normally talk"), "not a shop: {off}");
+            }
+        }
+    }
+
+    /// A shop's caller whose number shows is not asked to say it; a hidden one is
+    /// asked for a number. Not a shop: nothing of it.
+    #[test]
+    fn shop_caller_is_asked_for_a_number_only_when_it_is_hidden() {
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.gemini_persona_mode = true;
+        rt.gemini_persona_prompt.clear();
+        rt.gemini_assistant_prompt.clear();
+        for style in ["persona", "assistant"] {
+            rt.answer_style = style.into();
+            for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Es] {
+                rt.shop_mode = true;
+                rt.shop_name = "Sunny Cafe".into();
+                let prompt = rt.gemini_system_prompt_for_call_with(Some(lang), false);
+                let (known, hidden) = (with_caller(&prompt, &rt, "0912000000", TW, lang, None), with_caller(&prompt, &rt, "", TW, lang, None));
+                let (this_one, ask) = match lang {
+                    Lang::ZhTw => ("只問用這支聯絡好不好", "問一支可以聯絡的電話"),
+                    Lang::ZhCn => ("只问用这支联络好不好", "问一支可以联络的电话"),
+                    _ => ("whether to use this one", "ask for one to reach them on"),
+                };
+                assert!(!prompt.contains(this_one) && !prompt.contains(ask), "{style} {lang:?}: {prompt}");
+                assert!(known.contains(this_one) && !known.contains(ask), "{style} {lang:?}: {known}");
+                assert!(hidden.contains(ask) && !hidden.contains(this_one), "{style} {lang:?}: {hidden}");
+                rt.shop_mode = false;
+                let plain = rt.gemini_system_prompt_for_call_with(Some(lang), false);
+                assert_eq!(with_caller(&plain, &rt, "0912000000", TW, lang, None), plain, "{style} {lang:?}");
             }
         }
     }

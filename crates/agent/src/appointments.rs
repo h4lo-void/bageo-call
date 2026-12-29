@@ -11133,6 +11133,12 @@ fn clock_stamp(now: NaiveDateTime) -> String {
     now.format("%Y-%m-%dT%H:%M (%A)").to_string()
 }
 
+/// The date it is `now`, for an answered call without appointments: without it
+/// the model counts "the day after tomorrow" from the UTC day.
+pub fn date_line(now: NaiveDateTime) -> String {
+    clock_line(&EN_APPOINTMENTS_CLOCK, now)
+}
+
 /// `text` with the date and time it is `now`, and today's and tomorrow's dates.
 fn clock_line(text: &crate::prompt_book::Text, now: NaiveDateTime) -> String {
     let day = |d: i64| (now.date() + Span::days(d)).format("%a %Y-%m-%d").to_string();

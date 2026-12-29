@@ -72,6 +72,8 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_REPEAT = "en/errands_repeat";
     EN_ERRANDS_RECORDING = "en/errands_recording";
     EN_ERRANDS_HISTORY_NOTE = "en/errands_history_note";
+    /// [unreachable_instruction] as the owner: they have no answer themselves.
+    EN_ERRANDS_ANSWER_UNREACHABLE_OWNER = "en/errands_answer_unreachable_owner";
     EN_ERRANDS_RESUME = "en/errands_resume";
     EN_ERRANDS_ANSWER_PASSED_ON = "en/errands_answer_passed_on";
     EN_ERRANDS_ANSWER_LEAVING = "en/errands_answer_leaving";
@@ -3914,7 +3916,7 @@ impl CallHooks {
         });
         if let Some(v) = not_now {
             info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), decision = v.code(), "errand offer: the owner's reply came for an older offer");
-            return v.to_live_json();
+            return own_voice(self.as_owner(), v.to_live_json());
         }
         if approved {
             if let Some(l) = self.store.live().get_mut(&self.errand_id) {
@@ -3931,7 +3933,7 @@ impl CallHooks {
             universal::OwnerReply::None => "no answer",
         };
         info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), reply = label, "errand offer: the owner's reply");
-        universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p)
+        own_voice(self.as_owner(), universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p))
     }
 
     /// The owner's question for an offer only they can decide, in their language.
@@ -4144,6 +4146,17 @@ fn asking_lines(as_owner: bool, owner: &str) -> (String, String) {
     }
 }
 
+/// What the program answers a function with (`next`, `instruction`), as the
+/// owner in words the AI can say as them ([`universal::in_own_voice`]).
+pub fn own_voice(as_owner: bool, mut response: Value) -> Value {
+    for key in ["next", "instruction"].into_iter().filter(|_| as_owner) {
+        if let Some(Value::String(s)) = response.get_mut(key) {
+            *s = universal::in_own_voice(s);
+        }
+    }
+    response
+}
+
 /// The answer's instruction when the owner cannot answer about `asked`.
 fn unreachable_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
     let unreached = if as_owner {
@@ -4152,7 +4165,8 @@ fn unreachable_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
         EN_ERRANDS_UNREACHED_ASSISTANT.fill(&[("owner", &owner)])
     };
     let call_back = by_identity(as_owner, owner, &EN_ERRANDS_CONFIRM_CALL_BACK_ASSISTANT, &EN_ERRANDS_CONFIRM_CALL_BACK_OWNER);
-    EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[
+    let text = if as_owner { &EN_ERRANDS_ANSWER_UNREACHABLE_OWNER } else { &EN_ERRANDS_ANSWER_UNREACHABLE };
+    text.fill(&[
         ("owner", &owner),
         ("asked", &asked),
         ("unreached", &unreached),
@@ -4434,7 +4448,8 @@ pub fn tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
 
 /// The `check_proposal` declaration of a universal errand's Live session
 /// (plan of 2026-12-21 §4.3).
-pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
+/// `as_owner`: the AI speaks as the owner.
+pub fn check_proposal_declaration(explicit_blocking: bool, as_owner: bool) -> Value {
     let mut decl = universal::check_proposal_declaration(CHECK_PROPOSAL);
     // No list of allowed actions to name it by: the owner reads it in their question.
     if !universal::ai_may_decide() {
@@ -4447,6 +4462,13 @@ pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
         decl["description"] = json!(format!(
             "{when} Call it silently, first thing in your turn: say nothing in that turn before it, no answer and no word that you will ask or check. Not again for an offer they are being asked about, unless the other side changed or added something, nor for one they already said yes to."
         ));
+    }
+    if as_owner {
+        for at in ["/description", "/parameters/properties/action/description"] {
+            if let Some(Value::String(s)) = decl.pointer_mut(at) {
+                *s = universal::in_own_voice(s);
+            }
+        }
     }
     if explicit_blocking {
         decl["behavior"] = json!("BLOCKING");
@@ -4468,7 +4490,7 @@ pub fn universal_tool_declarations(explicit_blocking: bool, as_owner: bool) -> V
         decl[0]["functionDeclarations"][0]["description"] = json!(format!("{}{UNIVERSAL_ASK_OWNER}", d.trim_end()));
     }
     if let Some(fns) = decl[0]["functionDeclarations"].as_array_mut() {
-        fns.push(check_proposal_declaration(explicit_blocking));
+        fns.push(check_proposal_declaration(explicit_blocking, as_owner));
     }
     decl
 }
@@ -4554,12 +4576,13 @@ pub fn with_unheard(mut response: Value, unheard: bool) -> Value {
 /// `approved`: the owner has said yes to an offer on this call. That one
 /// stands, and the note must not take it back (told to agree to nothing, the
 /// AI would not confirm what the owner had agreed to).
-pub fn offer_first_client_content(approved: bool) -> String {
+pub fn offer_first_client_content(as_owner: bool, approved: bool) -> String {
     let what = if approved {
         "they named an amount of money, and an answer to it is heard only after the program has it. The offer the person you call for said yes to stands as it was: you may confirm that one. What they add to it or change (another price, a fee, an extra) is not agreed: call check_proposal with it now and speak once it has answered, or tell them that only what was agreed is wanted. Say a whole new sentence from its first word, never the rest of the one you had begun."
     } else {
         "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
     };
+    let what = if as_owner { universal::in_own_voice(what) } else { what.to_string() };
     crate::prompts::client_turn(&format!(
         "[System note, not said by the other person] The other side did not hear what you just began to say: {what} {}",
         CALL_LANGUAGE.get()
@@ -4605,8 +4628,9 @@ pub fn note_client_content(note: Note) -> String {
 
 /// The note before the conversation so far when an errand's connection is
 /// switched over ([`Note`]).
-pub fn history_note() -> String {
-    EN_ERRANDS_HISTORY_NOTE.get().to_string()
+pub fn history_note(as_owner: bool) -> String {
+    let note = EN_ERRANDS_HISTORY_NOTE.get();
+    if as_owner { note.replace(" for the person you call for", " yourself") } else { note.to_string() }
 }
 
 /// A question to the owner is still out: the AI settles nothing about it and
@@ -4649,6 +4673,12 @@ pub fn still_asking_context_for(as_owner: bool, lang: Lang, questions: &[&str], 
         ("get_back", &get_back),
         ("call_language", &CALL_LANGUAGE),
     ]);
+    // Said aloud as the owner, "still waiting for Alex's answer" is Alex's own voice.
+    let text = if as_owner {
+        text.replace(&format!("it is not decided yet, you are still waiting for {owner}'s answer"), "you have not made up your mind yet")
+    } else {
+        text
+    };
     serde_json::json!({
         "clientContent": {
             "turns": [{ "role": "user", "parts": [{ "text": text }] }],
@@ -5227,12 +5257,17 @@ pub(crate) fn universal_script(
         s.push_str("If only voicemail, an answering machine or a closed-hours recording answers, in any language: say nothing to it, leave no name, number or message, and end the call.\n");
     }
     if universal::price_unknown(&b) {
-        s.push_str("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and say you will pass it on.\n");
+        let then = if as_owner { "say you will think about it" } else { "say you will pass it on" };
+        s.push_str(&format!("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and {then}.\n"));
     }
     s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated. A person's name stays that name: inflect it only as the language requires, never turn it into another.\n");
-    s.push_str("The person you call for is not on this call: never ask the other side what that person would like or how many they are, and never speak of that person's yes as theirs. You have nothing to look up, so never ask them to wait while you check.\n");
+    s.push_str(if as_owner {
+        "What you would like and how many you are is for you to say, never for the other side: do not ask them. You have nothing to look up, so never ask them to wait while you check.\n"
+    } else {
+        "The person you call for is not on this call: never ask the other side what that person would like or how many they are, and never speak of that person's yes as theirs. You have nothing to look up, so never ask them to wait while you check.\n"
+    });
     s.push('\n');
-    s.push_str(&clock_block(clock, "the person you call for"));
+    s.push_str(&clock_block(clock, if as_owner { "your own side" } else { "the person you call for" }));
     s.push_str(&matter_weekdays(&b, clock));
     s
 }
@@ -15375,7 +15410,7 @@ mod locked_texts {
         for note in [Note::Idle, Note::Repeat, Note::Recording] {
             out.push(note_client_content(note));
         }
-        out.push([resume_client_content(), history_note()].concat());
+        out.push([resume_client_content(), history_note(false), history_note(true)].concat());
         for lang in locale::ALL {
             out.push(crate::prompts::call_language_note(lang, Lang::Ja, false));
             out.push(crate::prompts::other_call_language_note(lang));
