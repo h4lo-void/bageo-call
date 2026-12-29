@@ -7463,6 +7463,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The three user guides say shop mode withholds the name on answered
+    /// calls, texts and call-backs, not on AI errands, and that an own prompt
+    /// does not keep scam protection on.
+    #[test]
+    fn shop_mode_docs_say_answered_calls_not_errands_and_an_own_prompt_too() {
+        let en_features = include_str!("../../../docs/en/FEATURES.md");
+        let en_settings = include_str!("../../../docs/en/SETTINGS.md");
+        let tw_features = include_str!("../../../docs/zh-TW/FEATURES.md");
+        let tw_settings = include_str!("../../../docs/zh-TW/SETTINGS.md");
+        let cn_features = include_str!("../../../docs/zh-CN/FEATURES.md");
+        let cn_settings = include_str!("../../../docs/zh-CN/SETTINGS.md");
+        for page in [en_features, en_settings, tw_features, tw_settings, cn_features, cn_settings] {
+            assert!(!page.contains("Calls, texts and call-backs never give your name"), "old English sentence still in a guide");
+            assert!(!page.contains("通話、簡訊和回電都不報你的名字"), "old Traditional Chinese sentence still in a guide");
+            assert!(!page.contains("通话、短信和回拨都不报你的名字"), "old Simplified Chinese sentence still in a guide");
+        }
+        for page in [en_features, en_settings] {
+            assert!(page.contains("Answered calls, texts and call-backs never give your name"));
+            assert!(page.contains("AI errands still give your name"));
+            assert!(page.contains("including with your own prompt"));
+            // Counterexample: the stall list and a blank opening are unchanged.
+            assert!(page.contains("Stall list"));
+            assert!(page.contains("a blank opening still uses the shop's default"));
+        }
+        for page in [tw_features, tw_settings] {
+            assert!(page.contains("接聽的電話、簡訊和回電都不報你的名字"));
+            assert!(page.contains("AI 代打照常報名字"));
+            assert!(page.contains("自己寫提示詞時也一樣"));
+            assert!(page.contains("拖延名單"));
+            assert!(page.contains("沒填開頭仍用店家的預設句"));
+        }
+        for page in [cn_features, cn_settings] {
+            assert!(page.contains("接听的电话、短信和回拨都不报你的名字"));
+            assert!(page.contains("AI 代打照常报名字"));
+            assert!(page.contains("自己写提示词时也一样"));
+            assert!(page.contains("拖延名单"));
+            assert!(page.contains("没填开头仍用店家的默认句"));
+        }
+    }
+
     #[test]
     fn shop_mode_direction_is_in_answered_calls_only_while_on() {
         use crate::gemini_live::StallPrompt;
