@@ -7973,7 +7973,8 @@ pub async fn run_session(
         }
         // A caller already saying goodbye is not started on: the call is marked
         // as judged, and keeping them begins only if they go on talking.
-        let caller_leaving = closing_sm.caller_closing() && stall.as_ref().is_some_and(|c| c.play_along && !c.force_start);
+        let leaving = closing_sm.caller_closing() || end_call_pending.as_ref().is_some_and(|p| p.reason == "caller_finishing");
+        let caller_leaving = leaving && stall.as_ref().is_some_and(|c| c.play_along && !c.force_start);
         if let Some(judged) = stall_engage_now.as_ref().filter(|_| !stall_on && caller_leaving) {
             if let Some(mut j) = stall.as_ref().and_then(|c| c.judgement.lock().ok()) {
                 j.get_or_insert_with(|| judged.clone());

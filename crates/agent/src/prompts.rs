@@ -5806,6 +5806,9 @@ mod tests {
         assert!(!en.contains("will get back to them"), "{en}");
         let tw = build(&ctx(Lang::ZhTw, true, StallPrompt::Off));
         assert!(tw.contains("答應會回覆或回電") && tw.contains("也不要向對方宣導防詐"), "{tw}");
+        // One manner per reply once stalling starts, on the matter the caller raised.
+        assert!(pack(Lang::En).history_note_stall.contains("confused in one reply"));
+        assert!(pack(Lang::ZhTw).history_note_stall.contains("先拒絕又裝傻"));
     }
 
     #[test]
