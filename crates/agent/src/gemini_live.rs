@@ -1982,10 +1982,9 @@ const PERSONA_EXCHANGE_BYE_WAIT: Duration = Duration::from_millis(2_500);
 
 /// The call is ours, we said goodbye, and `byes` more were said since, theirs or ours:
 /// it is over once our words have played, instead of answering each other over and over.
-/// `they_talk`: they are speaking, or have said something not looked at yet; after two that
-/// is one more goodbye.
+/// Not while `they_talk`: they are speaking, or have said something not looked at yet.
 fn errand_is_over(byes: u32, played: bool, they_talk: bool) -> bool {
-    played && (byes > 1 || (byes == 1 && !they_talk))
+    played && byes > 0 && !they_talk
 }
 
 /// The caller announced the end and the AI answered with its farewell
@@ -11809,8 +11808,12 @@ pub async fn run_session(
                                             Some(step) => step.ends_call,
                                             // Not on the shop's opening (「お忙しいところ失礼いたします」).
                                             None => {
-                                                let closes = closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard));
-                                                let answers = !closes && goodbye_pending && !bye_from_caller && crate::closing::answers_goodbye(&heard);
+                                                // "I still need to change the time, bye" after our own
+                                                // goodbye: the AI answers that first.
+                                                let after_ours = goodbye_pending && !bye_from_caller;
+                                                let wants_more = after_ours && crate::closing::has_more_before_goodbye(&caller_turn_text) && crate::agreed::still_wants(&caller_turn_text);
+                                                let closes = closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)) && !wants_more;
+                                                let answers = !closes && after_ours && crate::closing::answers_goodbye(&caller_turn_text);
                                                 if answers {
                                                     errand_byes = errand_byes.max(1);
                                                 }

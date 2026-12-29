@@ -87,6 +87,47 @@ async fn a_yes_in_arabic_books_and_one_in_hindi_moves() {
     }
 }
 
+const TURKISH: [&str; 7] = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
+
+/// The transcript cuts "yes, I will talk to my wife first" in two, and the model has booked
+/// at the first half: at the second it can take it off, and the owner reads of it when it
+/// does not. Asked again, the clear yes books at once.
+#[tokio::test]
+async fn a_yes_taken_back_right_after_it_was_booked() {
+    let at = next(Weekday::Mon, 10);
+    let asked = format!("Yani {} ayın {} günü sabah saat onda, doğru mu?", TURKISH[0], parse_local(&at).unwrap().day());
+    let start = |said: &'static str| {
+        let (at, asked) = (at.clone(), asked.clone());
+        async move {
+            let c = Call::new(world("rw").await, &usual("direct"), Lang::En).await;
+            c.caller("Pazartesi sabah saat onda randevu istiyorum.");
+            assert_eq!(check(&c.s, json!({ "start": at })).await["free"], true);
+            c.ai(&asked);
+            c.caller(said);
+            let v = propose(&c.s, &at, json!({ "confirmed_by_caller": true })).await;
+            (c, v)
+        }
+    };
+    let (c, v) = start("Evet.").await;
+    assert_eq!(v["status"], "booked", "{v}");
+    c.ai("Mm.");
+    c.caller("Önce eşimle konuşayım.");
+    c.over().await;
+    assert!(!c.left()[0].taken_back.is_empty(), "{:?}", brief(&c.left()));
+
+    let (c, _) = start("Evet.").await;
+    c.ai("Randevunuz tamam.");
+    c.caller("Randevuyu iptal edin lütfen.");
+    let v = propose(&c.s, &at, json!({ "withdraw": true, "confirmed_by_caller": true })).await;
+    assert_eq!((v["status"].as_str(), c.w.events().len()), (Some("withdrawn"), 0), "{v}");
+
+    let (c, v) = start("Evet, eşimle konuşayım önce.").await;
+    assert!(v["status"] != "booked" && c.w.events().is_empty(), "{v}");
+    c.ai(&asked);
+    c.caller("Evet, olur, teşekkürler.");
+    let v = propose(&c.s, &at, json!({ "confirmed_by_caller": true })).await;
+    assert_eq!((v["status"].as_str(), c.w.events().len()), (Some("booked"), 1), "{v}");
+}
 /// maghreb-payment-01, sg-polite_ai-01 and hk-mo-owner_busy-01: in the languages that were
 /// read before, it was the AI's question that was not taken for one.
 #[tokio::test]

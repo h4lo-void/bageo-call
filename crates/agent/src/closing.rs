@@ -971,9 +971,40 @@ fn classify(text: &str) -> Option<Hit> {
 }
 
 /// `heard`, said after our own goodbye, ends on one as well, in any language. A word that
-/// is a greeting too («สวัสดีค่ะ», "ciao") is a goodbye there.
+/// is a greeting too («สวัสดีค่ะ», "ciao") is a goodbye there. Not after anything but thanks
+/// and short replies: "I still need to change the time, bye" is no end yet. When they only
+/// said it another way the AI says goodbye once more.
 pub(crate) fn answers_goodbye(heard: &str) -> bool {
-    classify(heard).is_some_and(|h| h.kind == Kind::Farewell)
+    classify(heard).is_some_and(|h| h.kind == Kind::Farewell) && !has_more_before_goodbye(heard)
+}
+
+/// "You too", said back to a goodbye, and that there is nothing more.
+const WITH_A_GOODBYE: &[&str] = &[
+    "不用了", "不用", "沒事了", "沒有了", "沒了", "that's all", "that's it", "nothing else", "eso es todo", "nada más", "c'est tout", "das war's", "das wäre alles", "é só isso", "só isso", "以上です", "이상입니다", "è tutto", "to wszystko", "это всё", "это все",
+    "you too", "same to you", "likewise", "to you too", "igualmente", "a usted también", "a ti también", "vous aussi", "à vous aussi", "vous de même", "de même", "également", "ebenso", "gleichfalls", "ihnen auch", "ihnen ebenfalls", "para você também", "para si também", "anche a lei", "anche a te", "altrettanto", "size de", "sana da", "вам тоже", "и вам", "вам також", "взаимно",
+    "insgelijks", "u ook", "jij ook", "wzajemnie", "nawzajem", "detsamma", "i lige måde", "i like måte", "kiitos samoin", "samoin", "επίσης", "sama sama", "sama-sama", "您也是", "你也是", "您也一樣", "彼此彼此", "こちらこそ", "เช่นกัน", "เช่นเดียวกัน", "เหมือนกัน",
+];
+
+/// Before the goodbye `heard` ends on there is something that is neither thanks, a short
+/// reply nor another goodbye.
+pub(crate) fn has_more_before_goodbye(heard: &str) -> bool {
+    let Some(hit) = classify(heard) else { return false };
+    let mut rest = hit.before;
+    for _ in 0..12 {
+        let t = rest.trim_end().to_string();
+        if !t.chars().any(char::is_alphanumeric) {
+            return false;
+        }
+        let same = WITH_A_GOODBYE.iter().find_map(|w| ends_with_phrase(&t, &norm(w)).map(str::to_string));
+        let Some(next) = same.or_else(|| peel(&t).map(|(r, _)| r.to_string())).or_else(|| classify(&t).map(|h| h.before)) else {
+            return true;
+        };
+        if next.len() >= t.len() {
+            return true;
+        }
+        rest = next;
+    }
+    true
 }
 
 /// Closing words of the other languages, from the translations: farewells and
@@ -7163,6 +7194,25 @@ mod closing_answer_tests {
         }
     }
 
+    /// Said back to our own goodbye: with something still to do before it, it is no end.
+    #[test]
+    fn a_goodbye_after_something_still_to_do_is_no_answer_to_ours() {
+        let mut wrong = Vec::new();
+        for t in [
+            "我還要改時間，再見", "I still need to change the time, bye", "Need Friday instead, bye", "devo cambiare l'orario, ciao", "randevuyu değiştirmem lazım, görüşürüz", "Мне ещё нужно поменять время, до свидания", "Tengo que cambiar la hora, adiós", "Il faut changer l'heure, au revoir",
+            "Ich muss den Termin noch ändern, tschüss", "Preciso mudar o horário, tchau", "時間を変更したいです、さようなら", "시간을 바꿔야 해요, 안녕히 계세요", "เราต้องเปลี่ยนเวลาค่ะ สวัสดีค่ะ", "wait, one more thing", "bye, but I still need to change the time",
+        ] {
+            if crate::closing::answers_goodbye(t) {
+                wrong.push(format!("an end: {t}"));
+            }
+        }
+        for t in ["bye", "Okay, thank you, goodbye.", "再見", "好，謝謝，再見", "謝謝不用了，再見", "ค่ะ ขอบคุณเช่นกันค่ะ สวัสดีค่ะ", "Grazie, ciao.", "Спасибо, до свидания.", "Merci, vous aussi, au revoir.", "Danke, ebenso, tschüss.", "네, 감사합니다. 안녕히 계세요."] {
+            if !crate::closing::answers_goodbye(t) {
+                wrong.push(format!("no end: {t}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
     #[test]
     fn the_closing_follows_the_calls_language_never_the_setting() {
         // A caller heard to speak a language: that one (an Indian SIM, English spoken).

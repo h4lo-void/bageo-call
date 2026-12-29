@@ -2827,7 +2827,7 @@ async fn replay_errand_callee_goodbye_does_not_stack_two_waits() {
 #[tokio::test]
 async fn replay_errand_a_goodbye_answered_with_one_ends_the_call() {
     let _one = ONE_AT_A_TIME.lock().await;
-    for (theirs, ends) in [("ค่ะ ขอบคุณเช่นกันค่ะ สวัสดีค่ะ", true), ("เดี๋ยวก่อนค่ะ พักที่โรงแรมไหนคะ", false)] {
+    for (theirs, ends) in [("ค่ะ ขอบคุณเช่นกันค่ะ สวัสดีค่ะ", true), ("เดี๋ยวก่อนค่ะ พักที่โรงแรมไหนคะ", false), ("เราต้องเปลี่ยนเวลาค่ะ สวัสดีค่ะ", false)] {
         reset_refused_flags();
         let (root, store) = redial_errand("thai-bye");
         let mut steps = vec![
@@ -2863,10 +2863,10 @@ async fn replay_errand_a_goodbye_answered_with_one_ends_the_call() {
 }
 
 #[test]
-fn an_errand_is_over_after_two_goodbyes_whatever_they_say() {
+fn an_errand_is_over_after_two_goodbyes_unless_they_talk() {
     use super::errand_is_over;
-    assert!(!errand_is_over(0, true, false) && errand_is_over(1, true, false) && !errand_is_over(1, true, true), "they may have more to say after one");
-    assert!(errand_is_over(2, true, true) && !errand_is_over(2, false, false), "our words are played first");
+    assert!(!errand_is_over(0, true, false) && errand_is_over(1, true, false) && !errand_is_over(1, true, true), "they may have more to say");
+    assert!(errand_is_over(2, true, false) && !errand_is_over(2, true, true) && !errand_is_over(2, false, false), "our words are played first");
 }
 
 #[tokio::test]
