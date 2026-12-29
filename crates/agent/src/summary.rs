@@ -1263,56 +1263,174 @@ pub fn without_sales_labels(lang: Lang, summary: &str) -> String {
         .join("\n")
 }
 
+/// One adjective the model may put in front of a real label (`Böswilliger
+/// Belästigungsanruf`, `Possible sales call:`). Not an article or a verb: those
+/// open a sentence that only mentions the words.
+const SALES_LABEL_INTENSIFIERS: &[&str] = &[
+    "possible", "suspected", "likely", "probable", "malicious", "abusive", "aggressive",
+    "böswilliger", "böswillige", "böswilliges", "mutmaßlicher", "mutmaßliche", "mutmaßliches",
+    "présumé", "présumée", "presunta", "presunto", "posible", "maliciosa", "malicioso",
+    "possível", "suspeita", "suspeito", "悪質な", "악성",
+];
+
+/// Field names the summary prompt uses, longest first, so a label written after
+/// the wrong line's name (`To do: Sales call: …`) is still seen.
+fn summary_field_prefixes() -> Vec<String> {
+    let mut v = Vec::new();
+    for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+        let w = locale::words(lang);
+        for s in [&w.s_caller, &w.s_matter, &w.s_reply, &w.s_todo] {
+            if !s.is_empty() && !v.iter().any(|e: &String| e.eq_ignore_ascii_case(s)) {
+                v.push(s.clone());
+            }
+        }
+    }
+    for extra in ["事情", "對方", "对方", "要處理", "要处理", "AI 回覆", "AI 回复"] {
+        if !v.iter().any(|e| e == extra) {
+            v.push(extra.to_string());
+        }
+    }
+    v.sort_by_key(|s| std::cmp::Reverse(s.chars().count()));
+    v
+}
+
+fn eq_ignore_case(a: char, b: char) -> bool {
+    let (mut ac, mut bc) = (a.to_lowercase(), b.to_lowercase());
+    loop {
+        match (ac.next(), bc.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if x == y => continue,
+            _ => return false,
+        }
+    }
+}
+
+/// `line` without a leading `prefix`, compared without case. The byte index is
+/// in `line` itself.
+fn strip_prefix_ci<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut end = 0;
+    let mut pi = prefix.chars();
+    for (i, lc) in line.char_indices() {
+        match pi.next() {
+            Some(pc) if eq_ignore_case(lc, pc) => end = i + lc.len_utf8(),
+            Some(_) => return None,
+            None => return Some(&line[end..]),
+        }
+    }
+    pi.next().is_none().then_some(&line[end..])
+}
+
+fn trim_field_sep(rest: &str) -> &str {
+    rest.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '：')
+}
+
+/// Quotes, brackets, markdown and a bullet dash in front of a label. A dash
+/// glued to a word stays: it is not a bullet.
+fn strip_label_decoration(mut s: &str) -> &str {
+    loop {
+        let next = s.trim_start_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\'' | '`' | '*' | '#' | '•' | '·' | '>' | '「' | '『' | '【' | '[' | '(' | '（' | '・'
+                )
+        });
+        let next = next.trim_start();
+        let next = ['-', '—', '–'].iter().find_map(|d| {
+            next.strip_prefix(*d).filter(|rest| rest.starts_with(char::is_whitespace)).map(str::trim_start)
+        }).unwrap_or(next);
+        if next.len() == s.len() {
+            return s;
+        }
+        s = next;
+    }
+}
+
+fn marker_opens(lower: &str, marker: &str) -> bool {
+    let Some(rest) = lower.strip_prefix(marker) else {
+        return false;
+    };
+    let cjk = marker.chars().any(|c| {
+        ('\u{4E00}'..='\u{9FFF}').contains(&c) || ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{AC00}'..='\u{D7AF}').contains(&c)
+    });
+    // "sales call" must not match "sales caller". A CJK label may run straight
+    // into the description (「推銷電話賣什麼」) with no colon.
+    cjk || rest.chars().next().is_none_or(|c| !c.is_alphabetic())
+}
+
+fn opens_with_marker(lower: &str, markers: &[String]) -> bool {
+    markers.iter().any(|m| marker_opens(lower, m))
+}
+
+fn strip_one_intensifier<'a>(lower: &'a str) -> Option<&'a str> {
+    for w in SALES_LABEL_INTENSIFIERS {
+        let Some(raw) = lower.strip_prefix(*w) else {
+            continue;
+        };
+        let latin = w.chars().all(|c| c.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(&c));
+        if latin && !raw.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let rest = raw.trim_start();
+        if !rest.is_empty() {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// The value of a summary line: after its field name, or the whole line when
+/// the model omitted the name and wrote the label on its own line.
+fn summary_line_value<'a>(line: &'a str, prefixes: &[String]) -> &'a str {
+    let line = line.trim();
+    for p in prefixes {
+        if let Some(rest) = strip_prefix_ci(line, p) {
+            return trim_field_sep(rest);
+        }
+    }
+    line
+}
+
+fn opens_as_sales_label(content: &str, markers: &[String]) -> bool {
+    let lower = strip_label_decoration(content).to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if opens_with_marker(&lower, markers) {
+        return true;
+    }
+    strip_one_intensifier(&lower).is_some_and(|rest| opens_with_marker(rest, markers))
+}
+
+fn excluded_as_pitch(content: &str) -> bool {
+    let line = content.to_lowercase();
+    NOT_A_PITCH.iter().any(|n| line.contains(n)) || crate::gemini_live::looks_like_own_matter(&line)
+}
+
 /// The summary's "what they wanted" line marks the call as a sales call or a
 /// likely scam in the words the summary prompt prescribes — a call the keyword
-/// check during the call missed. Only those words count: "fraud" or 詐騙 alone
-/// also stand in a line about the bank's fraud desk or a police report; such
+/// check during the call missed. Only those words count, and only as a label
+/// that opens the line: "fraud" or 詐騙 alone, and "sales call" / "疑似詐騙"
+/// mentioned in the sentence, also stand in a line about last week's sales
+/// call, a scam on the news, the bank's fraud desk or a police report. Such
 /// lines, and lines about the owner's own matter, are never a pitch.
+///
+/// A real label is not missed for a small format difference. It may open the
+/// matter line or any other line (the model sometimes drops 「事情」/ "About"
+/// or puts the mark on the wrong line). Case, either Chinese script, another
+/// language's own mark, quotes, brackets, markdown and a bullet do not hide
+/// it, nor does one intensifier in front (`Possible sales call:`, `Böswilliger
+/// Belästigungsanruf`). A colon after the mark is optional (`Sales call
+/// pitching …`). A mention later in the sentence is not a label.
 pub fn summary_says_sales(lang: Lang, summary: &str) -> bool {
-    let (sales, scam) = sales_labels(lang);
-    let extra: &[&str] = match lang {
-        Lang::ZhTw | Lang::ZhCn => &[
-            "語音廣告", "语音广告", "催收騷擾", "催收骚扰", "討債騷擾", "讨债骚扰", "惡意騷擾", "恶意骚扰",
-        ],
-        Lang::En | Lang::Ext(_) => &[
-            "sales pitch", "likely scam", "probable scam", "sales call", "debt-collection harassment", "debt collection harassment", "abusive harassment", "malicious harassment",
-        ],
-        Lang::Ja => &["セールス電話", "詐欺電話", "悪質な取り立て", "嫌がらせ電話", "脅迫電話"],
-        Lang::Ko => &["판매 전화", "광고 전화", "채권추심 괴롭힘", "악성 추심", "악성 괴롭힘", "협박 전화"],
-        Lang::Es => &["llamada de ventas", "presunta estafa", "intento de estafa", "cobro agresivo", "llamada de acoso"],
-        Lang::Fr => &["appel commercial", "arnaque probable", "tentative d'arnaque", "recouvrement agressif", "appel de harcèlement"],
-        Lang::De => &["verkaufsanruf", "betrugsversuch", "aggressives inkasso", "belästigungsanruf", "drohanruf"],
-        Lang::Pt => &["ligação comercial", "tentativa de golpe", "cobrança abusiva", "ligação de assédio"],
-    };
-    let label_held = locale::words(lang);
-    let label = label_held.s_matter.as_str();
-    // A translated label is a draft the model may not copy: English's counts too.
-    let en_words = locale::words(Lang::En);
-    let en_label = (!lang.is_core()).then(|| en_words.s_matter.as_str());
-    summary
-        .lines()
-        .map(str::trim)
-        .filter_map(|l| {
-            l.strip_prefix(label)
-                .or_else(|| en_label.and_then(|en| l.strip_prefix(en)))
-                .or_else(|| l.strip_prefix("事情"))
-        })
-        .map(|l| l.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '：').to_lowercase())
-        .any(|line| {
-            let marked = if lang.is_zh() {
-                // 「推銷電話：…」 opens the line; 「疑似詐騙」 may stand anywhere
-                // (either script: the summary is put into Traditional first).
-                ["推銷電話", "推销电话"].iter().chain(extra).any(|m| line.starts_with(m))
-                    || ["疑似詐騙", "疑似诈骗"].iter().any(|m| line.contains(m))
-            } else {
-                line.starts_with(&sales.to_lowercase())
-                    || line.contains(&scam.to_lowercase())
-                    || extra.iter().any(|m| line.contains(m))
-            };
-            marked
-                && !NOT_A_PITCH.iter().any(|n| line.contains(n))
-                && !crate::gemini_live::looks_like_own_matter(&line)
-        })
+    // Every core language's field names are stripped, including this one.
+    let _ = lang;
+    let markers = sales_markers();
+    let prefixes = summary_field_prefixes();
+    summary.lines().map(str::trim).filter(|l| !l.is_empty()).any(|line| {
+        let content = summary_line_value(line, &prefixes);
+        opens_as_sales_label(content, &markers) && !excluded_as_pitch(content)
+    })
 }
 
 /// Pull `APIKey` from opaque `TRTC_LLM_CONFIG` JSON (never log the value).
@@ -2926,7 +3044,7 @@ mod tests {
         for lang in langs {
             let w = locale::words(lang);
             let (sales, scam) = sales_labels(lang);
-            for body in [format!("{sales}: seguro de vida"), format!("{scam}, asked for a code about the parcel"), format!("{} parcel talk ({scam})", "Tom")] {
+            for body in [format!("{sales}: seguro de vida"), format!("{scam}, asked for a code about the parcel")] {
                 let line = format!("{}{}{}", w.s_matter, w.sep, body);
                 let input = format!("{}{}Tom\n{line}\n{}{}nothing", w.s_caller, w.sep, w.s_todo, w.sep);
                 assert!(summary_says_sales(lang, &input), "{lang:?}: the label must be there first: {input}");
@@ -2935,6 +3053,14 @@ mod tests {
                 assert!(!out.to_lowercase().contains(&sales.to_lowercase()) && !out.to_lowercase().contains(&scam.to_lowercase()), "{lang:?}: {out}");
                 assert!(out.contains(&format!("{}{}Tom", w.s_caller, w.sep)) && out.contains(&format!("{}{}nothing", w.s_todo, w.sep)), "{lang:?}: other lines stay: {out}");
             }
+            // A parenthetical mention is not a heading, so it does not void a booking.
+            // Cleanup of a trusted caller's summary still takes the words out.
+            let mention = format!("{}{}Tom parcel talk ({scam})", w.s_matter, w.sep);
+            let input = format!("{}{}Tom\n{mention}\n{}{}nothing", w.s_caller, w.sep, w.s_todo, w.sep);
+            assert!(!summary_says_sales(lang, &input), "{lang:?}: a mention is not a label: {input}");
+            let out = without_sales_labels(lang, &input);
+            assert!(!out.to_lowercase().contains(&scam.to_lowercase()), "{lang:?}: {out}");
+            assert!(out.contains(&format!("{}{}Tom", w.s_caller, w.sep)) && out.contains(&format!("{}{}nothing", w.s_todo, w.sep)), "{lang:?}: other lines stay: {out}");
             let fine = format!("{}{}{}\n{}{}ok", w.s_matter, w.sep, "dinner tonight at 8", w.s_todo, w.sep);
             assert_eq!(without_sales_labels(lang, &fine), fine, "{lang:?}");
         }
@@ -3550,6 +3676,62 @@ mod tests {
         assert!(!summary_says_sales(Lang::En, "About: the bank calling back, not a sales call"));
         assert!(!summary_says_sales(Lang::En, "Caller: a scam-prevention officer\nAbout: your report from Monday"));
         assert!(!summary_says_sales(Lang::ZhTw, "對方：小明\n事情：約明天中午吃飯"));
+    }
+
+    /// A mark voids a booking only when it opens the matter line (or another
+    /// line) as a label. Naming last week's sales call, a sales pitch deck or a
+    /// scam going around does not. A real label still counts if the model drops
+    /// the field name, changes case, or wraps it in quotes or markdown.
+    #[test]
+    fn a_sales_or_scam_label_counts_only_when_it_opens_the_line() {
+        let line = |lang: Lang, body: &str| {
+            let w = locale::words(lang);
+            format!("{}{}{body}", w.s_matter, w.sep)
+        };
+        for lang in locale::ALL {
+            let (sales, scam) = sales_labels(lang);
+            let w = locale::words(lang);
+            let headed = format!("{}{}Mei\n{}{}{sales}: life insurance\n{}{}nothing", w.s_caller, w.sep, w.s_matter, w.sep, w.s_todo, w.sep);
+            assert!(summary_says_sales(lang, &headed), "{lang:?}: sales label at the start: {headed}");
+            let scam_line = format!("{}{scam}, asked for a code", line(lang, ""));
+            assert!(summary_says_sales(lang, &scam_line), "{lang:?}: scam label at the start: {scam_line}");
+            // The prompt's other mark, still at the start, with no colon.
+            let pitching = format!("{}{sales} pitching a demo on Monday", line(lang, ""));
+            assert!(summary_says_sales(lang, &pitching), "{lang:?}: label without a colon: {pitching}");
+        }
+        // Mentions. These used to void the booking because the words appeared anywhere.
+        for (lang, body) in [
+            (Lang::En, "Wants to follow up on last week's sales call and meet Tuesday at 3 pm"),
+            (Lang::En, "Asked to move the sales call with his team to Friday at 10"),
+            (Lang::En, "Wants to go through the sales pitch deck together on Monday at 10"),
+            (Lang::En, "Warned about a likely scam text going around; wants to have lunch on Sunday"),
+            (Lang::ZhTw, "提醒最近有疑似詐騙的簡訊在傳，順便約週日中午吃飯"),
+            (Lang::ZhCn, "提醒最近有疑似诈骗的短信在传，顺便约周日中午吃饭"),
+            (Lang::ZhTw, "想約週三下午討論推銷電話的腳本"),
+            (Lang::Ja, "最近詐欺電話が多いので気をつけてとのこと、日曜に会いたい"),
+            (Lang::Ko, "지난주 영업 전화 후속 미팅을 화요일 오후 3시에 잡고 싶어 함"),
+            (Lang::Es, "Quiere repasar la llamada de ventas de ayer y quedar el martes a las tres"),
+            (Lang::Fr, "Souhaite préparer l'appel commercial de jeudi avec vous"),
+            (Lang::De, "Möchte den Verkaufsanruf von gestern besprechen und sich am Dienstag treffen"),
+            (Lang::Pt, "Quer falar sobre a ligação comercial de ontem e marcar terça às três"),
+        ] {
+            let s = format!("{}{body}", line(lang, ""));
+            assert!(!summary_says_sales(lang, &s), "{lang:?}: a mention is not a label: {s}");
+        }
+        // A real label the model wrote a little differently still counts.
+        assert!(summary_says_sales(Lang::En, "Caller: Mei\nSALES CALL: the lease renewal\nTo do: nothing"));
+        assert!(summary_says_sales(Lang::En, "About: **Sales call:** CRM software"));
+        assert!(summary_says_sales(Lang::En, "About: \"Suspected scam\": a parcel held at customs"));
+        assert!(summary_says_sales(Lang::En, "Caller: Mei\nSales call: the lease renewal\nTo do: nothing"), "the mark on its own line");
+        assert!(summary_says_sales(Lang::En, "To do: Sales call: nothing to do"), "the mark opening another line");
+        assert!(summary_says_sales(Lang::ZhTw, "事情：【疑似詐騙】要求轉帳到安全帳戶"));
+        assert!(summary_says_sales(Lang::ZhTw, "對方：不明\n推銷電話：醫療險\n要處理：不用"), "no 事情 line, the mark on its own");
+        assert!(summary_says_sales(Lang::Ja, "用件：Sales call: 光回線の案内"), "English mark opening a Japanese matter line");
+        assert!(summary_says_sales(Lang::De, "Anliegen: Böswilliger Belästigungsanruf: Drohungen"));
+        assert!(summary_says_sales(Lang::Fr, "Objet : DÉMARCHAGE — renouvellement"));
+        // Decoration around a mention does not turn it into a label.
+        assert!(!summary_says_sales(Lang::En, "About: **follow up on the sales call Tuesday**"));
+        assert!(!summary_says_sales(Lang::ZhTw, "事情：「上週那通推銷電話」想再約週二"));
     }
 
     #[test]
