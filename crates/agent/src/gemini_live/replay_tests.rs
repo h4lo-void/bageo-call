@@ -2578,6 +2578,53 @@ async fn replay_errand_callee_goodbye_does_not_stack_two_waits() {
     assert!(force);
 }
 
+/// Both have said goodbye: the call is ours to end, in a language whose goodbye is a
+/// greeting too. More words of theirs than that keep the line.
+#[tokio::test]
+async fn replay_errand_a_goodbye_answered_with_one_ends_the_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (theirs, ends) in [("ค่ะ ขอบคุณเช่นกันค่ะ สวัสดีค่ะ", true), ("เดี๋ยวก่อนค่ะ พักที่โรงแรมไหนคะ", false)] {
+        reset_refused_flags();
+        let (root, store) = redial_errand("thai-bye");
+        let mut steps = vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text("สวัสดีค่ะ ร้านสวัสดีทัวร์ค่ะ")), Step::Send(model_audio(300)),
+            Step::Send(out_text("อยากจองกิจกรรมพรุ่งนี้ค่ะ ได้ไหมคะ")), Step::Send(turn_complete()),
+            Step::Send(in_text("ลองเช็คกับคุณแซมอีกทีนะคะ ว่าอยากทำกิจกรรมอะไร")), Step::Send(model_audio(300)),
+            Step::Send(out_text("ค่ะ ขอบคุณค่ะ สวัสดีค่ะ")), Step::Send(turn_complete()),
+        ];
+        // The model answers each goodbye with one more, as long as the line is open.
+        for _ in 0..if ends { 5 } else { 1 } {
+            steps.extend([Step::Pause(80), Step::Send(in_text(theirs)), Step::Pause(400), Step::Send(model_audio(300))]);
+            steps.extend([Step::Send(out_text(if ends { "ขอบคุณค่ะ สวัสดีค่ะ" } else { "ขอโทษค่ะ พักที่โรงแรมริเวอร์ค่ะ" })), Step::Send(turn_complete())]);
+        }
+        steps.push(Step::Pause(9000));
+        let _fake = Fake::start(vec![steps]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "thai-bye") });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 600 * 32).await, "{theirs}");
+        if ends {
+            let played = call.downlink.clone();
+            let (result, force) = call.end_within(Duration::from_millis(2500)).await;
+            assert_eq!((result.unwrap(), force), (SessionEndReason::Goodbye, true), "{theirs}");
+            assert!(played.load(Ordering::Relaxed) < 900 * 32, "no goodbye after theirs");
+        } else {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+            if call.task.is_finished() {
+                panic!("{theirs}: {:?}", call.end_within(WAIT).await);
+            }
+            call.hang_up().await;
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
+fn an_errand_is_over_after_two_goodbyes_whatever_they_say() {
+    use super::errand_is_over;
+    assert!(!errand_is_over(0, true, false) && errand_is_over(1, true, false) && !errand_is_over(1, true, true), "they may have more to say after one");
+    assert!(errand_is_over(2, true, true) && !errand_is_over(2, false, false), "our words are played first");
+}
+
 #[tokio::test]
 async fn replay_errand_unanswered_soft_question_resumes_once() {
     let _one = ONE_AT_A_TIME.lock().await;

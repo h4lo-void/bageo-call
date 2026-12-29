@@ -1980,6 +1980,14 @@ const WAIT_NOTES_MAX: u32 = 2;
 /// follows at once. Quiet that long, the call ends.
 const PERSONA_EXCHANGE_BYE_WAIT: Duration = Duration::from_millis(2_500);
 
+/// The call is ours, we said goodbye, and `byes` more were said since, theirs or ours:
+/// it is over once our words have played, instead of answering each other over and over.
+/// `they_talk`: they are speaking, or have said something not looked at yet; after two that
+/// is one more goodbye.
+fn errand_is_over(byes: u32, played: bool, they_talk: bool) -> bool {
+    played && (byes > 1 || (byes == 1 && !they_talk))
+}
+
 /// The caller announced the end and the AI answered with its farewell
 /// ([`crate::closing::ClosingEvent::FarewellsExchanged`]): the caller's latest
 /// words close the call. Armed here too when the AI's farewell is one the
@@ -7418,6 +7426,8 @@ pub async fn run_session(
     let mut prev_goodbye_pending = false;
     // Persona: caller talked on after our closing — farewell or new content not decided yet.
     let mut post_arm_talk = false;
+    // An errand: goodbyes after our own that were answered ([`errand_is_over`]).
+    let mut errand_byes: u32 = 0;
     let mut post_arm_chunks: u64 = 0;
     let mut post_arm_turn: u64 = 0;
     let mut post_arm_at: Option<tokio::time::Instant> = None;
@@ -7736,6 +7746,8 @@ pub async fn run_session(
     let mut appt_late: std::collections::VecDeque<crate::appointments::LateAnswer> = std::collections::VecDeque::new();
     let mut appt_late_retry_at: Option<tokio::time::Instant> = None;
     let mut appt_unfinished_retry_at: Option<tokio::time::Instant> = None;
+    // How much was written down when it was last looked at whether the AI said that a change is done.
+    let mut said_done_seen = usize::MAX;
     let mut line_back_retry_at: Option<tokio::time::Instant> = None;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
@@ -9041,6 +9053,13 @@ pub async fn run_session(
             now,
             &mut output_goodbye_at,
         );
+        let errand_over = errand.is_some()
+            && goodbye_pending
+            && tool_open.is_empty()
+            && !errand_asking
+            && !model_generating
+            && errand_is_over(errand_byes, play_head.drained_for(Duration::from_millis(RELAY_AUDIO_IDLE_MS), PLAYER_DRAIN_SLACK_BYTES), activity_open || post_arm_talk);
+        let fire_wav = fire_wav || errand_over;
         if goodbye_pending && !clock_was && output_goodbye_at.is_some() {
             info!(
                 "Goodbye play clock start (player drained) serial={serial} queued={} — wait {}ms then WAV"
@@ -9137,6 +9156,7 @@ pub async fn run_session(
             prev_goodbye_pending = goodbye_pending;
             if !goodbye_pending {
                 post_arm_talk = false;
+                errand_byes = 0;
                 post_arm_chunks = 0;
                 post_arm_turn = 0;
                 post_arm_at = None;
@@ -9853,15 +9873,22 @@ pub async fn run_session(
             && crate::owner_note::may_send(owner_pause)
             && audio_chunks_out > chunks_at_last_caller_eou
             && turns_done > turns_at_last_caller_eou
-            // By the clock, not by turns: they can be done before the turnComplete of
-            // the one they answer is here.
-            && last_tool_at.is_none_or(|t| last_caller_eou_at.is_some_and(|end| t < end))
             && appt_unfinished_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
         {
-            let open = appt.as_ref().and_then(|a| a.book.open_matter(crate::appointments::Reminder::Pause).map(|matter| (a, matter)));
+            // Told that a change is done which is not: put right even when the AI had just
+            // called for it, that is where it was told otherwise.
+            let written = appt.as_ref().map(|a| a.book.written()).filter(|n| *n != said_done_seen);
+            let wrong = appt.as_ref().filter(|_| written.is_some()).and_then(|a| a.book.said_done().map(|matter| (a, matter)));
+            said_done_seen = written.unwrap_or(said_done_seen);
+            let is_wrong = wrong.is_some();
+            // By the clock, not by turns: they can be done before the turnComplete of
+            // the one they answer is here.
+            let quiet = last_tool_at.is_none_or(|t| last_caller_eou_at.is_some_and(|end| t < end));
+            let open = wrong.or_else(|| appt.as_ref().filter(|_| quiet).and_then(|a| a.book.open_matter(crate::appointments::Reminder::Pause).map(|matter| (a, matter))));
             if let Some((a, matter)) = open {
                 let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
-                let payload = in_spoken_language(crate::prompts::client_turn(&a.matter_note(&matter, &talk)), Some(call_language.spoken()));
+                let note = if is_wrong { a.said_done_note(&matter, &talk) } else { a.matter_note(&matter, &talk) };
+                let payload = in_spoken_language(crate::prompts::client_turn(&note), Some(call_language.spoken()));
                 match send_text_before_deadline(
                     &mut sink,
                     payload,
@@ -9872,14 +9899,19 @@ pub async fn run_session(
                 {
                     Ok(()) => {
                         appt_unfinished_retry_at = None;
-                        a.book.matter_told(&matter, crate::appointments::Reminder::Pause);
+                        if is_wrong {
+                            a.book.put_right(&matter);
+                        } else {
+                            a.book.matter_told(&matter, crate::appointments::Reminder::Pause);
+                        }
                         model_turn_pending = true;
                         reply_clock.disarm();
                         repeat_guard.clear();
                         last_activity_at = tokio::time::Instant::now();
-                        info!("Gemini Live appointment kept but not booked: the AI is told serial={serial}");
+                        info!("Gemini Live appointment {}: the AI is told serial={serial}", if is_wrong { "said to be changed and is not" } else { "kept but not booked" });
                     }
                     Err(e) => {
+                        said_done_seen = usize::MAX;
                         appt_unfinished_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
                         warn!("Gemini Live appointment not booked note send failed serial={serial}: {e:#}");
                     }
@@ -10190,7 +10222,7 @@ pub async fn run_session(
                                             // once; not while a call for it is under way.
                                             let open_matter = appt.as_ref().filter(|a| a.looks_at_calendar() && tool_open.is_empty()).and_then(|a| {
                                                 a.book.note_talk(talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language));
-                                                a.book.open_matter(crate::appointments::Reminder::EndCall).map(|matter| (a, matter))
+                                                a.book.open_matter(crate::appointments::Reminder::EndCall).or_else(|| a.book.said_done()).map(|matter| (a, matter))
                                             });
                                             // They have answered, are leaving or have gone quiet: the
                                             // call may end like any other.
@@ -10214,6 +10246,9 @@ pub async fn run_session(
                                             }
                                             let answer = owed.map_or_else(|| crate::end_call::response(&call.id, verdict, non_blocking, spoke), |o| o.response(&call.id));
                                             if let (Err(crate::end_call::Refusal::BookingOpen | crate::end_call::Refusal::ChangeOpen), Some((a, matter))) = (verdict, &open_matter) {
+                                                if a.book.is_reminded(matter) {
+                                                    a.book.put_right(matter);
+                                                }
                                                 a.book.matter_told(matter, crate::appointments::Reminder::EndCall);
                                             }
                                             match verdict {
@@ -11443,7 +11478,14 @@ pub async fn run_session(
                                         caller_end_signal = match &step {
                                             Some(step) => step.ends_call,
                                             // Not on the shop's opening (「お忙しいところ失礼いたします」).
-                                            None => closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)),
+                                            None => {
+                                                let closes = closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard));
+                                                let answers = !closes && goodbye_pending && !bye_from_caller && crate::closing::answers_goodbye(&heard);
+                                                if answers {
+                                                    errand_byes = errand_byes.max(1);
+                                                }
+                                                closes || answers
+                                            }
                                         };
                                         said_farewell = step.as_ref().is_some_and(|st| st.event == crate::closing::ClosingEvent::CallerFarewell);
                                         // Stalling: their pre-closing or bye is the moment for the
@@ -12354,6 +12396,7 @@ pub async fn run_session(
                                         post_rotate_rekicked: &mut post_rotate_rekicked,
                                         reply_clock: &mut reply_clock,
                                         post_arm_talk: &mut post_arm_talk,
+                                        errand_byes: &mut errand_byes,
                                         post_arm_chunks,
                                         post_arm_turn,
                                         post_arm_at: &mut post_arm_at,
@@ -13591,6 +13634,7 @@ struct TurnCompleteCtx<'a> {
     post_rotate_rekicked: &'a mut bool,
     reply_clock: &'a mut crate::reply_latency::ReplyClock,
     post_arm_talk: &'a mut bool,
+    errand_byes: &'a mut u32,
     post_arm_chunks: u64,
     post_arm_turn: u64,
     post_arm_at: &'a mut Option<tokio::time::Instant>,
@@ -13807,6 +13851,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
                 "Persona closing kept (model closed again) serial={serial} text={preview}",
                 preview = Said(&preview)
             );
+            *ctx.errand_byes += u32::from(ctx.errand.is_some());
         } else {
             *ctx.goodbye_pending = false;
             *ctx.bye_from_caller = false;

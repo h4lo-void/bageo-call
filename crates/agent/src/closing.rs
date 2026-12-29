@@ -970,6 +970,12 @@ fn classify(text: &str) -> Option<Hit> {
     classify_with(text, crate::locales_store::current().closing_words())
 }
 
+/// `heard`, said after our own goodbye, ends on one as well, in any language. A word that
+/// is a greeting too («สวัสดีค่ะ», "ciao") is a goodbye there.
+pub(crate) fn answers_goodbye(heard: &str) -> bool {
+    classify(heard).is_some_and(|h| h.kind == Kind::Farewell)
+}
+
 /// Closing words of the other languages, from the translations: farewells and
 /// wrap-ups that a native speaker checked, whose examples Bageo classifies
 /// right and that leave every core sentence of [CORE_NOT_ENDS] alone.

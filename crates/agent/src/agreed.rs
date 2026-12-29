@@ -21,6 +21,7 @@ use crate::locale::Lang;
 use crate::urgency::{fold_compact, fold_spaced};
 
 mod about;
+mod tongues;
 
 /// Yes when a clause begins with it, whatever follows.
 const YES_FIRST: &[&str] = &[
@@ -151,7 +152,7 @@ const TAKES_GLUED: &[&str] = &["選", "挑", "比較好", "比較方便", "好�
 
 /// What goes with an answer in Chinese and Japanese and adds nothing to it.
 const FILLERS: &[&str] = &[
-    "嗯", "恩", "呃", "喔", "哦", "噢", "啊", "阿", "欸", "唉", "哎", "非常", "剛好", "那麼", "那", "就", "也", "都", "還", "應該", "我覺得", "我想", "這樣子", "這樣", "這個時間", "那個時間", "這時間", "那時間", "這個時段", "那個時段", "這個", "那個", "時間上", "時間", "時段",
+    "嗯", "恩", "呃", "喔", "哦", "噢", "啊", "阿", "欸", "唉", "哎", "咁", "非常", "剛好", "那麼", "那", "就", "也", "都", "還", "應該", "我覺得", "我想", "這樣子", "這樣", "這個時間", "那個時間", "這時間", "那時間", "這個時段", "那個時段", "這個", "那個", "時間上", "時間", "時段",
     "那天", "當天", "其實", "隨便", "很", "太", "蠻", "滿", "我這邊", "我這裡", "我們", "我會在", "我會到", "我在", "我到", "我", "再", "是", "下個", "這", "下", "本", "的", "月",
     "あの", "あー", "まあ", "じゃあ", "じゃ", "その時間", "この時間", "その日", "それなら", "それ", "その", "これ", "私", "僕", "俺", "こちら", "予約", "時間", "全然", "なら", "から", "は", "が", "に", "も", "と", "の", "で", "を",
 ];
@@ -1343,6 +1344,27 @@ fn looks_up(text: &str) -> bool {
     ASKED.looks.is_in(&spaced, &compact)
 }
 
+/// 「我幫你查查看，後天下午兩點，對嗎？」: looked up, and the time read back after that.
+fn looks_and_asks(q: &str) -> bool {
+    let list: Vec<&str> = q.split([',', '，', '、', '،']).collect();
+    let Some(i) = list.iter().rposition(|c| looks_up(c)) else {
+        return false;
+    };
+    let rest = list[i + 1..].join(", ");
+    names_beyond(&rest, &[]) && WORDS_RIGHT.is_in(&fold_spaced(&rest), &fold_compact(&rest))
+}
+
+/// Their question on something else is passed on: that says nothing of the time.
+fn passes_a_question(text: &str) -> bool {
+    static QUESTION: LazyLock<Lists> = LazyLock::new(|| {
+        Lists::of(
+            &["your question", "your questions", "su pregunta", "tu pregunta", "sus preguntas", "votre question", "vos questions", "ta question", "ihre frage", "ihre fragen", "deine frage", "sua pergunta", "sua dúvida", "suas perguntas"],
+            &["您的問題", "你的問題", "您的疑問", "你的疑問", "ご質問", "질문"],
+        )
+    });
+    has(&QUESTION, text) && !has(&ASKED.sets, text) && !names_beyond(text, &[])
+}
+
 /// It is not settled with this: the owner is to decide, or it is to be looked up.
 fn leaves_open(text: &str) -> bool {
     has(&ASKED.with_owner, text) || (looks_up(text) && !has(&WORDS.if_done, text))
@@ -1402,7 +1424,7 @@ fn asks_for(ai: &str, deal: Deal, offered: &[NaiveDateTime]) -> Option<Question>
     };
     let is = |i: usize| -> Option<(bool, usize)> {
         let q = lines[i];
-        if !invites(q) || has(&ASKED.aside, q) || looks_up(q) {
+        if !invites(q) || has(&ASKED.aside, q) || (looks_up(q) && !looks_and_asks(q)) {
             return None;
         }
         let named = timed(i)?;
@@ -1416,7 +1438,7 @@ fn asks_for(ai: &str, deal: Deal, offered: &[NaiveDateTime]) -> Option<Question>
     };
     let (i, (plain, named)) = (0..lines.len()).rev().find_map(|i| is(i).map(|found| (i, found)))?;
     let after = &lines[i + 1..];
-    if after.iter().any(|s| leaves_open(s)) {
+    if after.iter().any(|s| leaves_open(s) && !passes_a_question(s)) {
         return None;
     }
     let several = offered.iter().any(|o| *o != at && Some(*o) != deal.from() && names_in_full(lines[named], *o));
@@ -1624,9 +1646,10 @@ pub fn put_at(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, off
 /// since. `theirs`: the appointments they have. `known`: the call has it down as a
 /// time to set, so the question need not say what it is for.
 pub fn time_agreed(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, known: bool, others: &[NaiveDateTime], theirs: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+    let offered = others.contains(&at);
     let others: Vec<NaiveDateTime> = others.iter().copied().filter(|o| *o != at).collect();
     let Some((i, question)) = put(talk, Deal::Time { at, from }, &others) else {
-        return false;
+        return offered && from.is_none() && picks(talk, at, &others, lang);
     };
     let offered: Vec<NaiveDateTime> = others.iter().copied().chain([at]).collect();
     if others.iter().any(|o| Some(*o) != from && put_at(talk, *o, from, &offered).is_some_and(|n| n > i)) {
@@ -1652,6 +1675,49 @@ pub fn time_agreed(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>
     let later: Vec<(&str, &str)> = later.iter().map(|(ai, turn)| (*ai, turn.as_str())).collect();
     let moves_it = only && speaks_of_moving(&first) && !names_beyond(&first, &[at, from]) && !puts_off(&first) && stand(&sentences(&first, at, lang), at, &beside).0 != Stand::No && !is_question(&first);
     (agrees(&[&first], at, &beside, only, lang) || moves_it) && kept(&later, at, lang)
+}
+
+/// Of the times the calendar gave (`others` and `at`) the AI put several to them, `at` by
+/// its hour alone (「一月四號中午十二點，或者第二日朝早十點半？」), and they said the day and the
+/// hour of that one and nothing against it.
+fn picks(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+    let Some(i) = talk.iter().rposition(|l| l.caller && names_exactly(&l.text, at, &[])) else {
+        return false;
+    };
+    let ai = ai_before(talk, i);
+    let put = lines_of(ai).last().is_some_and(|q| invites(q) && !looks_up(q) && !has(&ASKED.aside, q) && crate::booking::names_time(q, at));
+    let turn = talk[i].text.as_str();
+    put && !others.is_empty() && !leaves_open(turn) && !is_question(turn) && agrees(&[turn], at, others, false, lang) && kept(&after(talk, i), at, lang)
+}
+
+/// [`time_agreed`] and [`cancel_agreed`] in the languages whose days, hours and answers are
+/// not read here. The model has to have said that they agreed.
+pub fn time_agreed_elsewhere(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, others: &[NaiveDateTime], theirs: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+    tongues::time_agreed(talk, at, from, others, theirs, lang)
+}
+
+pub fn cancel_agreed_elsewhere(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    tongues::cancel_agreed(talk, at, lang)
+}
+
+/// The caller's answer to the last question about `at` is a no, a doubt or another time in
+/// one of those languages, where [`time_agreed`] and [`cancel_agreed`] know a word for yes
+/// and few of the others: "ठीक है, सोचकर बताता हूँ", all right, I will think about it.
+pub fn objects_elsewhere(talk: &[Line], at: NaiveDateTime, known: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+    tongues::objects(talk, at, known, lang)
+}
+
+/// [`told_done`] of a change, in those languages.
+pub fn told_changed_elsewhere(talk: &[Line], moved: bool, lang: Option<Lang>) -> bool {
+    tongues::told_done(talk, moved, lang)
+}
+
+/// The caller named the day of `at` and nothing they said may be an hour, nor did the AI
+/// name that one to them.
+pub fn day_without_hour(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    let all = talk.iter().filter(|l| l.caller).map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+    let named = || talk.iter().filter(|l| !l.caller).any(|l| crate::booking::names_time(&l.text, at) || tongues::names_hour(&l.text, at, lang));
+    tongues::day_without_hour(&all, at, lang).map_or_else(|| crate::booking::names_day_alone(&all, at), |alone| alone && !crate::booking::may_name_an_hour(&all, at)) && !named()
 }
 
 /// Not to be cancelled, said in one breath with what is to be done.
