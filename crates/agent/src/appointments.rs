@@ -134,6 +134,7 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CALLBACK_ANSWER_CONFIRMED = "en/appointments_callback_answer_confirmed";
     EN_APPOINTMENTS_CALLBACK_ANSWER_DECLINED = "en/appointments_callback_answer_declined";
     EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED = "en/appointments_callback_answer_cancelled";
+    EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED_ASKED = "en/appointments_callback_answer_cancelled_asked";
     EN_APPOINTMENTS_CALLBACK_ANSWER_MOVED = "en/appointments_callback_answer_moved";
     EN_APPOINTMENTS_CALLBACK_ANSWER_KEPT = "en/appointments_callback_answer_kept";
     EN_APPOINTMENTS_CALLBACK_ANSWER_RESTORED = "en/appointments_callback_answer_restored";
@@ -1405,10 +1406,19 @@ fn just_made(task: &TaskRecord, appt: &Appointment, asked: NaiveDateTime) -> boo
     !task.call_id.is_empty() && !appt.owner_set && appt.change_from.is_empty() && local_of(&task.created_at).is_some_and(near)
 }
 
+/// `appt` is where its caller moved it on the call that began at `asked`, or just before
+/// that one, and where it was before was in time.
+fn just_moved_in_time(rt: &RuntimeSettings, appt: &Appointment, asked: NaiveDateTime) -> bool {
+    let Some(moved) = appt.caller_moved.as_ref().filter(|m| m.to == appt.start && m.recent(asked)) else {
+        return false;
+    };
+    parse_local(&moved.from).is_some_and(|from| caller_timing(rt.appointment_cancel_notice_minutes, from, asked, None) != Timing::LateNotice)
+}
+
 /// The owner's deadline in minutes, as it holds `appt` on the call that began at `asked`;
 /// 0: it does not.
 fn notice_for(rt: &RuntimeSettings, task: &TaskRecord, appt: &Appointment, asked: NaiveDateTime) -> u32 {
-    if just_made(task, appt, asked) { 0 } else { rt.appointment_cancel_notice_minutes }
+    if just_made(task, appt, asked) || just_moved_in_time(rt, appt, asked) { 0 } else { rt.appointment_cancel_notice_minutes }
 }
 
 /// The owner's deadline for cancelling or changing `appt` had passed when the
@@ -1547,6 +1557,24 @@ fn known_why(s: &str) -> Option<&str> {
 fn cancel_why_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
     Ok(known_why(&s).unwrap_or("").to_string())
+}
+
+/// Moves of an appointment by its caller, one soon after another.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallerMoved {
+    /// Where it was before the first of them, as this computer counts time.
+    pub from: String,
+    /// [`Appointment::start`] after the last: changed since, this says nothing.
+    pub to: String,
+    /// When the last was made.
+    pub at: String,
+}
+
+impl CallerMoved {
+    /// The last was made after `asked`, or just before.
+    fn recent(&self, asked: NaiveDateTime) -> bool {
+        parse_local(&self.at).is_some_and(|at| asked - at <= Span::minutes(JUST_MADE_MINUTES))
+    }
 }
 
 /// A time agreed with a caller.
@@ -1741,6 +1769,9 @@ pub struct Appointment {
     /// Empty: not cancelled.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cancelled: String,
+    /// Cancelled by the owner after its caller wanted it off or took it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked_off: bool,
     /// The [`Appointment::status`] it had before it was cancelled.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub was: String,
@@ -1756,6 +1787,9 @@ pub struct Appointment {
     /// cancelled: from then on it is not one its caller has just made ([`just_made`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_set: bool,
+    /// Its caller moved it ([`just_moved_in_time`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_moved: Option<CallerMoved>,
     /// What the caller left a word about ("ten minutes late").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub caller_notes: Vec<String>,
@@ -9164,9 +9198,13 @@ impl ApptSession {
             return;
         }
         if cal.owner().forget_late(id).await && kept {
-            let line = who_and_when(&texts().ap_late_kept, &prior.appt, &self.caller_id);
-            self.tell_owner_now(cal, id, texts().ap_stays.to_string(), vec![line]);
+            self.tell_owner_kept(cal, prior);
         }
+    }
+
+    fn tell_owner_kept(&self, cal: &CallCalendar, prior: &Prior) {
+        let line = who_and_when(&texts().ap_late_kept, &prior.appt, &self.caller_id);
+        self.tell_owner_now(cal, &prior.task.id, texts().ap_stays.to_string(), vec![line]);
     }
 
     /// It could not be changed. Off already (the owner was first), or it stands
@@ -9194,6 +9232,10 @@ impl ApptSession {
         };
         self.book.drop_change(id);
         self.forget_late(cal, prior, true).await;
+        // Whatever an earlier call left. Words alone, with no call of this, leave it to the owner.
+        if cal.owner().forget_wish(id).await {
+            self.tell_owner_kept(cal, prior);
+        }
         {
             let mut b = self.book.book();
             b.left_open.clear();
@@ -9741,6 +9783,28 @@ impl Owner<'_> {
         }
         let told = !appt.tell_by_day;
         want_on(&mut appt);
+        let kept = self.save(&task, &appt, None).await;
+        if let Err(e) = &kept {
+            warn!("appointment wish to cancel not taken back task_id={task_id}: {e:#}");
+        }
+        told && kept.is_ok()
+    }
+
+    /// [`Self::forget_late`] for any reason they wanted it off, or took it back.
+    async fn forget_wish(&self, task_id: &str) -> bool {
+        let Ok((_claim, task, mut appt)) = self.take(task_id).await else {
+            return false;
+        };
+        let left = appt.left_to_do.what == LEFT_CANCEL;
+        if appt.status == DECLINED || !(appt.cancel_asked || !appt.taken_back.is_empty() || left) {
+            return false;
+        }
+        let told = !appt.tell_by_day;
+        want_on(&mut appt);
+        (appt.taken_back, appt.told_done) = (String::new(), false);
+        if left {
+            appt.left_to_do.clear();
+        }
         let kept = self.save(&task, &appt, None).await;
         if let Err(e) = &kept {
             warn!("appointment wish to cancel not taken back task_id={task_id}: {e:#}");
@@ -11078,6 +11142,11 @@ fn dialled_number(caller_id: &str, sim_country: Option<&str>) -> Option<(&'stati
     Some((n.country, code, national.to_string()))
 }
 
+/// It is off because its caller wanted it so.
+fn off_at_their_wish(appt: &Appointment) -> bool {
+    appt.cancelled == "caller" || (appt.cancelled == "owner" && appt.asked_off)
+}
+
 /// The text message to the caller, in the owner's own words: the time is fine,
 /// or not, or off… (`word`). Only the time (with its weekday): the title came from
 /// the caller's own words and is never sent back from the owner's number (it
@@ -11094,7 +11163,7 @@ fn sms_body(lang: Lang, appt: &Appointment, word: Word) -> String {
         Word::Accepted => locale::fill(&p.ap_sms_ok, &when),
         Word::Declined => locale::fill(&p.ap_sms_no, &when),
         // They called it off themselves: no apology, only that it is done.
-        Word::Cancelled if appt.cancelled == "caller" => SMS_CALLER_CANCELLED.fill(lang, &[("when", &when)]),
+        Word::Cancelled if off_at_their_wish(appt) => SMS_CALLER_CANCELLED.fill(lang, &[("when", &when)]),
         Word::Cancelled => locale::fill(&p.ap_sms_cancelled, &when),
         Word::Moved => locale::fill(&p.ap_sms_moved, &when),
         Word::Restored | Word::Stays => locale::fill(&p.ap_sms_restored, &when),
@@ -13398,6 +13467,7 @@ fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointme
     let answer = match word {
         Word::Accepted => EN_APPOINTMENTS_CALLBACK_ANSWER_CONFIRMED.fill(&[("owner", &owner), ("when", &when), ("about", &about)]),
         Word::Declined => EN_APPOINTMENTS_CALLBACK_ANSWER_DECLINED.fill(&[("owner", &owner), ("when", &when), ("about", &about)]),
+        Word::Cancelled if off_at_their_wish(appt) => EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED_ASKED.fill(&[("when", &when), ("about", &about)]),
         Word::Cancelled => EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED.fill(&[("owner", &owner), ("when", &when), ("about", &about)]),
         Word::Moved => EN_APPOINTMENTS_CALLBACK_ANSWER_MOVED.fill(&[("when", &when), ("about", &about)]),
         Word::Kept => EN_APPOINTMENTS_CALLBACK_ANSWER_KEPT.fill(&[("owner", &owner), ("when", &when), ("about", &about), ("earlier", &earlier)]),
@@ -15317,6 +15387,8 @@ impl<'a> Owner<'a> {
         let tasks = self.store.list(0).await;
         let stands = earlier_of(&tasks, &appt).into_iter().filter_map(|t| t.appointment.as_ref()).find(|e| e.stands());
         let stood = stands.filter(|_| appt.status == PENDING).map(|e| e.start.clone());
+        // Time off is the owner's own reason.
+        appt.asked_off = by == "owner" && !appt.unasked && (appt.cancel_asked || !appt.taken_back.is_empty() || appt.left_to_do.what == LEFT_CANCEL);
         let left = self.remove(reach, task, &mut appt, seen).await;
         if !by.is_empty() {
             appt.was = appt.status.clone();
@@ -15490,6 +15562,7 @@ impl<'a> Owner<'a> {
         appt.cancelled.clear();
         appt.was.clear();
         (appt.owner_changed, appt.owner_set) = (false, true);
+        appt.caller_moved = None;
         (appt.off_day, appt.tell_later) = (false, false);
         appt.left_to_do.clear();
         match reach {
@@ -15609,6 +15682,13 @@ impl<'a> Owner<'a> {
         }
         let placed = on_phone(&appt.event_id);
         set_span(&mut appt, to);
+        appt.caller_moved = for_caller.and_then(|_| {
+            let was = old.here_span()?.start;
+            // Allowed only by where it was before ([`just_moved_in_time`]), that stays what counts.
+            let late = caller_timing(self.rt.appointment_cancel_notice_minutes, was, now, None) == Timing::LateNotice;
+            let first = old.caller_moved.as_ref().filter(|m| m.to == old.start && (late || m.recent(now)));
+            Some(CallerMoved { from: first.map_or_else(|| stamp(was), |m| m.from.clone()), to: appt.start.clone(), at: stamp(now) })
+        });
         appt.owner_changed = false;
         appt.cancel_asked = false;
         appt.cancel_why.clear();

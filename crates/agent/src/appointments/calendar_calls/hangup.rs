@@ -3093,3 +3093,161 @@ const LISTED: [(&str, &str, usize, &str); 21] = [
     ("move_to", ".shift(", 1, "the owner"),
     ("settle_wish", ".take_off(", 1, "take_off checks the deadline"),
 ];
+
+/// An appointment its caller wanted off (or took back), as one of each way leaves it.
+fn wished(a: &mut Appointment, how: &str) {
+    match how {
+        "taken_back" => a.taken_back = "還是不要好了".into(),
+        "left" => a.left_to_do = serde_json::from_value(json!({ "what": "cancel" })).unwrap(),
+        why => (a.cancel_asked, a.cancel_why) = (true, why.into()),
+    }
+}
+
+/// The owner presses "cancel" on one its caller wanted off: they hear that it is done as
+/// they said, without an apology. One the owner cancels of their own is apologised for.
+#[tokio::test]
+async fn m277_a_cancelling_what_the_caller_asked_is_not_apologised_for() {
+    let at = next(Weekday::Mon, 10);
+    for how in ["", "late", "waited", "taken_back", "left", "own", "day off"] {
+        let c = rings(&at, "direct", 0).await;
+        let id = patched(&c, |a| match how {
+            "own" => {}
+            "day off" => wished(a, "late"),
+            how => wished(a, how),
+        })
+        .await;
+        let (rt, calls) = (c.w.texting("direct").await, c.w.calls());
+        let o = c.w.owner(&rt, &calls);
+        if how == "day off" {
+            assert!(o.cancel_unasked(&id).await.unwrap().is_ok());
+        } else {
+            assert!(o.cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().is_ok());
+        }
+        let a = c.prior().await.1;
+        let (text, call) = (sms_text(Lang::ZhTw, "", &a, Word::Cancelled), callback_prompt_for(&c.s.active(), Some(Lang::En), &a, Word::Cancelled, ""));
+        let sorry = !matches!(how, "own" | "day off");
+        assert_eq!((text.contains("不好意思"), text.contains("已取消")), (!sorry, sorry), "{how}: {text}");
+        assert_eq!((call.contains("apologize politely"), call.contains("cannot keep it"), call.contains("as they asked")), (!sorry, !sorry, sorry), "{how}: {call}");
+    }
+}
+/// Wanted off on one call, for whatever reason, and left as it is on the next: no mark is
+/// left for the owner to cancel by, and they are told once. Words alone, with no function
+/// called, leave the mark for the owner to decide.
+#[tokio::test]
+async fn m277_c_any_wish_of_an_earlier_call_is_taken_back_by_keep() {
+    let at = next(Weekday::Mon, 10);
+    for how in ["", "waited", "taken_back", "left", "none"] {
+        for tool in [true, false] {
+            let c = rings(&at, "direct", 0).await;
+            patched(&c, |a| {
+                if how != "none" {
+                    wished(a, how);
+                }
+                if how == "" {
+                    a.caller_notes.push(OWNER_CANCEL_NOT_DONE.for_owner());
+                }
+            })
+            .await;
+            let again = Call::new(c.w, &with_deadline("direct", 0), Lang::ZhTw).await;
+            again.caller("那個不用取消了，照原本的就好。");
+            if tool {
+                for _ in 0..2 {
+                    let v = changes::manage(&again.s, "keep", json!({})).await;
+                    assert_eq!(v["status"], "unchanged", "{how}: {v}");
+                }
+            } else {
+                again.ai("好的，預約照舊。");
+            }
+            again.over().await;
+            let a = again.prior().await.1;
+            let marked = a.cancel_asked || !a.taken_back.is_empty() || !a.left_to_do.is_empty();
+            assert_eq!(marked, !tool && how != "none", "{how} tool={tool}: {a:?}");
+            if tool {
+                assert!(a.caller_notes.is_empty(), "{how}: {a:?}");
+                assert_eq!(change_notices(&again), usize::from(how != "none"), "{how}: {:?}", notices_of(&again));
+                assert!(how == "none" || told_it_stays(&again), "{how}: {:?}", notices_of(&again));
+            }
+            assert_eq!(again.w.events(), vec![at.clone()], "{how}");
+        }
+    }
+}
+/// Moves it on the call, after the AI asked and they said yes.
+async fn moves_to(c: &Call, to: &str) -> Value {
+    c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(to, Lang::ZhTw)), "好，沒問題。"]);
+    changes::manage(&c.s, "reschedule", json!({ "new_start": to, "confirmed_by_caller": true })).await
+}
+
+/// The last move of their appointment was `minutes` ago.
+async fn moved_ago(c: &Call, minutes: i64) {
+    let (id, a) = c.prior().await;
+    let mut kept = json!(a);
+    if kept["caller_moved"].is_object() {
+        kept["caller_moved"]["at"] = json!(stamp(chrono::Local::now().naive_local() - chrono::Duration::minutes(minutes)));
+    }
+    c.w.store.patch(&id, TaskPatch { appointment: Some(serde_json::from_value(kept).unwrap()), ..Default::default() }).await.unwrap();
+}
+
+/// Just moved to a time within the deadline by its caller, it can be moved back or taken
+/// off: the deadline is counted from where it was.
+#[tokio::test]
+async fn m277_g_a_move_just_made_can_be_undone() {
+    let (old, soon) = (next(Weekday::Mon, 10), on(1, 11));
+    for redial in [false, true] {
+        for what in ["back", "cancel"] {
+            let c = rings(&old, "direct", deadline(&old, false)).await;
+            let v = moves_to(&c, &soon).await;
+            assert_eq!(v["status"], "moved", "{v}");
+            let c = if redial {
+                c.over().await;
+                Call::new(c.w, &with_deadline("direct", deadline(&old, false)), Lang::ZhTw).await
+            } else {
+                c.ai("改好了。");
+                c
+            };
+            if what == "back" {
+                let v = moves_to(&c, &old).await;
+                assert_eq!((v["status"].as_str(), c.w.events()), (Some("moved"), vec![old.clone()]), "redial={redial}: {v}");
+            } else {
+                c.goes(&["那幫我取消。", &format!("要取消{}的預約嗎？", say(&soon, Lang::ZhTw)), "對，取消。"]);
+                let v = changes::manage(&c.s, "cancel", json!({ "confirmed_by_caller": true })).await;
+                assert_eq!((v["status"].as_str(), c.w.events()), (Some("cancelled"), vec![]), "redial={redial}: {v}");
+            }
+        }
+    }
+}
+
+/// Moves one after another do not get round the deadline: it is counted from where it was
+/// before the first. Not for long after, nor after the owner has moved it.
+#[tokio::test]
+async fn m277_g_moves_do_not_get_round_the_deadline() {
+    let (old, soon, sooner) = (next(Weekday::Mon, 10), on(1, 12), on(1, 11));
+    for how in ["chain", "first one late by now", "long after", "owner moved"] {
+        let c = rings(&old, "direct", deadline(&old, false)).await;
+        assert_eq!(moves_to(&c, &soon).await["status"], "moved");
+        c.over().await;
+        if how == "owner moved" {
+            let (rt, calls) = (usual("direct"), c.w.calls());
+            assert!(c.w.owner(&rt, &calls).move_to(&c.prior().await.0, &sooner, Some(Reply::None), false).await.unwrap().is_ok());
+        }
+        if how == "long after" {
+            moved_ago(&c, 11).await;
+        }
+        let notice = deadline(&old, how == "first one late by now");
+        let c = Call::new(c.w, &with_deadline("direct", notice), Lang::ZhTw).await;
+        if how == "chain" {
+            assert_eq!(moves_to(&c, &sooner).await["status"], "moved");
+            assert_eq!(c.w.events(), vec![sooner.clone()]);
+            c.over().await;
+            // Now where it was at first is within the deadline: the owner's, however often it moved.
+            let c = Call::new(c.w, &with_deadline("direct", deadline(&old, true)), Lang::ZhTw).await;
+            c.caller("我想取消預約。");
+            let v = changes::manage(&c.s, "cancel", json!({})).await;
+            assert_eq!((v["status"].as_str(), c.w.events()), (Some("owner_decides"), vec![sooner.clone()]), "{v}");
+        } else {
+            let at = c.prior().await.1.start;
+            c.caller("我想取消預約。");
+            let v = changes::manage(&c.s, "cancel", json!({})).await;
+            assert_eq!((v["status"].as_str(), c.w.events()), (Some("owner_decides"), vec![at]), "{how}: {v}");
+        }
+    }
+}
