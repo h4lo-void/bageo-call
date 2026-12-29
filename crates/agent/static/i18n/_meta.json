@@ -523,11 +523,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "appt_confirm": {
-    "where": "an appointment card. English: Ask me first",
-    "who": "the owner",
-    "placeholders": []
-  },
   "appt_off": {
     "where": "an appointment card. English: Off",
     "who": "the owner",
@@ -3677,16 +3672,6 @@
   },
   "f_amb_level": {
     "where": "a label or sentence in the console. English: Background volume",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_appt_mode": {
-    "where": "a label or sentence in the console. English: Appointments",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "f_appt_mode_h": {
-    "where": "a label or sentence in the console. English: With “Ask me first”, decide under “To do” on the Calls page or in the notification.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9785,11 +9770,6 @@
     "who": "the owner",
     "placeholders": []
   },
-  "f_appt_cal_only": {
-    "where": "a label or sentence in the console. English: Calendar checking works only in the standalone phone app",
-    "who": "the owner",
-    "placeholders": []
-  },
   "tab_bookings": {
     "where": "Bookings tab of the phone app. English: Bookings",
     "who": "the owner",
@@ -10917,6 +10897,36 @@
   },
   "faq_why_range": {
     "where": "the phone question book. English: Out of range.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_pc_offline": {
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Open Bageo on the phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_pc_old": {
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Update Bageo on the phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_pc_need": {
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Allow calendar access on the phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_pc_readonly": {
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Read only. Allow calendar writing on the phone",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_pc_none": {
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Show a calendar in the phone's calendar app",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "appt_pc_err": {
+    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Can't read the calendar. Open Bageo on the phone",
     "who": "the owner",
     "placeholders": []
   }

@@ -648,10 +648,7 @@
     "sp_custom": "Another service",
     "f_cal_suggest": "Suggest calendar events",
     "f_cal_suggest_h": "When a call settles a date, the summary gets a calendar link.",
-    "f_appt_mode": "Appointments",
-    "f_appt_mode_h": "With “Ask me first”, decide under “To do” on the Calls page or in the notification.",
     "appt_off": "Off",
-    "appt_confirm": "Ask me first",
     "f_appt_sms": "Text the caller",
     "f_appt_sms_h": "Mobile numbers only. Off: the AI calls back.",
     "f_appt_reply": "Default reply",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "The chosen calendar is gone. Pick another",
     "appt_cal_err": "Couldn't read the calendar",
     "appt_cal_phone": "Set this on the phone",
-    "f_appt_cal_only": "Calendar checking works only in the standalone phone app",
     "tab_bookings": "Bookings",
     "bo_settings": "Booking settings",
     "bo_next_free": "Next open times",
@@ -2100,6 +2096,12 @@
     "faq_overwrite": "Overwrite",
     "faq_reason_edit": "Edit reason",
     "faq_why_long": "Too long. It was left out.",
-    "faq_why_range": "Out of range."
+    "faq_why_range": "Out of range.",
+    "appt_pc_offline": "Open Bageo on the phone",
+    "appt_pc_old": "Update Bageo on the phone",
+    "appt_pc_need": "Allow calendar access on the phone",
+    "appt_pc_readonly": "Read only. Allow calendar writing on the phone",
+    "appt_pc_none": "Show a calendar in the phone's calendar app",
+    "appt_pc_err": "Can't read the calendar. Open Bageo on the phone"
   }
 }

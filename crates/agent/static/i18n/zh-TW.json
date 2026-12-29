@@ -674,10 +674,7 @@
     "sp_custom": "其他服務",
     "f_cal_suggest": "建議行事曆活動",
     "f_cal_suggest_h": "電話裡約好日期時，摘要附上行事曆連結。",
-    "f_appt_mode": "行程預約",
-    "f_appt_mode_h": "選「先問我」後，到「通話」頁的「待處理事項」或通知裡決定。",
     "appt_off": "關閉",
-    "appt_confirm": "先問我",
     "f_appt_sms": "傳簡訊告訴對方",
     "f_appt_sms_h": "只能傳給手機號碼。關閉改由 AI 回電。",
     "f_appt_reply": "預設回覆方式",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "原本選的行事曆已移除，請重新選擇",
     "appt_cal_err": "讀不到行事曆",
     "appt_cal_phone": "請在手機上設定",
-    "f_appt_cal_only": "查手機行事曆只在手機獨立版有效",
     "tab_bookings": "預約",
     "bo_settings": "預約設定",
     "bo_next_free": "接下來可以約",
@@ -2100,6 +2096,12 @@
     "faq_overwrite": "覆蓋",
     "faq_reason_edit": "改原因",
     "faq_why_long": "太長，沒放進去。",
-    "faq_why_range": "超出範圍。"
+    "faq_why_range": "超出範圍。",
+    "appt_pc_offline": "手機沒連線，請打開手機上的 Bageo",
+    "appt_pc_old": "請更新手機上的 Bageo",
+    "appt_pc_need": "請在手機上允許行事曆權限",
+    "appt_pc_readonly": "只能查空檔，請在手機上允許寫入行事曆",
+    "appt_pc_none": "請在手機的行事曆 App 開啟顯示行事曆",
+    "appt_pc_err": "讀不到行事曆，請打開手機上的 Bageo"
   }
 }

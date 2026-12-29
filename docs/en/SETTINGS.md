@@ -162,11 +162,11 @@ After each call the AI writes a short summary. There is normally nothing else to
 |---|---|
 | Summary service | Uses your Gemini key by default. To use another service, choose Another service, then fill in the API address, the model, and the API key. Any service that speaks the OpenAI format works, for example `https://api.openai.com/v1`. |
 | Suggest calendar events | When a date was agreed on the call (a delivery, an appointment), the summary includes an Add to calendar link. |
-| Appointments | **Off** or **Ask me first**. With Ask me first, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app this is *Booking calls*, which can also *Check phone calendar* (see below). |
+| Appointments | **Off**, **Take a note and ask me** or **Check phone calendar** (see below). With the note, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app this is *Booking calls*. |
 | Text the caller | After you decide, the phone that took the call texts them (mobile numbers only). Off: the AI calls them back instead. |
 | Default reply | **Automatic (by number)**: a text to a mobile, an AI call-back to a landline. You can also choose Always a text, or Always an AI call-back. A number that cannot be called back (abroad, a toll-free number, and the like) and a hidden number are not told. |
 
-**Standalone phone app: check the phone calendar.** Under *Settings → Appointments & calendar*, set *Booking calls* to *Check phone calendar* and allow calendar access.
+**Check the phone calendar.** On the computer console, pick it under *Settings → Summary & calendar*, *Booking calls*; in the standalone phone app, under *Settings → Appointments & calendar*. The phone needs calendar access. With a computer, the phone must be connected, bookings go into its primary calendar, and when the AI cannot check, it takes a note and waits for you.
 
 | Setting | What it does |
 |---|---|
@@ -183,7 +183,7 @@ After each call the AI writes a short summary. There is normally nothing else to
 | How to tell the caller | Automatic (by number), Text, AI phone call, or Don't tell them. |
 | Text callers a reminder, How long before | Off by default; may cost money. Default 24 hours before (1 hour to 7 days); one that would fall between 9 pm and 8 am goes at 8 pm the evening before. |
 
-To stop using bookings, turn off *Bookings* under *Settings → Permissions & advanced*: the *Bookings* tab is hidden and the AI takes no appointments.
+To stop using bookings, turn off *Bookings*: on the computer console under *Settings → Summary & calendar*, in the standalone phone app under *Settings → Permissions & advanced*. The *Bookings* tab is hidden and the AI takes no appointments and does not check the calendar. Bookings already made and your rules are kept.
 
 ## Backup & restore
 
