@@ -5219,7 +5219,8 @@ pub(crate) fn universal_script(
         s.push_str(&format!("The introduction line above is written in English: say it in {}, not in English.\n", spoken.unwrap_or(lang.name_en())));
     }
     s.push_str("In your first turn, right after introducing yourself, say what you call for, with its day and time if the task has them, without stopping for them in between. If they cut in before you have said it, say the rest first in your next reply. A day or time the task gives is known: never say there is none or that you were not told it.\n");
-    s.push_str("Say everything in the everyday words of a local on the phone, never an English sentence translated word for word.\n");
+    s.push_str("Say everything in the everyday words of a local on the phone, never an English sentence translated word for word, and a time of day the way people there say it aloud, not as it is written.\n");
+    s.push_str("If they greet you or ask how you are, answer that briefly first. Do not say goodbye while they have not answered what you called for.\n");
     if b.authority.allow_voicemail {
         s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
     } else {
@@ -5231,14 +5232,14 @@ pub(crate) fn universal_script(
     s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
     s.push('\n');
     s.push_str(&clock_block(clock, "the person you call for"));
-    s.push_str(&matter_weekdays(&b));
+    s.push_str(&matter_weekdays(&b, clock));
     s
 }
 
 /// The weekday of each full date the call is about (in the task or a time
 /// limit), worked out here: left to the model, Monday 4 January 2027 was
 /// said as Sunday, and 30 December 2026 as Thursday.
-fn matter_weekdays(b: &universal::UniversalBrief) -> String {
+fn matter_weekdays(b: &universal::UniversalBrief, clock: &CallClock) -> String {
     let mut text = b.outbound_context().task;
     for l in &b.limits {
         if let universal::LimitRule::Time { local, window_end, .. } = &l.kind {
@@ -5258,8 +5259,17 @@ fn matter_weekdays(b: &universal::UniversalBrief) -> String {
     if dates.is_empty() {
         return String::new();
     }
-    let days: Vec<String> = dates.iter().map(|d| format!("{} is a {}", d.format("%Y-%m-%d"), d.format("%A"))).collect();
-    format!("\nDates in the matter: {}. Say each with exactly that weekday.", days.join(", "))
+    // A date weeks ahead was called "today" to the shop, which then offered
+    // today's times.
+    let today = clock.theirs.as_ref().map_or_else(|| clock.owner.date_naive(), |(t, _)| t.date_naive());
+    let days: Vec<String> = dates
+        .iter()
+        .map(|d| {
+            let mark = if clock.day_unknown || *d == today { "" } else { ", not today" };
+            format!("{} is a {}{mark}", d.format("%Y-%m-%d"), d.format("%A"))
+        })
+        .collect();
+    format!("\nDates in the matter: {}. Say each with exactly that weekday.", days.join("; "))
 }
 
 /// The country whose habits and clock a call follows: the SIM it dials
@@ -13814,9 +13824,12 @@ mod tests {
             kind: universal::LimitRule::Time { local: "2027-01-05T10:00".into(), tz: String::new(), window_end: String::new() },
             source: "16:00".into(),
         }];
-        let clock = CallClock::for_number("+201001234567", "eg");
+        let clock = CallClock::at(chrono::DateTime::parse_from_rfc3339("2026-12-30T10:00:00+02:00").unwrap(), None);
         let s = universal_script(&b, Lang::En, None, false, false, "Sam", &clock);
-        assert!(s.contains("2026-12-30 is a Wednesday, 2027-01-04 is a Monday, 2027-01-05 is a Tuesday."), "{s}");
+        assert!(s.contains("2026-12-30 is a Wednesday; 2027-01-04 is a Monday, not today; 2027-01-05 is a Tuesday, not today."), "{s}");
+        assert!(s.contains("a time of day the way people there say it aloud"), "{s}");
+        assert!(s.contains("Do not say goodbye while they have not answered"), "{s}");
+        assert!(b.six_sentence_prompt_block("Hi").contains("never tell the other side that nothing is placed before they themselves agree"));
         assert!(s.contains("say what you call for, with its day and time"), "{s}");
         assert!(s.contains("If they cut in before you have said it, say the rest first"), "{s}");
         assert!(!s.contains("written in English"), "{s}");
