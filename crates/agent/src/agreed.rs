@@ -1259,7 +1259,44 @@ const NOT_YET: &[&str] = &[
 ];
 const NOT_YET_GLUED: &[&str] = &["還沒", "還未", "尚未", "還不", "等他", "等王", "確認後", "確認之後", "まだ", "確認が取れ", "確認でき次第", "次第", "아직", "확인되면", "확인되는대로", "ยังไม่", "รอยืนยัน"];
 
+/// Said by the AI: we will be there for them. It says a time is set when the same
+/// sentence names that time.
+const AWAITS: &[&str] = &[
+    "we'll be waiting", "we will be waiting", "waiting for you", "we'll expect you", "we will expect you", "expecting you", "look forward to seeing you", "we'll see you", "see you at", "see you on",
+    "le esperamos", "la esperamos", "te esperamos", "los esperamos", "les esperamos", "le espero", "la espero", "te espero", "nos vemos", "on vous attend", "nous vous attendons", "je vous attends", "on t'attend", "on se voit",
+    "wir erwarten sie", "ich erwarte sie", "wir sehen uns", "wir freuen uns auf sie", "esperamos por você", "esperamos você", "esperamos o senhor", "esperamos a senhora", "aguardamos você", "aguardamos o senhor", "aguardamos a senhora", "te esperamos",
+    "chờ anh", "chờ chị", "chờ quý khách", "đợi anh", "đợi chị", "hẹn gặp", "kami tunggu", "saya tunggu", "ditunggu", "sampai jumpa", "ننتظرك", "ننتظركم", "في انتظارك", "نراك",
+];
+const AWAITS_GLUED: &[&str] = &[
+    "恭候", "等您", "等你", "期待您的光臨", "期待您的光临", "期待與您見面", "期待与您见面", "お待ちしております", "お待ちしています", "お待ちしてます", "お待ち申し上げ", "待っております", "待っています", "待ってます",
+    "お越しをお待ち", "기다리겠습니다", "기다리고있겠", "기다릴게요", "뵙겠습니다", "รอต้อนรับ", "แล้วพบกัน", "เจอกัน",
+];
+/// "Then": it is the time spoken of last that they will be there.
+const THEN: &[&str] = &[
+    "see you then", "see you there", "see you that day", "nos vemos entonces", "nos vemos ese día", "à ce moment-là", "on vous attend ce jour-là", "bis dahin", "dann sehen wir uns", "wir sehen uns dann",
+    "até lá", "nos vemos lá", "hẹn gặp lại lúc đó", "نراك حينها", "أراك وقتها",
+];
+const THEN_GLUED: &[&str] = &[
+    "到時見", "到时见", "到時候見", "到时候见", "屆時見", "届时见", "到時恭候", "到时恭候", "那天見", "那天见", "その時にお会い", "その時間にお待ち", "その日にお待ち", "当日お待ち", "当日をお待ち", "그때뵙", "그때봐요", "그날뵙",
+    "그시간에뵙", "그때기다리", "แล้วเจอกันวันนั้น",
+];
+/// What is waited for is word from them, not them.
+const WAITS_FOR_WORD: &[&str] = &[
+    "call", "reply", "answer", "hear from", "to hear", "confirmation", "respuesta", "llamada", "confirmación", "réponse", "appel", "nouvelles", "antwort", "anruf", "rückmeldung", "resposta", "retorno", "ligação", "confirmação", "phản hồi", "kabar", "konfirmasi", "تأكيد", "ردك", "اتصالك",
+];
+const WAITS_FOR_WORD_GLUED: &[&str] = &["消息", "回覆", "回复", "回電", "回电", "電話", "电话", "通知", "聯絡", "联系", "確認", "确认", "返事", "連絡", "回答", "연락", "답변", "답장", "전화", "확인"];
+/// Only if something comes to pass, or not at all.
+const PERHAPS: &[&str] = &["if", "hope", "hopefully", "si", "wenn", "falls", "caso", "nếu", "jika", "kalau", "إذا", "لو"];
+const PERHAPS_GLUED: &[&str] = &["如果", "若", "希望", "もし", "만약", "ถ้า"];
+const NOT_THERE: &[&str] = &["not", "can't", "cannot", "won't", "pas", "nicht", "não", "không", "tidak", "لا"];
+const NOT_THERE_GLUED: &[&str] = &["不能", "不會", "不会", "沒辦法", "没办法", "안 ", "ไม่"];
+
 struct Asked {
+    awaits: Lists,
+    then: Lists,
+    waits_for_word: Lists,
+    perhaps: Lists,
+    not_there: Lists,
     aside: Lists,
     of_others: Lists,
     unset: Lists,
@@ -1276,6 +1313,11 @@ struct Asked {
 }
 
 static ASKED: LazyLock<Asked> = LazyLock::new(|| Asked {
+    awaits: Lists::of(AWAITS, AWAITS_GLUED),
+    then: Lists::of(THEN, THEN_GLUED),
+    waits_for_word: Lists::of(WAITS_FOR_WORD, WAITS_FOR_WORD_GLUED),
+    perhaps: Lists::of(PERHAPS, PERHAPS_GLUED),
+    not_there: Lists::of(NOT_THERE, NOT_THERE_GLUED),
     aside: Lists::of(ASIDE, ASIDE_GLUED),
     of_others: Lists::of(OF_OTHERS, OF_OTHERS_GLUED),
     unset: Lists::of(UNSET, UNSET_GLUED),
@@ -1723,6 +1765,33 @@ pub enum Done {
     Set(NaiveDateTime),
 }
 
+/// `sentence` says they will be there for the caller at `at`. `before`: the talk up
+/// to it; `turn`: the AI's sentences of this turn up to and with it.
+fn awaits(before: &[Line], turn: &[&str], sentence: &str, at: NaiveDateTime) -> bool {
+    let clauses: Vec<&str> = clauses_of(sentence).filter(|c| !has(&ASKED.waits_for_word, c) && !has(&ASKED.not_there, c)).collect();
+    let then = clauses.iter().any(|c| has(&ASKED.then, c));
+    if !then && !clauses.iter().any(|c| has(&ASKED.awaits, c)) {
+        return false;
+    }
+    // "We will be waiting" is no "it will be".
+    let rest = sentence.to_lowercase().replace("will be waiting", "");
+    if has(&ASKED.perhaps, sentence) || has(&ASKED.not_yet, &rest) || has(&ASKED.with_owner, sentence) || speaks_of_another(sentence, at) {
+        return false;
+    }
+    // "11h30" and "11.30" are clock times too.
+    let mut clock: Vec<char> = sentence.chars().collect();
+    for i in 1..clock.len().saturating_sub(2) {
+        if matches!(clock[i], 'h' | '.') && clock[i - 1].is_ascii_digit() && clock[i + 1].is_ascii_digit() && clock[i + 2].is_ascii_digit() {
+            clock[i] = ':';
+        }
+    }
+    if crate::booking::names_time(&clock.into_iter().collect::<String>(), at) {
+        return true;
+    }
+    let spoken = turn.iter().rev().copied().chain(before.iter().rev().flat_map(|l| lines_of(&l.text).into_iter().rev()));
+    then && spoken.into_iter().find(|s| names_beyond(s, &[])).is_none_or(|s| !speaks_of_another(s, at))
+}
+
 /// The AI said last of all that it is done, and not that it is still to be.
 pub fn told_done(talk: &[Line], what: Done) -> bool {
     let [off, moved, set] = &ASKED.done;
@@ -1735,12 +1804,17 @@ pub fn told_done(talk: &[Line], what: Done) -> bool {
         }
     };
     let thai = |s: &str| s.chars().any(|c| matches!(c as u32, 0x0E00..=0x0E7F));
-    for l in talk.iter().rev().filter(|l| !l.caller) {
+    for (i, l) in talk.iter().enumerate().rev().filter(|(_, l)| !l.caller) {
         // Thai has spaces where others have full stops.
         let all = lines_of(&l.text).into_iter().flat_map(|s| if thai(s) { s.split_whitespace().collect() } else { vec![s] });
         let list: Vec<&str> = all.filter(|s| !is_question(s)).collect();
         if list.iter().any(|s| says(s) && !has(&ASKED.not_yet, s)) {
             return true;
+        }
+        if let Done::Set(at) | Done::Moved(at) = what {
+            if list.iter().enumerate().any(|(n, s)| awaits(&talk[..i], &list[..=n], s, at)) {
+                return true;
+            }
         }
         if list.iter().any(|s| has(&ASKED.not_yet, s) || has(&ASKED.with_owner, s)) {
             return false;
@@ -2292,6 +2366,36 @@ mod tests {
             if told_done(&talk(&[(true, "..."), (false, said), (true, "OK, bye.")]), what) != want {
                 wrong.push(format!("not {want}: {said}"));
             }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// "We will be expecting you" at that time says it is set; waiting for word does not.
+    #[test]
+    fn expecting_them_at_that_time_says_it_is_set() {
+        let at = at(7, 10).date().and_hms_opt(11, 30, 0).unwrap();
+        let mut wrong = Vec::new();
+        for (want, said) in [
+            (true, "とんでもございません。明日午前11時半にまたお待ちしております。失礼いたします。"),
+            (true, "では、当日お待ちしております。"), (true, "好的，那到時見，拜拜。"), (true, "好的，上午11點半恭候您。"), (true, "好的，上午11点半等您。"),
+            (true, "Great, we'll see you then. Bye!"), (true, "We will be waiting for you at 11:30 am."), (true, "Perfecto, le esperamos a las 11:30."), (true, "Très bien, on vous attend à 11h30."),
+            (true, "Gut, wir erwarten Sie um 11:30 Uhr."), (true, "네, 오전 11시 30분에 기다리겠습니다."), (true, "그럼 그때 뵙겠습니다."), (true, "Certo, esperamos por você às 11:30."), (true, "Até lá, tchau!"),
+            (true, "Vâng, em chờ anh lúc 11:30 sáng."), (true, "Baik, kami tunggu jam 11.30 pagi."),
+            (false, "ご連絡をお待ちしております。"), (false, "明日午前11時半にお電話をお待ちしております。"), (false, "少々お待ちください。"), (false, "またのご来店をお待ちしております。"), (false, "王の確認をお待ちください。"),
+            (false, "我等你的消息。"), (false, "請稍等。"), (false, "上午11點半再等您回覆。"), (false, "等主人確認後，上午11點半恭候您。"), (false, "如果他同意，我們到時見。"),
+            (false, "I'll be waiting for your call at 11:30 am."), (false, "If he says yes, we'll see you then."), (false, "Shall we see you at 11:30?"), (false, "Le esperamos a las 2 de la tarde."),
+            (false, "Nous attendons votre réponse à 11h30."), (false, "Wir erwarten Ihren Anruf um 11:30 Uhr."), (false, "오전 11시 30분에 연락 기다리겠습니다."), (false, "Aguardamos o seu retorno às 11:30."),
+        ] {
+            for what in [Done::Set(at), Done::Moved(at)] {
+                if told_done(&talk(&[(true, "..."), (false, said), (true, "OK, bye.")]), what) != want {
+                    wrong.push(format!("not {want}: {said}"));
+                }
+            }
+        }
+        // "Then" is the time spoken of last.
+        let other = talk(&[(false, "Your appointment stays at 2 pm."), (true, "OK."), (false, "See you then.")]);
+        if told_done(&other, Done::Moved(at)) {
+            wrong.push("then: another time".into());
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }

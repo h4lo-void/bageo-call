@@ -92,7 +92,7 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_ASKING_SHORT_ASSISTANT = "en/errands_asking_short_assistant";
     EN_ERRANDS_ASKING_SHORT_OWNER = "en/errands_asking_short_owner";
     /// The owner cannot answer: as their assistant, they could not be reached;
-    /// as the owner, it cannot decide just now.
+    /// as the owner, it stays as it is for now.
     EN_ERRANDS_UNREACHED_ASSISTANT = "en/errands_unreached_assistant";
     EN_ERRANDS_UNREACHED_OWNER = "en/errands_unreached_owner";
     /// What comes after the call, said to the other side: as the assistant,
@@ -7531,6 +7531,7 @@ async fn read_terms(r: &TermsRead<'_>, b: &mut universal::UniversalBrief, task: 
         } else {
             universal::apply_terms(b, &t, reviewed, public_given);
         }
+        b.agreed_words = t.agreed_words.clone();
         b.note_read(&b.task.clone());
     }
     for t in &of_heard {
