@@ -207,7 +207,7 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | POST | `/calls/api/tasks/{id}/ignore` | **不同意**。Body 和回應跟同意一樣。 |
 | GET | `/calls/api/tasks/{id}/event.ics` | 下載這一筆的行事曆檔。沒有預約回 404 `no_calendar`。通知裡的 `?k=` 只能開這一個檔。 |
 | POST | `/calls/api/appointments/{id}/retry-sms` | Body 空的、`{}`，或 `{"serial"}` 換一支手機。已送出或不能送回 409 `sms_not_retryable`。 |
-| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`。`calendar`：`ok`、`readonly`、`off`、`offline`、`no_permission`、`no_calendar`、`error`。每筆有 `id`、`start`、`end`、`title`、`name`、`number`、`state` 和可做的事 `can`。 |
+| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`。`calendar`：`ok`、`readonly`、`off`、`offline`、`no_permission`、`no_calendar`、`error`。每筆有 `id`、`start`、`end`、`title`、`name`、`number`、`state` 和可做的事 `can`。Bageo 裝在電腦時，預約在它自己的月曆裡：開著時 `calendar` 一律是 `ok`，關掉是 `off`，跟手機有沒有連線無關；`event_id` 是空的、`in_calendar` 是 `false`，`can` 裡的 `write_calendar` 和 `open_calendar` 一律是 `false`。 |
 | POST | `/calls/api/appointments/{id}/{action}` | `action`：`cancel`、`restore`、`move`、`write-calendar`、`notify`。Body（JSON）：`reply`、`force`、`start`（`move` 的新時間）、`way`（`notify`：`sms`、`call`、`none`）。回 `{ok, message, notice, booking}`；沒做成回 `{ok:false, code, message, booking}`：`not_found` 是 404，`bad_request` 是 400，其他（`conflict`、`already_decided`、`past`、`outside_rules`、`offline`、`no_permission`、`read_only`、`no_calendar`、`changed`、`gone`、`calendar_error`、`too_many`、`too_soon`）是 409。 |
 | GET | `/calls/api/booking/closures` | 臨時休息：`{ok, closures:[{id, from, to, pending}]}`，`pending` 是還沒取消的預約數。 |
 | POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`，日期 `YYYY-MM-DD`。`cancel:true` 會取消那幾天的預約並通知。回同上的清單；錯誤 400 `bad_date`、`too_many`。 |

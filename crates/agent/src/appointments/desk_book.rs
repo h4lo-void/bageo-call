@@ -1,0 +1,235 @@
+//! On a computer that phones are linked to, the calendar callers book in is Bageo's own:
+//! the bookings and holds of [`Desk`], shared by all phones, with no event and no phone
+//! behind them. What a call sets is on disk before its caller hears of it and stays there
+//! until it has its task, so a stop in the middle of a call loses nothing.
+
+use std::io;
+use std::path::PathBuf;
+
+use super::*;
+
+/// Beside the settings. Not in a backup: a name that starts with a dot never is.
+const FILE_NAME: &str = ".booking_calls.json";
+
+/// A time a call has set and that has no task yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct OnCall {
+    /// The call's record; empty: not known.
+    #[serde(default)]
+    call_id: String,
+    serial: String,
+    caller_id: String,
+    appointment: Appointment,
+}
+
+/// What is in [`FILE_NAME`].
+#[derive(Debug, Default)]
+pub(super) struct OnCalls {
+    file: Option<PathBuf>,
+    list: Vec<OnCall>,
+}
+
+/// Whose calendar callers book in: Bageo's own (`here`: a computer that phones are linked
+/// to), or that of the phone which takes the call (Bageo on the phone itself). It is decided
+/// by this alone. With its own, no phone's calendar is ever asked, whatever its app offers.
+pub fn keep_calendar_here(store: &TaskStore, control: &ControlRegistry, here: bool) {
+    control.leave_calendars(here);
+    let desk = store.desk();
+    desk.here.store(here, Ordering::SeqCst);
+    if here {
+        desk.read_on_calls(crate::closures::path(store.root()).with_file_name(FILE_NAME));
+    }
+}
+
+/// What the calendar a call of `serial` goes by lets it do.
+pub async fn calendar_of(store: &TaskStore, control: &ControlRegistry, serial: &str) -> Option<Capability> {
+    if store.desk().is_here() {
+        Some(Capability::ReadWrite)
+    } else {
+        control.calendar_capability(serial).await
+    }
+}
+
+impl Desk {
+    /// This is the calendar itself ([`keep_calendar_here`]).
+    pub fn is_here(&self) -> bool {
+        self.here.load(Ordering::SeqCst)
+    }
+
+    /// Everything that keeps a time from being booked but the days off: what is kept and
+    /// booked for callers.
+    pub(super) fn taken(&self, now: NaiveDateTime, except: &[String]) -> Vec<booking::Span> {
+        let k = self.kept();
+        let mut out = k.holds.spans_without(now, except);
+        out.extend(k.booked.iter().filter(|(tag, ..)| !except.contains(tag)).map(|(.., span)| *span));
+        out
+    }
+
+    fn on_calls(&self) -> std::sync::MutexGuard<'_, OnCalls> {
+        self.on_calls.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The times calls had set when the program stopped are nobody else's from the start.
+    fn read_on_calls(&self, file: PathBuf) {
+        let list: Vec<OnCall> = match std::fs::read(&file) {
+            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|e| {
+                warn!("the times set on calls do not read (line {})", e.line());
+                Vec::new()
+            }),
+            Err(e) => {
+                if e.kind() != io::ErrorKind::NotFound {
+                    warn!("the times set on calls not read: {e}");
+                }
+                Vec::new()
+            }
+        };
+        list.iter().for_each(|e| self.keep_on_call(e));
+        *self.on_calls() = OnCalls { file: Some(file), list };
+    }
+
+    /// The time of `e` is taken, unless its task says so already.
+    fn keep_on_call(&self, e: &OnCall) {
+        let a = &e.appointment;
+        let had = self.kept().tasks.contains(&a.tag);
+        let Some(span) = a.here_span().filter(|_| !had) else { return };
+        let region = a.sim_country.clone().or_else(|| crate::phone_region::last_sim(&e.serial)).or_else(|| self.home());
+        let number = booking::number_key(&e.caller_id, region.as_deref());
+        if a.status == BOOKED {
+            self.booked(&a.tag, number, span);
+        } else if let Some(until) = parse_local(&a.hold_until) {
+            self.hold(Hold { tag: a.tag.clone(), number, span, until }, local_now());
+        }
+    }
+
+    /// `task` could not be written: what its call had set stands as before.
+    pub fn has_no_task(&self, task: &TaskRecord) {
+        self.forget(task);
+        let tag = task.appointment.as_ref().map(|a| a.tag.as_str()).unwrap_or_default();
+        let left = self.on_calls().list.iter().find(|e| e.appointment.tag == tag).cloned();
+        if let Some(e) = left {
+            self.keep_on_call(&e);
+        }
+    }
+
+    /// Nothing changes unless it is on disk.
+    fn change_on_calls(&self, change: impl FnOnce(&mut Vec<OnCall>)) -> io::Result<()> {
+        let mut all = self.on_calls();
+        let mut list = all.list.clone();
+        change(&mut list);
+        if list == all.list {
+            return Ok(());
+        }
+        let file = all.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        if list.is_empty() {
+            std::fs::remove_file(file).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+        } else {
+            crate::private_file::write_atomic(file, &file.with_extension("json.tmp"), &serde_json::to_vec(&list)?)?;
+        }
+        all.list = list;
+        Ok(())
+    }
+
+    fn write_down(&self, entry: OnCall) -> io::Result<()> {
+        self.change_on_calls(|list| {
+            list.retain(|e| e.appointment.tag != entry.appointment.tag);
+            list.push(entry);
+        })
+    }
+
+    /// `tag` is no longer only a call's: it has its task, or stands for nothing.
+    pub(super) fn strike(&self, tag: &str) {
+        if self.is_written_down(tag) {
+            if let Err(e) = self.change_on_calls(|list| list.retain(|e| e.appointment.tag != tag)) {
+                warn!("a time set on a call is still noted as one: {e}");
+            }
+        }
+    }
+
+    pub(super) fn is_written_down(&self, tag: &str) -> bool {
+        self.on_calls().list.iter().any(|e| e.appointment.tag == tag)
+    }
+
+    /// `task` is on disk.
+    pub fn has_task(&self, task: &TaskRecord) {
+        if let Some(a) = task.appointment.as_ref().filter(|a| !a.tag.is_empty()) {
+            self.strike(&a.tag);
+        }
+    }
+
+    /// The call that set `a` is gone, and nobody has seen to that time: it stays as it is,
+    /// and gets its task ([`tasks_left_by_calls`]).
+    pub(super) fn outlives_call(&self, a: &Appointment, seen_to: bool) -> bool {
+        self.is_here() && (a.status == BOOKED || !seen_to) && self.is_written_down(&a.tag)
+    }
+}
+
+impl ApptSession {
+    /// Keep `appt` on disk before its caller is told that it is set. Err: it is not, so it
+    /// does not count as set.
+    pub(super) fn write_down(&self, cal: &CallCalendar, appt: &Appointment) -> std::result::Result<(), CalendarError> {
+        let entry = {
+            let b = self.book.book();
+            let appointment = Appointment { sim_country: b.sim_country.clone(), sim_sub_id: b.sim_sub_id, ..appt.clone() };
+            OnCall { call_id: b.record_id.clone(), serial: cal.serial.clone(), caller_id: self.caller_id.clone(), appointment }
+        };
+        cal.desk.write_down(entry).map_err(|e| {
+            warn!("appointment not saved: {e}");
+            CalendarError::ProviderError
+        })
+    }
+
+    /// The same for a time that is only kept, once its caller has said yes to it.
+    pub(super) fn write_down_hold(&self, cal: &CallCalendar, appt: &Appointment) {
+        if cal.desk.is_here() && !appt.time_unconfirmed && !appt.hold_until.is_empty() {
+            // It is kept all the same while the program runs.
+            let _ = self.write_down(cal, appt);
+        }
+    }
+
+    /// What the caller has told since of the times written down goes with them.
+    pub(super) fn write_down_news(&self, cal: &CallCalendar) {
+        let written: Vec<Appointment> = cal.desk.on_calls().list.iter().map(|e| e.appointment.clone()).collect();
+        let said = |a: &Appointment| (a.title.clone(), a.caller_name.clone(), a.details.clone());
+        let news: Vec<Appointment> = {
+            let b = self.book.book();
+            let old = |a: &Appointment| written.iter().find(|w| w.tag == a.tag).is_some_and(|w| said(w) != said(a));
+            b.slots.iter().map(|s| &s.appt).filter(|a| old(a)).cloned().collect()
+        };
+        for a in &news {
+            let _ = self.write_down(cal, a);
+        }
+    }
+}
+
+/// The times set on calls that are over without anybody having seen to them get their
+/// tasks: the program was stopped in the middle, or the task could not be written then.
+/// Returned are the ones the owner is still to be told of; what an interrupted call left
+/// is told with that call.
+pub async fn tasks_left_by_calls(store: &TaskStore, calls: &CallStore) -> Vec<TaskRecord> {
+    let desk = store.desk();
+    if !desk.is_here() || desk.on_calls().list.is_empty() {
+        return Vec::new();
+    }
+    let _turn = desk.turn.lock().await;
+    let all = desk.on_calls().list.clone();
+    let mut out = Vec::new();
+    for e in all {
+        let a = &e.appointment;
+        if desk.call_of(&a.tag).is_some() {
+            continue;
+        }
+        let has_task = store.list(0).await.iter().any(|t| t.appointment.as_ref().is_some_and(|b| b.tag == a.tag));
+        if has_task || desk.is_void(&a.tag) {
+            desk.strike(&a.tag);
+            continue;
+        }
+        let Some(task) = create_for(store, &e.call_id, &e.serial, &e.caller_id, a).await else {
+            continue;
+        };
+        info!("appointment of a call nobody saw to the end of kept task_id={} status={}", task.id, a.status);
+        if !calls.agreed_before_stop(&e.call_id, a).await {
+            out.push(task);
+        }
+    }
+    out
+}

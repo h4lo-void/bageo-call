@@ -337,6 +337,8 @@ pub struct ControlRegistry {
     sms_reports: Arc<Mutex<Recent<SmsReport>>>,
     /// What each phone's app may do with its calendar (`calendar` in hello and status).
     calendar_caps: Arc<Mutex<HashMap<String, Capability>>>,
+    /// No phone is asked about its calendar ([`Self::leave_calendars`]).
+    calendars_left: Arc<std::sync::atomic::AtomicBool>,
     calendar_waiters: Arc<Mutex<CalendarWaiters>>,
     /// Recent calendar writes by request id. Locked after `calendar_waiters`.
     calendar_writes: Arc<Mutex<Recent<CalendarWrite>>>,
@@ -576,9 +578,22 @@ impl ControlRegistry {
         };
     }
 
+    /// Leave the phones' calendars alone, whatever their apps can do: Bageo keeps its own
+    /// ([`crate::appointments::keep_calendar_here`]).
+    pub fn leave_calendars(&self, leave: bool) {
+        self.calendars_left.store(leave, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn leaves_calendars(&self) -> bool {
+        self.calendars_left.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// What the phone connected for `serial` may do with its calendar; None =
     /// not connected, connection not checked, or an app without the calendar.
     pub async fn calendar_capability(&self, serial: &str) -> Option<Capability> {
+        if self.leaves_calendars() {
+            return None;
+        }
         let picked = {
             let clients = self.clients.lock().await;
             let untrusted = self.untrusted.lock().await;
@@ -624,6 +639,9 @@ impl ControlRegistry {
             info!(op = op.as_str(), id, ms = started.elapsed().as_millis() as u64, error = e.code(), "calendar_request failed");
             e
         };
+        if self.leaves_calendars() {
+            return Err(CalendarError::Unsupported);
+        }
         let picked = {
             let clients = self.clients.lock().await;
             let untrusted = self.untrusted.lock().await;
