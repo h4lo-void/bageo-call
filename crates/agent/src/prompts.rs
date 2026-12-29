@@ -275,6 +275,29 @@ crate::prompt_book::prompt_texts! {
     EN_SHOP_OWNER_NAMES = "en/shop_owner_names";
     ZH_SHOP_GUARD_SWAPS = "zh-TW/shop_guard_swaps";
     EN_SHOP_GUARD_SWAPS = "en/shop_guard_swaps";
+    /// Shop mode, a number on the Stall list: who answers, without claiming or
+    /// denying the owner, and without telling the caller that rule.
+    ZH_SHOP_STALL_WHO = "zh-TW/shop_stall_who";
+    EN_SHOP_STALL_WHO = "en/shop_stall_who";
+    JA_SHOP_STALL_WHO = "ja/shop_stall_who";
+    KO_SHOP_STALL_WHO = "ko/shop_stall_who";
+    ES_SHOP_STALL_WHO = "es/shop_stall_who";
+    FR_SHOP_STALL_WHO = "fr/shop_stall_who";
+    DE_SHOP_STALL_WHO = "de/shop_stall_who";
+    PT_SHOP_STALL_WHO = "pt/shop_stall_who";
+    /// Shop mode: a sales call is an ordinary call. Shorter than the sentence it
+    /// replaces, so the prompt stays within its ceiling.
+    ZH_SHOP_SALES_NOTE = "zh-TW/shop_sales_note";
+    EN_SHOP_SALES_NOTE = "en/shop_sales_note";
+    JA_SHOP_SALES_NOTE = "ja/shop_sales_note";
+    KO_SHOP_SALES_NOTE = "ko/shop_sales_note";
+    ES_SHOP_SALES_NOTE = "es/shop_sales_note";
+    FR_SHOP_SALES_NOTE = "fr/shop_sales_note";
+    DE_SHOP_SALES_NOTE = "de/shop_sales_note";
+    PT_SHOP_SALES_NOTE = "pt/shop_sales_note";
+    /// A name that is also in the shop's name is said as part of that name.
+    ZH_SHOP_NAME_SAID = "zh-TW/shop_name_said";
+    EN_SHOP_NAME_SAID = "en/shop_name_said";
     /// "Things people ask" ([with_faq]): the locked words around the owner's
     /// data, the line when not all of it fit, and the hard line's address
     /// exception ([with_faq_address]).
@@ -2202,17 +2225,112 @@ pub fn caller_owner(lang: Lang, shop: bool, owner: &str) -> &str {
 /// The one place a shop's prompt has the owner's names, so that a caller asking
 /// for them by name is understood. Unchanged with no name and no alias set.
 pub fn with_shop_owner_names(prompt: &str, lang: Lang, owner: &str, aliases: &[String]) -> String {
+    with_shop_owner_names_for(prompt, lang, owner, aliases, "")
+}
+
+/// [with_shop_owner_names]. `shop` is the shop's name as it is said. A name that
+/// is in that name is still not confirmed as the owner's, and the shop's name
+/// is said as written.
+pub fn with_shop_owner_names_for(prompt: &str, lang: Lang, owner: &str, aliases: &[String], shop: &str) -> String {
     let all: Vec<String> = std::iter::once(owner.to_string()).chain(aliases.iter().cloned()).filter(|n| !prompt_name(n).is_empty()).collect();
     let names = alias_list(lang, "", &all);
     if names.is_empty() {
         return prompt.to_string();
     }
-    let block = if zh_ins(lang) {
+    let mut block = if zh_ins(lang) {
         crate::prompt_book::fill_in(&zh_text(lang, ZH_SHOP_OWNER_NAMES.get().to_string()), &[("names", &names)])
     } else {
         EN_SHOP_OWNER_NAMES.fill(&[("names", &names)])
     };
+    if shop_name_has_owner(shop, &all) {
+        let said = if zh_ins(lang) {
+            zh_text(lang, ZH_SHOP_NAME_SAID.get().to_string())
+        } else {
+            EN_SHOP_NAME_SAID.get().to_string()
+        };
+        block.push_str(&said);
+    }
     insert_before_guard(prompt, lang, &block)
+}
+
+/// `shop` contains one of `names` (a Latin name matches ignoring case).
+fn shop_name_has_owner(shop: &str, names: &[String]) -> bool {
+    let shop_l = shop.to_lowercase();
+    names.iter().any(|n| {
+        let n = prompt_name(n);
+        !n.is_empty() && (shop.contains(&n) || shop_l.contains(&n.to_lowercase()))
+    })
+}
+
+fn shop_lang_text(lang: Lang, zh: &Text, en: &Text, ja: &Text, ko: &Text, es: &Text, fr: &Text, de: &Text, pt: &Text) -> String {
+    match lang {
+        Lang::ZhTw | Lang::ZhCn => zh_text(lang, zh.get().to_string()),
+        Lang::Ja => ja.get().to_string(),
+        Lang::Ko => ko.get().to_string(),
+        Lang::Es => es.get().to_string(),
+        Lang::Fr => fr.get().to_string(),
+        Lang::De => de.get().to_string(),
+        Lang::Pt => pt.get().to_string(),
+        _ => en.get().to_string(),
+    }
+}
+
+/// Who answers a shop's stall-list call: no name, neither yes nor no, and that
+/// rule is not said out loud.
+pub fn shop_stall_who(lang: Lang) -> String {
+    shop_lang_text(
+        lang,
+        &ZH_SHOP_STALL_WHO,
+        &EN_SHOP_STALL_WHO,
+        &JA_SHOP_STALL_WHO,
+        &KO_SHOP_STALL_WHO,
+        &ES_SHOP_STALL_WHO,
+        &FR_SHOP_STALL_WHO,
+        &DE_SHOP_STALL_WHO,
+        &PT_SHOP_STALL_WHO,
+    )
+}
+
+/// A sales call on a shop's line: an ordinary call, unanswered points noted.
+pub fn shop_sales_note(lang: Lang) -> String {
+    shop_lang_text(
+        lang,
+        &ZH_SHOP_SALES_NOTE,
+        &EN_SHOP_SALES_NOTE,
+        &JA_SHOP_SALES_NOTE,
+        &KO_SHOP_SALES_NOTE,
+        &ES_SHOP_SALES_NOTE,
+        &FR_SHOP_SALES_NOTE,
+        &DE_SHOP_SALES_NOTE,
+        &PT_SHOP_SALES_NOTE,
+    )
+}
+
+/// `prompt` of a shop's stall-list call: the who-you-are paragraph no longer
+/// says the speaker is the owner, or is not. Unchanged when that paragraph is
+/// not there.
+pub fn with_shop_stall_who(prompt: &str, lang: Lang) -> String {
+    let head = if lang == Lang::ZhCn {
+        "【你是谁】"
+    } else if lang.is_zh() {
+        "【你是誰】"
+    } else {
+        "[Who you are]"
+    };
+    let Some(from) = prompt.find(head) else {
+        return prompt.to_string();
+    };
+    let end = prompt[from..].find("\n\n").map(|i| from + i).unwrap_or(prompt.len());
+    format!("{}{}{}", &prompt[..from], shop_stall_who(lang), &prompt[end..])
+}
+
+/// `prompt` of a shop's call that is not being stalled: the sentence that says
+/// to turn a sales call away is a note to treat it as an ordinary call. Money,
+/// a transfer, personal details and a code stay where they are.
+pub fn without_shop_sales_reject(prompt: &str, lang: Lang) -> String {
+    let p = pack(lang);
+    let note = shop_sales_note(lang);
+    prompt.replace(p.sales_reject_default.as_str(), &note).replace(p.sales_reject_line.as_str(), &note)
 }
 
 /// The owner's name in prompts; the language's stand-in when none is set.
