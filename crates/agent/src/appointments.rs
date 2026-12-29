@@ -63,10 +63,15 @@ use crate::phone_calendar::{
 use crate::settings_store::RuntimeSettings;
 use crate::tasks::{ReplyMethod, TaskIntent, TaskPatch, TaskRecord, TaskStatus, TaskStore};
 
+mod said_day;
+
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
     /// The `period` parameter of both functions.
     PERIOD_HELP = "en/appointments_period_help";
+    /// The `day_said` parameter, and the answer when the date is not that day.
+    EN_APPOINTMENTS_DAY_SAID_HELP = "en/appointments_day_said_help";
+    EN_APPOINTMENTS_DAY_MISMATCH_HINT = "en/appointments_day_mismatch_hint";
     /// The `confirmed_by_caller` parameter of propose_appointment.
     READ_BACK_HELP = "en/appointments_read_back_help";
     JA_APPOINTMENTS_PROMPT_BLOCK = "ja/appointments_prompt_block";
@@ -2713,6 +2718,9 @@ struct Book {
     follows_changes: bool,
     /// The caller's words, turn by turn.
     words: Vec<Turn>,
+    /// Dates sent for another day than the caller had named, with [`Talk::ai`] when the
+    /// model was told so first ([`ApptSession::wrong_day`]).
+    day_asked: HashMap<chrono::NaiveDate, u64>,
     /// Beside `asked`: in which turn of the caller's a time was last put to them,
     /// a time asked back after one that was only told ([`put_in`]).
     put_to: HashMap<String, u64>,
@@ -2757,8 +2765,9 @@ fn put_in(talk: &Talk, asked_back: bool) -> u64 {
 /// What the caller said in one turn.
 #[derive(Debug)]
 struct Turn {
-    /// [`Talk::caller`] when it began.
+    /// [`Talk::caller`] when it began, and the moment.
     caller: u64,
+    at: tokio::time::Instant,
     /// The words as they last came in, and all of them so far.
     text: String,
     said: String,
@@ -3417,7 +3426,7 @@ impl Book {
             }
             None => {
                 let ai = talk.ai_at_caller;
-                self.words.push(Turn { caller: talk.caller, text: text.to_string(), said: text.to_string(), pieces: vec![Piece { from: unworded.unwrap_or(ai).min(ai), ai, end: text.len() }] });
+                self.words.push(Turn { caller: talk.caller, at: tokio::time::Instant::now(), text: text.to_string(), said: text.to_string(), pieces: vec![Piece { from: unworded.unwrap_or(ai).min(ai), ai, end: text.len() }] });
             }
         }
         if let Some(t) = self.words.last_mut().filter(|t| t.said.len() > TURN_MAX) {
@@ -4145,6 +4154,58 @@ impl CallAppointments {
         self.lines().iter().all(|l| crate::agreed::cancel_agreed(l, at, theirs, lang))
     }
 
+    /// The caller has just spoken, and their words are not written down yet.
+    fn words_on_their_way(&self, talk: &Talk) -> bool {
+        self.transcript.get().is_some() && talk.ai == talk.ai_at_caller && self.lines()[0].last().is_some_and(|l| !l.caller)
+    }
+
+    /// Waits a moment for them.
+    async fn words_are_in(&self, talk: &Talk) {
+        let until = tokio::time::Instant::now() + WORDS_WAIT;
+        while self.words_on_their_way(talk) && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The day the caller named last, when they counted it from the day they said it on
+    /// ("tomorrow") and did not turn it down: how many days on, the date, and the turn.
+    fn day_counted(&self, start: NaiveDateTime, now: NaiveDateTime) -> Option<(i64, chrono::NaiveDate, u64)> {
+        let b = self.book();
+        b.words.iter().rev().find_map(|t| {
+            let said_on = (now - Span::from_std(t.at.elapsed()).unwrap_or_default()).date();
+            let (days, day) = match said_day::day_in(&t.said, said_on) {
+                said_day::Said::Nothing => return None,
+                said_day::Said::Otherwise => return Some(None),
+                said_day::Said::Counted(days, day) => (days, day),
+            };
+            // Whatever the hour: "tomorrow at ten" does not turn tomorrow at nine down.
+            let hours: Vec<NaiveDateTime> = (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).chain([day.and_time(start.time())]).collect();
+            let clauses = || t.said.split(['.', '!', '?', '。', '！', '？', '؟', ',', '，', '、', '،', '\n']).filter(|c| matches!(said_day::day_in(c, said_on), said_day::Said::Counted(..)));
+            let refused = clauses().next().is_some() && clauses().all(|c| hours.iter().all(|at| crate::agreed::refuses(&[c], *at, &[], b.talk.lang)));
+            Some((!refused).then_some((days, day, t.caller)))
+        })?
+    }
+
+    /// After the caller had named `right` in their turn `turn` the two of them went over
+    /// to `sent`: a function offered it since, the AI called it by its own word ("today
+    /// at three?"), or they were asked about it and answered. Never to today by that
+    /// last alone: that is what "tomorrow" is mistaken for.
+    fn went_over_to(&self, sent: chrono::NaiveDate, right: chrono::NaiveDate, turn: u64, now: NaiveDateTime, talk: &Talk) -> bool {
+        let offered = |b: &Book| b.put_to.iter().any(|(start, at)| *at >= turn * 2 && parse_local(start).is_some_and(|t| t.date() == sent));
+        if offered(&self.book()) {
+            return true;
+        }
+        let lines = lines_of_call(&self.text());
+        let today = now.date();
+        let since = lines.iter().rev().take_while(|l| !l.caller || said_day::day_in(&l.text, today) == said_day::Said::Nothing).filter(|l| !l.caller);
+        // "Tomorrow won't do. Today at three?": the last sentence with a day in it.
+        let named = since.flat_map(|l| l.text.rsplit(['.', '!', '?', '。', '！', '？', '؟'])).find_map(|s| [sent, right].into_iter().find(|day| said_day::names_as(s, *day, today)));
+        if let Some(day) = named {
+            return day == sent;
+        }
+        sent != today && self.book().day_asked.get(&sent).is_some_and(|ai| talk.answered_since(*ai))
+    }
+
     /// `said`, once the words of a caller who has just answered are there.
     async fn settled_in_words(&self, talk: &Talk, said: impl Fn() -> bool) -> bool {
         let until = tokio::time::Instant::now() + WORDS_WAIT;
@@ -4152,8 +4213,7 @@ impl CallAppointments {
             if said() {
                 return true;
             }
-            let on_their_way = self.transcript.get().is_some() && talk.ai == talk.ai_at_caller && self.lines()[0].last().is_some_and(|l| !l.caller);
-            if !on_their_way || tokio::time::Instant::now() >= until {
+            if !self.words_on_their_way(talk) || tokio::time::Instant::now() >= until {
                 return false;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -4737,6 +4797,7 @@ impl CallAppointments {
         b.put_to.extend(new.put_to);
         b.left_open.extend(new.left_open);
         b.words.extend(new.words);
+        b.day_asked.extend(new.day_asked);
         b.doubted.extend(new.doubted);
         b.agreed = new.agreed.or(b.agreed.take());
         b.looked.extend(new.looked);
@@ -5885,6 +5946,7 @@ pub fn tool_declarations(non_blocking: bool, explicit_blocking: bool) -> Value {
                     "properties": {
                         "start": { "type": "STRING", "description": "Local start time, YYYY-MM-DDTHH:MM." },
                         "weekday": { "type": "STRING", "description": EN_APPOINTMENTS_TOOL_DECLARATIONS_2.get() },
+                        "day_said": day_said(),
                         "end": { "type": "STRING", "description": EN_APPOINTMENTS_TOOL_DECLARATIONS_3.get() },
                         "period": { "type": "STRING", "description": PERIOD_HELP.get() }
                     },
@@ -5899,6 +5961,7 @@ pub fn tool_declarations(non_blocking: bool, explicit_blocking: bool) -> Value {
                     "properties": {
                         "start": { "type": "STRING", "description": "Local start time, YYYY-MM-DDTHH:MM." },
                         "weekday": { "type": "STRING", "description": EN_APPOINTMENTS_TOOL_DECLARATIONS_5.get() },
+                        "day_said": day_said(),
                         "end": { "type": "STRING", "description": EN_APPOINTMENTS_TOOL_DECLARATIONS_6.get() },
                         "period": { "type": "STRING", "description": PERIOD_HELP.get() },
                         "title": { "type": "STRING", "description": "What it is about, a few words." },
@@ -5921,6 +5984,13 @@ pub fn tool_declarations(non_blocking: bool, explicit_blocking: bool) -> Value {
     decl
 }
 
+/// How the caller named the day: what counts it out is the program
+/// ([`ApptSession::wrong_day`]), whatever the language.
+fn day_said() -> Value {
+    let values: Vec<&str> = said_day::VALUES.iter().map(|(v, _)| *v).chain([said_day::OTHER]).collect();
+    json!({ "type": "STRING", "enum": values, "description": EN_APPOINTMENTS_DAY_SAID_HELP.get() })
+}
+
 /// [`tool_declarations`] of a call that looks at the calendar. Both functions
 /// are waited for: what the caller is told depends on the answer. `moves_earlier`
 /// is there for every caller, so that it does not say who has one.
@@ -5936,10 +6006,12 @@ fn calendar_tool_declarations(explicit_blocking: bool) -> Value {
                         "start": { "type": "STRING", "description": "Local start time, YYYY-MM-DDTHH:MM." },
                         "date": { "type": "STRING", "description": EN_APPOINTMENTS_CAL_CHECK_DATE.get() },
                         "weekday": { "type": "STRING", "description": EN_APPOINTMENTS_TOOL_DECLARATIONS_2.get() },
+                        "day_said": day_said(),
                         "period": { "type": "STRING", "description": PERIOD_HELP.get() },
                         "replaces_previous": { "type": "BOOLEAN", "description": EN_APPOINTMENTS_CAL_CHECK_REPLACES.get() },
                         "moves_earlier": { "type": "BOOLEAN", "description": EN_APPOINTMENTS_CAL_CHANGE_MOVES_EARLIER.get() }
-                    }
+                    },
+                    "required": ["day_said"]
                 }
             },
             {
@@ -5950,6 +6022,7 @@ fn calendar_tool_declarations(explicit_blocking: bool) -> Value {
                     "properties": {
                         "start": { "type": "STRING", "description": "Local start time, YYYY-MM-DDTHH:MM." },
                         "weekday": { "type": "STRING", "description": EN_APPOINTMENTS_TOOL_DECLARATIONS_5.get() },
+                        "day_said": day_said(),
                         "period": { "type": "STRING", "description": PERIOD_HELP.get() },
                         "title": { "type": "STRING", "description": "What it is about, a few words." },
                         "caller_name": { "type": "STRING", "description": EN_APPOINTMENTS_TOOL_DECLARATIONS_7.get() },
@@ -5958,7 +6031,7 @@ fn calendar_tool_declarations(explicit_blocking: bool) -> Value {
                         "confirmed_by_caller": { "type": "BOOLEAN", "description": EN_APPOINTMENTS_CAL_CONFIRMED_HELP.get() },
                         "withdraw": { "type": "BOOLEAN", "description": EN_APPOINTMENTS_CAL_WITHDRAW.get() }
                     },
-                    "required": ["start", "title", "moves_earlier", "confirmed_by_caller"]
+                    "required": ["start", "day_said", "title", "moves_earlier", "confirmed_by_caller"]
                 }
             }
         ]
@@ -5985,6 +6058,7 @@ fn manage_declaration(explicit_blocking: bool) -> Value {
                 "time": { "type": "STRING", "description": EN_APPOINTMENTS_CAL_CHANGE_TIME.get() },
                 "name": { "type": "STRING", "description": EN_APPOINTMENTS_CAL_CHANGE_NAME.get() },
                 "new_start": { "type": "STRING", "description": EN_APPOINTMENTS_CAL_CHANGE_NEW_START.get() },
+                "day_said": day_said(),
                 "period": { "type": "STRING", "description": EN_APPOINTMENTS_CAL_CHANGE_PERIOD.get() },
                 "confirmed_by_caller": { "type": "BOOLEAN", "description": EN_APPOINTMENTS_CAL_CHANGE_CONFIRMED.get() },
                 "note": { "type": "STRING", "description": EN_APPOINTMENTS_CAL_CHANGE_NOTE.get() }
@@ -7026,7 +7100,12 @@ impl ApptSession {
     pub async fn run_tool_unless(&self, call: &ToolCall, dropped: &AtomicBool, talk: &Talk) -> Value {
         let talk = talk.on_from(&self.book.book().talk_before);
         let mut response = self.answer_tool(call, dropped, &talk).await;
-        response["now"] = json!(clock_stamp(self.now().naive_local()));
+        let now = self.now().naive_local();
+        response["now"] = json!(clock_stamp(now));
+        let on = response["start"].as_str().and_then(parse_local);
+        if let Some(day) = on.and_then(|t| said_day::in_words((t.date() - now.date()).num_days())) {
+            response["day"] = json!(day);
+        }
         response
     }
 
@@ -7100,7 +7179,7 @@ impl ApptSession {
             Ok(w) => w,
             Err(why) => return bad_time(why, now),
         };
-        if let Some(e) = weekday_mismatch_at(args, start, now) {
+        if let Some(e) = weekday_mismatch_at(args, start, now).or_else(|| self.day_not_told(args, start, now)) {
             return e;
         }
         unavailable()
@@ -7119,7 +7198,7 @@ impl ApptSession {
             Ok(w) => w,
             Err(why) => return bad_time(why, now),
         };
-        if let Some(e) = weekday_mismatch_at(args, start, now) {
+        if let Some(e) = weekday_mismatch_at(args, start, now).or_else(|| self.day_not_told(args, start, now)) {
             return e;
         }
         if self.book.is_discarded() {
@@ -7229,7 +7308,50 @@ impl ApptSession {
         pending
     }
 
+    /// The day the model says the caller named (`day_said`) is not the date it sent.
+    fn day_not_told(&self, args: &Value, start: NaiveDateTime, now: NaiveDateTime) -> Option<Value> {
+        let told = args.get("day_said").and_then(Value::as_str)?;
+        let (days, dates) = said_day::dates_of(told, now, self.book.book().began)?;
+        (!dates.contains(&start.date())).then(|| day_mismatch(days, dates[0], start, now))
+    }
+
     // ----- a call that looks at the phone's calendar
+
+    /// The caller said "tomorrow", and the model sent another date for it: it counts
+    /// from the UTC day now and then. By the caller's own words where they are
+    /// understood, else by what the model says they said. Nothing is looked up or set
+    /// for that date. One the two of them went over to since is no mistake.
+    async fn wrong_day(&self, cal: &CallCalendar, args: &Value, start: NaiveDateTime, now: NaiveDateTime, dropped: &AtomicBool, talk: &Talk) -> Option<Value> {
+        self.book.words_are_in(talk).await;
+        let Some((days, right, turn)) = self.book.day_counted(start, now) else {
+            return self.day_not_told(args, start, now);
+        };
+        let sent = start.date();
+        if right == sent {
+            return None;
+        }
+        // "My appointment tomorrow, could it be on Thursday": the day of the one they have.
+        if self.is_day_of_theirs(cal, args, right, now).await || self.book.went_over_to(sent, right, turn, now, talk) {
+            return self.day_not_told(args, start, now);
+        }
+        if !dropped.load(Ordering::SeqCst) {
+            self.book.book().day_asked.entry(sent).or_insert(talk.ai);
+        }
+        info!("appointment date {sent} sent back: the caller named {right}");
+        Some(day_mismatch(days, right, start, now))
+    }
+
+    /// The caller has an appointment on `day` that they want at another time.
+    async fn is_day_of_theirs(&self, cal: &CallCalendar, args: &Value, day: chrono::NaiveDate, now: NaiveDateTime) -> bool {
+        let moves = args.get("new_start").is_some() || args.get("moves_earlier").and_then(Value::as_bool) == Some(true) || {
+            let b = self.book.book();
+            b.changes.moving || b.words.iter().any(|t| booking::speaks_of_moving(&t.said) || asks_to_move(&t.said))
+        };
+        let Some(number) = self.number(cal).filter(|_| moves) else {
+            return false;
+        };
+        prior_bookings(&cal.store, &number, now).await.iter().any(|p| parse_local(&p.appt.start).is_some_and(|t| t.date() == day))
+    }
 
     /// The caller's country for a number without a country code: the SIM that
     /// took the call, as [`caller_region`] reads it later.
@@ -7351,6 +7473,11 @@ impl ApptSession {
         }
         if self.book.is_discarded() {
             return self.unknown_answer("calendar_unavailable");
+        }
+        if !when_free {
+            if let Some(e) = self.wrong_day(cal, args, start, now, dropped, talk).await {
+                return e;
+            }
         }
         let moved = self.being_moved(cal, args, now).await;
         let cal = &match &moved {
@@ -7536,6 +7663,9 @@ impl ApptSession {
         }
         if self.book.is_discarded() {
             return self.pending_answer();
+        }
+        if let Some(e) = self.wrong_day(cal, args, start, now, dropped, talk).await {
+            return e;
         }
         let _running = self.book.start_proposal();
         if after != 0 && !self.book.wait_finished(after, AFTER_WAIT).await {
@@ -8650,7 +8780,15 @@ impl ApptSession {
                 let said = self.book.settled_in_words(talk, || self.book.words_cancel(&prior.appt.start, &theirs)).await;
                 Box::pin(self.cancel_prior(cal, prior, said, yes, sure, dropped, talk)).await
             }
-            "reschedule" => Box::pin(self.move_prior(cal, prior, args, yes, sure, &number, now, seq, dropped, talk)).await,
+            "reschedule" => {
+                let new = args.get("new_start").and_then(Value::as_str).and_then(parse_local);
+                if let Some(at) = new.filter(|at| *at >= now) {
+                    if let Some(e) = self.wrong_day(cal, args, at, now, dropped, talk).await {
+                        return e;
+                    }
+                }
+                Box::pin(self.move_prior(cal, prior, args, yes, sure, &number, now, seq, dropped, talk)).await
+            }
             "keep" => self.keep_prior(cal, prior, false, talk).await,
             _ => self.tell_prior(prior, talk),
         }
@@ -10520,6 +10658,20 @@ fn weekday_mismatch_at(args: &Value, start: NaiveDateTime, now: NaiveDateTime) -
             "now": now.format("%Y-%m-%dT%H:%M (%A)").to_string(),
             "expected": "the date of the weekday the caller means (see the list of dates in your instructions); call again with it",
         })
+    })
+}
+
+/// The date of `start` is not the day the caller named: `days` on from the day they
+/// said it on, which is `right`.
+fn day_mismatch(days: i64, right: chrono::NaiveDate, start: NaiveDateTime, now: NaiveDateTime) -> Value {
+    let date = |d: chrono::NaiveDate| d.format("%Y-%m-%d (%A)").to_string();
+    let said = said_day::in_words(days).unwrap_or_default();
+    json!({
+        "error": "day_mismatch",
+        "date_is": date(start.date()),
+        "right_date": right.format("%Y-%m-%d").to_string(),
+        "now": clock_stamp(now),
+        "hint": EN_APPOINTMENTS_DAY_MISMATCH_HINT.fill(&[("said", &said), ("right", &date(right)), ("sent", &date(start.date()))]),
     })
 }
 
@@ -21239,6 +21391,7 @@ pub(crate) mod calendar_calls {
     use std::sync::Mutex as StdMutex;
 
     mod agree;
+    mod day_named;
     // Each case sets its time zone with TZ, which Windows does not read.
     #[cfg(not(windows))]
     mod dates;

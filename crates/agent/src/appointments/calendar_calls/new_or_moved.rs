@@ -178,7 +178,7 @@ async fn gone_before_it_is_said_the_owner_is_told_of_both() {
 async fn one_more_beside_theirs_is_still_booked() {
     let (old, new) = (on(3, 10), on(4, 13));
     for (said, told) in [
-        ("再幫我約一個，後天的隔天下午一點", None),
+        ("再幫我約一個，下午一點", None),
         ("I'd like another appointment, one more for my wife", None),
         ("もう一件予約したいのですが", None),
         ("Vorrei prenotare anche per mia moglie", Some(false)),
