@@ -4147,7 +4147,7 @@ mod tests {
             }
         }
         let en = with_caller_number("PROMPT", "+12025550143", None, Lang::En);
-        assert!(en.contains("Say it to this caller only") && en.contains("digit for digit in their order, none added"), "{en}");
+        assert!(en.contains("Say it to this caller only") && en.contains("digit for digit in their order: none added"), "{en}");
         assert!(en.contains("say the whole number again"), "{en}");
         assert!(with_caller_number("PROMPT", "", None, Lang::ZhTw).contains("成對唸的數字不要自己補零"));
     }
