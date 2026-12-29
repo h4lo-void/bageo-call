@@ -657,6 +657,31 @@ const STILL_TO_SEE_GLUED: &[&str] = &[
     "看天氣", "看情況", "看狀況", "看那天", "看我能不能", "天気次第", "都合次第", "状況次第", "물어봐야", "확인해야", "봐야알", "我再確認", "我確認一下", "我先確認", "我要先確認", "我還要確認", "我得確認", "我得先確認", "我需要先確認", "讓我確認", "再確認一下行", "再確認看看", "確定了再", "確定後再", "確定之後再", "確定的話再", "確認了再", "確認後再", "確認完再", "確認好再", "問了再", "問過再", "問完再", "我查一下", "我對一下", "我看看", "我問問", "等我確",
     "確認してから", "もう一度確認し", "予定を確認", "予定を見て", "スケジュールを", "手帳を見", "決まったら", "決まり次第", "はっきりしたら", "聞いてみ", "聞いてから", "확인하고", "확인후", "확인되면", "정해지면", "확실해지면", "물어보고", "일정보고", "ขอเช็ก", "ขอเช็ค", "ขอดูตาราง", "ขอถาม", "ถ้าแน่ใจแล้ว",
 ];
+/// They ask somebody, talk to them or look something up before it is a yes: one of these
+/// and, a few words on, one of those ("I'll" … "ask").
+const INTENDS: &[&str] = &[
+    "i'll", "i will", "i have to", "i've got to", "i need to", "i must", "i should", "i'd better", "i gotta", "i gotta go", "i'm going to", "i'm gonna", "let me", "we'll", "we have to", "we need to", "must", "has to", "needs to", "ich", "muss", "wir", "voy a", "vamos a", "tengo que", "debo", "necesito", "déjame", "déjeme", "tendré que",
+    "je vais", "je dois", "j'ai besoin de", "il faut", "on va", "on doit", "faut", "vou", "vamos", "preciso", "tenho que", "tenho de", "deixa eu", "deixe me", "tem que", "eu",
+];
+const ASKS_ABOUT: &[&str] = &[
+    "ask", "check", "talk to", "talk with", "talk it", "talk about it", "speak to", "speak with", "discuss", "consult", "verify", "double check", "think", "see if", "see whether", "find out", "run it", "run this", "run that", "decide", "sleep on", "frage", "frag", "fragen", "nachfragen", "bespreche", "besprechen", "kläre", "klären", "abklären", "absprechen", "checke", "checken",
+    "prüfe", "prüfen", "rede", "reden", "spreche", "sprechen", "nachsehen", "nachschauen", "schaue", "schau", "überlege", "überlegen", "abstimmen", "vergleiche", "preguntar", "preguntarle", "preguntarlo", "consultar", "consultarlo", "hablar con", "hablarlo", "revisar", "verificar", "pensarlo", "comprobar", "checar", "demander", "consulter", "parler", "vérifier", "réfléchir", "discuter", "voir avec", "regarder",
+    "perguntar", "falar com", "conversar", "checar", "ver com", "pensar", "conferir", "discutir",
+];
+/// The same in one word.
+const ASKS_FIRST_ITSELF: &[&str] = &[
+    "check first", "ask first", "ask my wife", "ask my husband", "ask my boss", "talk it over", "run it by", "le pregunto a", "pregunto primero", "primero pregunto", "primero consulto", "primero hablo", "lo consulto", "lo hablo", "hablo con mi", "consulto con", "lo pregunto", "je demande à", "je demande d'abord", "j'en parle", "j'en parlerai", "je lui en parle", "je consulte", "je demanderai",
+    "rücksprache", "frage erst", "erst fragen", "erst nachfragen", "erst mal fragen", "pergunto primeiro", "primeiro pergunto", "pergunto para", "pergunto pra", "pergunto ao", "pergunto à", "falo com a minha", "falo com o meu", "falo primeiro", "consulto a", "consulto o", "converso com",
+];
+const ASKS_FIRST_ITSELF_GLUED: &[&str] = &[
+    "先問", "問我太太", "問我老婆", "問我先生", "問我老公", "問我家人", "問我媽", "問我爸", "問我主管", "問我老闆", "問太太", "問老婆", "問先生的意", "問老公", "先跟我", "跟我太太說", "跟我老婆說", "跟我先生說", "跟我老公說", "先查一下", "先看一下", "先確認", "に聞いて", "に聞きま", "先に確認", "물어볼게", "물어봐", "여쭤보", "의논", "얘기해보고", "이야기해보고",
+    "얘기해볼", "이야기해볼", "먼저확인", "먼저물어", "먼저얘기",
+];
+/// Korean "that will do, I do not need it" after a yes that only shows they listen; not of
+/// something else.
+const NOT_NEEDED_KO: &[&str] = &["필요없", "됐습니다괜찮"];
+const NOT_NEEDED_ELSE_KO: &[&str] = &["다른건필요없", "다른거는필요없", "다른거필요없", "더필요없", "더는필요없", "따로필요없", "그외필요없", "확인필요없", "확인은필요없", "문자필요없", "문자는필요없", "더이상필요없"];
+
 /// They will ring or tell, and nothing of what.
 const RINGS_BACK: &[&str] = &[
     "i'll call you", "i'll call again", "i'll get back", "i'll let you know", "le llamo", "te llamo", "les llamo", "vuelvo a llamar", "le aviso", "te aviso", "je vous rappelle", "je rappelle", "je vous tiens au courant", "ich rufe", "rufe ich", "rufe", "ich melde mich", "melde ich mich", "gebe ihnen bescheid", "te ligo", "eu ligo", "ligo de volta", "volto a ligar",
@@ -693,6 +718,9 @@ const ON_CONDITION: &[&str] = &["if", "s'il", "unless", "provided", "providing",
 
 struct NotYet {
     still_to_see: Lists,
+    intends: Vec<String>,
+    asks_about: Vec<String>,
+    not_needed: (Lists, Lists),
     first: Vec<String>,
     for_me: Lists,
     rings_back: Lists,
@@ -703,7 +731,10 @@ struct NotYet {
 }
 
 static NOT_SURE_YET: LazyLock<NotYet> = LazyLock::new(|| NotYet {
-    still_to_see: Lists::of(STILL_TO_SEE, STILL_TO_SEE_GLUED),
+    still_to_see: Lists::of(&[STILL_TO_SEE, ASKS_FIRST_ITSELF].concat(), &[STILL_TO_SEE_GLUED, ASKS_FIRST_ITSELF_GLUED].concat()),
+    intends: INTENDS.iter().map(|w| fold_spaced(w)).collect(),
+    asks_about: ASKS_ABOUT.iter().map(|w| fold_spaced(w)).collect(),
+    not_needed: (Lists::of(&[], NOT_NEEDED_KO), Lists::of(&[], NOT_NEEDED_ELSE_KO)),
     first: glued(FIRST_THEN),
     for_me: Lists::of(&[], FOR_ME_GLUED),
     rings_back: Lists::of(RINGS_BACK, RINGS_BACK_GLUED),
@@ -717,7 +748,23 @@ static NOT_SURE_YET: LazyLock<NotYet> = LazyLock::new(|| NotYet {
 pub(super) fn still_to_see(turn: &str) -> bool {
     // "Please check it for me" asks the AI to.
     let (spaced, compact) = NOT_SURE_YET.for_me.cut(&fold_spaced(turn), &fold_compact(turn));
-    NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || split(turn).iter().any(|c| asks_first(c))
+    NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || split(turn).iter().any(|c| asks_first(c) || intends_to_ask(c))
+}
+
+/// "I'll quickly ask my wife": at most five words between the two. "I'd like to ask what
+/// it costs" asks the AI.
+fn intends_to_ask(clause: &str) -> bool {
+    let n = &*NOT_SURE_YET;
+    let spaced = fold_spaced(clause);
+    let near = |rest: &str| n.asks_about.iter().filter_map(|w| rest.find(w.as_str())).any(|i| rest[..i].split_whitespace().count() <= 5);
+    // The space between them is part of both.
+    n.intends.iter().any(|w| spaced.match_indices(w.as_str()).any(|(i, _)| near(&spaced[i + w.len() - 1..])))
+}
+
+fn is_not_needed(turn: &str) -> bool {
+    let (needed, other) = &NOT_SURE_YET.not_needed;
+    let (_, compact) = other.cut("", &fold_compact(turn));
+    needed.is_in("", &compact)
 }
 
 /// 「問了我太太再跟你說」: something first, and then they tell.
@@ -806,7 +853,7 @@ fn rings_back(turn: &str, at: NaiveDateTime) -> bool {
 
 /// A yes with this in the same turn is for the owner to settle.
 pub(super) fn undecided(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
-    still_to_see(turn) || on_condition(turn, at, lang) || rings_back(turn, at)
+    still_to_see(turn) || on_condition(turn, at, lang) || rings_back(turn, at) || is_not_needed(turn)
 }
 
 /// Said later on, this takes a yes back; a mere "I'll ring you" does not.

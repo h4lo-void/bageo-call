@@ -1528,10 +1528,27 @@ fn after(talk: &[Line], i: usize) -> Vec<(&str, &str)> {
     talk.iter().enumerate().skip(i + 1).filter(|(_, l)| l.caller).map(|(n, l)| (ai_before(talk, n), l.text.as_str())).collect()
 }
 
-/// What the caller said right after `talk[i]`, and [`after`] that. None: nothing.
-fn replies(talk: &[Line], i: usize) -> Option<(&str, Vec<(&str, &str)>)> {
-    let first = talk.get(i + 1).filter(|l| l.caller)?;
-    Some((&first.text, after(talk, i + 1)))
+/// What the caller said right after `talk[i]`, and [`after`] that. None: nothing. They go
+/// on when the AI only made a sound in between: "yes" … "mm" … "I must ask my wife first"
+/// is one answer.
+fn replies(talk: &[Line], i: usize) -> Option<(String, Vec<(&str, &str)>)> {
+    let mut last = i + 1;
+    let mut first = talk.get(last).filter(|l| l.caller)?.text.clone();
+    while let [ai, more, ..] = &talk[last + 1..] {
+        if ai.caller || !more.caller || !is_a_sound(&ai.text) {
+            break;
+        }
+        first = format!("{first} {}", more.text);
+        last += 2;
+    }
+    Some((first, after(talk, last)))
+}
+
+/// "Mm", "uh-huh", "OK": nothing the caller would answer.
+fn is_a_sound(ai: &str) -> bool {
+    // Two characters of Chinese may well ask: 「貴姓」.
+    let short = || ai.chars().filter(|c| c.is_alphanumeric()).count() <= 3 && !ai.chars().any(|c| c.is_numeric() || c as u32 >= 0x1100);
+    !is_question(ai) && (crate::closing::is_backchannel(ai) || short())
 }
 
 fn put(talk: &[Line], deal: Deal, offered: &[NaiveDateTime]) -> Option<(usize, Question)> {
@@ -1566,6 +1583,7 @@ fn one_agreed(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime], lang: 
         return false;
     };
     let raised = talk[..=i + 1].iter().any(|l| l.caller && wants_cancel(&l.text));
+    let first = first.as_str();
     let to_it = !question.more || has(&ASKED.that_time, first) || names_exactly(first, at, &[]) || wants_cancel(first);
     // "Yes, and check with him": it is not settled with that.
     raised
@@ -1629,6 +1647,7 @@ fn several_agreed(talk: &[Line], at: NaiveDateTime, theirs: &[NaiveDateTime], la
     let (Some((first, later)), false) = (replies(talk, i), about(q).is_empty() || one_of || names_beyond(q, &off)) else {
         return false;
     };
+    let first = first.as_str();
     (about(q).contains(&at) || takes_all_off(first) == Some(off.len()))
         && !leaves_open(first)
         && agrees_off(first, at, lang) == Some(true)
@@ -1658,6 +1677,7 @@ pub fn time_agreed(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>
     let Some((first, later)) = replies(talk, i) else {
         return false;
     };
+    let first = first.as_str();
     let meant = known || question.plain || talk[..=i + 1].iter().any(|l| l.caller && has(&ASKED.sets, &l.text));
     let one = from.is_none_or(|from| is_the_one(talk, i, from, theirs, Some(at)));
     let beside: Vec<NaiveDateTime> = if question.several { others.iter().copied().filter(|o| names_in_full(&talk[i].text, *o)).collect() } else { Vec::new() };
@@ -1693,7 +1713,22 @@ fn picks(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime], lang: Optio
 /// [`time_agreed`] and [`cancel_agreed`] in the languages whose days, hours and answers are
 /// not read here. The model has to have said that they agreed.
 pub fn time_agreed_elsewhere(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, others: &[NaiveDateTime], theirs: &[NaiveDateTime], lang: Option<Lang>) -> bool {
-    tongues::time_agreed(talk, at, from, others, theirs, lang)
+    tongues::time_agreed(talk, at, from, others, theirs, lang) || (from.is_none() && yes_elsewhere(talk, at, others, theirs, lang))
+}
+
+/// The AI read `at` back in a language that is read here, and they said a word for yes in
+/// another, and no more: "Monday, January 4, at 10:00 am, correct?" «Да».
+fn yes_elsewhere(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime], theirs: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+    let beside: Vec<NaiveDateTime> = others.iter().copied().filter(|o| *o != at).collect();
+    let Some(i) = put_at(talk, at, None, &beside).filter(|i| !tongues::is_in_one(&talk[*i].text)) else {
+        return false;
+    };
+    let Some(first) = talk.get(i + 1).filter(|l| l.caller && tongues::is_yes(&l.text, lang)) else {
+        return false;
+    };
+    let mut said = talk.to_vec();
+    said[i + 1] = Line { text: "Yes.".into(), ..first.clone() };
+    time_agreed(&said, at, None, true, others, theirs, lang) && !tongues::objects(talk, at, &beside, lang)
 }
 
 pub fn cancel_agreed_elsewhere(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> bool {
@@ -1705,6 +1740,30 @@ pub fn cancel_agreed_elsewhere(talk: &[Line], at: NaiveDateTime, lang: Option<La
 /// and few of the others: "ठीक है, सोचकर बताता हूँ", all right, I will think about it.
 pub fn objects_elsewhere(talk: &[Line], at: NaiveDateTime, known: &[NaiveDateTime], lang: Option<Lang>) -> bool {
     tongues::objects(talk, at, known, lang)
+}
+
+/// What they said against the one at `at` in one of those languages. `since`: the lines of
+/// `call` from when it was set.
+pub fn doubted_elsewhere(call: &str, since: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> Option<String> {
+    tongues::doubted(call, since, at, lang)
+}
+
+/// They want the one at `at`, set on this call, off again: they said yes to that, or, when
+/// it is the `only` one, asked for it in so many words. `talk`: since it was set.
+pub fn calls_off_elsewhere(talk: &[Line], at: NaiveDateTime, only: bool, lang: Option<Lang>) -> bool {
+    tongues::cancel_agreed(talk, at, lang) || (only && tongues::asks_off(talk, at, lang))
+}
+
+/// Something is still to be done, whatever goodbye comes after it: "I need to change the
+/// time, bye". In any language.
+pub fn still_wants(turn: &str) -> bool {
+    static NEEDS: LazyLock<Lists> = LazyLock::new(|| {
+        Lists::of(
+            &["i need", "i still", "we need", "we still", "i want", "i have to", "i've got to", "necesito", "necesitamos", "tengo que", "tenemos que", "todavía", "quiero", "j'ai besoin", "nous avons besoin", "il faut", "je dois", "nous devons", "je voudrais", "ich brauche", "wir brauchen", "ich muss", "wir müssen", "ich möchte", "preciso", "precisamos", "tenho que", "temos que", "quero"],
+            &["還要", "還需要", "還得", "還有", "需要", "我要", "我想", "仲要", "仲有", "必要が", "必要で", "したいん", "まだ", "아직", "필요", "해야", "하고싶"],
+        )
+    });
+    wants_move(turn) || has(&NEEDS, turn) || tongues::speaks_of_change(turn)
 }
 
 /// [`told_done`] of a change, in those languages.
@@ -1814,6 +1873,11 @@ pub fn after_set(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> AfterS
             Some(true) => return AfterSet::Doubt(l.text.trim().to_string()),
             Some(false) => return AfterSet::Stands,
             None => {}
+        }
+        // "Yes" … and only then "I have to ask my wife first".
+        let left_open = matches!(about::before(ai, at).put, about::Put::Nothing | about::Put::It) && about::still_to_see(&turn);
+        if left_open || tongues::unsettles(talk, i, at, lang) {
+            return AfterSet::Doubt(l.text.trim().to_string());
         }
         if asks_for(ai, Deal::Time { at, from: None }, &[]).is_some() && agrees(&[&turn], at, &[], true, lang) {
             return AfterSet::Stands;

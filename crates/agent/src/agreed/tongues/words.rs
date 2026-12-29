@@ -21,14 +21,14 @@ odd: إلا, دقيقة, دقايق, دقائق
 clock: الساعة, ساعة
 am: صباحا, الصبح, الصباح, الفجر, صباح
 pm: مساء, المسا, العصر, عصر, المغرب, العشاء, ظهرا, الظهر, بالليل, الليل
-yes: نعم, أيوه, أيوا, ايوة, اي نعم, إيه, ايه, أجل, بالتأكيد, أكيد, بالضبط, مضبوط, موافق, موافقة, واخا, صح, صحيح, ايواه, إيه نعم
+yes: نعم, أيوه, أيوا, ايوة, اي نعم, أجل, بالتأكيد, أكيد, بالضبط, مضبوط, موافق, موافقة, واخا, صح, صحيح, ايواه, إيه نعم, نعم إيه
 ok: تمام, ممتاز, زين, طيب, حلو, مناسب, يناسبني, مناسبني, ماشي, أوكي, اوكي, اوك, حسنا, كويس, مزيان, منيح, خلاص, عظيم, يس
 no: لا, لأ, مو, مب, مش, ليس, ما, ماني, لم, لن, غير, بدون, بلا, ولا, مهو, موب, ماهو, ماراح, متلغي*, ماتلغي*, هونت
 unsure: لكن, بس, يمكن, ربما, لو, إذا, اذا, انتظر, لحظة, استنى, دقيقة وحدة, أفكر, افكر, بفكر, أشوف, اشوف, أسأل, اسأل, لاحقا, بعدين, وقت ثاني, وقت آخر, ما أدري, مدري, غيرت رأيي, أتأكد
 cancel: إلغاء, الغاء, ألغي, الغي, ألغ, تلغي, نلغي, تلغيه, الغيه, تلغيها, الغيها, ألغيه, كنسل*, تكنسل*, اكنسل, يلغي, ألغيت, ملغي
 move: تغيير, أغير, اغير, نغير, تغير, غير الموعد, غيره, تأجيل, أجل الموعد, أأجل, نقل, ننقل, انقل*, أنقل*, تقديم
 ask: هل, وش, شنو, متى, كيف, ليش, كم, أي وقت, ايش, صح كده, مين
-light: يا, لك, لي, شكرا, مشكور, مشكورة, تسلم, يعطيك العافية, يوم, هذا, هذه, هذي, الموعد, موعد, الحجز, حجز, احجز, احجزه, أحجز, من, فضلك, لو سمحت, رجاء, في, على, و, إن شاء الله, ان شاء الله, والله, الوقت, وقت, نفس, هو, كذا, الله يعافيك, يعافيك, جدا, أنا, احنا, أبي, أبغى, أريد, بدي, عايز, أكد, ثبت, ثبته, أكده, مع السلامة, ممكن, لي ياه, لو سمحتي, لو تكرمت, ما قصرت, وما قصرت, تسلم وما قصرت, عندي مانع, اللي, قلته, قلت, بكرة, بعد, غدا
+light: يا, لك, لي, شكرا, مشكور, مشكورة, تسلم, يعطيك العافية, يوم, هذا, هذه, هذي, الموعد, موعد, الحجز, حجز, احجز, احجزه, أحجز, من, فضلك, لو سمحت, رجاء, في, على, و, إن شاء الله, ان شاء الله, والله, الوقت, وقت, نفس, هو, كذا, الله يعافيك, يعافيك, جدا, أنا, احنا, أبي, أبغى, أريد, بدي, عايز, أكد, ثبت, ثبته, أكده, مع السلامة, ممكن, لي ياه, لو سمحتي, لو تكرمت, ما قصرت, وما قصرت, تسلم وما قصرت, عندي مانع, اللي, قلته, قلت, بكرة, بعد, غدا, إيه, ايه
 idiom: ما في مشكلة, ما فيه مشكلة, مافي مشكلة, مافيه مشكلة, لا مشكلة, مو مشكلة, مش مشكلة, ما عليه, لا بأس, بدون مشاكل, ما عندي مانع, لا مانع
 off: تم إلغاء, تم الإلغاء, ألغيت, لغيت, كنسلت, تم إلغاؤه, انلغى, اتلغى
 moved: تم تغيير, تم نقل, غيرت, نقلت, تم تأجيل, تم التغيير"),
@@ -554,8 +554,8 @@ clock: ώρα, στις, στη μία, η ώρα
 fixed: μιάμιση=1:30, δυόμισι=2:30, τρεισήμισι=3:30, τεσσερισήμισι=4:30, πεντέμισι=5:30, εξίμισι=6:30, εφτάμισι=7:30, επτάμισι=7:30, οχτώμισι=8:30, οκτώμισι=8:30, εννιάμισι=9:30, δεκάμισι=10:30, εντεκάμισι=11:30, δωδεκάμισι=12:30
 am: πρωί, π μ
 pm: μεσημέρι, απόγευμα, βράδυ, μ μ
-yes: ναι, βεβαίως, βέβαια, φυσικά, ακριβώς, σωστά, συμφωνώ, σύμφωνοι, επιβεβαιώνω, οπωσδήποτε, ναι ναι, μάλιστα, έγινε, κανονίστηκε
-ok: εντάξει, οκ, οκέι, ωραία, τέλεια, καλά, μια χαρά, με βολεύει, βολεύει, πολύ ωραία, σωστό, άψογα, περίφημα
+yes: ναι, βεβαίως, βέβαια, φυσικά, ακριβώς, σωστά, συμφωνώ, σύμφωνοι, επιβεβαιώνω, οπωσδήποτε, ναι ναι, μάλιστα
+ok: εντάξει, οκ, οκέι, ωραία, τέλεια, καλά, μια χαρά, με βολεύει, βολεύει, πολύ ωραία, σωστό, άψογα, περίφημα, έγινε, κανονίστηκε
 no: όχι, δεν, μην, μη, ποτέ, αδύνατον, αδύνατο, μετάνιωσα, άλλαξα γνώμη, ούτε, χωρίς
 unsure: αλλά, όμως, ίσως, μπορεί, αν, εάν, περιμένετε, περίμενε, μισό λεπτό, ένα λεπτό, μια στιγμή, να το σκεφτώ, θα το σκεφτώ, να δω, θα δω, να ρωτήσω, θα ρωτήσω, αργότερα, μετά, άλλη, άλλο, άλλη ώρα, δεν ξέρω, θα ξαναπάρω
 cancel: ακυρώ*, ακύρω*, ακυρω*
@@ -1069,7 +1069,7 @@ yes: igen, persze, természetesen, pontosan, így van, helyes, egyetértek, mege
 ok: jó, jól, rendben, oké, ok, okés, tökéletes, remek, nagyszerű, megfelel, nekem jó, nagyon jó, kiváló, szuper, jó lesz, stimmel
 no: nem, ne, soha, sem, se, nincs, lehetetlen, nélkül, foglalt vagyok, elfoglalt, meggondoltam, mégsem
 unsure: de, talán, lehet, ha, várjon, várj, egy pillanat, pillanat, gondolkod*, átgondol*, meggondol*, megnézem, ellenőriz*, megkérdez*, később, utána szólok, más, másik, nem tudom, visszahív*, vagy, inkább
-cancel: lemond*, töröl*, törl*, visszamond*
+cancel: mondja le, mondd le, lemond*, töröl*, törl*, visszamond*
 move: áttesz*, átte*, módosít*, változtat*, áthelyez*, elhalaszt*, halassz*, átrak*
 ask: mi, mikor, mennyi, hány, ki, miért, hogyan, hol, ugye, igaz, nem igaz
 light: köszönöm, köszi, szépen, nagyon, kérem, legyen szíves, az, azt, ez, ezt, a, én, nekem, enyém, mi is, ön, és, van, foglalja, foglalás, foglalást, foglalom, időpont, időpontot, időpontra, nap, napra, akkor, minden, január*, január, holnap, holnapután, viszlát, viszonthallásra, ott, leszek, jövök, szeretném, tudja, erősítse, írja, fel, be, ugyanaz, is, án, én lesz
@@ -1331,6 +1331,7 @@ yes: yes, yeah, yep, exactly, absolutely, definitely, of course, sure
 ok: ok, okay, perfect, correct, confirmed, right
 no: no, not, don't, never, cannot, can't
 unsure: but, maybe, wait, hold on, if, later, instead, another
+hold: ask my, ask him, ask her, ask them, check with, check my, talk to my, talk with my, speak to my, speak with my, discuss, consult, must check, need to check, have to check, ask first, check first
 cancel: cancel
 move: reschedule, change, postpone
 light: please, thank, thanks, you, confirm, book, booking, appointment, bye, goodbye, the, it, that, is, my, january, february, march, april, june, july, august, september, october, november, december

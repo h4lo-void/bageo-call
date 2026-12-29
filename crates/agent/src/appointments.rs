@@ -4327,6 +4327,7 @@ impl CallAppointments {
             crate::agreed::calls_off(&lines, at, alone, count, b.talk.lang)
                 || crate::agreed::cancel_agreed(&lines, at, &others, b.talk.lang)
                 || (one && crate::agreed::after_set(&lines, at, b.talk.lang) == AfterSet::Off)
+                || crate::agreed::calls_off_elsewhere(&lines, at, alone && one, b.talk.lang)
         })
     }
 
@@ -4343,7 +4344,10 @@ impl CallAppointments {
             s.taken_back = match crate::agreed::after_set(&lines, at, lang) {
                 AfterSet::Doubt(words) => words,
                 AfterSet::Off => lines.iter().rev().find(|l| l.caller).map(|l| l.text.clone()).unwrap_or_default(),
-                AfterSet::Stands => continue,
+                AfterSet::Stands => match crate::agreed::doubted_elsewhere(&text, &lines, at, lang) {
+                    Some(words) => words,
+                    None => continue,
+                },
             };
         }
     }
