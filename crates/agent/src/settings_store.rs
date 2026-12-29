@@ -7467,7 +7467,7 @@ mod tests {
             }
         }
         let digest: String = Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(digest, "9dd2f4434a0d470685d34ce955bcde496d1a1325c4a5e7919190391e64afe06a");
+        assert_eq!(digest, "e3c07f7cbd7da7e5e53290ffe23cf1180d09a496d6d22d029026336bf14d52f0");
     }
 
     /// A shop's caller does not know the owner: who answers and the first line are
@@ -7481,9 +7481,10 @@ mod tests {
         // longer (neither yes nor no, and "the shop's AI assistant"), by at most
         // about 30 characters; the cap is the old length plus 48.
         let before: [(&str, &str, [usize; 9]); 4] = [
-            ("persona", "Sunny Cafe", [3002, 2887, 4693, 4086, 4165, 4606, 4731, 4697, 4594]),
-            ("persona", "", [2937, 2822, 4556, 3953, 4032, 4466, 4594, 4560, 4457]),
-            ("assistant", "Sunny Cafe", [2507, 2392, 4440, 3851, 4008, 4467, 4519, 4524, 4412]),
+            // Raised where the owner-ask line (do not claim to be, do not say you are declining) no longer fit the old ceiling.
+            ("persona", "Sunny Cafe", [3002, 2887, 4693, 4173, 4228, 4612, 4731, 4697, 4594]),
+            ("persona", "", [2937, 2822, 4556, 4038, 4105, 4494, 4605, 4562, 4470]),
+            ("assistant", "Sunny Cafe", [2509, 2394, 4440, 3851, 4008, 4467, 4519, 4524, 4412]),
             ("assistant", "", [2442, 2327, 4303, 3718, 3875, 4327, 4382, 4387, 4275]),
         ];
         let mut wrong = Vec::new();

@@ -677,7 +677,7 @@ pub fn prompt_block(
         if !item.on_sale(today) || item.name_only() {
             continue;
         }
-        let Some(text) = item_text(item) else { continue };
+        let Some(text) = item_text(item, lang) else { continue };
         let ord = if item.kind == Kind::Qa { 0 } else { 1 };
         items.push((item.id.clone(), text, ord));
     }
@@ -844,7 +844,7 @@ fn titled(item: &Item) -> String {
     }
 }
 
-fn item_text(item: &Item) -> Option<String> {
+fn item_text(item: &Item, lang: Lang) -> Option<String> {
     let mut lines = Vec::new();
     let title = titled(item);
     match item.kind {
@@ -861,8 +861,11 @@ fn item_text(item: &Item) -> Option<String> {
             for p in item.speakable_prices() {
                 lines.push(format!("{title} {p}"));
             }
+            // An add-on is extra money on the item, not another item at that price.
+            // The words come from the same label table as the other field names.
+            let extra = label(lang, "item.addon_extra");
             for a in item.addons.iter().filter_map(|a| speakable(a)) {
-                lines.push(format!("{title} {a}"));
+                lines.push(format!("{title} | {extra}: {a}"));
             }
             if let Some(d) = speakable(&item.detail) {
                 lines.push(format!("{title}: {d}"));
