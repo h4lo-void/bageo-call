@@ -1403,6 +1403,11 @@ fn bare_no(clause: &str) -> bool {
     begins(compact, &NO.0).is_some_and(|rest| all_of(rest, &[&WORDS.particles])) || (list.next().is_some_and(|w| NO.1.contains(w)) && list.all(|w| WORDS.light.contains(w)))
 }
 
+/// A part of `turn` is a no and nothing else.
+pub(crate) fn says_no_outright(turn: &str) -> bool {
+    clauses_of(turn).any(bare_no)
+}
+
 /// A no, and with it at most thanks and a goodbye: "No, it is another day" is more.
 fn refuses_plainly(turn: &str) -> bool {
     let polite = |c: &str| took_leave(c) || has(&ASKED.no_more, c) || fold_spaced(c).split_whitespace().all(|w| WORDS.light.contains(w)) || all_of(&fold_compact(c), &[&WORDS.goes_on, &WORDS.fillers]);
