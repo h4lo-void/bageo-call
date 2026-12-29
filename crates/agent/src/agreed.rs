@@ -1778,7 +1778,14 @@ fn awaits(before: &[Line], turn: &[&str], sentence: &str, at: NaiveDateTime) -> 
     if has(&ASKED.perhaps, sentence) || has(&ASKED.not_yet, &rest) || has(&ASKED.with_owner, sentence) || speaks_of_another(sentence, at) {
         return false;
     }
-    if crate::booking::names_time(sentence, at) {
+    // "11h30" and "11.30" are clock times too.
+    let mut clock: Vec<char> = sentence.chars().collect();
+    for i in 1..clock.len().saturating_sub(2) {
+        if matches!(clock[i], 'h' | '.') && clock[i - 1].is_ascii_digit() && clock[i + 1].is_ascii_digit() && clock[i + 2].is_ascii_digit() {
+            clock[i] = ':';
+        }
+    }
+    if crate::booking::names_time(&clock.into_iter().collect::<String>(), at) {
         return true;
     }
     let spoken = turn.iter().rev().copied().chain(before.iter().rev().flat_map(|l| lines_of(&l.text).into_iter().rev()));
