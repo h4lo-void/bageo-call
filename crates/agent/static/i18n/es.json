@@ -2098,8 +2098,8 @@
     "faq_why_long": "Demasiado largo. No se incluyó.",
     "faq_why_range": "Fuera de rango.",
     "appt_pc_cal": "La IA reserva con el calendario del equipo",
-    "appt_pc_cal_h": "El calendario del teléfono es opcional. Permítelo en Bageo (Avanzado → Permisos de la app → Calendario): la IA evitará sus eventos y copiará allí las reservas.",
-    "appt_pc_unread": "No se lee el calendario del teléfono. Las reservas esperan tu sí.",
-    "appt_pc_remind_h": "Solo en la copia del calendario del teléfono."
+    "appt_pc_direct_h": "Se reserva al momento y se te avisa.",
+    "appt_pc_off_b": "Quedan {n} citas. No se borran.",
+    "appt_pc_off_unknown": "Las citas ya hechas no se borran."
   }
 }

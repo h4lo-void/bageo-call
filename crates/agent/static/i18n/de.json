@@ -2098,8 +2098,8 @@
     "faq_why_long": "Zu lang. Wurde nicht übernommen.",
     "faq_why_range": "Außerhalb des Bereichs.",
     "appt_pc_cal": "KI bucht nach dem Kalender am Computer",
-    "appt_pc_cal_h": "Der Handykalender ist optional. In Bageo erlauben (Erweitert → App-Berechtigungen → Kalender): Die KI meidet dann auch Handytermine und kopiert Buchungen dorthin.",
-    "appt_pc_unread": "Handykalender nicht lesbar. Neue Buchungen warten auf dein Ja.",
-    "appt_pc_remind_h": "Nur an der Kopie im Handykalender."
+    "appt_pc_direct_h": "Wird sofort gebucht, du wirst benachrichtigt.",
+    "appt_pc_off_b": "Noch {n} Termine. Sie werden nicht gelöscht.",
+    "appt_pc_off_unknown": "Bereits gebuchte Termine werden nicht gelöscht."
   }
 }

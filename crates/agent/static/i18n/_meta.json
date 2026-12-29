@@ -10901,22 +10901,22 @@
     "placeholders": []
   },
   "appt_pc_cal": {
-    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: AI books from this computer's calendar",
+    "where": "booking settings on the computer console; the AI books from the computer's own calendar. English: AI books from this computer's calendar",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_pc_cal_h": {
-    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: Phone calendar is optional. Allow it in Bageo on the phone (Advanced → App permissions → Calendar): the AI also avoids the phone's events and copies bookings there.",
+  "appt_pc_direct_h": {
+    "where": "booking settings on the computer console, whose only calendar is the computer's own. English: Booked at once, and you are told.",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_pc_unread": {
-    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: Phone calendar unreadable. New bookings wait for your yes.",
+  "appt_pc_off_b": {
+    "where": "booking settings on the computer console, whose only calendar is the computer's own. English: {n} appointments remain. They are not deleted.",
     "who": "the owner",
-    "placeholders": []
+    "placeholders": ["{n}"]
   },
-  "appt_pc_remind_h": {
-    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: Only on the copy in a phone calendar.",
+  "appt_pc_off_unknown": {
+    "where": "booking settings on the computer console, whose only calendar is the computer's own. English: Appointments already made are not deleted.",
     "who": "the owner",
     "placeholders": []
   }

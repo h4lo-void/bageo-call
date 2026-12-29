@@ -2098,8 +2098,8 @@
     "faq_why_long": "Too long. It was left out.",
     "faq_why_range": "Out of range.",
     "appt_pc_cal": "AI books from this computer's calendar",
-    "appt_pc_cal_h": "Phone calendar is optional. Allow it in Bageo on the phone (Advanced → App permissions → Calendar): the AI also avoids the phone's events and copies bookings there.",
-    "appt_pc_unread": "Phone calendar unreadable. New bookings wait for your yes.",
-    "appt_pc_remind_h": "Only on the copy in a phone calendar."
+    "appt_pc_direct_h": "Booked at once, and you are told.",
+    "appt_pc_off_b": "{n} appointments remain. They are not deleted.",
+    "appt_pc_off_unknown": "Appointments already made are not deleted."
   }
 }

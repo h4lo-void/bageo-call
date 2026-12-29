@@ -2098,8 +2098,8 @@
     "faq_why_long": "太長，沒放進去。",
     "faq_why_range": "超出範圍。",
     "appt_pc_cal": "AI 看電腦月曆約時間",
-    "appt_pc_cal_h": "手機行事曆選用。在手機 Bageo「進階 → 應用程式權限 → 行事曆」允許後，AI 也避開手機行程，預約抄一份過去。",
-    "appt_pc_unread": "讀不到手機行事曆，新預約等你同意",
-    "appt_pc_remind_h": "只加在手機行事曆的副本上"
+    "appt_pc_direct_h": "當場訂下並通知你",
+    "appt_pc_off_b": "還有 {n} 筆預約，不會刪。",
+    "appt_pc_off_unknown": "已訂好的預約不會刪。"
   }
 }

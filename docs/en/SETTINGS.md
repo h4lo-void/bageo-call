@@ -168,9 +168,7 @@ After each call the AI writes a short summary. There is normally nothing else to
 
 **Standalone phone app: check the phone calendar.** Under *Settings → Appointments & calendar*, set *Booking calls* to *Check phone calendar* and allow calendar access.
 
-**With a computer: AI books from this computer's calendar.** Pick it on the console under *Settings → Summary & calendar*. The AI answers from the bookings, time off and hours on the computer, shared by all connected phones. Without any setup on a phone it can check times, hold them, book right away, and let callers cancel or change.
-
-A phone calendar is optional: in Bageo on the phone, *Advanced → App permissions → Calendar → Allow*. The AI then also avoids that phone's events (for calls on every phone) and copies bookings there. Only one phone gets the copy: the one that took the call if it has access, else another; it goes into the primary calendar, or else the first one that can be written. When a phone that has access cannot be read, the time is held until you accept; take the access back and it is no longer looked at.
+**With a computer: AI books from this computer's calendar.** Pick it on the console under *Settings → Summary & calendar*. The AI looks only at the bookings, holds, time off and hours on the computer, shared by all connected phones. A booking is recorded on the computer; with a phone offline you can still accept, move or cancel on the console, and only a text or call-back needs the phone. The table below applies to both, except rows marked standalone phone app.
 
 | Setting | What it does |
 |---|---|
@@ -179,7 +177,7 @@ A phone calendar is optional: in Bageo on the phone, *Advanced → App permissio
 | Length, Gap between | Default 1 hour and no gap. Length 5 minutes to 8 hours, gap up to 2 hours. |
 | Earliest notice, Book up to | With the first off, at least 30 minutes ahead. The second defaults to 30 days, 1 to 180. |
 | Hold for | Default 48 hours, 30 minutes to 7 days, at most until the time itself. |
-| Remind me before | Off by default. Adds a reminder to the calendar event; with a computer, only to the copy on the phone. |
+| Remind me before (standalone phone app) | Off by default. Adds a reminder to the calendar event. |
 | Add bookings to, Check these (standalone phone app) | With none picked, the primary calendar. Shown calendars are checked by default, and the one written to always is. Of other events only busy or free is used. |
 | Callers can cancel or change | Off by default. Needs a clear yes from the caller; anything uncertain is left to you. |
 | Cancel ahead | Shown only while the row above is on. No limit by default, up to 30 days. A cancel or change asked later than this is not done; you decide. The AI only says that it is passed on to you (answering as you, that it has been noted), and promises no reply. Your own cancel and time off are not held to it, nor is a booking the caller made in the last 10 minutes. A booking the caller has just moved is judged by the time it had before. It does not apply after going back to an older version. |

@@ -2098,8 +2098,8 @@
     "faq_why_long": "太长，没放进去。",
     "faq_why_range": "超出范围。",
     "appt_pc_cal": "AI 看电脑日历约时间",
-    "appt_pc_cal_h": "手机日历可选。在手机 Bageo「高级 → 应用权限 → 日历」允许后，AI 也避开手机日程，预约抄一份过去。",
-    "appt_pc_unread": "读不到手机日历，新预约等你同意",
-    "appt_pc_remind_h": "只加在手机日历的副本上"
+    "appt_pc_direct_h": "当场订下并通知你",
+    "appt_pc_off_b": "还有 {n} 笔预约，不会删。",
+    "appt_pc_off_unknown": "已订好的预约不会删。"
   }
 }
