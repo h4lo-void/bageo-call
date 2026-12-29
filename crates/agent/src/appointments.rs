@@ -26101,8 +26101,10 @@ pub(crate) mod calendar_calls {
         #[tokio::test]
         async fn a_time_still_waiting_is_known_when_the_number_calls_again() {
             let w = world("rw").await;
-            let rt = settings("hold");
-            let s = w.call("hold").await;
+            // As the owner themselves, asking them first.
+            let mut rt = settings("hold");
+            rt.shop_mode = false;
+            let s = w.call_with(&rt, CALLER).await;
             let at = on(2, 15);
             propose(&s, &at, json!({})).await;
             exchange(&s);
