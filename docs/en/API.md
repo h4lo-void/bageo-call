@@ -212,6 +212,9 @@ Fields you will see often on an appointment: `start`, `end` (local time), `title
 | GET | `/calls/api/booking/closures` | Time off: `{ok, closures:[{id, from, to, pending}]}`; `pending` counts appointments still to be cancelled. |
 | POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`, dates `YYYY-MM-DD`. `cancel:true` cancels what is booked on those days and tells the callers. Returns the list above; errors are 400 `bad_date`, `too_many`. |
 | DELETE | `/calls/api/booking/closures` | `{"id"}` ends time off; what was cancelled stays cancelled. |
+| GET | `/calls/api/booking/own` | Events you add yourself, only with Bageo on a computer (otherwise 404): `{ok, events:[{id, title, start, end, all_day}]}`. Times are this computer's local time, `YYYY-MM-DDTHH:MM`; `end` is not included. Events that ended more than 30 days ago are not listed. Callers cannot book these times, and the AI never gets the title. |
+| POST | `/calls/api/booking/own` | `{"id"?,"title","start","end","all_day","force"?}`; without `id` it adds one, with `id` it changes that one. `all_day` covers whole days. Returns `{ok, event, events}`. Over a booking or a time kept for a caller it returns 409 `{ok:false, code:"conflict", with:[{start, end, name}]}`; `force:true` saves it and leaves the booking as it is. Errors: 400 `bad_time`, `too_long` (over 31 days), `too_many`, and 404 `not_found`. A title over 80 characters is cut. |
+| DELETE | `/calls/api/booking/own` | `{"id"}`. Returns `{ok, events}`; no such event is 404 `not_found`. |
 
 ## AI errands
 

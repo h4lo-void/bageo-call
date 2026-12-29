@@ -85,6 +85,7 @@ mod mcp;
 mod mdns;
 mod notify;
 mod openclaw;
+mod own_events;
 mod owner_note;
 mod pack_docs;
 mod pack_update;

@@ -212,6 +212,9 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | GET | `/calls/api/booking/closures` | 临时休息：`{ok, closures:[{id, from, to, pending}]}`，`pending` 是还没取消的预约数。 |
 | POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`，日期 `YYYY-MM-DD`。`cancel:true` 会取消那几天的预约并通知。回同上的清单；错误 400 `bad_date`、`too_many`。 |
 | DELETE | `/calls/api/booking/closures` | `{"id"}` 结束休息；已取消的不会恢复。 |
+| GET | `/calls/api/booking/own` | 你自己加的日程，只有 Bageo 装在电脑时才有（否则 404）：`{ok, events:[{id, title, start, end, all_day}]}`。时间是这台电脑的当地时间 `YYYY-MM-DDTHH:MM`，不含 `end`。结束超过 30 天的不列。这些时间不能预约，标题不会给 AI。 |
+| POST | `/calls/api/booking/own` | `{"id"?,"title","start","end","all_day","force"?}`，没有 `id` 是新增，有 `id` 是修改那一笔。`all_day` 是整天。回 `{ok, event, events}`。跟预约或替来电者保留的时间重叠时回 409 `{ok:false, code:"conflict", with:[{start, end, name}]}`；`force:true` 照样保存，不动那笔预约。错误 400 `bad_time`、`too_long`（超过 31 天）、`too_many`，404 `not_found`。标题超过 80 个字会截短。 |
+| DELETE | `/calls/api/booking/own` | `{"id"}`。回 `{ok, events}`；没有这一笔回 404 `not_found`。 |
 
 ## AI 代打
 

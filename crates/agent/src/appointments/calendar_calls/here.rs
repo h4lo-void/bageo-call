@@ -573,6 +573,189 @@ async fn on_the_phone_its_own_calendar_is_asked_as_ever() {
     assert_eq!(w.owner(&rt, &calls).bookings().await["calendar"], "offline");
 }
 
+// ---- What the owner puts in themselves ([`crate::own_events`])
+
+/// The owner's own event over these times.
+async fn own(w: &World, title: &str, start: &str, end: &str, all_day: bool) -> crate::own_events::OwnEvent {
+    let (rt, calls) = (settings("direct"), w.calls());
+    let event = crate::own_events::OwnEvent { id: String::new(), title: title.into(), start: start.into(), end: end.into(), all_day };
+    match w.owner(&rt, &calls).put_own(event, false).await.unwrap() {
+        OwnPut::Kept(event) => event,
+        OwnPut::Conflict(with) => panic!("{with:?}"),
+        OwnPut::Bad(bad) => panic!("{bad:?}"),
+    }
+}
+
+/// Nobody books over them, to the minute, with the minutes kept free around a booking.
+#[tokio::test]
+async fn own_events_are_not_booked_over() {
+    let half = |t: String| t.replace(":00", ":30");
+    for (name, start, end, all_day, buffer, free, not) in [
+        ("an hour", on(2, 11), on(2, 12), false, 0, vec![on(2, 10), on(2, 12)], vec![half(on(2, 10)), on(2, 11), half(on(2, 11))]),
+        ("with minutes around", on(2, 11), on(2, 12), false, 30, vec![half(on(2, 9)), half(on(2, 12))], vec![on(2, 10), on(2, 11), on(2, 12)]),
+        ("over a night", on(2, 14), on(3, 10), false, 0, vec![on(2, 13), on(3, 10)], vec![on(2, 14), on(3, 9)]),
+        ("over a night, minutes around", on(2, 14), on(3, 10), false, 15, vec![on(3, 11)], vec![on(2, 13), on(2, 14), on(3, 9), on(3, 10)]),
+        ("a day", on(2, 0), on(3, 0), true, 0, vec![on(3, 9), on(1, 14)], vec![on(2, 9), on(2, 12), on(2, 14)]),
+        ("days", on(2, 0), on(5, 0), true, 0, vec![on(5, 9)], vec![on(2, 9), on(3, 12), on(4, 14)]),
+    ] {
+        let w = here("rw").await;
+        own(&w, "Zahnarzt", &start, &end, all_day).await;
+        let mut rt = settings("direct");
+        (rt.appointment_buffer_minutes, rt.appointment_min_notice_minutes) = (buffer, 30);
+        for (at, is_free) in free.iter().map(|t| (t, true)).chain(not.iter().map(|t| (t, false))) {
+            let s = w.call_with(&rt, CALLER).await;
+            let v = check(&s, json!({ "start": at })).await;
+            assert_eq!((v["free"] == true, v["reason"] == "not_available"), (is_free, !is_free), "{name} {at}: {v}");
+            let v = propose(&s, at, json!({})).await;
+            assert_eq!((v["held"] == true, v["error"] == "not_available"), (is_free, !is_free), "{name} {at}: {v}");
+        }
+        nothing_asked(&w);
+    }
+}
+
+/// The title is nobody's but the owner's. In a process of its own: other tests at the same
+/// time would switch lines of the log off.
+#[tokio::test]
+async fn own_events_never_give_their_title_away() {
+    use std::io::Write;
+    const CHILD: &str = "BAGEO_OWN_EVENTS_LOG_TEST";
+    if std::env::var(CHILD).is_err() {
+        let test = format!("{}::own_events_never_give_their_title_away", module_path!().split_once("::").unwrap().1);
+        let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &test, "--nocapture"]).env(CHILD, "1").output().unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && out.contains("1 passed"), "{out}\n{}", String::from_utf8_lossy(&child.stderr));
+        return;
+    }
+    #[derive(Clone, Default)]
+    struct Log(Arc<StdMutex<Vec<u8>>>);
+    impl Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    const TITLES: [&str; 4] = ["看牙醫XQ", "歯医者さんXQ", "Entrevista secretaXQ", "Scheidungsanwalt XQ"];
+    let log = Log::default();
+    let writer = log.clone();
+    let _logged = tracing::subscriber::set_default(tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_ansi(false).with_writer(move || writer.clone()).finish());
+    let mut out = String::new();
+    for (i, title) in TITLES.into_iter().enumerate() {
+        let w = here("rw").await;
+        own(&w, title, &on(2, 10), &on(2, 12), false).await;
+        let mut rt = settings(["direct", "hold"][i % 2]);
+        (rt.appointment_caller_changes, rt.shop_mode) = (true, i < 2);
+        w.had("direct", &on(3, 10), "Alex").await;
+        let s = w.call_with(&rt, CALLER).await;
+        let mut said = vec![s.opening(s.now()), s.declarations(true, true).to_string(), rt.gemini_system_prompt_for_call_with(None, true)];
+        for args in [json!({ "start": on(2, 10) }), json!({ "date": on(2, 10)[..10] }), json!({ "start": on(2, 13) })] {
+            said.push(check(&s, args).await.to_string());
+        }
+        said.push(propose(&s, &on(2, 11), json!({ "moves_earlier": false })).await.to_string());
+        said.push(manage(&s, "reschedule", json!({ "date": on(3, 10)[..10], "new_start": on(2, 11) })).await.to_string());
+        // What the owner reads of a booking put on it, and what goes to the summary.
+        let id = w.store.list(0).await[0].id.clone();
+        let calls = w.calls();
+        let o = w.owner(&rt, &calls);
+        assert_eq!(o.move_to(&id, &on(2, 11), Some(Reply::None), false).await.unwrap().unwrap_err(), Refusal::Conflict);
+        said.push(refusal_text(Refusal::Conflict, None));
+        said.push(o.move_to(&id, &on(2, 11), Some(Reply::None), true).await.unwrap().unwrap().text);
+        said.push(o.bookings().await.to_string());
+        said.push(crate::summary::add_booking_results("", &s.book.results(&[])));
+        said.extend(CHANGE_NOTICES.lock().unwrap().iter().filter(|(tag, ..)| *tag == s.tag).map(|(_, t, b)| format!("{t} {b}")));
+        out.push_str(&said.join("\n"));
+    }
+    out.push_str(&NOTICED.lock().unwrap().join("\n"));
+    out.push_str(&BOOKED_NOTICES.lock().unwrap().iter().map(|(_, b)| b.clone()).collect::<String>());
+    assert!(!out.contains("XQ"), "{}", out.lines().find(|l| l.contains("XQ")).unwrap());
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("appointment moved"), "the log was read: {}", log.len());
+    assert!(!log.contains("XQ"));
+}
+
+/// Put in between "it is free" and the caller's yes: not booked, and other times at once.
+#[tokio::test]
+async fn own_events_put_in_at_the_last_moment_still_count() {
+    for (lang, yes) in [("ja", "はい、お願いします"), ("es", "Sí, perfecto"), ("en", "Yes, please"), ("zh-TW", "好，可以")] {
+        let w = here("rw").await;
+        let s = w.call("direct").await;
+        // Told free only; the hold of a proposal would be a conflict for the owner.
+        assert_eq!(check(&s, json!({ "start": on(2, 10) })).await["free"], true);
+        says(&s, yes);
+        own(&w, "", &on(2, 10), &on(2, 11), false).await;
+        let v = propose(&s, &on(2, 10), YES()).await;
+        assert_eq!((v["error"].as_str(), starts(&v["alternatives"]).contains(&on(2, 10))), (Some("not_available"), false), "{lang}: {v}");
+        assert!(s.book.outcomes().is_empty());
+        // The same for a move of what they have.
+        w.had("direct", &on(3, 10), "Alex").await;
+        let s = w.call_again("direct").await;
+        let to = |yes: bool| json!({ "date": on(3, 10)[..10], "new_start": on(3, 13), "confirmed_by_caller": yes });
+        assert_eq!(manage(&s, "reschedule", to(false)).await["ask_first"], true);
+        says(&s, yes);
+        let (rt, calls) = (settings("direct"), w.calls());
+        let event = crate::own_events::OwnEvent { id: String::new(), title: String::new(), start: on(3, 13), end: on(3, 14), all_day: false };
+        // Kept for them by then: only when the owner means it.
+        assert!(matches!(w.owner(&rt, &calls).put_own(event.clone(), false).await.unwrap(), OwnPut::Conflict(with) if with.len() == 1));
+        assert!(matches!(w.owner(&rt, &calls).put_own(event, true).await.unwrap(), OwnPut::Kept(_)));
+        let v = manage(&s, "reschedule", to(true)).await;
+        assert_eq!((v["error"].as_str(), v["unchanged"].as_str()), (Some("not_available"), Some(on(3, 10).as_str())), "{lang}: {v}");
+    }
+}
+
+/// The owner is asked before their own event goes over a booking, and before a booking goes
+/// over one; meant so, both stay.
+#[tokio::test]
+async fn own_events_and_bookings_ask_before_they_overlap() {
+    let w = here("old").await;
+    let (rt, calls) = (settings("hold"), w.calls());
+    let o = w.owner(&rt, &calls);
+    let id = w.had("direct", &on(2, 10), "Alex").await.id;
+    let waits = w.after("hold", &on(2, 13)).await.id;
+    // Set on a call that goes on, in the caller's own words so far.
+    let s = w.call_with(&settings("direct"), OTHER).await;
+    agree_in(&s, &on(3, 10), "Ja, passt").await;
+    let event = |start: String, end: String| crate::own_events::OwnEvent { id: String::new(), title: "Trip".into(), start, end, all_day: false };
+    let OwnPut::Conflict(with) = o.put_own(event(on(2, 10), on(4, 0)), false).await.unwrap() else { panic!("a conflict") };
+    let who: Vec<(&str, &str)> = with.iter().map(|v| (v["start"].as_str().unwrap(), v["name"].as_str().unwrap())).collect();
+    let (ten, one, next) = (on(2, 10), on(2, 13), on(3, 10));
+    assert_eq!((who[0], who[1].0, who[2]), ((ten.as_str(), "Alex"), one.as_str(), (next.as_str(), OTHER)), "{with:?}");
+    assert!(o.bookings().await["bookings"].as_array().unwrap().len() == 2 && crate::own_events::list(&crate::own_events::path(w.store.root()), local_now()).is_empty());
+    // Touching is no overlap.
+    let beside = match o.put_own(event(on(2, 11), on(2, 13)), false).await.unwrap() {
+        OwnPut::Kept(event) => event,
+        _ => panic!("nothing is there"),
+    };
+    // A booking onto it: the way of any other time that is taken.
+    let quiet = || Some(Reply::None);
+    assert_eq!(o.move_to(&id, &on(2, 11), quiet(), false).await.unwrap().unwrap_err(), Refusal::Conflict);
+    assert!(o.move_to(&id, &on(2, 11), quiet(), true).await.unwrap().is_ok());
+    assert!(o.move_to(&id, &on(2, 10), quiet(), false).await.unwrap().is_ok());
+    // Accepting and restoring over one as well.
+    let OwnPut::Kept(over) = o.put_own(event(on(2, 13), on(2, 14)), true).await.unwrap() else { panic!("it was meant") };
+    assert_eq!(w.appt(&waits).await.status, PENDING, "the booking is left as it is");
+    assert_eq!(o.decide(&waits, true, quiet(), Some(false)).await.unwrap().2, Decision::Refused(Refusal::Conflict));
+    assert_eq!(o.decide(&waits, true, quiet(), Some(true)).await.unwrap().2, Decision::Settled);
+    assert!(o.cancel(&waits, "owner", quiet()).await.unwrap().is_ok());
+    assert_eq!(o.restore(&waits, quiet(), false).await.unwrap().unwrap_err(), Refusal::Conflict);
+    crate::own_events::remove(&crate::own_events::path(w.store.root()), &over.id, local_now()).unwrap().unwrap();
+    assert!(o.restore(&waits, quiet(), false).await.unwrap().is_ok());
+    // Still there after a restart, and the calendar offers nothing on it.
+    let (store, _) = restarted(&w);
+    assert!(taken(&store).contains(&beside.start));
+    let next = o.bookings().await["next_free"].to_string();
+    assert!(!next.contains(&on(2, 11)) && !next.contains(&on(2, 12)), "{next}");
+}
+
+/// On the phone the file is not looked at, even when one came along with a backup.
+#[tokio::test]
+async fn own_events_are_the_computers_alone() {
+    let w = world("rw").await;
+    own(&w, "Trip", &on(2, 10), &on(2, 11), false).await;
+    assert_eq!(check(&w.call("direct").await, json!({ "start": on(2, 10) })).await["free"], true);
+}
+
 /// Days and hours are the computer's, whatever country the call comes from; a booking
 /// stays at its hour over a change of the clocks, and is where its moment is when the
 /// computer is taken to another zone.

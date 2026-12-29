@@ -66,7 +66,7 @@ use crate::tasks::{ReplyMethod, TaskIntent, TaskPatch, TaskRecord, TaskStatus, T
 mod desk_book;
 mod said_day;
 
-pub use desk_book::{calendar_of, keep_calendar_here, tasks_left_by_calls};
+pub use desk_book::{calendar_of, keep_calendar_here, tasks_left_by_calls, OwnPut};
 
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
@@ -2430,6 +2430,8 @@ pub struct Desk {
     closures: std::sync::OnceLock<std::path::PathBuf>,
     /// This is the calendar itself, not a phone's ([`keep_calendar_here`]).
     here: AtomicBool,
+    /// The file of what the owner puts into it themselves ([`crate::own_events`]).
+    own: std::sync::OnceLock<std::path::PathBuf>,
     /// What calls going on have set, as it is on disk. Locked last.
     on_calls: std::sync::Mutex<desk_book::OnCalls>,
 }
