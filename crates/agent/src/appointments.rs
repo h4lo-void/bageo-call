@@ -134,6 +134,7 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CALLBACK_ANSWER_CONFIRMED = "en/appointments_callback_answer_confirmed";
     EN_APPOINTMENTS_CALLBACK_ANSWER_DECLINED = "en/appointments_callback_answer_declined";
     EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED = "en/appointments_callback_answer_cancelled";
+    EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED_ASKED = "en/appointments_callback_answer_cancelled_asked";
     EN_APPOINTMENTS_CALLBACK_ANSWER_MOVED = "en/appointments_callback_answer_moved";
     EN_APPOINTMENTS_CALLBACK_ANSWER_KEPT = "en/appointments_callback_answer_kept";
     EN_APPOINTMENTS_CALLBACK_ANSWER_RESTORED = "en/appointments_callback_answer_restored";
@@ -1741,6 +1742,9 @@ pub struct Appointment {
     /// Empty: not cancelled.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cancelled: String,
+    /// Cancelled by the owner after its caller wanted it off or took it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked_off: bool,
     /// The [`Appointment::status`] it had before it was cancelled.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub was: String,
@@ -11078,6 +11082,11 @@ fn dialled_number(caller_id: &str, sim_country: Option<&str>) -> Option<(&'stati
     Some((n.country, code, national.to_string()))
 }
 
+/// It is off because its caller wanted it so.
+fn off_at_their_wish(appt: &Appointment) -> bool {
+    appt.cancelled == "caller" || (appt.cancelled == "owner" && appt.asked_off)
+}
+
 /// The text message to the caller, in the owner's own words: the time is fine,
 /// or not, or off… (`word`). Only the time (with its weekday): the title came from
 /// the caller's own words and is never sent back from the owner's number (it
@@ -11094,7 +11103,7 @@ fn sms_body(lang: Lang, appt: &Appointment, word: Word) -> String {
         Word::Accepted => locale::fill(&p.ap_sms_ok, &when),
         Word::Declined => locale::fill(&p.ap_sms_no, &when),
         // They called it off themselves: no apology, only that it is done.
-        Word::Cancelled if appt.cancelled == "caller" => SMS_CALLER_CANCELLED.fill(lang, &[("when", &when)]),
+        Word::Cancelled if off_at_their_wish(appt) => SMS_CALLER_CANCELLED.fill(lang, &[("when", &when)]),
         Word::Cancelled => locale::fill(&p.ap_sms_cancelled, &when),
         Word::Moved => locale::fill(&p.ap_sms_moved, &when),
         Word::Restored | Word::Stays => locale::fill(&p.ap_sms_restored, &when),
@@ -13398,6 +13407,7 @@ fn callback_script(active: &locale::Active, lang: Option<Lang>, appt: &Appointme
     let answer = match word {
         Word::Accepted => EN_APPOINTMENTS_CALLBACK_ANSWER_CONFIRMED.fill(&[("owner", &owner), ("when", &when), ("about", &about)]),
         Word::Declined => EN_APPOINTMENTS_CALLBACK_ANSWER_DECLINED.fill(&[("owner", &owner), ("when", &when), ("about", &about)]),
+        Word::Cancelled if off_at_their_wish(appt) => EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED_ASKED.fill(&[("when", &when), ("about", &about)]),
         Word::Cancelled => EN_APPOINTMENTS_CALLBACK_ANSWER_CANCELLED.fill(&[("owner", &owner), ("when", &when), ("about", &about)]),
         Word::Moved => EN_APPOINTMENTS_CALLBACK_ANSWER_MOVED.fill(&[("when", &when), ("about", &about)]),
         Word::Kept => EN_APPOINTMENTS_CALLBACK_ANSWER_KEPT.fill(&[("owner", &owner), ("when", &when), ("about", &about), ("earlier", &earlier)]),
@@ -15317,6 +15327,8 @@ impl<'a> Owner<'a> {
         let tasks = self.store.list(0).await;
         let stands = earlier_of(&tasks, &appt).into_iter().filter_map(|t| t.appointment.as_ref()).find(|e| e.stands());
         let stood = stands.filter(|_| appt.status == PENDING).map(|e| e.start.clone());
+        // Time off is the owner's own reason.
+        appt.asked_off = by == "owner" && !appt.unasked && (appt.cancel_asked || !appt.taken_back.is_empty() || appt.left_to_do.what == LEFT_CANCEL);
         let left = self.remove(reach, task, &mut appt, seen).await;
         if !by.is_empty() {
             appt.was = appt.status.clone();

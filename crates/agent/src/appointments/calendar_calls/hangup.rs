@@ -3093,3 +3093,40 @@ const LISTED: [(&str, &str, usize, &str); 21] = [
     ("move_to", ".shift(", 1, "the owner"),
     ("settle_wish", ".take_off(", 1, "take_off checks the deadline"),
 ];
+
+/// An appointment its caller wanted off (or took back), as one of each way leaves it.
+fn wished(a: &mut Appointment, how: &str) {
+    match how {
+        "taken_back" => a.taken_back = "還是不要好了".into(),
+        "left" => a.left_to_do = serde_json::from_value(json!({ "what": "cancel" })).unwrap(),
+        why => (a.cancel_asked, a.cancel_why) = (true, why.into()),
+    }
+}
+
+/// The owner presses "cancel" on one its caller wanted off: they hear that it is done as
+/// they said, without an apology. One the owner cancels of their own is apologised for.
+#[tokio::test]
+async fn m277_a_cancelling_what_the_caller_asked_is_not_apologised_for() {
+    let at = next(Weekday::Mon, 10);
+    for how in ["", "late", "waited", "taken_back", "left", "own", "day off"] {
+        let c = rings(&at, "direct", 0).await;
+        let id = patched(&c, |a| match how {
+            "own" => {}
+            "day off" => wished(a, "late"),
+            how => wished(a, how),
+        })
+        .await;
+        let (rt, calls) = (c.w.texting("direct").await, c.w.calls());
+        let o = c.w.owner(&rt, &calls);
+        if how == "day off" {
+            assert!(o.cancel_unasked(&id).await.unwrap().is_ok());
+        } else {
+            assert!(o.cancel(&id, "owner", Some(Reply::Sms)).await.unwrap().is_ok());
+        }
+        let a = c.prior().await.1;
+        let (text, call) = (sms_text(Lang::ZhTw, "", &a, Word::Cancelled), callback_prompt_for(&c.s.active(), Some(Lang::En), &a, Word::Cancelled, ""));
+        let sorry = !matches!(how, "own" | "day off");
+        assert_eq!((text.contains("不好意思"), text.contains("已取消")), (!sorry, sorry), "{how}: {text}");
+        assert_eq!((call.contains("apologize politely"), call.contains("cannot keep it"), call.contains("as they asked")), (!sorry, !sorry, sorry), "{how}: {call}");
+    }
+}
