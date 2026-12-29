@@ -85,7 +85,7 @@ async fn asked_two_hours_later_it_is_moved_and_not_made_twice() {
     let (old, wrong, new) = (on(3, 10), on(3, 11), on(3, 12));
     let c = Again::rings(&old, "hold", true).await;
     c.on_the_clock(&old.replace("T10:00", "T09:30"));
-    c.caller("もしもし。アレックス・チェンです。今日のこれからの予約なんですけど。2時間後ろにずらすことってできますか?");
+    c.caller("もしもし。田中です。今日のこれからの予約なんですけど。2時間後ろにずらすことってできますか?");
     let v = check(&c.s, json!({ "start": wrong })).await;
     assert!(tell(&v).contains(MANAGE) && tell(&v).contains("never take it for the time of that one"), "{v}");
     c.ai(&format!("お待たせいたしました。{}ということでよろしいでしょうか。", say_stamp(&wrong, Lang::Ja)));

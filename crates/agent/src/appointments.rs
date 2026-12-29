@@ -7012,7 +7012,7 @@ impl ApptSession {
     pub fn prompt_stub(&self) -> String {
         if self.looks_at_calendar() {
             let (stub, rule) = if self.everyday { (&EN_APPOINTMENTS_EVERYDAY_STUB, &EN_APPOINTMENTS_EVERYDAY_RULE) } else { (&EN_APPOINTMENTS_CAL_STUB, &EN_APPOINTMENTS_CAL_RULE) };
-            return stub_of(stub, rule, &self.active()) + &self.change_rule() + &self.not_here_rule() + &self_rule(&self.active()) + &self.ask_rule();
+            return stub_of(stub, rule, &self.active()) + &self.change_rule() + &self.not_here_rule() + &self.own_rule() + &self.ask_rule();
         }
         prompt_stub(self.reply, &self.active()) + &self.ask_rule()
     }
@@ -7033,7 +7033,7 @@ impl ApptSession {
     /// [`Self::prompt_note`] for the prompt of a later session of the call, which
     /// has no [`Self::prompt_stub`]: with all of its rules, however long.
     pub fn session_note(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self_rule(&self.active()) + &self.not_here_rule() + &self.change_rule()
+        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self.own_rule() + &self.not_here_rule() + &self.change_rule()
     }
 
     /// What the prompt says of appointments made before the call; empty unless
@@ -7054,6 +7054,11 @@ impl ApptSession {
         } else {
             String::new()
         }
+    }
+
+    /// [`self_rule`], on a call that looks at the calendar: its answers speak of who decides.
+    fn own_rule(&self) -> String {
+        if self.looks_at_calendar() { self_rule(&self.active()) } else { String::new() }
     }
 
     /// The appointment rules sent mid-call once times come up ([`prompt_note`]).

@@ -7,7 +7,7 @@
 
 use super::*;
 
-const NAME: &str = "林安";
+const NAME: &str = "王小明";
 
 /// What the model is told to say or ask, wherever it is in an answer.
 fn words(v: &Value) -> String {
