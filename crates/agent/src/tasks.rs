@@ -166,6 +166,14 @@ impl TaskStore {
         Self::new_in(root, None)
     }
 
+    /// Task `id` was made `minutes` ago.
+    #[cfg(test)]
+    pub(crate) async fn made_ago(&self, id: &str, minutes: i64) {
+        let mut idx = self.index.lock().await;
+        let task = idx.tasks.iter_mut().find(|t| t.id == id).unwrap();
+        task.created_at = (Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339();
+    }
+
     /// Take one task out, as if it had never been here.
     #[cfg(test)]
     pub(crate) async fn forget(&self, id: &str) {
@@ -173,6 +181,29 @@ impl TaskStore {
         if let Some(at) = idx.tasks.iter().position(|t| t.id == id) {
             self.desk.forget(&idx.tasks.remove(at));
         }
+    }
+
+    /// Take back a task of a call that does not stand after all, once the call was
+    /// read: its time is free again and nothing of it is left. False: it is not here.
+    pub(crate) async fn take_back(&self, id: &str) -> bool {
+        {
+            let mut idx = self.index.lock().await;
+            let Some(at) = idx.tasks.iter().position(|t| t.id == id) else {
+                return false;
+            };
+            self.desk.forget(&idx.tasks.remove(at));
+            if let Err(e) = save_index(&self.root, &idx) {
+                warn!("tasks index save: {e:#}");
+            }
+        }
+        if let Err(e) = fs::remove_file(task_file_path(&self.root, id)) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                warn!("task file remove failed id={id}: {e}");
+            }
+        }
+        crate::reminders::changed();
+        info!("task taken back id={id}");
+        true
     }
 
     /// `home`: the owner's country ([`crate::phone_region::home_region`]), how a

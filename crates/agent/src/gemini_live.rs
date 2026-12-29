@@ -870,10 +870,147 @@ use stall::{
 #[cfg(test)]
 use stall::{has_keyword, stall_keyword_weight};
 
+/// Openings this program puts on a turn it sends, and the language-note titles.
+/// ASCII is lower case: the search text is ASCII-lowercased, which keeps every
+/// byte where it was. A person does not say these on a phone. `system` or
+/// `instructions` alone are not here.
+const PROGRAM_PREFIX_MARKS: &[&str] = &[
+    "[system instruction",
+    "[system note",
+    "[caller speaks another language]",
+    "【系",
+    "【系統指令",
+    "【系统指令",
+    "【系統提示",
+    "【系统提示",
+    "【系統：",
+    "【系统：",
+    "【對方講別的語言】",
+    "【对方讲别的语言】",
+    "說的話】",
+    "说的话】",
+    "講的話】",
+    "讲的话】",
+    "現況】",
+    "现况】",
+    "caller said]",
+    "the caller]",
+    "other person]",
+];
+
+/// The headers as sent, lower case, so a transcript piece that is only part of
+/// one (the stream cuts a prefix in two) is still the leak. Not a word a person
+/// says: a piece counts only when it carries a bracket, the middle dot, the
+/// header's colon or its dash.
+const SENT_PREFIXES: &[&str] = &[
+    "[system instruction \u{2014} not something the caller said]",
+    "[system note \u{2014} not something the caller said]",
+    "[system note \u{2014} not said by the caller]",
+    "[system note, not said by the other person]",
+    "[system note, not said by the caller]",
+    "[system note]",
+    "[caller speaks another language]",
+    "【系統指令\u{00B7}不是對方說的話】",
+    "【系統指令\u{00B7}立刻開口\u{00B7}這不是來電者講的話】",
+    "【系統指令\u{00B7}補講現況】",
+    "【系統提示\u{00B7}不是對方說的話】",
+    "【系統：",
+    "【對方講別的語言】",
+    "【系统指令\u{00B7}不是对方说的话】",
+    "【系统指令\u{00B7}立刻开口\u{00B7}这不是来电者讲的话】",
+    "【系统指令\u{00B7}补讲现况】",
+    "【系统提示\u{00B7}不是对方说的话】",
+    "【系统：",
+    "【对方讲别的语言】",
+];
+
+fn header_punct(c: char) -> bool {
+    matches!(c, '[' | ']' | '【' | '】' | '\u{00B7}' | '：')
+}
+
+/// `chunk` (already trimmed, ASCII-lowercased) is a cut piece of `header`: the
+/// whole piece, or the start of a longer piece that still begins with one.
+fn prefix_fragment(chunk: &str, header: &str) -> bool {
+    let n = chunk.chars().count();
+    if n < 2 {
+        return false;
+    }
+    let h = header.chars().count();
+    if n <= h && header.contains(chunk) && chunk.chars().any(header_punct) {
+        return true;
+    }
+    let header_chars: Vec<char> = header.chars().collect();
+    let chunk_chars: Vec<char> = chunk.chars().collect();
+    let mut i = 0;
+    while i < header_chars.len() && i < chunk_chars.len() && header_chars[i] == chunk_chars[i] {
+        i += 1;
+    }
+    if i >= 2 && chunk_chars[..i].iter().copied().any(header_punct) {
+        return true;
+    }
+    let max = header_chars.len().min(chunk_chars.len());
+    for len in (2..=max).rev() {
+        let suffix = &header_chars[header_chars.len() - len..];
+        if chunk_chars.starts_with(suffix) && suffix.iter().copied().any(header_punct) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A cut of a sent header that the mark list does not contain whole: the opening
+/// bracket with only the start of the title, or the closing bracket with the
+/// title's tail. Ordinary speech has neither bracket.
+fn cut_header_piece(chunk: &str) -> bool {
+    let chars: Vec<char> = chunk.chars().collect();
+    let n = chars.len();
+    if n < 2 {
+        return false;
+    }
+    if chars[0] == '[' || chars[0] == '【' {
+        let rest: String = chars[1..].iter().collect();
+        const OPEN: &[&str] = &[
+            "system instruction",
+            "system note",
+            "caller speaks another language",
+            "系",
+            "對方講別的語言",
+            "对方讲别的语言",
+        ];
+        if OPEN.iter().any(|o| rest.starts_with(o) || o.starts_with(rest.as_str())) {
+            return true;
+        }
+    }
+    if matches!(chars.last().copied(), Some(']' | '】')) {
+        const TAIL: &[&str] = &[
+            "caller", "note", "person", "language", "instruction", "said", "話", "话", "況", "况", "指令", "提示", "語言", "语言",
+        ];
+        if TAIL.iter().any(|w| chunk.contains(w)) {
+            return true;
+        }
+    }
+    // 【系統： / 【系统： cut after the bracket. Not 總統：, which does not start here.
+    chunk.starts_with("統：") || chunk.starts_with("统：")
+}
+
+/// Where a program prefix, or a piece of one, starts in ASCII-lowercased `lower`.
+fn program_prefix_at(lower: &str) -> Option<usize> {
+    let mark = PROGRAM_PREFIX_MARKS.iter().filter_map(|m| lower.find(m)).min();
+    if let Some(i) = mark {
+        return Some(i);
+    }
+    let trimmed = lower.trim();
+    if trimmed.chars().count() < 2 || !(SENT_PREFIXES.iter().any(|h| prefix_fragment(trimmed, h)) || cut_header_piece(trimmed)) {
+        return None;
+    }
+    Some(lower.len() - lower.trim_start().len())
+}
+
 /// Output transcript carrying the model's own instructions instead of what it
 /// said (seen with the extended-thinking model: narrator rules and the whole
 /// persona prompt after one spoken sentence). Kept out of the call transcript
-/// and the closing / bye logic.
+/// and the closing / bye logic. A prefix this program itself sent counts too,
+/// including when the transcript cuts that prefix in two.
 fn looks_like_leaked_internals(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     ["thinker", "narrat", "structure:", "thought token", "tool names"]
@@ -882,6 +1019,7 @@ fn looks_like_leaked_internals(text: &str) -> bool {
         || ["【你是誰】", "【講話的樣子】", "【底線", "【你是谁】", "【讲话的样子】", "【底线", "[Who you are]", "[How you talk]", "[Hard line"]
             .iter()
             .any(|m| text.contains(m))
+        || program_prefix_at(&lower).is_some()
 }
 
 /// The model's narration about the call instead of words to the caller (seen
@@ -894,6 +1032,10 @@ const OLD_NARRATION_MARKS: &[&str] = &[
     "user confirmed", "end_call", "function call", "tool call", "(system", "system note", "internal note",
     // A JSON object the model printed instead of speaking (seen: `{"camera_state": …}`).
     "{\"", "{ \"",
+    // Headers this program sends. A person does not say the brackets.
+    "[system instruction", "[system note", "[caller speaks another language]", "【系", "【系統指令", "【系统指令", "【系統提示",
+    "【系统提示", "【系統：", "【系统：", "【對方講別的語言】", "【对方讲别的语言】", "說的話】", "说的话】", "講的話】", "讲的话】", "現況】",
+    "现况】", "caller said]", "the caller]", "other person]",
 ];
 
 /// The model talking about "the user" in the third person. Said to a caller it
@@ -929,7 +1071,7 @@ fn narration_start(text: &str) -> Option<usize> {
     let openers = NARRATION_OPENERS
         .iter()
         .filter_map(|m| lower.match_indices(m).map(|(i, _)| i).find(|&i| opens_sentence(text, i)));
-    let at = marks.chain(openers).min()?;
+    let at = marks.chain(openers).chain(program_prefix_at(&lower)).min()?;
     Some(sentence_start(text, at))
 }
 
@@ -2346,6 +2488,24 @@ fn release_rotation(
     let mut s = setup_with_system_prompt(setup, &call_system_prompt(base_prompt, appt, now, appt_block_sent));
     with_call_tools(&mut s, appt, non_blocking, explicit_blocking);
     (Some(s), true)
+}
+
+/// Stalling is off and the call was judged sales or scam. Some when this call's
+/// prompt has the question book: the same setup, with that block and the address
+/// exception taken out, and the prompt to keep for a later rotation. None when
+/// there is no book — the caller must not swap, so the call stays as it was.
+pub(crate) fn drop_faq_rotation(
+    setup: &Value,
+    base_prompt: &str,
+    lang: crate::locale::Lang,
+    appt: Option<&crate::appointments::ApptSession>,
+    now: chrono::DateTime<chrono::Local>,
+    appt_block_sent: bool,
+) -> Option<(Value, String)> {
+    let stripped = crate::prompts::without_faq(base_prompt, lang)?;
+    let next_prompt = call_system_prompt(&stripped, appt, now, appt_block_sent);
+    let next = setup_with_system_prompt(setup, &next_prompt);
+    (next != *setup).then_some((next, stripped))
 }
 
 /// The call's system instruction: the stored prompt, then — appointments on —
@@ -4457,6 +4617,18 @@ fn numbered_sentences(text: &str) -> Vec<String> {
     out
 }
 
+/// Adds what a `usageMetadata` says was cached; left None when it does not say.
+fn add_cached_tokens(sum: &mut Option<u64>, usage: &Value) {
+    if let Some(n) = usage.get("cachedContentTokenCount").and_then(Value::as_u64) {
+        *sum = Some(sum.unwrap_or(0) + n);
+    }
+}
+
+/// The end-of-session log's part for cached tokens: nothing when none were reported.
+fn cached_tokens_text(sum: Option<u64>) -> String {
+    sum.map_or_else(String::new, |n| format!(" tokens_cached={n}"))
+}
+
 /// Seconds in a protobuf JSON Duration (`12s` / `0.5s`); None if unparsable.
 fn parse_duration_secs(v: &Value) -> Option<f64> {
     let s = v.as_str()?;
@@ -6451,7 +6623,7 @@ pub async fn run_session(
     let fam = live_family(model);
     let explicit_blocking = fam.explicit_blocking();
     let end_call_on = persona && outbound == Outbound::Incoming && !END_CALL_REFUSED[fam.idx()].load(Ordering::Relaxed);
-    let base_prompt = if end_call_on {
+    let mut base_prompt = if end_call_on {
         format!("{base_prompt}{}", crate::prompts::pack(prompt_lang).end_call_note)
     } else {
         base_prompt
@@ -6517,7 +6689,7 @@ pub async fn run_session(
     let mut debug_raw_left = debug_raw_budget();
     // Every key tried takes no longer, together, than one key could.
     let open_by = tokio::time::Instant::now() + OPEN_KEYS_BUDGET;
-    let (mut sink, mut stream, setup, mut conn_opened_at, setup_ok) = 'connect: loop {
+    let (mut sink, mut stream, mut setup, mut conn_opened_at, setup_ok) = 'connect: loop {
         let connect_fut = tokio_tungstenite::connect_async(ws_url(keys.key(key_at)));
         let connect_limit = key_try_limit(open_by, CONNECT_TIMEOUT);
         let (ws, resp) = match tokio::time::timeout(connect_limit, connect_fut).await {
@@ -6739,8 +6911,9 @@ pub async fn run_session(
                 .unwrap_or("-")
         }
     );
-    // Max ~12s of 16 kHz mono s16le held until UnmuteAfterGreet (never inject mid-IVR).
-    const PREBUF_CAP_BYTES: usize = 16_000 * 2 * 12;
+    // 20s of this phone's rate, mono s16le, held until UnmuteAfterGreet.
+    // The bytes stored are already at `phone_sr`, so a 48 kHz phone is 20s too.
+    let prebuf_cap = (phone_sr as usize).saturating_mul(2).saturating_mul(20);
     let mut greets_kicked = callback;
     let mut prebuf: Vec<u8> = Vec::with_capacity(64 * 1024);
     let mut prebuf_chunks: u64 = 0;
@@ -6850,10 +7023,10 @@ pub async fn run_session(
                                 if pcm.is_empty() {
                                     return;
                                 }
-                                if prebuf.len() >= PREBUF_CAP_BYTES {
+                                if prebuf.len() >= prebuf_cap {
                                     return;
                                 }
-                                let room = PREBUF_CAP_BYTES.saturating_sub(prebuf.len());
+                                let room = prebuf_cap.saturating_sub(prebuf.len());
                                 let take = pcm.len().min(room);
                                 prebuf.extend_from_slice(&pcm[..take]);
                                 prebuf_chunks = prebuf_chunks.saturating_add(1);
@@ -7017,6 +7190,12 @@ pub async fn run_session(
             }
             Err(e) => warn!("Gemini Live new day note failed serial={serial}: {e:#}"),
         }
+    }
+    // The line had dropped and this session goes on with the call: the AI is told what the
+    // part it did not hear came to, here or, as with the day, in the pause after the opening.
+    let mut line_back_told = false;
+    if let Some(a) = appt.as_ref().filter(|a| a.book.came_back() && (!greets_kicked || warm_opening_done)) {
+        line_back_told = tell_line_back(&mut sink, a, |note| note, serial).await;
     }
 
     // Cold path (or warm without kick yet): force first greets after audio is open.
@@ -7274,6 +7453,8 @@ pub async fn run_session(
     // Billed tokens reported by the server (usageMetadata), summed over the session.
     let mut usage_prompt_tokens: u64 = 0;
     let mut usage_response_tokens: u64 = 0;
+    // Of the prompt tokens, those billed as cached; None until the server says.
+    let mut usage_cached_tokens: Option<u64> = None;
     // Barge-in: the model is still streaming this reply; after the caller cut in,
     // the rest of it is dropped (the player already flushed what was queued).
     let mut model_generating = false;
@@ -7431,6 +7612,7 @@ pub async fn run_session(
     let mut appt_late: std::collections::VecDeque<crate::appointments::LateAnswer> = std::collections::VecDeque::new();
     let mut appt_late_retry_at: Option<tokio::time::Instant> = None;
     let mut appt_unfinished_retry_at: Option<tokio::time::Instant> = None;
+    let mut line_back_retry_at: Option<tokio::time::Instant> = None;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
     let mut appt_told: Vec<(String, u64)> = Vec::new();
@@ -7527,7 +7709,8 @@ pub async fn run_session(
             .and_then(|b| b.lock().ok().map(|g| caller_content(&merge_dialogue_fragments(&g))))
             .unwrap_or((0, 0))
     };
-    // Stalling is on (setting persona_stall_spam); off, a judged call is only marked.
+    // Stalling is on (setting persona_stall_spam). Off, a judged call is marked;
+    // if it was given the question book, that block is taken out on one swap.
     let stall_play = stall.as_ref().is_some_and(|c| c.play_along || c.force_start);
     // Calls no keyword flagged are looked at too (setting scam_review_without_keywords).
     let blind_looks = stall.as_ref().is_some_and(|c| c.review_without_keywords);
@@ -7701,7 +7884,7 @@ pub async fn run_session(
         let errand_asking = errand.as_ref().is_some_and(|e| e.question_open()) || !ask_waiting.is_empty() || errand_queue;
 
         // The second look says sales / scam: the AI starts stalling (stalling off:
-        // the call is only marked so, and the AI goes on as it was).
+        // the call is marked, and the question book is taken out if this call had one).
         if let Some(judged) = stall_engage_now.as_ref().filter(|_| !own_matter && (ivr_since.is_some() || ivr_enter.is_some())) {
             judged_then_recording = true;
             if let Some(mut j) = stall.as_ref().and_then(|c| c.judgement.lock().ok()) {
@@ -7728,10 +7911,32 @@ pub async fn run_session(
                     if let Ok(mut j) = c.judgement.lock() {
                         *j = Some(judged.clone());
                     }
-                    info!(
-                        "Persona call judged {} ({}) serial={serial} source={} — stalling is off, marked only",
-                        judged.kind, judged.typology, judged.source
-                    );
+                    // Stalling stays off. A call that was given the question book
+                    // swaps once to the same prompt without that block and without
+                    // the address exception. No book: no swap, the call is unchanged.
+                    // History is the ordinary rotation note, which does not re-open.
+                    if let Some((next, stripped)) = drop_faq_rotation(
+                        &setup,
+                        &base_prompt,
+                        prompt_lang,
+                        appt.as_ref(),
+                        appt_now(appt.as_ref()),
+                        appt_block_sent,
+                    ) {
+                        base_prompt = stripped;
+                        setup = next.clone();
+                        rotate_setup = Some(next);
+                        rotate_due = Some(tokio::time::Instant::now() + Duration::from_secs(STALL_PROMPT_SWITCH_FORCE_SECS));
+                        info!(
+                            "Persona call judged {} ({}) serial={serial} source={} — stalling is off, question book withheld",
+                            judged.kind, judged.typology, judged.source
+                        );
+                    } else {
+                        info!(
+                            "Persona call judged {} ({}) serial={serial} source={} — stalling is off, marked only",
+                            judged.kind, judged.typology, judged.source
+                        );
+                    }
                 } else {
                     stall_on = true;
                     stall_review.note_engaged(caller_said().1);
@@ -8157,6 +8362,8 @@ pub async fn run_session(
                         if errand_queue && errand_restate_sent {
                             errand_restate_owed = true;
                         }
+                        // Nor has it what the call had come to before its line dropped.
+                        line_back_told = false;
                         turn_audio.turn_over();
                         out_tx_turn.clear();
                         mute_model_audio = false;
@@ -9288,6 +9495,26 @@ pub async fn run_session(
                 .flush(&mut sink, serial, switch_note_lang, cantonese, call_region, &mut call_language, can_tell_now)
                 .await;
         }
+        // The part of the call from before its line dropped, when the AI could not be told
+        // of it before the opening, or is on a new socket: context only, between its turns
+        // and before the caller speaks where that is possible.
+        if !line_back_told
+            && !stall_on
+            && (turns_done > 0 || warm_opening_done || rotations > 0)
+            && !model_generating
+            && !ai_turn_open
+            && !model_turn_pending
+            && !activity_open
+            && !goodbye_pending
+            && tool_open.is_empty()
+            && ivr_since.is_none()
+            && line_back_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
+        {
+            if let Some(a) = appt.as_ref().filter(|a| a.book.came_back()) {
+                line_back_told = tell_line_back(&mut sink, a, |note| in_spoken_language(note, Some(call_language.spoken())), serial).await;
+                line_back_retry_at = (!line_back_told).then(|| tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+            }
+        }
         // What the owner told the AI from the phone (live_feed): in the first
         // pause, a turn the AI speaks now — once its own turn has played out
         // and its late words are in (a goodbye in them closes the call), or on
@@ -9718,6 +9945,7 @@ pub async fn run_session(
                                     let n = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
                                     usage_prompt_tokens += n("promptTokenCount");
                                     usage_response_tokens += n("responseTokenCount");
+                                    add_cached_tokens(&mut usage_cached_tokens, u);
                                 }
                                 if let Some(g) = v.get("goAway") {
                                     let left = g.get("timeLeft").and_then(parse_duration_secs);
@@ -11266,7 +11494,7 @@ pub async fn run_session(
                                     // Kept until the carrier's prompt has come or not (IntlGate).
                                     intl_gated_turn = true;
                                     let mut capture = |pcm: Vec<u8>| {
-                                        let take = pcm.len().min(PREBUF_CAP_BYTES.saturating_sub(prebuf.len()));
+                                        let take = pcm.len().min(prebuf_cap.saturating_sub(prebuf.len()));
                                         if take > 0 {
                                             prebuf.extend_from_slice(&pcm[..take]);
                                             prebuf_chunks = prebuf_chunks.saturating_add(1);
@@ -13045,6 +13273,7 @@ pub async fn run_session(
             backchannels,
             usage_prompt_tokens,
             usage_response_tokens,
+            usage_cached_tokens,
             session_start,
         },
     )
@@ -13089,6 +13318,26 @@ fn talk_now(ai: u64, ai_at_last_caller_turn: u64, caller_turns: u64, caller_talk
         caller: caller_turns + u64::from(caller_talking),
         // A language without wording of its own: English, said in theirs.
         lang: Some(call.lang().unwrap_or(crate::locale::Lang::En)),
+    }
+}
+
+/// This session goes on with a call whose line had dropped: the AI is told what the part it
+/// did not hear came to ([`crate::appointments::ApptSession::line_back_note`]), as a note
+/// that asks for no reply; `worded` adds the call's language. True: told, or nothing to tell.
+async fn tell_line_back(sink: &mut LiveSink, a: &crate::appointments::ApptSession, worded: impl Fn(String) -> String, serial: &str) -> bool {
+    let Some(note) = a.line_back_note() else {
+        return true;
+    };
+    let payload = worded(crate::stall_script::client_note(&note));
+    match send_text_before_deadline(sink, payload, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini line back note send").await {
+        Ok(()) => {
+            info!("Gemini Live told of the part of the call before the line dropped serial={serial} times={}", note.lines().count().saturating_sub(2));
+            true
+        }
+        Err(e) => {
+            warn!("Gemini Live line back note failed serial={serial}: {e:#}");
+            false
+        }
     }
 }
 
@@ -14006,6 +14255,7 @@ struct SessionFinish<'a> {
     backchannels: u32,
     usage_prompt_tokens: u64,
     usage_response_tokens: u64,
+    usage_cached_tokens: Option<u64>,
     session_start: tokio::time::Instant,
 }
 
@@ -14154,7 +14404,7 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
         ctx.reply_clock.unmeasured()
     );
     info!(
-        "Gemini Live session end serial={serial} reason={} out={} in={} eou={} uplink_frames={} gated_frames={} floor={:.0} stall={} stall_hits={:?} own_matter={} idle_nudges={} rotations={} server_vad={} barge_in={} barge_ins={} backchannels={} tokens_in={} tokens_out={} talk_s={} (API closed)",
+        "Gemini Live session end serial={serial} reason={} out={} in={} eou={} uplink_frames={} gated_frames={} floor={:.0} stall={} stall_hits={:?} own_matter={} idle_nudges={} rotations={} server_vad={} barge_in={} barge_ins={} backchannels={} tokens_in={} tokens_out={}{} talk_s={} (API closed)",
         end_reason.as_str(),
         ctx.audio_chunks_out,
         ctx.audio_chunks_in,
@@ -14173,6 +14423,7 @@ async fn finish_session(exit: SessionExit, ctx: SessionFinish<'_>) -> Result<Ses
         ctx.backchannels,
         ctx.usage_prompt_tokens,
         ctx.usage_response_tokens,
+        cached_tokens_text(ctx.usage_cached_tokens),
         ctx.session_start.elapsed().as_secs()
     );
     Ok(end_reason)
@@ -15314,6 +15565,18 @@ mod call_words_langs;
 #[cfg(test)]
 #[path = "gemini_live/scam_ask_tests.rs"]
 mod scam_ask_tests;
+#[cfg(test)]
+mod usage_tests {
+    #[test]
+    fn faq_cached_tokens_are_logged_only_when_the_server_says() {
+        let mut sum = None;
+        super::add_cached_tokens(&mut sum, &serde_json::json!({"promptTokenCount": 9}));
+        assert_eq!((sum, super::cached_tokens_text(sum).as_str()), (None, ""));
+        super::add_cached_tokens(&mut sum, &serde_json::json!({"cachedContentTokenCount": 4}));
+        super::add_cached_tokens(&mut sum, &serde_json::json!({"cachedContentTokenCount": 0}));
+        assert_eq!(super::cached_tokens_text(sum), " tokens_cached=4");
+    }
+}
 #[cfg(test)]
 #[path = "gemini_live/scam_guard_tests.rs"]
 mod scam_guard_tests;

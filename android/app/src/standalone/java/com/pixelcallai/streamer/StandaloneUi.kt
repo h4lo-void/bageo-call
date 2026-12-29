@@ -131,6 +131,9 @@ class StandaloneUi(private val activity: Activity) {
     /** Headers (the console password) for the backup file being picked; null: none asked. */
     private var pendingImportHeaders: String? = null
 
+    /** Byte cap the page gave for the text file being picked; null: none asked. */
+    private var pendingFaqMax: Int? = null
+
     private data class PendingExport(
         val stagedFile: File?,
         /** Console path to fetch from the agent (instead of [stagedFile]). */
@@ -147,6 +150,12 @@ class StandaloneUi(private val activity: Activity) {
 
     /** Every switch's end, also a retry or one from the tile: the page shows how it went. */
     private val resultListener = PhoneModeManager.ResultListener {
+        activity.runOnUiThread {
+            if (!activity.isDestroyed) pushNativeState()
+        }
+    }
+
+    private val holdListener = Runnable {
         activity.runOnUiThread {
             if (!activity.isDestroyed) pushNativeState()
         }
@@ -266,6 +275,7 @@ class StandaloneUi(private val activity: Activity) {
         PhoneModeManager.reconcileLocalMirror(activity)
         PhoneModeManager.addListener(modeListener)
         PhoneModeManager.addResultListener(resultListener)
+        PhoneModeManager.addHoldListener(holdListener)
         if (Prefs.isAiCallEnabled(activity) && hasRequiredPerms()) {
             val screeningHeld =
                 activity.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
@@ -288,6 +298,7 @@ class StandaloneUi(private val activity: Activity) {
     fun onPause() {
         PhoneModeManager.removeListener(modeListener)
         PhoneModeManager.removeResultListener(resultListener)
+        PhoneModeManager.removeHoldListener(holdListener)
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(backPollRunnable)
     }
@@ -540,6 +551,22 @@ class StandaloneUi(private val activity: Activity) {
                 return
             }
             finishPendingExport(job, uri)
+            return
+        }
+        if (requestCode == REQ_FAQ_PICK) {
+            val max = pendingFaqMax ?: FaqBridge.MAX_BYTES
+            pendingFaqMax = null
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (uri == null) {
+                faqPage("__faqPicked", JSONObject().put("error", "cancelled"))
+                return
+            }
+            try {
+                httpExecutor.execute { faqPage("__faqPicked", readPickedText(uri, max)) }
+            } catch (e: Exception) {
+                Log.w(TAG, "text pick not queued: ${e.message}")
+                faqPage("__faqPicked", JSONObject().put("error", "not_text"))
+            }
             return
         }
         if (requestCode == REQ_BACKUP_PICK) {
@@ -917,7 +944,8 @@ class StandaloneUi(private val activity: Activity) {
     private fun buildNativeStateJson(): JSONObject {
         val mode = PhoneModeManager.reconcileLocalMirror(activity)
         val ai = mode == Prefs.PHONE_MODE_AI
-        val switching = PhoneModeManager.isSwitching()
+        // During the boot wait the page shows that instead, also while a try is under way.
+        val switching = PhoneModeManager.isSwitching() && !PhoneModeManager.isBootHolding()
 
         val moduleOk = AnswerReadiness.moduleOk(activity)
         val permsOk = runtimePermissions.all { isGranted(it) }
@@ -978,6 +1006,7 @@ class StandaloneUi(private val activity: Activity) {
             .put("mode", mode)
             .put("ai_enabled", ai)
             .put("switching", switching)
+            .put("boot_wait", PhoneModeManager.isBootHolding())
             .put("mode_error", errText)
             .put("mode_error_code", errCode)
             .put("mode_error_arg", errArg)
@@ -1244,23 +1273,26 @@ class StandaloneUi(private val activity: Activity) {
             }
         }
 
+        /**
+         * `"boot"` when the phone is still starting: the page shows the wait at once, not
+         * "Switching…". `"go"` for an ordinary switch.
+         */
         @JavascriptInterface
-        fun setAiMode(enable: Boolean) {
-            activity.runOnUiThread {
-                performHaptic("toggle")
-                Prefs.markManualModeSwitch(activity)
-                if (enable) {
-                    if (!hasRequiredPerms()) {
-                        pendingAutoAiAfterPerms = true
-                        requestMissingRuntimePermissions()
-                        pushNativeState()
-                        return@runOnUiThread
-                    }
-                    startModeSwitch(Prefs.PHONE_MODE_AI)
-                } else {
-                    startModeSwitch(Prefs.PHONE_MODE_NORMAL)
+        fun setAiMode(enable: Boolean): String {
+            if (enable && !hasRequiredPerms()) {
+                activity.runOnUiThread {
+                    performHaptic("toggle")
+                    Prefs.markManualModeSwitch(activity)
+                    pendingAutoAiAfterPerms = true
+                    requestMissingRuntimePermissions()
+                    pushNativeState()
                 }
+                return "go"
             }
+            Prefs.markManualModeSwitch(activity)
+            activity.runOnUiThread { performHaptic("toggle") }
+            val waiting = startModeSwitch(if (enable) Prefs.PHONE_MODE_AI else Prefs.PHONE_MODE_NORMAL)
+            return if (waiting) "boot" else "go"
         }
 
         @JavascriptInterface
@@ -1523,6 +1555,46 @@ class StandaloneUi(private val activity: Activity) {
         }
 
         /**
+         * Share plain text. [title] is the chooser label from the page (no new native string).
+         * The page hears `window.__faqShareDone({ok}|{ok:false, code:"no_app"})`.
+         */
+        @JavascriptInterface
+        fun shareText(text: String, title: String) {
+            activity.runOnUiThread {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                val chooser = Intent.createChooser(send, title)
+                val ok = launch(chooser)
+                val code = if (ok) "ok" else FaqBridge.shareCode(0)
+                val reply = JSONObject().put("ok", ok)
+                if (!ok) reply.put("code", code)
+                faqPage("__faqShareDone", reply)
+            }
+        }
+
+        /**
+         * Pick a plain-text file. [maxBytes] comes from the page. The page hears
+         * `window.__faqPicked({text}|{error})` with `cancelled`, `too_large` or `not_text`.
+         */
+        @JavascriptInterface
+        fun pickTextFile(maxBytes: Int) {
+            activity.runOnUiThread {
+                pendingFaqMax = maxBytes.coerceIn(1, FaqBridge.MAX_BYTES)
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "text/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown", "text/*"))
+                }
+                if (!launch(pick, REQ_FAQ_PICK)) {
+                    pendingFaqMax = null
+                    faqPage("__faqPicked", JSONObject().put("error", "cancelled"))
+                }
+            }
+        }
+
+        /**
          * Change the app's icon on the home screen to [id] (a key of [APP_ICONS]):
          * "ok" once the system has the new icon on, "in_call" (not during a call),
          * "bad" (no such icon) or "failed" (the system did not switch it; nothing changed).
@@ -1708,8 +1780,8 @@ class StandaloneUi(private val activity: Activity) {
         }, "bageo-contacts-sync").start()
     }
 
-    private fun startModeSwitch(target: String) {
-        PhoneModeManager.requestSwitch(
+    private fun startModeSwitch(target: String): Boolean {
+        val waiting = PhoneModeManager.requestSwitchAfterBoot(
             activity,
             target,
             callBusy = !PhoneModeManager.isPhoneIdle(activity),
@@ -1717,14 +1789,22 @@ class StandaloneUi(private val activity: Activity) {
             activity.runOnUiThread {
                 if (activity.isDestroyed) return@runOnUiThread
                 if (result.ok && result.mode == Prefs.PHONE_MODE_AI && hasRequiredPerms()) {
-                    DialerRoleHelper.ensureRoles(activity)
+                    val settled = DialerRoleHelper.ensureRoles(activity)
                     CallAudioService.ensureArmed(activity)
+                    if (!settled && PhoneModeManager.withinBootWindow()) {
+                        PhoneModeManager.watchDialerAfterBoot(activity) {
+                            activity.runOnUiThread {
+                                if (!activity.isDestroyed) pushNativeState()
+                            }
+                        }
+                    }
                 }
                 pushNativeState()
                 refreshSoon()
             }
         }
-        pushNativeState()
+        activity.runOnUiThread { if (!activity.isDestroyed) pushNativeState() }
+        return waiting
     }
 
     private fun ringIsOn(): Boolean = try {
@@ -1846,6 +1926,47 @@ class StandaloneUi(private val activity: Activity) {
         activity.runOnUiThread {
             if (!activity.isDestroyed && ::webView.isInitialized) webView.evaluateJavascript(js, null)
         }
+    }
+
+    /** Hand a share or file-pick result to a page function. The name is one of ours, not file text. */
+    private fun faqPage(fn: String, payload: JSONObject) {
+        val js = "if(window.$fn)window.$fn($payload);"
+        activity.runOnUiThread {
+            if (!activity.isDestroyed && ::webView.isInitialized) webView.evaluateJavascript(js, null)
+        }
+    }
+
+    /** Read a picked text file, or a code the page already has words for. */
+    private fun readPickedText(uri: Uri, maxBytes: Int): JSONObject {
+        var name = ""
+        var size = -1L
+        try {
+            activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val si = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni).orEmpty()
+                    if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "text file details: ${e.javaClass.simpleName}")
+        }
+        val mime = try { activity.contentResolver.getType(uri) } catch (_: Exception) { null }
+        val early = FaqBridge.pickCode(false, size, maxBytes, mime, name, false)
+        if (early != null) return JSONObject().put("error", early)
+        val bytes = try {
+            activity.contentResolver.openInputStream(uri)?.use { readCapped(it, size, maxBytes.toLong()) }
+                ?: return JSONObject().put("error", "not_text")
+        } catch (_: TooLargeException) {
+            return JSONObject().put("error", "too_large")
+        } catch (e: Exception) {
+            Log.w(TAG, "text file read failed: ${e.javaClass.simpleName}")
+            return JSONObject().put("error", "not_text")
+        }
+        val late = FaqBridge.pickCode(false, bytes.size.toLong(), maxBytes, mime, name, FaqBridge.hasNul(bytes))
+        if (late != null) return JSONObject().put("error", late)
+        return JSONObject().put("text", String(bytes, Charsets.UTF_8))
     }
 
     /**
@@ -2280,6 +2401,7 @@ class StandaloneUi(private val activity: Activity) {
         private const val REQ_FILE_CHOOSER = 7103
         private const val REQ_CREATE_DOC = 7104
         private const val REQ_BACKUP_PICK = 7105
+        private const val REQ_FAQ_PICK = 7106
         private const val POLL_READY_MS = 200L
         private const val TICK_MS = 2_500L
         private const val INSTANT_DENIAL_MS = 350L
@@ -2301,5 +2423,31 @@ class StandaloneUi(private val activity: Activity) {
         private val OLD_UPDATE_CHANNEL_IDS = listOf("bageo_updates", "bageo_update_available")
         private const val OLD_NOTIF_UPDATE_ID = 49
         private const val OLD_UPDATE_NOTICE_PREFS = "bageo_update_notice"
+    }
+}
+
+/** Share and text-file decisions for the question book. Codes only; the page has the words. */
+internal object FaqBridge {
+    const val MAX_BYTES = 512 * 1024
+
+    fun shareCode(resolved: Int): String = if (resolved > 0) "ok" else "no_app"
+
+    fun hasNul(bytes: ByteArray): Boolean = bytes.any { it == 0.toByte() }
+
+    fun allowsText(mime: String?, name: String?): Boolean {
+        val type = mime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val ext = name?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        if (type.startsWith("text/")) return true
+        if (ext == "txt" || ext == "md" || ext == "text" || ext == "markdown") return true
+        if (type.isEmpty() || type == "application/octet-stream") return true
+        return false
+    }
+
+    /** Null when the file can be read as text. */
+    fun pickCode(cancelled: Boolean, size: Long, maxBytes: Int, mime: String?, name: String?, hasNul: Boolean): String? {
+        if (cancelled) return "cancelled"
+        if (size > maxBytes) return "too_large"
+        if (!allowsText(mime, name) || hasNul) return "not_text"
+        return null
     }
 }

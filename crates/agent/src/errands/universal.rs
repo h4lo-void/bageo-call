@@ -309,8 +309,8 @@ const SIX_LINES: [&str; 6] = [
 /// The third and the last of [SIX_LINES] while the AI decides nothing on its
 /// own ([AI_MAY_DECIDE]).
 const ASK_FIRST_LINES: [&str; 2] = [
-    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say you will pass it on and get back to them, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
-    "End with thanks; of what comes next, say at most that you will pass it on and get back to them.",
+    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it is not decided and what they offered is only noted, without promising who will reply or call back or when, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
+    "End with thanks. Do not promise who will reply or call back, or when. Only while an offer is still without an answer, say that it is not decided and what they offered is noted; once it is settled, or when nothing was to be decided, never say it is not decided.",
 ];
 
 /// The third line of a call that is to order, buy or book something while the
@@ -321,7 +321,7 @@ const ASK_FIRST_LINES: [&str; 2] = [
 /// line: a table the owner already has may be held, and "we will keep it
 /// until half past seven" to "please keep the table" is no offer to ask them
 /// about (in Chinese the AI asked the owner whether to accept it).
-const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile.";
+const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before they have said yes. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
 
 impl UniversalBrief {
     /// The owner's words a call must never hear: a price limit, a most or a
@@ -3393,7 +3393,7 @@ const CURRENCY_NAMES: &[(&str, &str)] = &[
     ("₽", "RUB"), ("₴", "UAH"), ("₦", "NGN"), ("円", "JPY"), ("원", "KRW"), ("美元", "USD"), ("美金", "USD"), ("日元", "JPY"), ("日圓", "JPY"), ("日幣", "JPY"),
     ("日币", "JPY"), ("韓元", "KRW"), ("韩元", "KRW"), ("人民幣", "CNY"), ("人民币", "CNY"), ("港幣", "HKD"), ("港币", "HKD"), ("台幣", "TWD"), ("台币", "TWD"),
     ("歐元", "EUR"), ("欧元", "EUR"), ("英鎊", "GBP"), ("英镑", "GBP"), ("泰銖", "THB"), ("泰铢", "THB"), ("บาท", "THB"), ("euro", "EUR"), ("yen", "JPY"),
-    ("يورو", "EUR"), ("यूरो", "EUR"), ("reais", "BRL"), ("đồng", "VND"), ("vnđ", "VND"),
+    ("يورو", "EUR"), ("यूरो", "EUR"), ("reais", "BRL"), ("đồng", "VND"), ("vnđ", "VND"), ("đ", "VND"),
     ("руб", "RUB"), ("рубль", "RUB"), ("рубля", "RUB"), ("рубли", "RUB"), ("рублей", "RUB"), ("рублю", "RUB"), ("рублям", "RUB"), ("рублем", "RUB"), ("рублём", "RUB"), ("рублями", "RUB"), ("рублях", "RUB"),
     ("שקל", "ILS"), ("שקלים", "ILS"), ("ש״ח", "ILS"), ("ש\"ח", "ILS"),
 ];
@@ -3401,7 +3401,7 @@ const CURRENCY_NAMES: &[(&str, &str)] = &[
 /// Names of [CURRENCY_NAMES] that are none inside another word ("рубашка",
 /// the weight "משקל").
 const WHOLE_WORDS: &[&str] = &[
-    "reais", "đồng", "vnđ", "руб", "рубль", "рубля", "рубли", "рублей", "рублю", "рублям", "рублем", "рублём", "рублями", "рублях", "שקל", "שקלים", "ש״ח", "ש\"ח",
+    "reais", "đồng", "vnđ", "đ", "руб", "рубль", "рубля", "рубли", "рублей", "рублю", "рублям", "рублем", "рублём", "рублями", "рублях", "שקל", "שקלים", "ש״ח", "ש\"ח",
 ];
 /// "đồng" in these is no money: to agree, a clock, a colleague, a uniform, a contract…
 const DONG_WORDS: &[&str] = &[
@@ -3409,12 +3409,27 @@ const DONG_WORDS: &[&str] = &[
     "hợp đồng", "cộng đồng", "hội đồng",
 ];
 
-/// `low` (lower case) has the currency `name` of [WHOLE_WORDS] as a word.
+/// `low` (lower case) has the currency `name` of [WHOLE_WORDS] as a word. A
+/// number written against it ("500руб", "500đ") ends where it starts.
 fn has_currency_word(low: &str, name: &str) -> bool {
-    if name != "đồng" {
-        return has_words(low, name);
+    let mut apart = String::with_capacity(low.len());
+    let mut before = ' ';
+    for ch in low.chars() {
+        if before.is_alphanumeric() && ch.is_alphanumeric() && before.is_numeric() != ch.is_numeric() {
+            apart.push(' ');
+        }
+        apart.push(ch);
+        before = ch;
     }
-    has_words(&DONG_WORDS.iter().fold(low.to_string(), |s, w| s.replace(w, ", ")), name)
+    match name {
+        "đồng" => has_words(&DONG_WORDS.iter().fold(apart, |s, w| s.replace(w, ", ")), name),
+        // One letter: money only right after its number.
+        "đ" => {
+            let words: Vec<&str> = apart.split_whitespace().collect();
+            words.windows(2).any(|w| w[0].ends_with(char::is_numeric) && w[1].trim_end_matches(|c: char| !c.is_alphanumeric()) == name)
+        }
+        _ => has_words(&apart, name),
+    }
 }
 
 /// The one currency `source` names (an ISO code in capitals, or a sign or
@@ -3579,13 +3594,13 @@ pub fn money_mentions(text: &str) -> Vec<String> {
         let named = |s: &str, orig: &str, end: bool| -> Option<usize> {
             let (s, orig) = if end { (s.trim_end(), orig.trim_end()) } else { (s.trim_start(), orig.trim_start()) };
             // [WHOLE_WORDS] end where the word does, read past the window; "đồng"
-            // only follows its number.
+            // and "đ" only follow their number.
             let hit = |w: &str| {
                 if !WHOLE_WORDS.contains(&w) {
                     return if end { s.ends_with(w) } else { s.starts_with(w) };
                 }
                 if end {
-                    w != "đồng" && s.strip_suffix(w).is_some_and(|r| !r.ends_with(char::is_alphanumeric))
+                    !matches!(w, "đồng" | "đ") && s.strip_suffix(w).is_some_and(|r| !r.ends_with(char::is_alphanumeric))
                 } else {
                     let rest: String = low[j..(j + 24).min(low.len())].iter().collect();
                     let rest = rest.trim_start();
@@ -4410,7 +4425,7 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
     let offer = parts.join("; ").replace(['«', '»'], "\"");
     let told = out["instruction"].as_str().unwrap_or_default().to_string();
     out["instruction"] = json!(format!(
-        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that you will get back to them.",
+        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that it is not decided and what they say now is only noted. Do not promise who will reply or call back, or when.",
         p.proposal_id
     ));
     out
@@ -4492,7 +4507,7 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
         }),
         OwnerReply::None => json!({
             "decision": "owner_unanswered",
-            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that you will get back to them; never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
+            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known. Never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
         }),
     }
 }
@@ -4840,7 +4855,7 @@ mod tests {
         let mut wrong = Vec::new();
         for said in [
             "5 рубашек", "новая рубашка за 5", "рубеж 5", "המשקל כבד 5", "משקל 5", "5 משקלים",
-            "5 đồng phục", "5 đồng bào", "5 đồng hành", "5 đồng đội", "3 đồng ý kiến", "2 đồng hồ", "2 đồng nghiệp", "hợp đồng 5 năm",
+            "5 đồng phục", "5 đồng bào", "5 đồng hành", "5 đồng đội", "3 đồng ý kiến", "2 đồng hồ", "2 đồng nghiệp", "hợp đồng 5 năm", "5 đi", "phòng đ 5", "5đi", "5рубашек",
         ] {
             if !money_mentions(said).is_empty() || currency_named(said).is_some() {
                 wrong.push(format!("no money: {said}: {:?} {:?}", money_mentions(said), currency_named(said)));
@@ -4852,7 +4867,7 @@ mod tests {
             }
         }
         for (said, code) in [
-            ("500 đồng", "VND"), ("500 vnđ", "VND"), ("500 ₫", "VND"), ("80 руб.", "RUB"), ("80 рубль", "RUB"), ("80 рубля", "RUB"), ("80 рублей", "RUB"), ("80 рублях", "RUB"), ("80 ₽", "RUB"),
+            ("500 đồng", "VND"), ("500 vnđ", "VND"), ("500 ₫", "VND"), ("500đ", "VND"), ("500.000đ", "VND"), ("500 đ.", "VND"), ("500đồng", "VND"), ("80руб", "RUB"), ("80руб.", "RUB"), ("80ש״ח", "ILS"), ("80 руб.", "RUB"), ("80 рубль", "RUB"), ("80 рубля", "RUB"), ("80 рублей", "RUB"), ("80 рублях", "RUB"), ("80 ₽", "RUB"),
             ("80 שקל", "ILS"), ("80 שקלים", "ILS"), ("80 ש״ח", "ILS"), ("80 ₪", "ILS"), ("50 reais", "BRL"),
         ] {
             if money_mentions(said).is_empty() || currency_named(said).as_deref() != Some(code) {
@@ -5101,6 +5116,43 @@ mod tests {
         let mut ask_only = gift(false);
         ask_only.allowed_actions.clear();
         assert!(ask_only.six_sentence_prompt_block("Hi").contains("nothing. Only ask and pass things on."));
+    }
+
+    /// The default errand script, and an unanswered offer, must not promise a
+    /// reply or a call back for the person the AI calls for.
+    #[test]
+    fn an_unanswered_offer_does_not_promise_a_reply_or_a_call_back() {
+        let b = gift(false);
+        let p = offer(Some(5200), "USD");
+        let q = OwnerQuestion { text: "order two boxes".into(), accept: "yes, order".into(), decline: "no".into() };
+        let promises = ["get back", "call them back", "will confirm", "you will call"];
+        let none = owner_reply_about(&b, &OwnerReply::None, &q, &p).to_string().to_lowercase();
+        for p in promises {
+            assert!(!none.contains(p), "promise {p:?} in {none}");
+        }
+        assert!(none.contains("not decided") && none.contains("only noted"), "{none}");
+        assert!(none.contains("do not promise who will reply or call back"), "{none}");
+        assert!(none.contains("answer honestly that it is not known"), "{none}");
+        let script = b.six_sentence_prompt_block("Hi").to_lowercase();
+        for p in promises {
+            assert!(!script.contains(p), "promise {p:?} in {script}");
+        }
+        assert!(script.contains("not decided") && script.contains("do not promise who will reply or call back"), "{script}");
+        // The other side saying they will call back is not a promise of ours.
+        let mut ask_only = gift(false);
+        ask_only.only_asks = true;
+        let ask = ask_only.six_sentence_prompt_block("Hi").to_lowercase();
+        assert!(ask.contains("will call back") && !ask.contains("get back"), "{ask}");
+        // What is settled, or was only passed on, is never called undecided at the end.
+        for block in [&script, &ask] {
+            let end = block.lines().find(|l| l.starts_with("6. ")).unwrap();
+            assert!(end.contains("only while an offer is still without an answer"), "{end}");
+            assert!(end.contains("once it is settled, or when nothing was to be decided, never say it is not decided"), "{end}");
+        }
+        let agreed = owner_reply_about(&b, &OwnerReply::Approved, &q, &p).to_string().to_lowercase();
+        // What they said yes to is settled; only what the other side changes afterwards is not.
+        let settled = agreed.split("nothing else is agreed").next().unwrap();
+        assert!(settled.len() < agreed.len() && !settled.contains("not decided"), "{agreed}");
     }
 
     /// The plan's §4.1 example reads as a brief, and a brief round-trips.

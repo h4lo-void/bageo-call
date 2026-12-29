@@ -39,6 +39,9 @@ pub struct Closure {
     pub id: String,
     pub from: String,
     pub to: String,
+    /// Why, when the owner said; callers who ask may be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Tasks whose appointment is still to be cancelled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cancel: Vec<String>,
@@ -101,6 +104,29 @@ pub fn list(path: &Path, today: NaiveDate) -> Vec<Closure> {
     read(path).closures.into_iter().filter(good).collect()
 }
 
+/// `raw` as a reason is kept: cleaned the way the opening line is
+/// ([crate::prompts::clean_opening]), at most [crate::faq::REASON_MAX]
+/// characters. None when nothing is left.
+pub fn clean_reason(raw: &str) -> Option<String> {
+    let cut = crate::faq::take_visible(&crate::prompts::clean_opening(raw), crate::faq::REASON_MAX);
+    Some(cut.trim().to_string()).filter(|r| !r.is_empty())
+}
+
+/// The periods as a call reads them, the ones over left to the reader.
+pub(crate) fn notes(path: &Path) -> Vec<crate::faq::ClosureNote> {
+    list(path, NaiveDate::MIN)
+        .iter()
+        .filter_map(|c| {
+            Some(crate::faq::ClosureNote { from: day(&c.from)?, to: day(&c.to)?, reason: c.reason.as_deref().and_then(clean_reason) })
+        })
+        .collect()
+}
+
+/// A period in the file, over or not, says why.
+pub(crate) fn has_reason(path: &Path) -> bool {
+    read(path).closures.iter().any(|c| c.reason.as_deref().is_some_and(|r| !r.trim().is_empty()))
+}
+
 /// What callers cannot book.
 pub fn spans(path: &Path, today: NaiveDate) -> Vec<Span> {
     list(path, today)
@@ -118,17 +144,27 @@ fn change<T>(path: &Path, today: NaiveDate, f: impl FnOnce(&mut Kept) -> T) -> i
     let out = f(&mut kept);
     let body = serde_json::to_vec_pretty(&kept)?;
     crate::private_file::write_atomic(path, &path.with_extension("json.tmp"), &body)?;
+    drop(_write);
+    if let Some(root) = path.parent().and_then(Path::parent) {
+        crate::call_snap::faq_changed(root);
+    }
     Ok(out)
 }
 
 pub fn add(path: &Path, from: &str, to: &str, cancel: Vec<String>, today: NaiveDate) -> io::Result<Result<Closure, Bad>> {
+    add_with_reason(path, from, to, None, cancel, today)
+}
+
+/// [add], with why ([clean_reason]).
+pub fn add_with_reason(path: &Path, from: &str, to: &str, reason: Option<&str>, cancel: Vec<String>, today: NaiveDate) -> io::Result<Result<Closure, Bad>> {
     let good = day(from)
         .zip(day(to))
         .is_some_and(|(a, b)| today <= a && a <= b && b <= today + Duration::days(MAX_DAYS_AHEAD));
     if !good {
         return Ok(Err(Bad::Date));
     }
-    let closure = Closure { id: uuid::Uuid::new_v4().to_string(), from: from.into(), to: to.into(), cancel };
+    let reason = reason.and_then(clean_reason);
+    let closure = Closure { id: uuid::Uuid::new_v4().to_string(), from: from.into(), to: to.into(), reason, cancel };
     if list(path, today).len() >= MAX_PERIODS {
         return Ok(Err(Bad::Full));
     }
@@ -145,6 +181,20 @@ pub fn add(path: &Path, from: &str, to: &str, cancel: Vec<String>, today: NaiveD
 /// End a period; what was still to be cancelled for it stays booked.
 pub fn remove(path: &Path, id: &str, today: NaiveDate) -> io::Result<()> {
     change(path, today, |kept| kept.closures.retain(|c| c.id != id))
+}
+
+/// Set why `id` is off. `reason` is cleaned ([clean_reason]); nothing left clears it.
+/// False: no such period. Other periods are left as they are.
+pub fn set_reason(path: &Path, id: &str, reason: Option<&str>, today: NaiveDate) -> io::Result<bool> {
+    let reason = reason.and_then(clean_reason);
+    let mut found = false;
+    change(path, today, |kept| {
+        if let Some(c) = kept.closures.iter_mut().find(|c| c.id == id) {
+            c.reason = reason.clone();
+            found = true;
+        }
+    })?;
+    Ok(found)
 }
 
 fn done(path: &Path, id: &str, task: &str, today: NaiveDate) -> io::Result<()> {
@@ -382,6 +432,25 @@ mod tests {
         }
         assert!(add(&file, "2030-01-08", "2030-01-08", Vec::new(), today).unwrap().is_ok());
         assert_eq!(list(&file, today).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_later_add_without_a_reason_keeps_the_one_already_written() {
+        let dir = folder();
+        let file = path(&dir.join("tasks"));
+        let today = date("2030-01-07");
+        let first = add_with_reason(&file, "2030-01-08", "2030-01-09", Some("holiday"), Vec::new(), today).unwrap().unwrap();
+        assert_eq!(first.reason.as_deref(), Some("holiday"));
+        let second = add(&file, "2030-01-20", "2030-01-20", Vec::new(), today).unwrap().unwrap();
+        assert!(second.reason.is_none(), "an add that says nothing does not invent a reason");
+        let again = list(&file, today);
+        assert_eq!(again.iter().find(|c| c.id == first.id).unwrap().reason.as_deref(), Some("holiday"));
+        let long = "字".repeat(50);
+        assert!(set_reason(&file, &first.id, Some(&long), today).unwrap());
+        let kept = list(&file, today).into_iter().find(|c| c.id == first.id).unwrap();
+        assert_eq!(crate::faq::grapheme_len(kept.reason.as_deref().unwrap_or("")), crate::faq::REASON_MAX);
+        assert!(!set_reason(&file, "no-such", Some("x"), today).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -7,6 +7,8 @@
 use super::*;
 use chrono::Weekday;
 
+mod line_back;
+
 /// Shop mode off, as most calls are; a caller may change what they have.
 fn usual(accept: &str) -> RuntimeSettings {
     let mut rt = settings(accept);
@@ -2359,3 +2361,735 @@ async fn an_unjudged_change_goes_with_its_own_call_only() {
         assert_eq!((new_times(&c).await.len(), told(&c).await - before, c.w.events()), (0, 0, vec![old.clone()]), "{what}");
     }
 }
+
+/// Taken off, or given another time, only once they had hung up, and the program is
+/// stopped right after that: the start finds it that way, not as it was at the hang-up.
+#[tokio::test]
+async fn a_stop_right_after_what_was_left_is_done_brings_nothing_back() {
+    let (at, to) = (next(Weekday::Mon, 10), next(Weekday::Tue, 13));
+    for moved in [false, true] {
+        let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
+        c.caller("我想約時間。");
+        c.books(&at).await;
+        c.ai("訂好了。還有別的事嗎？");
+        if moved {
+            c.caller("我想把剛剛那個改時間。");
+            check(&c.s, json!({ "start": to })).await;
+            c.ai(&format!("要改到{}嗎？", say(&to, Lang::ZhTw)));
+            c.caller("好，掰掰。");
+        } else {
+            c.caller("剛剛約的那個我要取消。");
+            c.ai(&format!("請問是要取消{}的預約嗎？", say(&at, Lang::ZhTw)));
+            c.caller("對，取消。");
+        }
+        let calls = c.w.calls();
+        let mut call = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+        call.set_appointments(c.s.book.clone());
+        let record = calls.finalize(call, "ended").await;
+        let mut early = EarlyTasks::default();
+        early.keep(&c.w.store, &calls, &record, c.s.book.outcome().as_ref()).await;
+        assert_eq!((c.w.store.list(0).await.len(), c.w.events()), (1, vec![at.clone()]), "moved={moved}");
+        let said = c.text.lock().unwrap().clone();
+        early.finish_agreed(&c.w.store, &calls, &record, &c.s.book, said).await;
+        let want = if moved { vec![to.clone()] } else { vec![] };
+        assert_eq!(c.w.events(), want, "moved={moved}");
+
+        let (store, calls) = (TaskStore::new(c.w.store.root().to_path_buf()), c.w.calls());
+        let tasks: Vec<String> = store.list(0).await.into_iter().filter_map(|t| t.appointment).map(|a| a.start).collect();
+        let mut found = Vec::new();
+        for (call, left, _) in calls.after_calls().await {
+            let stands = as_tasked(&store, &call.id, &left.appointment, left.tasks.is_some()).await;
+            found.extend(stands.iter().flat_map(|a| a.each()).map(|a| a.start));
+        }
+        assert_eq!((tasks, found), (want.clone(), want), "moved={moved}: (tasks, what the start reads)");
+    }
+}
+
+// ---- The owner's deadline for cancelling or changing ----
+
+/// Minutes from now until `at`: a deadline one minute longer makes a call of now
+/// too late, one a minute shorter in time.
+fn minutes_to(at: &str) -> u32 {
+    u32::try_from((parse_local(at).unwrap() - chrono::Local::now().naive_local()).num_minutes()).unwrap()
+}
+
+fn deadline(at: &str, late: bool) -> u32 {
+    if late { minutes_to(at) + 1 } else { minutes_to(at) - 1 }
+}
+
+fn with_deadline(accept: &str, minutes: u32) -> RuntimeSettings {
+    let mut rt = usual(accept);
+    rt.appointment_cancel_notice_minutes = minutes;
+    rt
+}
+
+/// Someone whose appointment is at `at` rings, with a deadline of `minutes`. They made it
+/// a day ago: one just made is not held to the deadline.
+async fn rings(at: &str, accept: &str, minutes: u32) -> Call {
+    let w = world("rw").await;
+    let had = w.had("direct", at, "Alex").await;
+    w.store.made_ago(&had.id, 24 * 60).await;
+    Call::new(w, &with_deadline(accept, minutes), Lang::ZhTw).await
+}
+
+fn change_notices(c: &Call) -> usize {
+    CHANGE_NOTICES.lock().unwrap().iter().filter(|(tag, _, _)| *tag == c.s.tag).count()
+}
+
+/// The caller says they want it off, the AI asks, they say yes and are gone.
+fn says_off_and_leaves(c: &Call, at: &str) {
+    c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(at, Lang::ZhTw)), "對，取消，掰掰"]);
+}
+
+/// What the owner was told on the call of `c`: title and text.
+fn notices_of(c: &Call) -> Vec<(String, String)> {
+    CHANGE_NOTICES.lock().unwrap().iter().filter(|(tag, _, _)| *tag == c.s.tag).map(|(_, title, body)| (title.clone(), body.clone())).collect()
+}
+
+/// The last thing the owner was told on the call of `c` is that the caller leaves it as it is.
+fn told_it_stays(c: &Call) -> bool {
+    notices_of(c).last().is_some_and(|(title, body)| title == "已保留預約" && body.contains("Alex") && body.ends_with("對方又說照舊。"))
+}
+
+/// The answer `v` says how long before it had to be, and has the AI promise no answer.
+fn past_without_a_promise(c: &Call, v: &Value) {
+    let tell = v["tell_caller"].as_str().unwrap();
+    let said = super::super::check_back_said(&c.s.active(), c.s.reply);
+    assert!(tell.contains("past the deadline") && tell.contains("Promise no answer") && tell.contains("the owner, who decides"), "{tell}");
+    assert!(!said.is_empty() && !tell.contains(&said) && !tell.contains('{'), "{tell}");
+}
+
+fn marked(a: &Appointment) -> (bool, &str) {
+    (a.cancel_asked, a.cancel_why.as_str())
+}
+
+/// The settings of a later action for `c`: texts on, callers may change theirs.
+async fn later_rt(c: &Call, minutes: u32) -> RuntimeSettings {
+    let mut rt = c.w.texting("direct").await;
+    rt.appointment_caller_changes = true;
+    rt.appointment_cancel_notice_minutes = minutes;
+    rt
+}
+
+async fn reconnect(c: &Call) -> FakePhone {
+    let cal = c.w.cal.clone();
+    FakePhone::connect(&c.w.reg, PHONE, Some("rw"), move |req| cal.lock().unwrap().answer(req)).await
+}
+
+#[test]
+fn caller_timing_at_the_deadline_is_still_in_time_and_the_length_is_said() {
+    let start = parse_local("2030-03-09T10:00").unwrap();
+    let at = |minutes: i64| super::super::caller_timing(1440, start, start - chrono::Duration::minutes(minutes), None);
+    assert_eq!((at(1441), at(1440), at(1439)), (super::super::Timing::Do, super::super::Timing::Do, super::super::Timing::LateNotice));
+    // A clock that jumps makes no panic of a start before the call.
+    assert_eq!(at(-90), super::super::Timing::LateNotice);
+    // Daylight saving is not special-cased. A gap or a fold must not panic.
+    let gap = chrono::NaiveDate::from_ymd_opt(2030, 3, 10).unwrap().and_hms_opt(2, 30, 0).unwrap();
+    let fold = chrono::NaiveDate::from_ymd_opt(2030, 11, 3).unwrap().and_hms_opt(1, 30, 0).unwrap();
+    for start in [gap, fold] {
+        let _ = super::super::caller_timing(60, start, start - chrono::Duration::hours(25), Some((start + chrono::Duration::hours(1), start - chrono::Duration::minutes(30))));
+    }
+    assert_eq!(super::super::notice_length(1440), "1 day");
+    assert_eq!(super::super::notice_length(2880), "2 days");
+    assert_eq!(super::super::notice_length(180), "3 hours");
+    assert_eq!(super::super::notice_length(90), "90 minutes");
+}
+
+/// Path 1: on the call it is told to the owner before the AI asks whether to cancel.
+#[tokio::test]
+async fn deadline_1_on_the_call() {
+    let at = next(Weekday::Mon, 10);
+    for late in [true, false] {
+        let c = rings(&at, "direct", deadline(&at, late)).await;
+        c.caller("我想取消預約。");
+        let v = changes::manage(&c.s, "cancel", json!({})).await;
+        let a = c.prior().await.1;
+        if late {
+            assert_eq!(v["status"], "owner_decides", "{v}");
+            past_without_a_promise(&c, &v);
+            assert_eq!(marked(&a), (true, "late"));
+            assert_eq!(change_notices(&c), 1, "told at once");
+            changes::manage(&c.s, "cancel", json!({ "confirmed_by_caller": true })).await;
+            assert_eq!(change_notices(&c), 1, "and once");
+        } else {
+            assert_eq!(v["status"], "confirm_first", "{v}");
+            assert_eq!((marked(&a), change_notices(&c)), ((false, ""), 0));
+        }
+        assert_eq!(c.w.events(), vec![at.clone()]);
+    }
+}
+
+/// Path 1: left alone after all, on that call: said to the model, or only said. The owner,
+/// told of the wish, is told of that too, once.
+#[tokio::test]
+async fn deadline_1_kept_after_all_on_the_call() {
+    let at = next(Weekday::Mon, 10);
+    for tool in [true, false] {
+        let c = rings(&at, "direct", deadline(&at, true)).await;
+        c.caller("我想取消預約。");
+        changes::manage(&c.s, "cancel", json!({})).await;
+        assert!(change_notices(&c) == 1 && !told_it_stays(&c));
+        c.ai("這要由主人決定。");
+        c.caller("那算了，不要取消。");
+        if tool {
+            changes::manage(&c.s, "keep", json!({})).await;
+            assert_eq!(marked(&c.prior().await.1), (false, ""));
+        }
+        c.over().await;
+        assert_eq!(marked(&c.prior().await.1), (false, ""), "tool={tool}");
+        assert!(change_notices(&c) == 2 && told_it_stays(&c), "tool={tool}: {:?}", notices_of(&c));
+    }
+}
+
+/// Wanted off too late on one call, left as it is on the next: nothing is left for the owner
+/// to cancel by mistake, and they are told once. Another time they only ask about leaves the
+/// wish; one they say yes to takes its place, and says so itself.
+#[tokio::test]
+async fn deadline_wish_of_an_earlier_call_is_taken_back() {
+    let (at, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for unread in [false, true] {
+        let c = rings(&at, "direct", deadline(&at, true)).await;
+        says_off_and_leaves(&c, &at);
+        c.over().await;
+        patched(&c, |a| a.tell_by_day = unread).await;
+        let a = c.prior().await.1;
+        assert!(marked(&a) == (true, "late") && !a.caller_notes.is_empty(), "{a:?}");
+        let again = Call::new(c.w, &with_deadline("direct", deadline(&at, true)), Lang::ZhTw).await;
+        again.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw))]);
+        changes::manage(&again.s, "reschedule", json!({ "new_start": new })).await;
+        assert_eq!(marked(&again.prior().await.1), (true, "late"), "no yes yet");
+        again.caller("不用了，照原本的就好。");
+        for _ in 0..2 {
+            changes::manage(&again.s, "keep", json!({})).await;
+            let a = again.prior().await.1;
+            assert!(marked(&a) == (false, "") && !a.tell_by_day && a.caller_notes.is_empty(), "{a:?}");
+            // Never told that they wanted it off: nothing to take back.
+            assert_eq!((change_notices(&again), told_it_stays(&again)), (usize::from(!unread), !unread), "{:?}", notices_of(&again));
+        }
+        assert_eq!(again.w.events(), vec![at.clone()]);
+    }
+    let c = rings(&at, "direct", deadline(&at, true)).await;
+    says_off_and_leaves(&c, &at);
+    c.over().await;
+    let again = Call::new(c.w, &with_deadline("direct", deadline(&at, true)), Lang::ZhTw).await;
+    again.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw)), "好，沒問題。"]);
+    changes::manage(&again.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await;
+    assert_eq!((marked(&again.prior().await.1), change_notices(&again)), ((false, ""), 0));
+}
+
+/// Path 2: said yes and gone before the model did anything.
+#[tokio::test]
+async fn deadline_2_after_hanging_up() {
+    let at = next(Weekday::Mon, 10);
+    for late in [true, false] {
+        let c = rings(&at, "direct", deadline(&at, late)).await;
+        says_off_and_leaves(&c, &at);
+        c.over().await;
+        let a = c.prior().await.1;
+        if late {
+            assert_eq!((marked(&a), c.w.events(), change_notices(&c)), ((true, "late"), vec![at.clone()], 1), "{a:?}");
+        } else {
+            assert_eq!((c.w.events(), a.cancel_why.as_str()), (vec![], ""), "{a:?}");
+        }
+    }
+}
+
+/// Path 3: only the summary shows that they wanted it off.
+#[tokio::test]
+async fn deadline_3_by_the_summary() {
+    let at = next(Weekday::Mon, 10);
+    for late in [true, false] {
+        let c = rings(&at, "direct", deadline(&at, late)).await;
+        let wish = crate::summary::BookingWish { wants: "unclear".into(), cancels: at.clone(), ..Default::default() };
+        let check = crate::summary::BookingCheck { ended: chrono::Local::now().naive_local(), cancel: vec![at.clone()], ..Default::default() };
+        assert!(c.s.book.settle_wish(&wish, &check).await, "something changed, to be saved");
+        let a = c.prior().await.1;
+        if late {
+            assert_eq!((marked(&a), c.w.events()), ((true, "late"), vec![at.clone()]), "{a:?}");
+        } else {
+            assert_eq!(c.w.events(), Vec::<String>::new());
+        }
+    }
+}
+
+/// Path 4: a summary that comes hours later counts the deadline from the call. Asked in time
+/// and too close by now, it is the owner's; with no deadline it is done all the same.
+#[tokio::test]
+async fn deadline_4_by_a_late_summary() {
+    let at = next(Weekday::Mon, 10);
+    for (late, close, limit) in [(true, false, true), (false, false, true), (false, true, true), (false, true, false)] {
+        let c = rings(&at, "direct", 0).await;
+        let (id, mut a) = c.prior().await;
+        a.cancel_asked = true;
+        if close {
+            let soon = chrono::Local::now().naive_local() + chrono::Duration::hours(1);
+            (a.start, a.end) = (stamp(soon), stamp(soon + chrono::Duration::hours(1)));
+            c.w.cal.lock().unwrap().owner_moves(&a.start, &a.end);
+        }
+        let at = a.start.clone();
+        c.w.store.patch(&id, TaskPatch { appointment: Some(a), ..Default::default() }).await.unwrap();
+        // The call was three hours ago.
+        let calls = c.w.calls();
+        let record = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+        let mut call = calls.finalize(record, "ended").await;
+        let then = chrono::Utc::now() - chrono::Duration::hours(3);
+        call.started_at = then.to_rfc3339();
+        call.ended_at = Some(then.to_rfc3339());
+        let notice = if close { 60 * u32::from(limit) } else { u32::try_from((parse_local(&at).unwrap() - (chrono::Local::now().naive_local() - chrono::Duration::hours(3))).num_minutes()).unwrap() };
+        let notice = if close { notice } else if late { notice + 1 } else { notice - 1 };
+        let rt = later_rt(&c, notice).await;
+        let wish = crate::summary::BookingWish { wants: "unclear".into(), cancels: at.clone(), ..Default::default() };
+        let check = crate::summary::BookingCheck { ended: chrono::Local::now().naive_local(), cancel: vec![at.clone()], ..Default::default() };
+        let link = CalendarLink { phone: c.w.reg.calendar_capability(PHONE).await, port: c.w.reg.clone(), store: c.w.store.clone(), calls: c.w.calls(), http: Client::new() };
+        c.w.owner(&rt, &calls).settle_wish(&Client::new(), &link, &call, "", &wish, &check).await;
+        let a = c.prior().await.1;
+        match (late, close && limit) {
+            (true, _) => assert_eq!(marked(&a), (true, "late"), "{a:?}"),
+            (_, true) => assert_eq!((marked(&a), a.caller_notes.as_slice()), ((true, "waited"), &["對方在期限前就說了，等你決定。".to_string()][..]), "{a:?}"),
+            _ => assert_eq!((a.status.as_str(), a.cancel_why.as_str(), c.w.events()), (DECLINED, "", vec![]), "asked in time: done all the same {a:?}"),
+        }
+    }
+}
+
+/// What a summary read at night leaves to the owner is kept at once and told in the morning,
+/// once; not at all where it starts before that, or is not wanted any more by then.
+#[tokio::test]
+async fn deadline_late_summary_does_not_ring_at_night() {
+    let at = next(Weekday::Mon, 10);
+    let note = "對方在期限前就說了，等你決定。";
+    for (why, note) in [("late", ""), ("waited", note)] {
+        for (how, by_day) in [("open", 1), ("early", 0), ("kept", 0), ("seen", 1)] {
+            let c = rings(&at, "direct", 60).await;
+            let id = patched(&c, |a| {
+                if how == "early" {
+                    (a.start, a.end) = (stamp(at_hour(7)), stamp(at_hour(8)));
+                }
+            })
+            .await;
+            let (rt, calls) = (later_rt(&c, 60).await, c.w.calls());
+            let (o, http, before) = (c.w.owner(&rt, &calls), Client::new(), told(&c).await);
+            let name = format!("{why} {how}");
+            let asked = if how == "seen" { 12 } else { 2 };
+            o.leave_wish(&http, &id, why, note, at_hour(asked)).await;
+            let a = c.prior().await.1;
+            assert_eq!((marked(&a), told(&c).await - before), ((true, why), usize::from(how == "seen")), "{name}: {a:?}");
+            assert_eq!(a.tell_by_day, matches!(how, "open" | "kept"), "{name}");
+            if how == "kept" {
+                patched(&c, |a| (a.cancel_asked, a.cancel_why) = (false, String::new())).await;
+            }
+            o.finish_left(&http, at_hour(3)).await;
+            assert_eq!(told(&c).await - before, usize::from(how == "seen"), "{name}: still night");
+            for hour in [8, 9, 12] {
+                o.finish_left(&http, at_hour(hour)).await;
+                assert_eq!(told(&c).await - before, by_day, "{name}: at {hour}");
+            }
+            assert!(!c.prior().await.1.tell_by_day, "{name}");
+        }
+    }
+}
+
+/// A new time asked for too late, and the program started anew before the call was read: it
+/// still says why it waits. A record of an older version has no word of that.
+#[tokio::test]
+async fn deadline_move_after_a_restart_says_so() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for (late, older) in [(true, false), (false, false), (true, true)] {
+        let c = rings(&old, "direct", deadline(&old, late)).await;
+        agrees_to(&c, "move", &old, &new, false).await;
+        c.hung_up().await;
+        let (id, a) = c.prior().await;
+        assert_eq!((a.left_to_do.what.as_str(), a.left_to_do.late), ("move", late), "{a:?}");
+        let mut kept = json!(a);
+        kept["left_to_do"]["judged_by"] = json!("the run before");
+        if older {
+            kept["left_to_do"].as_object_mut().unwrap().remove("late").unwrap();
+        }
+        c.w.store.patch(&id, TaskPatch { appointment: Some(serde_json::from_value(kept).unwrap()), ..Default::default() }).await.unwrap();
+        let (rt, calls) = (later_rt(&c, 0).await, c.w.calls());
+        c.w.owner(&rt, &calls).finish_left(&Client::new(), at_hour(12)).await;
+        let waits = new_times(&c).await;
+        assert_eq!((waits.len(), waits[0].auto_error == "late_notice"), (1, late && !older), "{waits:?}");
+    }
+}
+
+/// Path 5: agreed in time and the phone away. Done when it is back, whatever the
+/// deadline says by then; not this close to it. Too late: nothing is left to do.
+#[tokio::test]
+async fn deadline_5_phone_away() {
+    let at = next(Weekday::Mon, 10);
+    let noon = at_hour(12);
+    for late in [true, false] {
+        let c = rings(&at, "direct", deadline(&at, late)).await;
+        c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(&at, Lang::ZhTw))]);
+        c.w.unplug().await;
+        c.caller("對，取消，掰掰");
+        c.over().await;
+        let a = c.prior().await.1;
+        assert_eq!((a.left_to_do.is_empty(), a.cancel_why.as_str()), (late, if late { "late" } else { "" }), "{a:?}");
+        let (rt, calls) = (later_rt(&c, 43_200).await, c.w.calls());
+        let _phone = reconnect(&c).await;
+        c.w.owner(&rt, &calls).finish_left(&Client::new(), noon).await;
+        assert_eq!(c.w.events().is_empty(), !late, "{:?}", c.w.events());
+    }
+    for minutes in [0, 60] {
+        let c = rings(&at, "direct", minutes).await;
+        c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(&at, Lang::ZhTw))]);
+        c.w.unplug().await;
+        c.caller("對，取消，掰掰");
+        c.over().await;
+        let (rt, calls) = (later_rt(&c, minutes).await, c.w.calls());
+        let o = c.w.owner(&rt, &calls);
+        let _phone = reconnect(&c).await;
+        let near = parse_local(&at).unwrap() - chrono::Duration::hours(1);
+        o.finish_left(&Client::new(), near).await;
+        let a = c.prior().await.1;
+        let note = if minutes == 0 { "手機離線太久，等你決定。" } else { "對方在期限前就說了，等你決定。" };
+        assert_eq!((marked(&a), c.w.events()), ((true, "waited"), vec![at.clone()]), "{a:?}");
+        assert!(a.caller_notes.iter().any(|n| n == note), "{a:?}");
+        assert!(o.keep(&c.prior().await.0, Some(Reply::Sms)).await.unwrap().is_ok());
+        assert!(c.prior().await.1.caller_notes.is_empty());
+    }
+}
+
+/// Path 6: restarted before the call was judged. Nothing is cancelled by itself,
+/// and why it waits is kept.
+#[tokio::test]
+async fn deadline_6_restart() {
+    let at = next(Weekday::Mon, 10);
+    for late in [true, false] {
+        let c = rings(&at, "direct", deadline(&at, late)).await;
+        says_off_and_leaves(&c, &at);
+        c.hung_up().await;
+        let (id, a) = c.prior().await;
+        if !late {
+            let mut kept = json!(a);
+            kept["left_to_do"]["judged_by"] = json!("the run before");
+            c.w.store.patch(&id, TaskPatch { appointment: Some(serde_json::from_value(kept).unwrap()), ..Default::default() }).await.unwrap();
+        }
+        let (rt, calls) = (later_rt(&c, 0).await, c.w.calls());
+        c.w.owner(&rt, &calls).finish_left(&Client::new(), at_hour(12)).await;
+        let a = c.prior().await.1;
+        assert_eq!((marked(&a), c.w.events()), ((true, if late { "late" } else { "waited" }), vec![at.clone()]), "{a:?}");
+    }
+}
+
+/// The new time asked for, as its task keeps it.
+async fn new_time(c: &Call, at: &str) -> Appointment {
+    c.w.tasks_of(&c.s, CALLER).await;
+    c.w.store.list(0).await.into_iter().filter_map(|t| t.appointment).find(|a| a.start == at).unwrap_or_else(|| panic!("no new time at {at}"))
+}
+
+/// Paths 7 and 11: a change on the call, whichever function the model takes, in
+/// either way of taking bookings.
+#[tokio::test]
+async fn deadline_7_and_11_moved_on_the_call() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for (accept, late, wrong_tool) in [("direct", true, false), ("hold", true, false), ("direct", false, false), ("direct", true, true), ("direct", false, true)] {
+        let c = rings(&old, accept, deadline(&old, late)).await;
+        c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw)), "好，沒問題。"]);
+        let v = if wrong_tool {
+            propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": true })).await
+        } else {
+            changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await
+        };
+        if late {
+            assert_eq!((v["status"].as_str(), c.w.events()), (Some("pending_owner_confirmation"), vec![old.clone()]), "{accept} {v}");
+            past_without_a_promise(&c, &v);
+            assert_eq!(new_time(&c, &new).await.auto_error, "late_notice", "{accept}");
+            let lines = super::super::not_kept_line(&new_time(&c, &new).await);
+            assert_eq!(lines.as_deref(), Some("已過取消期限，等你決定。"));
+        } else {
+            assert_eq!((v["status"].as_str(), c.w.events()), (Some("moved"), vec![new.clone()]), "{accept} {v}");
+        }
+    }
+}
+
+/// Paths 8, 9: yes and gone, with and without the phone.
+#[tokio::test]
+async fn deadline_8_and_9_moved_after_hanging_up() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for (late, away) in [(true, false), (false, false), (true, true)] {
+        let c = rings(&old, "direct", deadline(&old, late)).await;
+        c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw))]);
+        changes::manage(&c.s, "reschedule", json!({ "new_start": new })).await;
+        if away {
+            c.w.unplug().await;
+        }
+        c.caller("好，沒問題，掰掰");
+        c.over().await;
+        if !late {
+            assert_eq!(c.w.events(), vec![new.clone()]);
+            continue;
+        }
+        assert_eq!(c.w.events(), vec![old.clone()], "away={away}");
+        let waits = new_time(&c, &new).await;
+        assert_eq!((waits.auto_error.as_str(), waits.left_to_do.is_empty()), ("late_notice", true), "{waits:?}");
+        if away {
+            let (rt, calls) = (later_rt(&c, 0).await, c.w.calls());
+            let _phone = reconnect(&c).await;
+            c.w.owner(&rt, &calls).finish_left(&Client::new(), at_hour(12)).await;
+            assert_eq!(c.w.events(), vec![old.clone()], "not moved once the phone is back");
+        }
+    }
+}
+
+/// Path 10: a change only the summary shows waits, and says why.
+#[tokio::test]
+async fn deadline_10_moved_by_the_summary() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for late in [true, false] {
+        let c = rings(&old, "direct", deadline(&old, late)).await;
+        let wish = crate::summary::BookingWish { wants: "yes".into(), start: new.clone(), weekday: parse_local(&new).unwrap().weekday().to_string(), moves: old.clone(), ..Default::default() };
+        let check = crate::summary::BookingCheck { ended: chrono::Local::now().naive_local(), change: vec![old.clone()], ..Default::default() };
+        assert!(c.s.book.settle_wish(&wish, &check).await);
+        assert_eq!(c.w.events(), vec![old.clone()], "never moved by it");
+        assert_eq!(new_time(&c, &new).await.auto_error == "late_notice", late);
+    }
+}
+
+/// Path 12: a new time that waits can still be dropped; it is not the booking.
+#[tokio::test]
+async fn deadline_12_a_waiting_change_is_still_dropped() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for late in [true, false] {
+        let c = rings(&old, "hold", 0).await;
+        c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw)), "好，沒問題。"]);
+        changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await;
+        new_time(&c, &new).await;
+        c.s.book.close();
+        let again = Call::new(c.w, &with_deadline("hold", deadline(&old, late)), Lang::ZhTw).await;
+        again.caller("剛剛要改的不用了，照原本的就好。");
+        changes::manage(&again.s, "keep", json!({})).await;
+        let waits = again.w.store.list(0).await.into_iter().filter(|t| t.appointment.as_ref().is_some_and(|a| a.start == new && a.status == PENDING)).count();
+        assert_eq!((waits, again.w.events()), (0, vec![old.clone()]), "late={late}");
+    }
+}
+
+/// Path 13: one set on this call is taken off again, however close it is.
+#[tokio::test]
+async fn deadline_13_set_and_dropped_on_one_call() {
+    let at = next(Weekday::Mon, 10);
+    for away in [false, true] {
+        let c = Call::new(world("rw").await, &with_deadline("direct", 43_200), Lang::ZhTw).await;
+        // No booking yet when the call began, so manage is not declared. The same
+        // words as with no deadline take it off after the hang-up.
+        c.caller("...");
+        c.books(&at).await;
+        assert_eq!(c.w.events(), vec![at.clone()], "away={away}");
+        c.ai("...");
+        if away {
+            c.w.unplug().await;
+            c.caller("對，取消，掰掰");
+        } else {
+            c.caller("不好意思，幫我取消剛剛那個預約。");
+            c.ai("...");
+            c.caller("好，謝謝。");
+        }
+        c.over().await;
+        if away {
+            c.w.tasks_of(&c.s, CALLER).await;
+            let (rt, calls) = (later_rt(&c, 43_200).await, c.w.calls());
+            let _phone = reconnect(&c).await;
+            c.w.owner(&rt, &calls).finish_left(&Client::new(), at_hour(12)).await;
+        }
+        assert_eq!(c.w.events(), Vec::<String>::new(), "away={away}");
+    }
+}
+
+/// Path 14: a time nobody confirmed is let go.
+#[tokio::test]
+async fn deadline_14_an_unconfirmed_time_is_let_go() {
+    let at = next(Weekday::Mon, 10);
+    let w = world("rw").await;
+    let t = w.had("hold", &at, "Alex").await;
+    let (rt, calls) = (with_deadline("direct", 43_200), w.calls());
+    assert!(w.owner(&rt, &calls).let_go_tentative(&Client::new(), &t.id, true).await);
+    assert_eq!(w.appt(&t.id).await.status, DECLINED);
+}
+
+/// Path 15: too late, nothing is sent to the phone, so no late answer can move it.
+#[tokio::test]
+async fn deadline_15_nothing_is_written_to_the_calendar() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    let c = rings(&old, "direct", deadline(&old, true)).await;
+    let before = c.w.cal.lock().unwrap().asked("move");
+    c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw)), "好，沒問題。"]);
+    changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await;
+    c.over().await;
+    // The guard must not outlive this: events locks the same calendar.
+    let moved = c.w.cal.lock().unwrap().asked("move") - before;
+    assert_eq!((moved, c.w.events()), (0, vec![old.clone()]));
+}
+
+/// Made nine minutes before they ring again, it can be taken off and moved; eleven minutes
+/// before, the deadline holds it. Accepted by the owner meanwhile, it is as just made.
+#[tokio::test]
+async fn deadline_not_for_one_just_made() {
+    let (old, new) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for made in ["direct", "hold", "accepted"] {
+        for (minutes, late) in [(9, false), (11, true)] {
+            for what in ["cancel", "move"] {
+                let name = format!("{made} {minutes} {what}");
+                let w = world("rw").await;
+                let had = w.had(if made == "direct" { "direct" } else { "hold" }, &old, "Alex").await;
+                if made == "accepted" {
+                    let (rt, calls) = (usual("hold"), w.calls());
+                    w.owner(&rt, &calls).decide(&had.id, true, Some(Reply::None), None).await.unwrap();
+                }
+                w.store.made_ago(&had.id, minutes).await;
+                let c = Call::new(w, &with_deadline("direct", deadline(&old, true)), Lang::ZhTw).await;
+                if what == "cancel" {
+                    c.goes(&["我想取消預約。", &format!("要取消{}的預約嗎？", say(&old, Lang::ZhTw)), "對，取消。"]);
+                    let v = changes::manage(&c.s, "cancel", json!({ "confirmed_by_caller": true })).await;
+                    let a = c.w.appt(&had.id).await;
+                    assert_eq!(v["status"], if late { "owner_decides" } else { "cancelled" }, "{name}: {v}");
+                    assert_eq!((a.status == DECLINED, marked(&a)), if late { (false, (true, "late")) } else { (true, (false, "")) }, "{name}: {a:?}");
+                } else {
+                    c.goes(&["我想改時間。", &format!("要改到{}嗎？", say(&new, Lang::ZhTw)), "好，沒問題。"]);
+                    let v = changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": true })).await;
+                    let past = v["tell_caller"].as_str().unwrap().contains("deadline");
+                    assert_eq!(past, late, "{name}: {v}");
+                    // One the owner has not accepted yet waits for them at any time.
+                    let moved = if made == "hold" { None } else { Some(if late { &old } else { &new }) };
+                    if let Some(at) = moved {
+                        assert_eq!(c.w.events(), vec![at.clone()], "{name}: {v}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same where only a summary that comes later shows that they wanted it off.
+#[tokio::test]
+async fn deadline_not_for_one_just_made_by_a_late_summary() {
+    let at = next(Weekday::Mon, 10);
+    for (minutes, late) in [(9, false), (11, true)] {
+        let c = rings(&at, "direct", 0).await;
+        let id = patched(&c, |a| a.cancel_asked = true).await;
+        c.w.store.made_ago(&id, minutes).await;
+        let calls = c.w.calls();
+        let call = calls.start(PHONE, CALLER, 16_000, "active").await.unwrap();
+        let call = calls.finalize(call, "ended").await;
+        let rt = later_rt(&c, deadline(&at, true)).await;
+        let wish = crate::summary::BookingWish { wants: "unclear".into(), cancels: at.clone(), ..Default::default() };
+        let check = crate::summary::BookingCheck { ended: chrono::Local::now().naive_local(), cancel: vec![at.clone()], ..Default::default() };
+        let link = CalendarLink { phone: c.w.reg.calendar_capability(PHONE).await, port: c.w.reg.clone(), store: c.w.store.clone(), calls: c.w.calls(), http: Client::new() };
+        c.w.owner(&rt, &calls).settle_wish(&Client::new(), &link, &call, "", &wish, &check).await;
+        assert_eq!((c.w.events().is_empty(), c.prior().await.1.cancel_why == "late"), (!late, late), "{minutes}");
+    }
+}
+
+/// Once the owner has moved it, here or in the calendar, brought it back, or accepted a new
+/// time for an older one, it is not one the caller has just made.
+#[tokio::test]
+async fn deadline_holds_one_the_owner_has_set_since() {
+    let (first, second) = (next(Weekday::Mon, 10), next(Weekday::Tue, 11));
+    for how in ["moved", "moved in the calendar", "and the caller told", "restored", "a new time accepted"] {
+        let w = world("rw").await;
+        let had = w.had("direct", &first, "Alex").await;
+        let (rt, calls) = (w.texting("direct").await, w.calls());
+        let o = w.owner(&rt, &calls);
+        match how {
+            "moved" => assert!(o.move_to(&had.id, &second, Some(Reply::None), false).await.unwrap().is_ok()),
+            "moved in the calendar" | "and the caller told" => {
+                w.cal.lock().unwrap().owner_moves(&second, &second.replace("T11", "T12"));
+                o.follow_calendar().await;
+                if how == "and the caller told" {
+                    assert!(o.notify(&had.id, Reply::Sms).await.unwrap().is_ok());
+                    assert!(!w.appt(&had.id).await.owner_changed);
+                }
+            }
+            "restored" => {
+                assert!(o.cancel(&had.id, "owner", Some(Reply::None)).await.unwrap().is_ok());
+                assert!(o.restore(&had.id, Some(Reply::None), false).await.unwrap().is_ok());
+            }
+            _ => {
+                w.store.made_ago(&had.id, 24 * 60).await;
+                let s = w.call_again("hold").await;
+                agree_move(&s, &first, &second).await;
+                let new = w.tasks_of(&s, CALLER).await.remove(0);
+                s.book.close();
+                o.decide(&new.id, true, Some(Reply::None), None).await.unwrap();
+            }
+        }
+        let at = if how == "restored" { &first } else { &second };
+        assert_eq!(w.events(), vec![at.clone()], "{how}");
+        let c = Call::new(w, &with_deadline("direct", deadline(at, true)), Lang::ZhTw).await;
+        c.caller("我想取消預約。");
+        let v = changes::manage(&c.s, "cancel", json!({})).await;
+        assert_eq!((v["status"].as_str(), c.w.events()), (Some("owner_decides"), vec![at.clone()]), "{how}: {v}");
+    }
+}
+/// The owner cancels and moves as before, whatever the deadline.
+#[tokio::test]
+async fn the_owner_is_not_held_to_the_deadline() {
+    let at = next(Weekday::Mon, 10);
+    let w = world("rw").await;
+    let t = w.had("direct", &at, "Alex").await;
+    let (rt, calls) = (with_deadline("direct", 43_200), w.calls());
+    assert!(w.owner(&rt, &calls).cancel(&t.id, "owner", Some(Reply::None)).await.unwrap().is_ok());
+    assert!(w.events().is_empty());
+    // Time off cancels the same way, and is not held to the deadline.
+    let later = next(Weekday::Tue, 11);
+    let u = w.had("direct", &later, "Alex").await;
+    assert!(w.owner(&rt, &calls).cancel_unasked(&u.id).await.unwrap().is_ok());
+    assert!(w.events().is_empty(), "a day off still takes it off");
+}
+
+/// Every place where the program takes off or moves a booking for a caller is
+/// listed here with why the deadline does or does not hold it. A new one fails
+/// until it is looked at.
+#[test]
+fn every_cancel_or_move_for_a_caller_is_listed() {
+    const CALLS: [&str; 7] = [".take_off(", ".cancel_for_caller(", ".cancel_as(", ".shift(", ".move_prior(", "\"caller\", Some(", ".book_left("];
+    let text = include_str!("../../appointments.rs").replace("\r\n", "\n");
+    let code = text.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+    assert!(code.len() < text.len(), "the tests were found");
+    let mut found = std::collections::BTreeMap::<(String, &str), usize>::new();
+    let mut inside = String::new();
+    for line in code.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some((_, rest)) = trimmed.split_once("fn ") {
+            if line.ends_with('{') || line.ends_with('(') {
+                inside = rest.split(['(', '<']).next().unwrap().to_string();
+            }
+        }
+        for call in CALLS {
+            let n = line.matches(call).count();
+            if n > 0 {
+                *found.entry((inside.clone(), call)).or_default() += n;
+            }
+        }
+    }
+    let listed: std::collections::BTreeMap<(String, &str), usize> = LISTED.iter().map(|(f, c, n, _)| ((f.to_string(), *c), *n)).collect();
+    assert_eq!(found, listed);
+}
+
+/// (function, call, how often, what holds it)
+const LISTED: [(&str, &str, usize, &str); 21] = [
+    ("finish_changes", ".take_off(", 1, "take_off checks the deadline"),
+    ("finish_changes", ".move_prior(", 1, "move_prior checks the deadline"),
+    ("settle_time", ".take_off(", 1, "take_off checks the deadline"),
+    ("of_earlier", ".move_prior(", 1, "move_prior checks the deadline"),
+    ("manage", ".move_prior(", 1, "move_prior checks the deadline"),
+    ("cancel_prior", ".take_off(", 1, "checked before it asks, and in take_off"),
+    ("take_off", ".cancel_for_caller(", 1, "after the deadline check"),
+    ("take_off", ".cancel_as(", 1, "after the deadline check"),
+    ("take_off", "\"caller\", Some(", 1, "after the deadline check"),
+    ("move_prior", ".shift(", 1, "only when the deadline lets it be direct"),
+    ("do_left", ".cancel_for_caller(", 1, "agreed in time; finish_left holds back what is too close"),
+    ("do_left", ".book_left(", 1, "agreed in time; finish_left holds back what is too close"),
+    ("do_left", "\"caller\", Some(", 1, "a waiting new time, not the booking"),
+    ("call_off_quietly", "\"caller\", Some(", 1, "waiting new times, not the booking"),
+    ("cancel_for_caller", "\"caller\", Some(", 1, "reached from take_off and do_left"),
+    ("let_go_tentative", "\"caller\", Some(", 1, "a time nobody confirmed"),
+    ("cancel", ".cancel_as(", 1, "its caller argument is only for waiting new times"),
+    ("cancel_unasked", ".cancel_as(", 1, "the owner"),
+    ("cancel_untold", ".cancel_as(", 1, "the owner"),
+    ("move_to", ".shift(", 1, "the owner"),
+    ("settle_wish", ".take_off(", 1, "take_off checks the deadline"),
+];

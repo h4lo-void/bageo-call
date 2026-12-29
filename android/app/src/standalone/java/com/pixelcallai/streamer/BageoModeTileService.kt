@@ -39,7 +39,7 @@ class BageoModeTileService : TileService() {
         val isAi = Prefs.isAiCallEnabled(this)
         val target = if (isAi) Prefs.PHONE_MODE_NORMAL else Prefs.PHONE_MODE_AI
         Prefs.markManualModeSwitch(this)
-        PhoneModeManager.requestSwitch(
+        PhoneModeManager.requestSwitchAfterBoot(
             this,
             target,
             callBusy = !PhoneModeManager.isPhoneIdle(this),

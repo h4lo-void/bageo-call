@@ -27,6 +27,13 @@ use crate::locale::Lang;
 crate::prompt_book::prompt_texts! {
     EN_VOICE_PREVIEW_REGION_SYSTEM = "en/voice_preview_region_system";
     EN_REJECT_OWN_WORDS_SYSTEM = "en/reject_own_words_system";
+    EN_OPENING_PREVIEW_SYSTEM = "en/opening_preview_system";
+}
+
+/// How the opening preview is spoken: the line as written, the way a person
+/// who just picked up would say it. Not the blocked-number announcement.
+pub fn opening_speak_system() -> String {
+    EN_OPENING_PREVIEW_SYSTEM.get().into_owned()
 }
 
 /// The owner's own announcement: at most this many letters as written.
@@ -53,6 +60,23 @@ fn hidden_char(c: char) -> bool {
                 | '\u{FFFE}'
                 | '\u{FFFF}'
         )
+}
+
+/// What the opening preview says. A typed line (saved or not) is cleaned the
+/// same way a save cleans it. A blank line is the fixed sentence for the
+/// switches now on, when that situation has one. None: no fixed sentence, so
+/// the button stays off and nothing is made.
+pub fn opening_preview_words(rt: &crate::settings_store::RuntimeSettings, typed: Option<&str>, lang: Lang) -> Option<String> {
+    let cleaned = crate::prompts::clean_opening(typed.unwrap_or(""));
+    if !cleaned.is_empty() {
+        return Some(cleaned);
+    }
+    if !rt.shop_mode {
+        return None;
+    }
+    let shop = crate::prompts::shop_label(&rt.shop_name);
+    let cantonese = rt.home_speak == crate::settings_store::SPEAK_CANTONESE;
+    crate::prompts::shop_opening_line(lang, rt.is_assistant_style(), &shop, cantonese)
 }
 
 /// The setting `reject_text` as kept: hidden characters ([hidden_char]) gone,
@@ -425,11 +449,31 @@ impl VoicePreviews {
 
     /// Where the owner's own words are kept in `voice`: one file per wording,
     /// whatever the language (the same words are said the same way).
-    fn own_words_path(&self, model: &str, voice: &str, text: &str) -> PathBuf {
+    pub(crate) fn own_words_path(&self, model: &str, voice: &str, text: &str) -> PathBuf {
+        self.spoken_words_path(model, voice, text, "reject")
+    }
+
+    /// Where an opening preview is kept. Not the reject announcement's file:
+    /// the same words are said a different way.
+    pub(crate) fn opening_words_path(&self, model: &str, voice: &str, text: &str) -> PathBuf {
+        self.spoken_words_path(model, voice, text, "opening")
+    }
+
+    fn spoken_words_path(&self, model: &str, voice: &str, text: &str, kind: &str) -> PathBuf {
+        let kind = if kind == "opening" { "opening" } else { "reject" };
         self.dir
             .join(model_dir(model))
             .join("own-words")
-            .join(format!("{}_reject_{}.pcm", file_voice(voice), text_tag(text)))
+            .join(format!("{}_{kind}_{}.pcm", file_voice(voice), text_tag(text)))
+    }
+
+    /// The opening preview in `voice`, when it is recorded.
+    pub fn opening_words_clip(&self, model: &str, voice: &str, text: &str) -> Option<Vec<u8>> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        std::fs::read(self.opening_words_path(model, voice, text)).ok().filter(|b| b.len() >= 3_200)
     }
 
     /// The owner's own words in `voice`, when they are recorded.
@@ -559,12 +603,8 @@ impl VoicePreviews {
     }
 
     /// Record the owner's own words once and keep them (`Ok(false)`: they were
-    /// there already). Gemini is asked to say them word for word; each piece
-    /// ([speaking_pieces]) is checked against Gemini's own transcript the way
-    /// the samples are ([recording_fits]) and made once more when it strays.
-    /// Straying twice leaves a mark: the settings do not try these words again
-    /// on their own (`again` = the owner asked, it is tried anyway), and calls
-    /// go on with the language's own sentence.
+    /// there already). The blocked-number announcement: said as a phone
+    /// company's recording, kept apart from an opening preview.
     #[allow(clippy::too_many_arguments)]
     pub async fn ensure_own_words_clip(
         &self,
@@ -577,27 +617,48 @@ impl VoicePreviews {
         sample_rate: u32,
         again: bool,
     ) -> Result<bool> {
+        let system = EN_REJECT_OWN_WORDS_SYSTEM.get();
+        self.ensure_spoken_clip(api_keys, model, thinking_level, voice, lang, text, sample_rate, again, &system, "reject").await
+    }
+
+    /// [ensure_own_words_clip] with the caller's system prompt and a separate
+    /// file. `kind` is `reject` or `opening`; anything else is the reject file.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ensure_spoken_clip(
+        &self,
+        api_keys: &[String],
+        model: &str,
+        thinking_level: &str,
+        voice: &str,
+        lang: Lang,
+        text: &str,
+        sample_rate: u32,
+        again: bool,
+        system: &str,
+        kind: &str,
+    ) -> Result<bool> {
         let text = text.trim();
         anyhow::ensure!(!text.is_empty(), "no words of the owner's own");
-        if self.own_words_clip(model, voice, text).is_some() {
+        let path = self.spoken_words_path(model, voice, text, kind);
+        let have = || std::fs::read(&path).ok().filter(|b| b.len() >= 3_200);
+        if have().is_some() {
             return Ok(false);
         }
-        let path = self.own_words_path(model, voice, text);
         let failed = path.with_extension("failed");
         if !again && failed.exists() {
             anyhow::bail!("these words did not record right before; the language's own sentence is used");
         }
         let _job = self.track_own_words(path.clone(), false);
         let _one = self.gen_lock.lock().await;
-        if self.own_words_clip(model, voice, text).is_some() {
+        if have().is_some() {
             return Ok(false);
         }
         if !again && failed.exists() {
             anyhow::bail!("these words did not record right before; the language's own sentence is used");
         }
         let mut mark = UnmadeOnDrop { previews: self, path: path.clone(), ok: false };
-        let system = EN_REJECT_OWN_WORDS_SYSTEM.get();
-        let system: &str = &system;
+        let system: &str = system;
+        let label = if kind == "opening" { "opening preview" } else { "own reject words" };
         let code_in = official_stt_in(crate::country_profile::resolve(None, lang), lang);
         let gap = vec![0u8; sample_rate as usize * PIECE_GAP_MS / 1000 * 2];
         let t0 = std::time::Instant::now();
@@ -607,7 +668,7 @@ impl VoicePreviews {
             let mut got = None;
             for _ in 0..2 {
                 let piece_text = piece.as_str();
-                let (clip, heard) = crate::model_plan::run(LIVE_SCOPE, api_keys, &[model], "own reject words", None, |key, _| async move {
+                let (clip, heard) = crate::model_plan::run(LIVE_SCOPE, api_keys, &[model], label, None, |key, _| async move {
                     crate::gemini_live::speak_lines_coded(lang, system, &key, model, thinking_level, file_voice(voice), &[piece_text], sample_rate, Some(code_in)).await
                 })
                 .await?
@@ -641,11 +702,13 @@ impl VoicePreviews {
         write_atomic(&path, &pcm)?;
         let _ = std::fs::remove_file(&failed);
         mark.ok = true;
-        info!(
-            "own reject words made voice={voice} model={model} took_ms={} audio_ms={}",
-            t0.elapsed().as_millis(),
-            pcm.len() * 1000 / (sample_rate as usize * 2).max(1)
-        );
+        let took_ms = t0.elapsed().as_millis();
+        let audio_ms = pcm.len() * 1000 / (sample_rate as usize * 2).max(1);
+        if kind == "opening" {
+            info!("opening preview made voice={voice} model={model} took_ms={took_ms} audio_ms={audio_ms}");
+        } else {
+            info!("own reject words made voice={voice} model={model} took_ms={took_ms} audio_ms={audio_ms}");
+        }
         Ok(true)
     }
 
@@ -1372,6 +1435,25 @@ mod tests {
             .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])).powi(2))
             .sum();
         (s / n).sqrt() as f32
+    }
+
+    /// The opening preview is spoken like a person answering, and kept in a
+    /// different file from the blocked-number announcement.
+    #[test]
+    fn opening_preview_is_not_the_reject_announcement() {
+        let sys = opening_speak_system();
+        assert!(sys.contains("picked up") && sys.contains("answering the phone"), "{sys}");
+        assert!(!sys.to_lowercase().contains("phone company") && !sys.contains("telephone system"), "{sys}");
+        let reject = EN_REJECT_OWN_WORDS_SYSTEM.get();
+        assert!(reject.contains("telephone system") && reject.to_lowercase().contains("phone company"), "{reject}");
+        let dir = std::env::temp_dir().join(format!("vp-opening-path-{}", std::process::id()));
+        let p = VoicePreviews::new(dir.join("cache"), dir.join("bundled"));
+        let opening = p.opening_words_path("gemini-3.8-live", "Kore", "你好");
+        let reject_path = p.own_words_path("gemini-3.8-live", "Kore", "你好");
+        assert_ne!(opening, reject_path);
+        assert!(opening.to_string_lossy().contains("_opening_"));
+        assert!(reject_path.to_string_lossy().contains("_reject_"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

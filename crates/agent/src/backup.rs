@@ -125,7 +125,7 @@ const SEALED_ITEMS: [&str; 8] = ["keys", "contacts", "numbers", "phones", "erran
 /// owner's names, the desk note, what the AI is told about the owner, the
 /// owner's own prompts and spoken texts (they can hold the name), numbers and
 /// names. Settings with any of them set are personal data too ([`settings_personal`]).
-const PERSONAL_SETTINGS: [&str; 23] = [
+const PERSONAL_SETTINGS: [&str; 27] = [
     "owner_name",
     "owner_aliases",
     "owner_status_text",
@@ -135,6 +135,10 @@ const PERSONAL_SETTINGS: [&str; 23] = [
     "about_parcel",
     "about_extra",
     "shop_name",
+    "opening_persona",
+    "opening_assistant",
+    "opening_shop_persona",
+    "opening_shop_assistant",
     "knowledge_notes",
     "contact_knowledge_notes",
     "gemini_system_prompt",
@@ -422,15 +426,20 @@ fn collect(lay: &Layout, settings_json: Option<Vec<u8>>, want: &[&str]) -> Vec<(
     }
     // The errands go in without a detail given only for one errand (plan
     // §14.0), so no backup holds one and no restore brings one back. A file
-    // that does not read as errands is left out rather than kept whole.
+    // that is not JSON, or has no errands array, is left out rather than kept
+    // whole. A record that does not read stays in the backup as its JSON, and
+    // the source file is not rewritten, so the owner's data is not dropped.
     out.retain_mut(|(rel, source)| {
         let Source::File(path) = source else { return true };
         if rel != "errands.json" {
             return true;
         }
-        match std::fs::read(&*path).ok().and_then(|raw| crate::errands::backup_copy(&raw)) {
-            Some(bytes) => {
-                *source = Source::Bytes(bytes);
+        match std::fs::read(&*path).ok().and_then(|raw| crate::errands::backup_archive_copy(&raw)) {
+            Some(copied) => {
+                if copied.skipped > 0 {
+                    warn!("backup: errands.json kept {} records that could not be read", copied.skipped);
+                }
+                *source = Source::Bytes(copied.bytes);
                 true
             }
             None => {
@@ -2753,6 +2762,13 @@ async fn apply_pending(state: &CallsState, p: &Pending, ins: &Inspected, chosen:
         }
     }
     let _ = std::fs::remove_dir_all(&stage);
+    // An undo of the last import is of the book before the restore, whether the
+    // backup brought one or not.
+    if chosen.contains(&"settings") {
+        let store = crate::faq::Store::new(&lay.data);
+        let _ = std::fs::remove_file(store.undo_path());
+        let _ = std::fs::remove_file(store.pending_undo_path());
+    }
     prune(&before_dir, Kind::BeforeImport, BEFORE_IMPORT_KEEP);
     let warnings = p.warnings.clone();
     info!("backup restored items={chosen:?} restart_needed={} encrypted={}", installed.restart_needed, p.encrypted);
@@ -2785,9 +2801,17 @@ fn extract(src: &Path, plain: bool, want: &[Wanted], stage: &Path) -> Result<(),
         if w.rel == "errands.json" {
             let mut raw = Vec::new();
             zip.copy_checked(&w.entry.path, w.entry.size, &w.entry.sha256, &mut raw)?;
-            let saved = crate::errands::backup_copy(&raw)
+            // Not JSON, or no errands array: refuse, and the caller does not
+            // install. One record that does not read is left out; the count
+            // only, never the record.
+            let saved = crate::errands::backup_copy_counted(&raw)
                 .ok_or_else(|| Bad::Io(io::Error::new(io::ErrorKind::InvalidData, "invalid errands in backup")))?;
-            create_private(&to)?.write_all(&saved)?;
+            if saved.skipped > 0 {
+                // The restore answer has no field for a count, only fixed notice
+                // keys. The count stays in the log; the records themselves do not.
+                warn!("backup: skipped {} unreadable errands", saved.skipped);
+            }
+            create_private(&to)?.write_all(&saved.bytes)?;
         } else {
             let mut out = BufWriter::new(create_private(&to)?);
             zip.copy_checked(&w.entry.path, w.entry.size, &w.entry.sha256, &mut out)?;
@@ -2841,6 +2865,15 @@ async fn install(
     let (s, k) = (items.contains("settings"), items.contains("keys"));
     for w in want.iter().filter(|w| !CALL_ITEMS.contains(&w.item)) {
         if w.rel == "config/settings.json" {
+            continue;
+        }
+        if w.rel == "config/faq.json" {
+            let store = crate::faq::Store::new(&lay.data);
+            if !store.faq_path().exists() {
+                created.push(store.faq_path());
+            }
+            store.restore_replaced(&stage_path(stage, &w.rel)).with_context(|| format!("put back {}", w.rel))?;
+            let _ = std::fs::remove_file(stage_path(stage, &w.rel));
             continue;
         }
         let target = lay.target(&w.rel).context("no place for a file of the backup")?;
@@ -2907,6 +2940,10 @@ async fn reload_stores(state: &CallsState, items: &HashSet<&'static str>) -> any
     if items.contains("errands") {
         state.errands.reload();
     }
+    // "Things people ask" and the time off are in this part.
+    if items.contains("settings") {
+        crate::call_snap::faq_changed(Path::new(&state.settings.calls_data_dir));
+    }
     Ok(restart)
 }
 
@@ -2948,7 +2985,7 @@ async fn roll_back(state: &CallsState, lay: &Layout, before: &Path, created: &[P
             if let Err(e) = install(state, lay, &stage, &ins.files, &held, SettingsWay::Exact, &mut again).await {
                 warn!("backup: the settings from before could not all be put back ({})", err_kind(&e));
             }
-            let all: HashSet<&'static str> = STORE_ITEMS.into_iter().collect();
+            let all: HashSet<&'static str> = STORE_ITEMS.into_iter().chain(["settings"]).collect();
             if let Err(e) = reload_stores(state, &all).await {
                 warn!("backup: reading the restored files again failed ({})", err_kind(&e));
             }
@@ -3388,7 +3425,8 @@ async fn export(State(state): State<CallsState>, headers: HeaderMap, Query(q): Q
             return refused;
         }
     }
-    let personal = || want.iter().any(|i| SEALED_ITEMS.contains(i)) || (want.contains(&"settings") && settings_personal(&state.settings_store.overrides_json()));
+    let personal = || want.iter().any(|i| SEALED_ITEMS.contains(i)) || (want.contains(&"settings")
+        && (settings_personal(&state.settings_store.overrides_json()) || crate::faq::holds_personal(Path::new(&state.settings.calls_data_dir))));
     if password.is_none() && !b.allow_plain && personal() {
         return err_response((StatusCode::BAD_REQUEST, "backup_password_missing"));
     }
@@ -3842,8 +3880,10 @@ mod tests {
     #[test]
     fn a_backup_of_the_errands_keeps_no_detail_given_only_for_one_errand() {
         let (ra, rb) = (temp_root("errand-private-a"), temp_root("errand-private-b"));
-        std::fs::write(ra.join("errands.json"), serde_json::to_vec(&errand_with_private_details()).unwrap()).unwrap();
+        // Opening the store now writes a retired private value off the disk.
+        // This test is about the backup, so the file is written after that.
         let a = state_at(&ra);
+        std::fs::write(ra.join("errands.json"), serde_json::to_vec(&errand_with_private_details()).unwrap()).unwrap();
         let disk = std::fs::read_to_string(ra.join("errands.json")).unwrap();
         assert!(disk.contains("SYNTH-ID-9K2") && disk.contains("1990-01-02"), "the control: the saved errand has them");
         let out = ra.join("errands-backup.zip");
@@ -3855,6 +3895,7 @@ mod tests {
             assert!(!has(&all, private), "{private} is in the backup");
         }
         assert!(has(&all, "e-bkp") && !has(&all, "checklist"), "the errand stays in the backup");
+        assert!(std::fs::read_to_string(ra.join("errands.json")).unwrap().contains("SYNTH-ID-9K2"), "the backup does not rewrite the source");
 
         let mut z = ZipIn::open(File::open(&out).unwrap()).unwrap();
         let name = z.entries.keys().find(|n| n.ends_with("errands.json")).cloned().expect("errands.json in the backup");
@@ -3888,6 +3929,112 @@ mod tests {
         for value in ["checklist", "SYNTH-ID-9K2", "SYNTH-ADDR-9K2", "1990-01-02"] {
             assert!(!saved.contains(value), "{value}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn three_errands_one_unreadable() -> Value {
+        json!({"errands": [
+            {"id": "e-one", "task": "Ask the hours", "number": "0223456701", "status": "done", "name": "North Clinic"},
+            {"id": "bad-row", "task": "UNREADABLE-MARKER", "attempts": []},
+            {"id": "e-two", "task": "Book a table", "number": "0223456702", "status": "done", "name": "South Cafe"},
+        ]})
+    }
+
+    /// Before this change, one unreadable record made `backup_copy` return
+    /// None, and extract stopped with "invalid errands in backup", so nothing
+    /// was restored. This test failed: the two readable errands did not come back.
+    #[test]
+    fn a_restore_skips_one_unreadable_errand_and_keeps_the_others() {
+        let root = temp_root("errand-skip");
+        let raw = serde_json::to_vec(&three_errands_one_unreadable()).unwrap();
+        let zip_name = "data/errands.json";
+        let mut header = manifest(1, vec![json!({"path": zip_name, "size": raw.len(), "sha256": sha(&raw)})]);
+        header["items"] = json!(["errands"]);
+        let zip_path = root.join("skip.zip");
+        std::fs::write(&zip_path, zip_with(&header, &[(zip_name, &raw)])).unwrap();
+        let incoming = inspect(&zip_path).unwrap();
+        let stage = root.join("stage");
+        extract(&zip_path, false, &incoming.files, &stage).unwrap();
+        let saved = std::fs::read_to_string(stage_path(&stage, "errands.json")).unwrap();
+        let back: Value = serde_json::from_str(&saved).unwrap();
+        let rows = back["errands"].as_array().expect("errands");
+        assert_eq!(rows.len(), 2, "{saved}");
+        assert_eq!(rows[0]["id"], "e-one");
+        assert_eq!(rows[0]["task"], "Ask the hours");
+        assert_eq!(rows[0]["number"], "0223456701");
+        assert_eq!(rows[0]["status"], "done");
+        assert_eq!(rows[0]["name"], "North Clinic");
+        assert_eq!(rows[1]["id"], "e-two");
+        assert_eq!(rows[1]["task"], "Book a table");
+        assert_eq!(rows[1]["number"], "0223456702");
+        assert_eq!(rows[1]["status"], "done");
+        assert_eq!(rows[1]["name"], "South Cafe");
+        assert!(!saved.contains("UNREADABLE-MARKER") && !saved.contains("bad-row"), "{saved}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Before this change, a file that is not JSON already stopped the restore
+    /// and left the live file alone. This test locks that. It would fail if a
+    /// non-JSON file were treated as readable and written over the live errands.
+    #[tokio::test]
+    async fn a_backup_that_is_not_errands_is_not_restored() {
+        let root = temp_root("errand-not-json");
+        let original = br#"{"errands":[{"id":"keep-me","task":"Ask the hours","number":"0223456701","status":"done"}]}"#;
+        std::fs::write(root.join("errands.json"), original).unwrap();
+        let raw = b"{not json";
+        let zip_name = "data/errands.json";
+        let mut header = manifest(1, vec![json!({"path": zip_name, "size": raw.len(), "sha256": sha(raw)})]);
+        header["items"] = json!(["errands"]);
+        let zip_path = root.join("bad.zip");
+        std::fs::write(&zip_path, zip_with(&header, &[(zip_name, raw)])).unwrap();
+        assert!(inspect(&zip_path).is_err(), "a file that is not JSON is not a backup of errands");
+        let state = state_at(&root);
+        assert!(preview_upload(&state, "bad.zip", Bytes::from(std::fs::read(&zip_path).unwrap())).await.is_err());
+        assert_eq!(std::fs::read(root.join("errands.json")).unwrap(), original);
+
+        // Valid JSON with no errands array: the restore starts, then stops
+        // before the live file is replaced.
+        let raw = br#"{"notes":[]}"#;
+        let mut header = manifest(1, vec![json!({"path": zip_name, "size": raw.len(), "sha256": sha(raw)})]);
+        header["items"] = json!(["errands"]);
+        let zip_path = root.join("no-array.zip");
+        std::fs::write(&zip_path, zip_with(&header, &[(zip_name, raw.as_slice())])).unwrap();
+        let incoming = inspect(&zip_path).unwrap();
+        assert!(extract(&zip_path, false, &incoming.files, &root.join("stage-no-array")).is_err(), "no errands array: restore stops");
+        let state = state_at(&root);
+        let preview = preview_upload(&state, "no-array.zip", Bytes::from(std::fs::read(&zip_path).unwrap())).await.unwrap();
+        assert!(apply(&state, preview["token"].as_str().unwrap(), &["errands"]).await.is_err());
+        assert_eq!(std::fs::read(root.join("errands.json")).unwrap(), original, "the live file is unchanged");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A backup must not drop an unreadable record, and must not rewrite the
+    /// source file. Readable records are still sanitized.
+    #[test]
+    fn a_backup_keeps_an_unreadable_errand_and_does_not_rewrite_the_file() {
+        let root = temp_root("errand-keep");
+        let mut body = three_errands_one_unreadable();
+        body["errands"][0]["checklist"] = json!({"items": [
+            {"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH-ID-4M8", "norm": "SYNTH-ID-4M8"}}
+        ]});
+        body["errands"][1]["checklist"] = json!({"items": [
+            {"id": "id_number", "share": "each_time", "owner": {"text": "SYNTH-ID-BAD1", "norm": "SYNTH-ID-BAD1"}}
+        ]});
+        body["errands"][1]["task"] = json!("keep UNREADABLE-MARKER");
+        let path = root.join("errands.json");
+        let original = serde_json::to_vec(&body).unwrap();
+        // Opening the store would set the unreadable record aside and rewrite
+        // the readable ones. The backup itself must not do that.
+        let state = state_at(&root);
+        std::fs::write(&path, &original).unwrap();
+        let out = root.join("keep.zip");
+        let held = write_backup(&Layout::of(&state), b"{}", File::create(&out).unwrap(), Kind::Export, &["errands"], Local::now()).unwrap();
+        assert_eq!(held, ["errands"]);
+        assert_eq!(std::fs::read(&path).unwrap(), original, "the source file is not rewritten");
+        let bytes = std::fs::read(&out).unwrap();
+        let all = unpacked(&bytes);
+        assert!(has(&all, "e-one") && has(&all, "e-two") && has(&all, "UNREADABLE-MARKER"), "readable and unreadable records stay in the backup");
+        assert!(!has(&all, "SYNTH-ID-4M8") && !has(&all, "SYNTH-ID-BAD1"), "retired private values are still removed");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -4878,6 +5025,160 @@ mod tests {
         let _ = std::fs::remove_file(&t.path);
         assert!(has(&unpacked(&bytes), FAKE_GEMINI));
         let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    fn faq_book(name: &str) -> crate::faq::Faq {
+        let mut faq = crate::faq::Faq::empty();
+        faq.info.address = name.into();
+        faq
+    }
+
+    fn faq_address(root: &Path) -> String {
+        crate::faq::Store::new(root).load().for_call().info.address
+    }
+
+    /// The book is personal data by itself: a plain export of the settings that
+    /// holds it is asked about first.
+    #[tokio::test]
+    async fn faq_alone_makes_a_settings_export_personal() {
+        let ra = temp_root("faqonly");
+        let a = state_at(&ra);
+        let (status, body) = call_export(&a, json!({"items": ["settings"]})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let _ = std::fs::remove_file(&take_ticket(body["ticket"].as_str().unwrap()).unwrap().path);
+        crate::faq::Store::new(&ra).save(&faq_book("1 Example Road"), 0).unwrap();
+        let (status, res) = call_export(&a, json!({"items": ["settings"]})).await;
+        assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")));
+        let (status, res) = call_export(&a, json!({"items": ["settings"], "allow_plain": true})).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let _ = std::fs::remove_file(&take_ticket(res["ticket"].as_str().unwrap()).unwrap().path);
+        let _ = std::fs::remove_dir_all(&ra);
+    }
+
+    /// A restore brings the book and reads it at once, keeps this phone's when
+    /// the backup has none, and in both cases the undo of the last import goes.
+    #[tokio::test]
+    async fn faq_is_restored_read_again_and_kept_when_the_backup_has_none() {
+        let (ra, rb, rc) = (temp_root("faqa"), temp_root("faqb"), temp_root("faqc"));
+        let a = state_at(&ra);
+        a.settings_store.apply_patch(&json!({"owner_name": "Faq Example"})).unwrap();
+        let store = crate::faq::Store::new(&ra);
+        store.save(&faq_book("From the backup"), 0).unwrap();
+        std::fs::write(store.undo_path(), b"{}").unwrap();
+        std::fs::write(ra.join("config").join("faq.json.unreadable"), b"junk").unwrap();
+        let (name, bytes) = export_bytes(&a, &["settings"]).await;
+        assert!(!has(&unpacked(&bytes), "junk"));
+        let manifest_text = String::from_utf8_lossy(&unpacked(&bytes)).into_owned();
+        assert!(manifest_text.contains("config/faq.json") && !manifest_text.contains("faq_undo") && !manifest_text.contains("unreadable"));
+
+        let b = state_at(&rb);
+        crate::faq::Store::new(&rb).save(&faq_book("Before"), 0).unwrap();
+        std::fs::write(crate::faq::Store::new(&rb).undo_path(), b"{}").unwrap();
+        b.settings_store.attach_faq(true);
+        let preview = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&b, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert_eq!(crate::call_snap::for_this_call().faq.book.info.address, "From the backup");
+        assert!(!crate::faq::Store::new(&rb).undo_path().exists());
+
+        // A backup without a book.
+        let c = state_at(&rc);
+        c.settings_store.apply_patch(&json!({"owner_name": "No Book"})).unwrap();
+        let (name, bytes) = export_bytes(&c, &["settings"]).await;
+        std::fs::write(crate::faq::Store::new(&rb).undo_path(), b"{}").unwrap();
+        let preview = preview_upload(&b, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&b, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert_eq!(faq_address(&rb), "From the backup");
+        assert_eq!(crate::call_snap::for_this_call().faq.book.info.address, "From the backup");
+        assert!(!crate::faq::Store::new(&rb).undo_path().exists());
+        for d in [ra, rb, rc] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[tokio::test]
+    async fn faq_is_read_again_after_a_restore_is_rolled_back() {
+        let root = temp_root("faqback");
+        let st = state_at(&root);
+        st.settings_store.apply_patch(&json!({"owner_name": "Back Example"})).unwrap();
+        let store = crate::faq::Store::new(&root);
+        store.save(&faq_book("Before"), 0).unwrap();
+        st.settings_store.attach_faq(true);
+        let lay = Layout::of(&st);
+        let (e, dir, seal) = make_before_import(&st, &lay).await.unwrap();
+        store.save(&faq_book("Half restored"), 1).unwrap();
+        roll_back(&st, &lay, &dir.join(&e.name), &[], seal.as_deref()).await;
+        assert_eq!(faq_address(&root), "Before");
+        assert_eq!(crate::call_snap::for_this_call().faq.book.info.address, "Before");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A restore that stops part way leaves no book from the backup on a phone
+    /// that had none, and a book that does not read does not stop the restore.
+    #[tokio::test]
+    async fn faq_from_a_backup_does_not_outlive_a_failed_restore_or_stop_one() {
+        let root = temp_root("faqnone");
+        let st = state_at(&root);
+        let lay = Layout::of(&st);
+        let store = crate::faq::Store::new(&root);
+        let (e, dir, seal) = make_before_import(&st, &lay).await.unwrap();
+        let stage = root.join("stage-test");
+        let want = [Wanted { item: "settings", rel: "config/faq.json".into(), entry: FileEntry { path: String::new(), size: 0, sha256: String::new() } }];
+        let put = |body: &str| {
+            let staged = stage_path(&stage, "config/faq.json");
+            std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+            std::fs::write(staged, body).unwrap();
+        };
+        put(r#"{"version": 1, "rev": 1, "info": {"address": "From the backup"}}"#);
+        let mut created = Vec::new();
+        install(&st, &lay, &stage, &want, &["settings"], SettingsWay::Mix, &mut created).await.unwrap();
+        assert_eq!(faq_address(&root), "From the backup");
+        roll_back(&st, &lay, &dir.join(&e.name), &created, seal.as_deref()).await;
+        assert!(!store.faq_path().exists());
+        put("not json");
+        install(&st, &lay, &stage, &want, &["settings"], SettingsWay::Mix, &mut Vec::new()).await.unwrap();
+        assert!(store.load().for_call().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An older book's extra field still reads after a restore. A newer one's
+    /// file is kept and the call hears nothing, and either one is personal.
+    #[tokio::test]
+    async fn faq_of_an_older_or_newer_file_is_restored_as_the_call_reads_it() {
+        let (old_root, new_root, dest) = (temp_root("faqold"), temp_root("faqnew"), temp_root("faqdest"));
+        let old = state_at(&old_root);
+        old.settings_store.apply_patch(&json!({"owner_name": "Old Example"})).unwrap();
+        let old_path = crate::faq::Store::new(&old_root).faq_path();
+        std::fs::write(
+            &old_path,
+            r#"{"version": 1, "rev": 1, "items": [{"id": "i1", "kind": "price", "name": "old bun", "prices": ["5"], "unsure": false}]}"#,
+        )
+        .unwrap();
+        let (name, bytes) = export_bytes(&old, &["settings"]).await;
+        assert!(String::from_utf8_lossy(&unpacked(&bytes)).contains("old bun"));
+
+        let dest_state = state_at(&dest);
+        dest_state.settings_store.attach_faq(true);
+        let preview = preview_upload(&dest_state, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&dest_state, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert_eq!(faq_address(&dest), "");
+        assert!(crate::call_snap::for_this_call().faq.book.items.iter().any(|i| i.name == "old bun"));
+        assert!(crate::faq::holds_personal(&dest));
+
+        let newer = state_at(&new_root);
+        let newer_path = crate::faq::Store::new(&new_root).faq_path();
+        std::fs::create_dir_all(newer_path.parent().unwrap()).unwrap();
+        std::fs::write(&newer_path, r#"{"version": 99, "rev": 1, "items": []}"#).unwrap();
+        let (status, res) = call_export(&newer, json!({"items": ["settings"]})).await;
+        assert_eq!((status, res["code"].clone()), (StatusCode::BAD_REQUEST, json!("backup_password_missing")));
+        let (name, bytes) = export_bytes(&newer, &["settings"]).await;
+        let preview = preview_upload(&dest_state, &name, Bytes::from(bytes)).await.unwrap();
+        apply(&dest_state, preview["token"].as_str().unwrap(), &["settings"]).await.unwrap();
+        assert!(crate::faq::Store::new(&dest).faq_path().is_file(), "a newer file is kept");
+        assert!(crate::call_snap::for_this_call().faq.book.is_empty());
+        assert!(crate::faq::holds_personal(&dest));
+        for d in [old_root, new_root, dest] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 
     /// People, their numbers, SIMs, errands and calls leave in a sealed file, or

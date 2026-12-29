@@ -38,6 +38,7 @@
 //! `tokio::spawn` in `gemini_live.rs` is refused by CI.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, RwLock};
 
@@ -70,6 +71,86 @@ pub(crate) struct CallSnap {
     pub(crate) packs: Arc<crate::prompts::PackCache>,
     /// Which publish this is: 0 for the first one, one more for each after.
     pub(crate) generation: u64,
+    /// The opening a call uses, fixed when the settings that choose it are
+    /// saved. A call keeps the one it started with: a save during the call
+    /// is the next call's. `set` is false until settings have published one
+    /// (the first snapshot, and tests that never saved settings).
+    pub(crate) opening: Opening,
+    /// "Things people ask" and the time off, as last saved. Empty unless this
+    /// is the phone-only build ([attach_faq]).
+    pub(crate) faq: Arc<FaqSnap>,
+}
+
+/// What the book gives a call. A save, an import or a restore during the call
+/// is the next call's.
+#[derive(Debug, Default)]
+pub(crate) struct FaqSnap {
+    /// The data folder it was read from; None: the book is not read.
+    root: Option<PathBuf>,
+    pub(crate) book: crate::faq::Faq,
+    pub(crate) closures: Vec<crate::faq::ClosureNote>,
+}
+
+impl FaqSnap {
+    fn read(root: PathBuf) -> Self {
+        Self {
+            book: crate::faq::Store::new(&root).load().for_call(),
+            closures: crate::closures::notes(&root.join("config").join(crate::closures::FILE_NAME)),
+            root: Some(root),
+        }
+    }
+}
+
+/// Said once at start-up: the data folder whose book calls read, or None where
+/// there is none (every build but the phone-only one).
+pub(crate) fn attach_faq(root: Option<PathBuf>) {
+    publish(|s| s.faq = Arc::new(root.map(FaqSnap::read).unwrap_or_default()));
+}
+
+/// This build reads the book into calls. The page and the API use this, not
+/// [`crate::config::is_embedded`], so a test can try both.
+pub(crate) fn reads_faq() -> bool {
+    latest().faq.root.is_some()
+}
+
+/// The book or the time off under `root` was written: read it for the next
+/// call. Nothing for a folder calls do not read.
+pub(crate) fn faq_changed(root: &Path) {
+    if latest().faq.root.as_deref() == Some(root) {
+        publish(|s| s.faq = Arc::new(FaqSnap::read(root.to_path_buf())));
+    }
+}
+
+/// The first line a call was given, and the shop name shop mode uses, as they
+/// were when settings last changed them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Opening {
+    /// The owner's own first line, already cleaned. Empty: the built-in opening.
+    pub line: String,
+    /// Shop mode's switch, not [`crate::settings_store::RuntimeSettings::shop`].
+    pub shop: bool,
+    /// Shop name as it goes into a prompt, when shop mode is on.
+    pub shop_name: String,
+    /// Assistant, as the switch was.
+    pub assistant: bool,
+    /// The setting `language`, frozen with the line.
+    pub lang: crate::locale::Lang,
+    /// Settings have published this. False: the kick still reads
+    /// [`crate::locale::active`], so a test that never saved settings is unchanged.
+    pub set: bool,
+}
+
+impl Default for Opening {
+    fn default() -> Self {
+        Self {
+            line: String::new(),
+            shop: false,
+            shop_name: String::new(),
+            assistant: false,
+            lang: crate::locale::Lang::ZhTw,
+            set: false,
+        }
+    }
 }
 
 /// The scam data of a snapshot, built from the packs' scam tables and the
@@ -87,6 +168,8 @@ impl CallSnap {
             regions: crate::packs_store::builtin(),
             packs: Arc::default(),
             generation: 0,
+            opening: Opening::default(),
+            faq: Arc::default(),
         };
         if !cfg!(test) {
             crate::update_pack::put(&mut s, crate::update_pack::load_at_start());
@@ -139,6 +222,25 @@ fn latest() -> Arc<CallSnap> {
 /// else the one a call starting now would take.
 pub(crate) fn current() -> Arc<CallSnap> {
     IN_CALL.try_with(Arc::clone).unwrap_or_else(|_| for_this_call())
+}
+
+/// The call's snapshot, only inside [scope] or [sync_scope]. Outside a call
+/// this is None, so a test that never entered a call still reads
+/// [`crate::locale::active`] and is not affected by a snapshot another test
+/// on the same thread published.
+pub(crate) fn in_call() -> Option<Arc<CallSnap>> {
+    IN_CALL.try_with(Arc::clone).ok()
+}
+
+/// Publishes `opening` when it is not the one published last. A save that
+/// does not change the opening does not publish.
+pub(crate) fn publish_opening(opening: Opening) -> bool {
+    let now = latest();
+    if now.opening.set && now.opening == opening {
+        return false;
+    }
+    publish(|s| s.opening = opening);
+    true
 }
 
 /// `fut` reads `snap` ([current]) to its end, whatever is published meanwhile.

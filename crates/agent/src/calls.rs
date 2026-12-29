@@ -117,6 +117,10 @@ pub struct CallRecord {
     /// Why Bageo ended it, when it did and said ([`crate::ended_by::why`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_why: Option<String>,
+    /// The line dropped, the same caller was back at once, and the call went on with what
+    /// it had come to ([`ActiveCall::line_back`]): that stands whoever answered after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub went_on: bool,
 }
 
 /// How a call was judged as sales / scam during the call.
@@ -388,6 +392,13 @@ pub struct ActiveCall {
     scam: Option<ScamJudgement>,
     /// Who ended it and why ([`crate::ended_by`]), set as it ends.
     ended_by: Option<(&'static str, Option<&'static str>)>,
+    /// [`CallRecord::went_on`].
+    went_on: bool,
+    /// Where the session on it writes what is said ([`Self::said_into`]).
+    said: Option<Arc<std::sync::Mutex<String>>>,
+    /// The words when the phone's connection was lost, and whether the AI was talking then
+    /// ([`Self::left`]).
+    left: Option<(Arc<std::sync::Mutex<String>>, bool)>,
     /// The data the call reads ([`crate::call_snap`]): taken when its record
     /// started, or the ring prewarm's when it adopts that session; kept through
     /// a reconnect and handed to the summary.
@@ -452,8 +463,59 @@ impl ActiveCall {
     }
 
     /// The call's appointment book (its Live session writes, the record reads at the end).
+    /// After the line had dropped it goes on with what the one before it had come to.
     pub fn set_appointments(&mut self, book: Arc<crate::appointments::CallAppointments>) {
+        if let Some(old) = self.appointments.take() {
+            if old.goes_on() {
+                book.go_on_from(&old);
+            } else {
+                book.began_with(&old);
+            }
+        }
         self.appointments = Some(book);
+    }
+
+    /// The line had dropped and the same caller is back: the call goes on.
+    pub fn line_back(&mut self) {
+        if let Some(book) = &self.appointments {
+            book.line_dropped();
+            self.went_on |= book.goes_on();
+        }
+    }
+
+    /// Where the words of the session on the call go.
+    pub fn said_into(&mut self, words: Arc<std::sync::Mutex<String>>) {
+        self.said = Some(words);
+    }
+
+    /// The phone's connection is gone, and nobody said that the call is over: its words and
+    /// whether the AI was talking then, for an end that comes without that connection. Lost
+    /// again before the AI answered, it is still the talk from before that is told of.
+    pub fn left(&mut self, words: Arc<std::sync::Mutex<String>>, in_talk: bool) {
+        if in_talk || !self.left.as_ref().is_some_and(|(_, talked)| *talked) {
+            self.left = Some((words, in_talk));
+        }
+    }
+
+    /// What [`Self::left`] says, or as far as is known without it.
+    pub fn at_end(&self) -> (Arc<std::sync::Mutex<String>>, bool) {
+        self.left.clone().unwrap_or_else(|| (self.said.clone().unwrap_or_default(), self.has_event("ai_segment_start")))
+    }
+
+    /// Somebody who rang the phone was put through: it did not only ring, and the AI did
+    /// not place it.
+    pub fn was_answered(&self) -> bool {
+        ["active", "hello", "hello_reattach"].iter().any(|e| self.has_event(e))
+            && !crate::appointments::is_ai_callback(&self.events)
+            && !crate::errands::is_errand_record(&self.events)
+    }
+
+    /// The words of the call so far, those from before its line dropped too.
+    fn words(&self) -> Option<String> {
+        // The phone may be on another call by now.
+        let words = self.said.as_ref().map(crate::live_text::read).or_else(|| crate::live_text::words(&self.serial, &self.started_at));
+        let before = self.appointments.as_ref().map(|b| b.words_before_last()).unwrap_or_default();
+        if before.is_empty() { words } else { Some(before + &words.unwrap_or_default()) }
     }
 
     /// The call's appointment book, read again after the call (a proposal may
@@ -2403,10 +2465,37 @@ pub struct AfterCall {
     /// told of those in `tasks`.
     #[serde(default)]
     pub read: bool,
-    /// Their tasks. None: not made yet. Not `read`: made because the program was
-    /// about to end.
+    /// Their tasks. None: not made yet, or not all. Not `read`: made at the hang-up,
+    /// or because the program was about to end.
     #[serde(default)]
     pub tasks: Option<Vec<String>>,
+    /// `read`, and the owner is still to be told of the summary too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<SummaryNotice>,
+}
+
+/// The summary of a call as the owner is to be told of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SummaryNotice {
+    /// For the owner's channels. Empty: it went out, or none is set.
+    #[serde(default)]
+    pub body: String,
+    /// It was the AI's own call-back with an appointment's answer.
+    #[serde(default)]
+    pub callback: bool,
+    /// For the phone's own app; None: shown, or there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<serde_json::Value>,
+    /// How often `body` was sent and no channel took it, or may not have.
+    #[serde(default)]
+    pub tries: u32,
+}
+
+impl SummaryNotice {
+    /// Nothing of it is still to be told.
+    pub fn is_told(&self) -> bool {
+        self.body.is_empty() && self.local.is_none()
+    }
 }
 
 /// The end of a call is being seen to (summary, tasks, notices) as long as this
@@ -2543,8 +2632,8 @@ impl CallStore {
             let was = read_after_call(&dir);
             let kept = match change(was.clone()).filter(|_| !deleted.contains(&file)) {
                 Some(new) => {
+                    crate::private_file::create_dir_private(&dir)?;
                     if let Some(words) = words {
-                        crate::private_file::create_dir_private(&dir)?;
                         write_transcript(&dir, &words);
                     }
                     if was.as_ref() == Some(&new) {
@@ -2566,24 +2655,41 @@ impl CallStore {
     }
 
     /// Call `id` is over and its end is still to be seen to: `agreed` is what the
-    /// caller had said yes to. Tasks made of it already stay noted.
+    /// caller had said yes to. Tasks made of all of it already stay noted.
     pub async fn keep_after_call(&self, id: &str, agreed: Option<crate::appointments::Appointment>, words: String) {
         let Some(appointment) = agreed.and_then(|a| a.agreed_only()) else {
             return self.after_call_done(id).await;
         };
-        let change = |was: Option<AfterCall>| Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks) });
+        let change = |was: Option<AfterCall>| {
+            let had = was.as_ref().map(|w| w.appointment.each()).unwrap_or_default();
+            // One said yes to since, or moved since, has no task yet.
+            let all_had = appointment.each().iter().all(|a| had.iter().any(|h| h.same_as(a) && (&h.start, &h.end) == (&a.start, &a.end)));
+            Some(AfterCall { appointment, read: false, tasks: was.and_then(|w| w.tasks).filter(|_| all_had), notice: None })
+        };
         self.change_after_call(id, Some(words), change).await;
     }
 
-    /// The program is about to end: call `id` has these tasks, and is still to be read.
+    /// Call `id` has these tasks, and is still to be read.
     pub async fn after_call_tasks(&self, id: &str, tasks: Vec<String>) {
         // Nothing is there any more: its end was seen to meanwhile.
         self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { tasks: Some(tasks), ..w } })).await;
     }
 
+    /// [`Self::after_call_tasks`], and `agreed` is what those are of by now: both at once,
+    /// so a start never finds tasks beside what was agreed to before them.
+    pub async fn after_call_as_tasked(&self, id: &str, agreed: crate::appointments::Appointment, tasks: Vec<String>) {
+        self.change_after_call(id, None, |was| was.map(|w| if w.read { w } else { AfterCall { appointment: agreed, read: false, tasks: Some(tasks), notice: None } })).await;
+    }
+
     /// Call `id` was read and has its tasks; the owner is still to be told of `tasks`.
     pub async fn after_call_read(&self, id: &str, appointment: &crate::appointments::Appointment, tasks: Vec<String>) {
-        let new = (!tasks.is_empty()).then(|| AfterCall { appointment: appointment.clone(), read: true, tasks: Some(tasks) });
+        self.after_call_to_tell(id, appointment, tasks, SummaryNotice::default()).await;
+    }
+
+    /// [`Self::after_call_read`], and before those of `notice`.
+    pub async fn after_call_to_tell(&self, id: &str, appointment: &crate::appointments::Appointment, tasks: Vec<String>, notice: SummaryNotice) {
+        let notice = Some(notice).filter(|n| !n.is_told());
+        let new = (!tasks.is_empty() || notice.is_some()).then(|| AfterCall { appointment: appointment.clone(), read: true, tasks: Some(tasks), notice });
         self.change_after_call(id, None, |_| new).await;
     }
 
@@ -2613,6 +2719,11 @@ impl CallStore {
     /// Nothing is left to do for call `id`.
     pub async fn after_call_done(&self, id: &str) {
         self.change_after_call(id, None, |_| None).await;
+    }
+
+    /// The end of call `id` is still to be read.
+    pub async fn still_to_be_read(&self, id: &str) -> bool {
+        !id.is_empty() && self.after_calls().await.iter().any(|(c, left, _)| c.id == id && !left.read)
     }
 
     /// The calls whose end is not seen to yet, with the words of each.
@@ -2648,6 +2759,7 @@ impl CallStore {
     /// The program is stopping in the middle of `call`: its row, everything
     /// recorded and the words so far go to disk. The next start closes it.
     pub async fn keep_for_restart(&self, mut call: ActiveCall) {
+        let words = call.words().filter(|w| !w.is_empty());
         let mut rec = call.to_record(None, None, 0);
         // A time still waiting for their yes is not one the caller agreed to.
         rec.appointment = rec.appointment.and_then(|a| a.agreed_only());
@@ -2659,7 +2771,7 @@ impl CallStore {
                 }
             }
             if !rec.events.iter().any(|e| e == crate::errands::ERRAND_EVENT) {
-                if let Some(words) = crate::live_text::words(&rec.serial, &rec.started_at).filter(|w| !w.is_empty()) {
+                if let Some(words) = words {
                     write_transcript(&spool.dir, &words);
                 }
             }
@@ -3024,6 +3136,7 @@ impl CallStore {
                 call.phone_model = rec.phone_model.clone();
             }
             call.scam = rec.scam.clone();
+            call.went_on = rec.went_on;
             // In progress again (the call list and /live show it so).
             rec.status = "active".to_string();
             rec.ended_at = None;
@@ -3120,6 +3233,9 @@ impl CallStore {
             phone_model: crate::notify::device_model(&crate::canonical_device_serial(serial)).or_else(|| crate::notify::device_model(serial)),
             scam: None,
             ended_by: None,
+            went_on: false,
+            said: None,
+            left: None,
             snap: crate::call_snap::for_this_call(),
             errand_calls: self.errand_calls.clone(),
         }
@@ -3152,7 +3268,7 @@ impl CallStore {
         // Before the seal, which may take a while: from the hang-up on, a stop does
         // not lose what the caller agreed to.
         if fallback_record.appointment.is_some() && !fallback_record.events.iter().any(|e| e == crate::errands::ERRAND_EVENT) {
-            let words = crate::live_text::words(&call.serial, &call.started_at).unwrap_or_default();
+            let words = call.words().unwrap_or_default();
             self.keep_after_call(&call.id, fallback_record.appointment.clone(), words).await;
         }
 
@@ -3777,6 +3893,7 @@ impl ActiveCall {
             scam_feedback: None,
             ended_by: self.ended_by.map(|(by, _)| by.to_string()),
             ended_why: self.ended_by.and_then(|(_, why)| why).map(str::to_string),
+            went_on: self.went_on,
         }
     }
 }
@@ -4190,6 +4307,9 @@ mod tests {
             phone_model: None,
             scam: None,
             ended_by: None,
+            went_on: false,
+            said: None,
+            left: None,
             snap: crate::call_snap::for_this_call(),
             errand_calls: Arc::default(),
         }
@@ -5126,6 +5246,7 @@ mod tests {
             scam_feedback: None,
             ended_by: None,
             ended_why: None,
+            went_on: false,
         };
         let mut transcripts = std::collections::HashMap::new();
         transcripts.insert("abc".into(), "請回撥明天開會".into());

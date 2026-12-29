@@ -275,6 +275,15 @@ crate::prompt_book::prompt_texts! {
     EN_SHOP_OWNER_NAMES = "en/shop_owner_names";
     ZH_SHOP_GUARD_SWAPS = "zh-TW/shop_guard_swaps";
     EN_SHOP_GUARD_SWAPS = "en/shop_guard_swaps";
+    /// "Things people ask" ([with_faq]): the locked words around the owner's
+    /// data, the line when not all of it fit, and the hard line's address
+    /// exception ([with_faq_address]).
+    ZH_FAQ_BLOCK = "zh-TW/faq_block";
+    EN_FAQ_BLOCK = "en/faq_block";
+    ZH_FAQ_PARTIAL = "zh-TW/faq_partial";
+    EN_FAQ_PARTIAL = "en/faq_partial";
+    ZH_FAQ_ADDRESS_SWAPS = "zh-TW/faq_address_swaps";
+    EN_FAQ_ADDRESS_SWAPS = "en/faq_address_swaps";
     EN_SHOP_CALLBACK_WHO = "en/appointments_callback_who_shop_self";
     EN_SHOP_CALLBACK_WHO_ASSISTANT = "en/appointments_callback_who_shop_assistant";
     EN_SHOP_CALLBACK_AI_DISCLOSURE = "en/appointments_callback_ai_disclosure_shop";
@@ -344,6 +353,24 @@ crate::prompt_book::prompt_texts! {
     DE_SHOP_HELLO_ASSISTANT_PLAIN = "de/shop_hello_assistant_plain";
     PT_SHOP_HELLO_ASSISTANT = "pt/shop_hello_assistant";
     PT_SHOP_HELLO_ASSISTANT_PLAIN = "pt/shop_hello_assistant_plain";
+    /// The owner's own first line ([kick_open_own]). The line is words to say,
+    /// never an instruction. Locked: a download cannot turn them into one.
+    ZH_OWN_KICK = "zh-TW/own_kick";
+    ZH_OWN_KICK_IN = "zh-TW/own_kick_in";
+    ZH_OWN_KICK_KEEP = "zh-TW/own_kick_keep";
+    ZH_OWN_PICKUP = "zh-TW/own_pickup";
+    EN_OWN_KICK = "en/own_kick";
+    EN_OWN_KICK_IN = "en/own_kick_in";
+    EN_OWN_KICK_KEEP = "en/own_kick_keep";
+    EN_OWN_PICKUP = "en/own_pickup";
+    /// Parts of the opening left unsaid when that mode's floor forbids them.
+    /// Empty for the owner's own voice while it stays the owner: it may say the name.
+    ZH_OWN_KICK_LIMIT = "zh-TW/own_kick_limit";
+    ZH_OWN_KICK_LIMIT_HUMAN = "zh-TW/own_kick_limit_human";
+    ZH_OWN_KICK_LIMIT_BOTH = "zh-TW/own_kick_limit_both";
+    EN_OWN_KICK_LIMIT = "en/own_kick_limit";
+    EN_OWN_KICK_LIMIT_HUMAN = "en/own_kick_limit_human";
+    EN_OWN_KICK_LIMIT_BOTH = "en/own_kick_limit_both";
     ZH_INJECTION_GUARD = "zh-TW/injection_guard";
     ZH_OFF_TOPIC_GUARD = "zh-TW/off_topic_guard";
     ZH_SALES_LISTEN_CUSTOM_PREFIX = "zh-TW/sales_listen_custom_prefix";
@@ -1223,14 +1250,317 @@ pub fn with_cantonese(prompt: &str, lang: Lang) -> String {
     insert_before_guard(&out, lang, &note)
 }
 
+/// A character that must not go into a name or a first line: a line break, a
+/// control, a brace or quote that could end the quoting, a direction mark. An
+/// apostrophe stays ("I'm", "Joe's").
+/// `U+200C` and `U+200D` stay: Persian, Indic and joined emoji need them.
+fn dropped_in_spoken(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '"' | '「' | '」' | '『' | '』' | '“' | '”' | '«' | '»' | '‹' | '›'
+                | '{' | '}'
+                | '\u{200B}' | '\u{200E}' | '\u{200F}'
+                | '\u{2028}' | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// The shop's name as it goes into a prompt: cleaned like the owner's, and
 /// without quote marks or unseen characters that could end the quoting.
+/// Joiners (`U+200C`, `U+200D`) stay.
 pub fn shop_label(name: &str) -> String {
-    let n: String = name
-        .chars()
-        .filter(|c| !matches!(c, '"' | '「' | '」' | '『' | '』' | '“' | '”' | '«' | '»' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
-        .collect();
+    let n: String = name.chars().filter(|c| !dropped_in_spoken(*c)).collect();
     prompt_name(&n)
+}
+
+/// How long a first line may be, in units. A visible character whose first
+/// code point is CJK, kana, hangul or fullwidth counts as 2; any other as 1.
+pub const OPENING_MAX_UNITS: usize = 120;
+/// Hard cap, in Unicode scalar values, before the unit cap.
+pub const OPENING_MAX_CHARS: usize = 1_920;
+
+/// One visible character (a grapheme) and its unit weight.
+fn opening_unit(grapheme: &str) -> u8 {
+    let c = grapheme.chars().next().unwrap_or('\0');
+    if is_wide_opening_char(c) { 2 } else { 1 }
+}
+
+fn is_wide_opening_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x11FF | 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19 | 0xFE30..=0xFE6F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6
+            | 0x20000..=0x3FFFD
+    ) || matches!(c, '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' | '\u{FF01}'..='\u{FF60}')
+}
+
+/// A letter, digit or emoji. Punctuation, joiners and other invisible marks
+/// are not speech. Letters cover every writing the page can type (Thai,
+/// Arabic, Hebrew, Devanagari, CJK, kana, hangul, Latin, Cyrillic, Greek).
+fn opening_speech(c: char) -> bool {
+    c.is_alphabetic() || c.is_numeric() || opening_emoji(c)
+}
+
+/// A pictograph. Broad on purpose: an emoji-only line must not be stored blank.
+/// A variation selector or joiner alone is not one.
+fn opening_emoji(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x231A | 0x231B | 0x23E9..=0x23F3 | 0x23F8..=0x23FA | 0x2600..=0x27BF
+            | 0x2B05..=0x2B07 | 0x2B1B | 0x2B1C | 0x2B50 | 0x2B55
+            | 0x3030 | 0x303D | 0x3297 | 0x3299
+            | 0x1F000..=0x1FAFF
+    )
+}
+
+/// `raw` as a first line may be stored and said: line breaks, controls, braces,
+/// quotes and direction marks gone; joiners kept; at most [OPENING_MAX_UNITS]
+/// and [OPENING_MAX_CHARS]. A grapheme is never cut in half. Only punctuation,
+/// joiners or other invisible marks: empty, the same as a blank field.
+pub fn clean_opening(raw: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let kept: String = raw.chars().filter(|c| !dropped_in_spoken(*c)).take(OPENING_MAX_CHARS).collect();
+    let mut out = String::new();
+    let mut units = 0usize;
+    let mut chars = 0usize;
+    for g in kept.graphemes(true) {
+        let n = g.chars().count();
+        let w = opening_unit(g) as usize;
+        if chars + n > OPENING_MAX_CHARS || units + w > OPENING_MAX_UNITS {
+            break;
+        }
+        out.push_str(g);
+        chars += n;
+        units += w;
+    }
+    let out = out.trim().to_string();
+    if out.chars().any(opening_speech) { out } else { String::new() }
+}
+
+/// Units of a cleaned line ([clean_opening]).
+pub fn opening_units(text: &str) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    text.graphemes(true).map(opening_unit).map(|w| w as usize).sum()
+}
+
+/// The call opens in another language than the setting's: a caller language,
+/// Cantonese, or a local hello. A region with no language of its own is not
+/// one (the opening stays the setting's). Shared by [kick_open_shop] and
+/// [kick_open_own].
+pub fn opening_other_language(
+    lang: Lang,
+    opening: Option<Lang>,
+    local: Option<&LocalHello>,
+) -> Option<String> {
+    match (opening.filter(|o| *o != lang), local) {
+        (None, Some(h)) if opening.is_none() => {
+            let name = match lang {
+                Lang::ZhTw => &h.name_tw,
+                Lang::ZhCn => &h.name_cn,
+                _ => &h.name_en,
+            };
+            Some(name.clone())
+        }
+        (Some(o), _) => Some(language_label(lang, o).into_owned()),
+        _ => None,
+    }
+}
+
+/// The part of the owner's line this mode's floor will not let be said.
+/// Shop mode: do not state the owner's name. Wherever the AI says it is one
+/// when asked in earnest (a shop, an assistant, the owner's voice with
+/// `persona_stay_owner` off: `admits`): do not claim to be a real person first.
+/// The owner's own voice may say the name. Not a script, and not to be spoken.
+fn own_opening_limit(shop_on: bool, assistant: bool, admits: bool, zh: bool, ins: Lang) -> String {
+    if !shop_on && !assistant && !admits {
+        return String::new();
+    }
+    let text = |tw: &Text, en: &Text| if zh { zh_text(ins, tw.get().to_string()) } else { en.get().to_string() };
+    let what = if shop_on {
+        text(&ZH_OWN_KICK_LIMIT_BOTH, &EN_OWN_KICK_LIMIT_BOTH)
+    } else {
+        text(&ZH_OWN_KICK_LIMIT_HUMAN, &EN_OWN_KICK_LIMIT_HUMAN)
+    };
+    crate::prompt_book::fill_in(&text(&ZH_OWN_KICK_LIMIT, &EN_OWN_KICK_LIMIT), &[("what", &what)])
+}
+
+/// The opening instruction when the owner wrote the first line. The line is
+/// inside quotation marks and named as words to say, never an instruction.
+/// It appears only here. `shop` is the shop's name when shop mode is on;
+/// `{keep}` is added only when that name is in the line. `{limit}` is added
+/// only when that mode's floor needs it.
+#[allow(clippy::too_many_arguments)]
+pub fn kick_open_own(
+    line: &str,
+    shop: &str,
+    shop_on: bool,
+    lang: Lang,
+    prompt_lang: Lang,
+    assistant: bool,
+    admits: bool,
+    opening: Option<Lang>,
+    local: Option<&LocalHello>,
+    from_abroad: bool,
+    region: Option<Region>,
+) -> String {
+    let ins = match (opening, local) {
+        (None, None) => prompt_lang,
+        _ => lang,
+    };
+    // A region with no language of its own is the setting's language.
+    let _region = region;
+    let zh = zh_ins(ins);
+    let text = |tw: &Text, en: &Text| if zh { zh_text(ins, tw.get().to_string()) } else { en.get().to_string() };
+    let other = opening_other_language(lang, opening, local);
+    let template = if other.is_some() {
+        text(&ZH_OWN_KICK_IN, &EN_OWN_KICK_IN)
+    } else {
+        text(&ZH_OWN_KICK, &EN_OWN_KICK)
+    };
+    let keep = if !shop.is_empty() && line.contains(shop) {
+        crate::prompt_book::fill_in(&text(&ZH_OWN_KICK_KEEP, &EN_OWN_KICK_KEEP), &[("shop", &shop)])
+    } else {
+        String::new()
+    };
+    // A space only where English would otherwise glue two sentences. The
+    // same-language line already has the space in front of {limit}.
+    let mut limit = own_opening_limit(shop_on, assistant, admits, zh, ins);
+    if !zh && !limit.is_empty() {
+        if other.is_some() && !keep.is_empty() && !limit.starts_with(' ') {
+            limit.insert(0, ' ');
+        }
+        if !limit.ends_with(' ') {
+            limit.push(' ');
+        }
+    }
+    let abroad = if from_abroad { pack(ins).kick_open_abroad.clone() } else { String::new() };
+    let language = if zh { zh_text(ins, "中文".to_string()) } else { locale::phrases(ins).name_en.to_string() };
+    let body = crate::prompt_book::fill_in(
+        &template,
+        &[
+            ("line", &line),
+            ("abroad", &abroad),
+            ("caller_language", &other.unwrap_or_default()),
+            ("language", &language),
+            ("keep", &keep),
+            ("limit", &limit),
+        ],
+    );
+    if zh { body } else { format!("{SYS}{body}") }
+}
+
+/// `prompt` with the 【接起來】 / [Picking up] section replaced by the note that
+/// the opening was already given, only when that section is there. A prompt
+/// without it is unchanged (unlike [with_section], which would put it first).
+pub fn replace_pickup_if_present(prompt: &str, lang: Lang) -> String {
+    let section = if zh_ins(lang) {
+        zh_text(lang, ZH_OWN_PICKUP.get().to_string())
+    } else {
+        EN_OWN_PICKUP.get().to_string()
+    };
+    let head = section.find(['】', ']']).map_or(section.as_str(), |i| {
+        &section[..i + if section[i..].starts_with(']') { 1 } else { '】'.len_utf8() }]
+    });
+    if !prompt.contains(head) {
+        return prompt.to_string();
+    }
+    with_section(prompt, &section)
+}
+
+/// [shop_opening_templates] for every core language, keyed by its code. The
+/// page uses the language on the form, which may not be saved yet. A language
+/// with no fixed line is left out.
+pub fn shop_opening_templates_by_lang() -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    for lang in crate::locale::CORE {
+        m.insert(lang.code().to_string(), shop_opening_templates(lang));
+    }
+    serde_json::Value::Object(m)
+}
+
+/// Templates for the settings page: `named` still has `{shop}`, `plain` is the
+/// line with no shop name. Empty: this language has no fixed line.
+pub fn shop_opening_templates(lang: Lang) -> serde_json::Value {
+    let pair = |assistant: bool, cantonese: bool| {
+        let named = shop_opening_line(lang, assistant, "{shop}", cantonese).unwrap_or_default();
+        let plain = shop_opening_line(lang, assistant, "", cantonese).unwrap_or_default();
+        serde_json::json!({ "named": named, "plain": plain })
+    };
+    serde_json::json!({
+        "persona": pair(false, false),
+        "assistant": pair(true, false),
+        "yue_persona": pair(false, true),
+        "yue_assistant": pair(true, true),
+    })
+}
+
+/// The AI / assistant words, by language, for the page's warning.
+pub fn opening_ai_words_json() -> serde_json::Value {
+    let words = &*crate::core_pack::words::opening_ai::AI_WORDS;
+    let mut m = serde_json::Map::new();
+    for (lang, list) in words.iter() {
+        m.insert((*lang).to_string(), serde_json::json!(list));
+    }
+    serde_json::Value::Object(m)
+}
+
+/// The shop's fixed first line in `lang`, with `shop` filled in, or the plain
+/// one when the name is empty. None: this language has no fixed line (the
+/// page shows an example and does not preview a blank field).
+pub fn shop_opening_line(lang: Lang, assistant: bool, shop: &str, cantonese: bool) -> Option<String> {
+    if cantonese && lang.is_zh() {
+        let t = match (assistant, shop.is_empty()) {
+            (false, false) => &ZH_SHOP_HELLO_CANTONESE,
+            (false, true) => &ZH_SHOP_HELLO_CANTONESE_PLAIN,
+            (true, false) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT,
+            (true, true) => &ZH_SHOP_HELLO_CANTONESE_ASSISTANT_PLAIN,
+        };
+        return Some(crate::prompt_book::fill_in(&t.get(), &[("shop", &shop)]));
+    }
+    shop_greeting(lang, assistant).map(|(named, plain)| {
+        let t = if shop.is_empty() { plain.get().to_string() } else { named.get().to_string() };
+        let t = if lang == Lang::ZhCn { to_cn(&t) } else { t };
+        crate::prompt_book::fill_in(&t, &[("shop", &shop)])
+    })
+}
+
+/// Whether `text` says the speaker is an AI or an assistant, in `lang`'s own
+/// words ([crate::core_pack::words::opening_ai]). A language with no list is
+/// never warned. Latin words match only at a letter boundary, so "ai" is not
+/// found inside "again".
+pub fn opening_mentions_ai(lang: Lang, text: &str) -> bool {
+    let code = lang.code();
+    let words = &*crate::core_pack::words::opening_ai::AI_WORDS;
+    let Some((_, list)) = words.iter().find(|(k, _)| *k == code) else {
+        return false;
+    };
+    list.iter().any(|w| opening_has_word(text, w))
+}
+
+fn opening_has_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let wide = word.chars().next().is_some_and(is_wide_opening_char);
+    if wide {
+        return text.contains(word);
+    }
+    let text_l = text.to_lowercase();
+    let word_l = word.to_lowercase();
+    let mut rest = text_l.as_str();
+    while let Some(i) = rest.find(&word_l) {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + word_l.len()..].chars().next();
+        let bound = |c: Option<char>| c.is_none_or(|c| !c.is_alphabetic());
+        if bound(before) && bound(after) {
+            return true;
+        }
+        rest = &rest[i + word_l.len()..];
+    }
+    false
 }
 
 /// `prompt`, a built-in one, of an answered call with shop mode on: who answers and
@@ -1265,6 +1595,161 @@ pub fn with_shop_guard(prompt: &str, ctx: &Ctx, calendar: bool) -> String {
     };
     let shop = swap_pairs(&swaps).iter().fold(guard.to_string(), |t, (from, to)| t.replace(from.as_str(), to));
     prompt.replace(&guard.replace("{owner}", &owner_label(ctx.lang, ctx.owner)), &shop)
+}
+
+/// `prompt` with the owner's "things people ask" `data` before the injection
+/// guard, in place of the block it has. `partial`: not all of it fit.
+pub fn with_faq(prompt: &str, lang: Lang, data: &str, partial: bool) -> String {
+    let pick = |zh: &Text, en: &Text| if zh_ins(lang) { zh_text(lang, zh.get().to_string()) } else { en.get().to_string() };
+    let template = pick(&ZH_FAQ_BLOCK, &EN_FAQ_BLOCK);
+    let more = pick(&ZH_FAQ_PARTIAL, &EN_FAQ_PARTIAL);
+    let data = strip_faq_breakout(data);
+    let mut block = crate::prompt_book::fill_in(&template, &[("data", &data)]);
+    if partial {
+        block.push_str(&more);
+    }
+    if let Some((head, tail)) = template.split_once("{data}") {
+        if let Some(from) = prompt.find(head) {
+            if let Some(at) = prompt[from + head.len()..].find(tail) {
+                let mut end = from + head.len() + at + tail.len();
+                if prompt[end..].starts_with(&more) {
+                    end += more.len();
+                }
+                return format!("{}{block}{}", &prompt[..from], &prompt[end..]);
+            }
+        }
+    }
+    insert_before_guard(prompt, lang, &block)
+}
+
+/// `prompt` with the question-book block and the address exception taken out.
+/// None when there is no question-book block: the call is left as it is.
+pub fn without_faq(prompt: &str, lang: Lang) -> Option<String> {
+    without_faq_in(prompt, lang).or_else(|| {
+        let other = if zh_ins(lang) { Lang::En } else { Lang::ZhTw };
+        without_faq_in(prompt, other)
+    })
+}
+
+fn without_faq_in(prompt: &str, lang: Lang) -> Option<String> {
+    let pick = |zh: &Text, en: &Text| if zh_ins(lang) { zh_text(lang, zh.get().to_string()) } else { en.get().to_string() };
+    let template = pick(&ZH_FAQ_BLOCK, &EN_FAQ_BLOCK);
+    let more = pick(&ZH_FAQ_PARTIAL, &EN_FAQ_PARTIAL);
+    let (head, tail) = template.split_once("{data}")?;
+    let from = prompt.find(head)?;
+    let at = prompt[from + head.len()..].find(tail)?;
+    let mut end = from + head.len() + at + tail.len();
+    if prompt[end..].starts_with(&more) {
+        end += more.len();
+    }
+    let mut out = format!("{}{}", &prompt[..from], &prompt[end..]);
+    let address = swap_pairs(&pick(&ZH_FAQ_ADDRESS_SWAPS, &EN_FAQ_ADDRESS_SWAPS));
+    for (plain, excepted) in &address {
+        out = out.replace(excepted.as_str(), plain.as_str());
+    }
+    Some(out)
+}
+
+/// Question-book data cannot close its fence or hide text in it. Anything that
+/// reads as a `faq_data` tag goes, and so do invisible tag characters outside
+/// a flag. A lone angle bracket stays: "<5kg 100" and ">5kg 150" are prices.
+fn strip_faq_breakout(data: &str) -> String {
+    let mut chars = drop_hidden_tags(data);
+    // Taking a tag out can close up another one around it.
+    loop {
+        let mut out = Vec::with_capacity(chars.len());
+        let mut i = 0;
+        while i < chars.len() {
+            match faq_tag_len(&chars[i..]) {
+                Some(n) => {
+                    out.push(' ');
+                    i += n;
+                }
+                None => {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+        }
+        if out.len() == chars.len() {
+            return out.into_iter().collect();
+        }
+        chars = out;
+    }
+}
+
+/// How long the `faq_data` tag at the start of `chars` is, in any letter case or
+/// width, with anything but letters and digits between, closed or not.
+fn faq_tag_len(chars: &[char]) -> Option<usize> {
+    let angle = |c: char| matches!(c, '<' | '>' | '＜' | '＞');
+    if !matches!(chars.first(), Some('<' | '＜')) {
+        return None;
+    }
+    let mut name = "faqdata".chars().peekable();
+    let mut i = 1;
+    while let Some(&want) = name.peek() {
+        let c = *chars.get(i)?;
+        if angle(c) {
+            return None;
+        }
+        let narrow = if ('\u{FF01}'..='\u{FF5E}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c };
+        // The Hangul fillers count as letters but show nothing.
+        let blank = matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}');
+        if narrow.is_alphanumeric() && !blank {
+            if narrow.to_ascii_lowercase() != want {
+                return None;
+            }
+            name.next();
+        }
+        i += 1;
+    }
+    let rest = chars[i..].iter().take_while(|c| !c.is_alphanumeric() && !angle(**c) && **c != '\n').count();
+    Some(if matches!(chars.get(i + rest), Some('>' | '＞')) { i + rest + 1 } else { i })
+}
+
+/// `data` without invisible tag characters. The flags of England, Scotland and
+/// Wales are a black flag followed by a few of them, and stay.
+fn drop_hidden_tags(data: &str) -> Vec<char> {
+    let tag = |c: &char| ('\u{E0000}'..='\u{E007F}').contains(c);
+    let chars: Vec<char> = data.chars().collect();
+    let mut out = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let run = chars[i..].iter().take_while(|c| tag(c)).count();
+        if run == 0 {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let code: String = chars[i..i + run].iter().filter_map(|c| char::from_u32(*c as u32 - 0xE0000)).collect();
+        if out.last() == Some(&'\u{1F3F4}') && matches!(code.as_str(), "gbeng\u{7F}" | "gbsct\u{7F}" | "gbwls\u{7F}") {
+            out.extend(&chars[i..i + run]);
+        }
+        i += run;
+    }
+    out
+}
+
+/// `prompt` of a call that has the owner's address in [with_faq]: the hard
+/// line lets that be said. Nothing else in the line changes. The line is looked
+/// for as it can stand: with or without the calendar, and in shop mode.
+pub fn with_faq_address(prompt: &str, lang: Lang, assistant: bool, owner_admits_ai: bool, owner: &str) -> String {
+    let pairs = |zh: &Text, en: &Text| swap_pairs(&if zh_ins(lang) { zh_text(lang, zh.get().to_string()) } else { en.get().to_string() });
+    let shop = pairs(&ZH_SHOP_GUARD_SWAPS, &EN_SHOP_GUARD_SWAPS);
+    let address = pairs(&ZH_FAQ_ADDRESS_SWAPS, &EN_FAQ_ADDRESS_SWAPS);
+    let swap = |text: &str, list: &[(String, String)]| list.iter().fold(text.to_string(), |t, (from, to)| t.replace(from.as_str(), to));
+    let owner = owner_label(lang, owner);
+    let mut out = prompt.to_string();
+    for calendar in [false, true] {
+        let p = pack_with(lang, calendar);
+        let guard = p.guard_with(assistant, owner_admits_ai, StallPrompt::Off);
+        for said in [guard.replace("{owner}", &owner), swap(guard, &shop)] {
+            if !said.is_empty() && out.contains(&said) {
+                out = out.replace(&said, &swap(&said, &address));
+            }
+        }
+    }
+    out
 }
 
 /// Who a shop's call-back is for, in its English script.
@@ -1381,13 +1866,9 @@ pub fn kick_open_shop(
     };
     let of_language = |l: Lang| greeting(l).map(example).or_else(|| spoken_hello(l).map(|h| after(&h))).unwrap_or_default();
 
-    let (other, sample) = match (opening.filter(|o| *o != lang), local) {
+    let other = opening_other_language(lang, opening, local);
+    let sample = match (opening.filter(|o| *o != lang), local) {
         (None, Some(h)) if opening.is_none() => {
-            let name = match ins {
-                Lang::ZhTw => &h.name_tw,
-                Lang::ZhCn => &h.name_cn,
-                _ => &h.name_en,
-            };
             let sample = if h.code == crate::gemini_live::CANTONESE_STT {
                 let t = match (assistant, shop.is_empty()) {
                     (false, false) => &ZH_SHOP_HELLO_CANTONESE,
@@ -1399,16 +1880,15 @@ pub fn kick_open_shop(
             } else {
                 after(&h.hello)
             };
-            (Some(name.clone()), sample)
+            sample
         }
-        (Some(o), _) => (Some(language_label(lang, o).into_owned()), of_language(o)),
+        (Some(o), _) => of_language(o),
         (None, _) => {
             let away = region.filter(|r| opening.is_none() && !crate::country_profile::is_home(*r, ins));
-            let sample = match away {
+            match away {
                 Some(r) => crate::country_profile::hello_in(r, ins).map(|h| after(&h)).unwrap_or_default(),
                 None => of_language(ins),
-            };
-            (None, sample)
+            }
         }
     };
     let named = if shop.is_empty() {
@@ -1422,9 +1902,10 @@ pub fn kick_open_shop(
         false if shop.is_empty() => text(&ZH_SHOP_KICK_ASK, &EN_SHOP_KICK_ASK),
         false => String::new(),
     };
-    let template = match other {
-        Some(_) => text(&ZH_SHOP_KICK_IN, &EN_SHOP_KICK_IN),
-        None => text(&ZH_SHOP_KICK, &EN_SHOP_KICK),
+    let template = if other.is_some() {
+        text(&ZH_SHOP_KICK_IN, &EN_SHOP_KICK_IN)
+    } else {
+        text(&ZH_SHOP_KICK, &EN_SHOP_KICK)
     };
     let language = if zh { zh_text(ins, "中文".to_string()) } else { locale::phrases(ins).name_en.to_string() };
     let abroad = if from_abroad { pack(ins).kick_open_abroad.clone() } else { String::new() };
@@ -1432,7 +1913,7 @@ pub fn kick_open_shop(
         &template,
         &[
             ("abroad", &abroad),
-            ("caller_language", &other.unwrap_or_default()),
+            ("caller_language", &other.as_deref().unwrap_or("")),
             ("language", &language),
             ("named", &named),
             ("assistant", &who),
@@ -2773,8 +3254,9 @@ mod tests {
         assert!(zh.contains("只有系統提示說對方換了") && zh.contains("你不要自己換語言"), "{zh}");
         // A hello, a stray foreign word or one odd line mid-call is no switch.
         assert!(zh.contains("打招呼、一兩個字") && zh.contains("夾幾個外文詞") && zh.contains("中途只冒一句都不算"), "{zh}");
-        // The fixed rules still hold, said in the call's language.
-        assert!(zh.contains("不給個資") && zh.contains("銀行核對刷卡") && zh.contains("自己翻成那種語言講"), "{zh}");
+        // The fixed rules still hold in the call's language; they are not read out.
+        assert!(zh.contains("不給個資") && zh.contains("銀行核對刷卡") && zh.contains("規則不要念出來"), "{zh}");
+        assert!(!zh.contains("翻成那種語言講") && !zh.contains("自己翻成"), "{zh}");
         let en_held = pack(Lang::En);
         let en = en_held.auto_language_note.as_str();
         assert!(en.contains("[Caller speaks another language]") && en.contains("not for a hello or stray word"), "{en}");
@@ -2797,6 +3279,70 @@ mod tests {
         assert!(language_switch_note(Lang::En, None, false, None).contains("another language"));
         assert!(has_caller_language_note(&format!("x{}", pack(Lang::Ko).auto_language_note)));
         assert!(!has_caller_language_note("x"));
+    }
+
+    /// A sentence that tells the model to translate the rules and say them.
+    /// Following the rules in the caller's language is not that, nor is pronouncing
+    /// a name by its sound instead of translating the letters.
+    fn tells_the_model_to_speak_the_rules(text: &str) -> bool {
+        const BAD: &[&str] = &[
+            "翻成那種語言講",
+            "翻成那种语言讲",
+            "自己翻成",
+            "翻譯後講",
+            "翻译后讲",
+            "翻譯後說",
+            "翻译后说",
+            "把規則翻",
+            "把规则翻",
+            "把規則譯",
+            "把规则译",
+            "translate the rules",
+            "translate these rules",
+            "translate all rules",
+            "say the rules",
+            "speak the rules",
+            "read the rules aloud",
+            "rules aloud",
+        ];
+        let lower = text.to_ascii_lowercase();
+        BAD.iter().any(|b| lower.contains(&b.to_ascii_lowercase()))
+    }
+
+    /// German, Italian, Korean, Simplified Chinese, Japanese and Spanish system
+    /// instructions never tell the model to translate the rules and say them.
+    /// Simplified Chinese is the converted Traditional note, rules included.
+    #[test]
+    fn a_language_switch_does_not_tell_the_model_to_read_the_rules_aloud() {
+        let it = Lang::parse_any("it").expect("italian");
+        for lang in [Lang::De, it, Lang::Ko, Lang::ZhCn, Lang::Ja, Lang::Es] {
+            for calendar in [false, true] {
+                let note = pack_with(lang, calendar).auto_language_note.clone();
+                assert!(!tells_the_model_to_speak_the_rules(&note), "{lang:?} cal={calendar}: {note}");
+                for assistant in [false, true] {
+                    let mut c = ctx(lang, assistant, StallPrompt::Off);
+                    c.auto_language = true;
+                    let built = build_with(&c, calendar);
+                    assert!(built.contains(note.trim()), "{lang:?} {assistant} cal={calendar}");
+                    assert!(!tells_the_model_to_speak_the_rules(&built), "{lang:?} {assistant} cal={calendar}: {built}");
+                }
+            }
+            for added in [with_caller_language_note("x", lang), with_errand_language_note("x", lang)] {
+                assert!(!tells_the_model_to_speak_the_rules(&added), "{lang:?}: {added}");
+            }
+        }
+        let tw = pack(Lang::ZhTw).auto_language_note.clone();
+        let cn = pack(Lang::ZhCn).auto_language_note.clone();
+        assert_eq!(cn, to_cn(&tw), "simplified is the converted traditional note");
+        assert!(tw.contains("不給個資") && tw.contains("密碼") && tw.contains("驗證碼"), "{tw}");
+        assert!(tw.contains("銀行核對刷卡") && tw.contains("收尾") && tw.contains("規則不要念出來"), "{tw}");
+        assert!(tw.contains("一整句清楚的別種語言") && tw.contains("人名與姓氏照發音唸") && tw.contains("別翻成外文字面意思"), "{tw}");
+        assert!(cn.contains(&to_cn("不給個資")) && cn.contains(&to_cn("密碼")) && cn.contains(&to_cn("驗證碼")), "{cn}");
+        assert!(cn.contains(&to_cn("銀行核對刷卡")) && cn.contains("收尾") && cn.contains(&to_cn("規則不要念出來")), "{cn}");
+        assert!(cn.contains(&to_cn("一整句清楚的別種語言")) && cn.contains(&to_cn("別翻成外文字面意思")), "{cn}");
+        let cal = pack_with(Lang::ZhTw, true).auto_language_note.clone();
+        assert!(cal.contains("預約工具") && cal.contains("規則不要念出來") && !tells_the_model_to_speak_the_rules(&cal), "{cal}");
+        assert_eq!(pack_with(Lang::ZhCn, true).auto_language_note.clone(), to_cn(&cal));
     }
 
     /// A line in which the speaker says they cannot speak or follow a language
@@ -5918,9 +6464,10 @@ mod calendar_off_tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    /// The digest of [rendered] at the commit before the calendar versions of
-    /// the prompts (ae5df2d5).
-    const BEFORE: &str = "2867021ec82707cca0d2c03e4afc930f765ad60d81a0f37fd8c22aec831cc432";
+    /// The digest of [rendered]. It was ae5df2d5's until the language note stopped
+    /// telling the model to translate the rules and say them; that sentence is
+    /// the only text [rendered] reads that changed.
+    const BEFORE: &str = "fe025d4b15b172ea9c31214b93c8174a0c8762bee71ffdd9bf7c931d55e07f81";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.
