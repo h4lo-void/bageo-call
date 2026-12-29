@@ -4445,7 +4445,7 @@ mod tests {
         assert!(en.contains("the one exception to not repeating the caller"), "{en}");
         assert!(en.contains("It is no agreement"), "{en}");
         // A number is said as they said it, and whole again once corrected.
-        assert!(en.contains("digit for digit, none added") && en.contains("corrected, ask the whole again"), "{en}");
+        assert!(en.contains("digit for digit in their order, none added") && en.contains("corrected, ask the whole again"), "{en}");
         assert!(zh.contains("成對唸的數字不要自己補零") && zh.contains("完整再問一次"), "{zh}");
         for lang in locale::ALL {
             let note = pack(lang).readback_note.replace("{owner}", "Alex");

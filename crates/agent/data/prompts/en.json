@@ -124,7 +124,7 @@
     ],
     "readback_note": [
       "",
-      "[Read back] A time, date, amount or phone number you must act on: ask it back once in full (\"tomorrow at three in the afternoon, right?\") and wait; numbers digit for digit, none added (no zero to pad a pair); corrected, ask the whole again; unclear, never guess. It is no agreement, and the one exception to not repeating the caller."
+      "[Read back] A time, date, amount or phone number you must act on: ask it back once in full (\"tomorrow at three in the afternoon, right?\") and wait; numbers digit for digit in their order, none added (no country code, no zero to pad a pair); corrected, ask the whole again; unclear, never guess. It is no agreement, and the one exception to not repeating the caller."
     ],
     "guard_persona": [
       "",
