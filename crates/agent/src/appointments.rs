@@ -16003,7 +16003,7 @@ impl<'a> Owner<'a> {
             Err(why) => return Ok(Err(why)),
         };
         let now = local_now();
-        let (Some(from), Some(start)) = (span_of(&appt), NaiveDateTime::parse_from_str(start.trim(), STAMP).ok().filter(crate::own_events::in_years)) else {
+        let (Some(from), Some(start)) = (span_of(&appt), NaiveDateTime::parse_from_str(start.trim(), STAMP).ok()) else {
             return Ok(Err(Refusal::BadRequest));
         };
         // A year typed wrong is not written into the calendar, and one far out
