@@ -157,3 +157,41 @@ async fn m277_i_a_doubt_about_the_booking_is_still_one() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Asked back in full, they say yes and are gone before it is booked. What is no yes yet
+/// waits for the owner; a yes with something else beside it is booked.
+#[tokio::test]
+async fn m277_l_a_yes_that_is_not_one_yet_books_nothing() {
+    let at = next(Weekday::Tue, 10);
+    let mut wrong = Vec::new();
+    for (code, said, booked) in [
+        ("zh-TW", "對，那個時間應該可以，我再確認一下行事曆。", false),
+        ("zh-TW", "對，先這樣，我確定了再打給你。", false),
+        ("zh-TW", "好啊，如果那天沒下雨的話。", false),
+        ("zh-TW", "對，但是我要先問我先生，晚點再跟你說。", false),
+        ("en", "Yeah, that should work, I think. Let me double check my schedule.", false),
+        ("ja", "はい、でも一度確認してからまたお電話します。", false),
+        ("zh-TW", "對，沒錯。", true),
+        ("zh-TW", "對。多少錢？", true),
+        ("zh-TW", "應該可以吧。", true),
+        ("zh-TW", "對，如果有問題再打給我，謝謝。", true),
+        ("en", "Yes, please. If anything comes up I'll call you.", true),
+    ] {
+        let c = Call::new(world("rw").await, &usual("direct"), lang(code)).await;
+        c.caller(&format!("我想約{}。", say(&at, Lang::ZhTw)));
+        propose(&c.s, &at, json!({ "confirmed_by_caller": false, "replaces_previous": false, "moves_earlier": false })).await;
+        c.ai(&match code {
+            "en" => format!("Just to confirm, you would like {}, correct?", say(&at, Lang::En)),
+            "ja" => format!("{}のご予約でよろしいでしょうか。", say(&at, Lang::Ja)),
+            _ => format!("請問是要約{}嗎？", say(&at, Lang::ZhTw)),
+        });
+        c.caller(said);
+        c.over().await;
+        let left = c.left();
+        let ok = left.len() == 1 && left[0].start == at && if booked { c.w.events() == vec![at.clone()] && left[0].status == BOOKED } else { c.w.events().is_empty() && left[0].status == PENDING };
+        if !ok {
+            wrong.push(format!("booked, {}: {said} {:?}", !booked, brief(&left)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

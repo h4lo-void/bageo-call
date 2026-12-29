@@ -278,7 +278,7 @@ const NO_FIRST_GLUED: &[&str] = &["いや", "いえ", "不", "唔"];
 /// What has a no in it and is none: taken out first.
 const NO_NO: &[&str] = &["no sábado", "no domingo", "no dia", "no horário", "no mesmo", "no próximo", "no fim", "no nosso", "no meu", "no período", "no início", "안 바빠요", "안 바빠"];
 const NO_NO_GLUED: &[&str] = &[
-    "不好意思", "不客氣", "不用客氣", "不用謝", "不錯", "不見不散", "いえいえ", "不過", "不然", "幫忙", "不忙", "有沒有空", "有沒有時間", "沒有事", "有事再", "有事情再", "有事打", "如果有事", "有事要聯絡", "有事情要聯絡", "有事聯絡", "沒有約", "有約好", "不會", "不要緊", "不介意", "不用擔心", "唔該", "唔緊要", "唔好意思", "唔使客氣", "お忙し", "忙しくな", "予定が空い", "ご無理",
+    "不好意思", "不客氣", "不用客氣", "不用謝", "不錯", "不見不散", "いえいえ", "不過", "不然", "幫忙", "不忙", "有沒有空", "有沒有時間", "沒有事", "有事再", "有事我再", "有事情再", "有事情我再", "有事打", "如果有事", "有事要聯絡", "有事情要聯絡", "有事聯絡", "沒有約", "有約好", "不會", "不要緊", "不介意", "不用擔心", "唔該", "唔緊要", "唔好意思", "唔使客氣", "お忙し", "忙しくな", "予定が空い", "ご無理",
 ];
 
 /// "Yes, but …": what comes after it is a condition.
@@ -813,7 +813,7 @@ fn stand(said: &[Sentence], at: NaiveDateTime, others: &[NaiveDateTime]) -> (Sta
 /// when it is all they say.
 pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only: bool, lang: Option<Lang>) -> bool {
     for turn in turns.iter().rev() {
-        if puts_off(turn) {
+        if puts_off(turn) || about::undecided(turn, at, lang) {
             return false;
         }
         match stand(&sentences(turn, at, lang), at, others) {
@@ -838,7 +838,7 @@ pub fn refuses(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang
 pub fn takes_back(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
     turns.iter().any(|turn| {
         let (now, another) = stand(&sentences(turn, at, lang), at, others);
-        puts_off(turn) || now == Stand::No || (another && now != Stand::Yes { named: true })
+        puts_off(turn) || about::unsettles(turn, at, lang) || now == Stand::No || (another && now != Stand::Yes { named: true })
     })
 }
 
@@ -1014,7 +1014,7 @@ fn agrees_off(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> Option<bool>
     let spaced = fold_spaced(turn);
     let mistaken = WORDS.my_mistake.is_in(&spaced, &compact);
     let (spaced, compact) = WORDS.my_mistake.cut(&spaced, &compact);
-    if puts_off(turn) || w.not_off.is_in(&spaced, &compact) {
+    if puts_off(turn) || about::still_to_see(turn) || w.not_off.is_in(&spaced, &compact) {
         return Some(false);
     }
     let lower = turn.to_lowercase();
@@ -1440,7 +1440,7 @@ fn of_something_else(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
         let (spaced, compact) = WORDS.no_no.cut(&spaced, &compact);
         WORDS.no.is_in(&spaced, &compact)
     };
-    asked && !no && !puts_off(turn) && !CANCEL_WORDS.not_off.is_in(&spaced, &compact) && !wants_move(turn) && !speaks_of(turn, at, &[])
+    asked && !no && !puts_off(turn) && !about::still_to_see(turn) && !CANCEL_WORDS.not_off.is_in(&spaced, &compact) && !wants_move(turn) && !speaks_of(turn, at, &[])
 }
 
 /// `turn` without what it asks about other appointments ([`OF_OTHERS`]).
@@ -1647,7 +1647,7 @@ pub fn time_settled(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime
         return false;
     };
     let turn = talk[i].text.as_str();
-    if puts_off(turn) || leaves_open(turn) || !names_exactly(turn, at, &beside) || !has(&ASKED.sets, turn) || speaks_of_moving(turn) != from.is_some() {
+    if puts_off(turn) || about::undecided(turn, at, lang) || leaves_open(turn) || !names_exactly(turn, at, &beside) || !has(&ASKED.sets, turn) || speaks_of_moving(turn) != from.is_some() {
         return false;
     }
     let said = sentences(turn, at, lang);

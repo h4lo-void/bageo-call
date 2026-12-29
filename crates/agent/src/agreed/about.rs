@@ -434,8 +434,9 @@ pub(super) fn parts(turn: &str, at: NaiveDateTime) -> Vec<Part<'_>> {
 
 /// "If", in a language where it is not "yes" without its accent.
 fn says_if(text: &str) -> bool {
-    let plain_si = || text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "si");
-    has(&ABOUT.if_words, text) || (plain_si() && !Clause::new(text, NaiveDateTime::default(), None).says_si())
+    let (spaced, compact) = NOT_SURE_YET.courtesy.cut(&fold_spaced(text), &fold_compact(text));
+    let plain_si = || !has(&NOT_SURE_YET.courtesy, text) && text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "si");
+    ABOUT.if_words.is_in(&spaced, &compact) || (plain_si() && !Clause::new(text, NaiveDateTime::default(), None).says_si())
 }
 
 /// It may come to that one day, and they would ring again: "if something comes up I'll
@@ -627,4 +628,163 @@ pub(super) fn doubts(ai: &str, turn: &str, at: NaiveDateTime) -> Option<bool> {
         }
     }
     keeps
+}
+
+// ----- a yes that is not one yet
+
+/// They look at their own calendar or ask somebody first, or know only later.
+const STILL_TO_SEE: &[&str] = &[
+    "double check", "let me look", "let me confirm", "let me ask", "i'll check", "i will check", "i'll have to check", "check my", "check with my", "i need to ask", "i have to ask", "i'll confirm later", "once i know", "when i know", "once i'm sure", "when i'm sure", "as soon as i know",
+    "déjeme confirmar", "déjeme revisar", "déjeme mirar", "déjeme consultar", "déjame revisar", "déjame confirmar", "tengo que confirmar", "tengo que preguntar", "tengo que revisar", "lo confirmo luego", "le confirmo luego", "se lo confirmo luego", "le confirmo más tarde", "revisar mi", "reviso mi", "cuando lo sepa", "cuando esté seguro", "cuando esté segura",
+    "je dois confirmer", "je dois demander", "je dois regarder", "il faut que je", "je confirme plus tard", "je vous confirme plus tard", "je vous redis", "je regarde mon", "que je regarde mon", "quand je serai sûr", "quand je serai sûre", "dès que je sais",
+    "ich muss noch", "muss das noch", "ich schaue noch", "schaue noch mal", "ich prüfe", "ich frage noch", "muss ich noch", "wenn ich es weiß", "sobald ich es weiß", "sobald ich weiß", "wenn ich sicher bin", "vou confirmar", "deixa eu confirmar", "deixa eu checar", "preciso confirmar", "preciso checar", "preciso perguntar", "tenho que confirmar", "tenho que perguntar",
+    "confirmo depois", "confirmo mais tarde", "quando eu souber", "quando tiver certeza", "ho he de mirar", "ho he de confirmar", "he de mirar", "he de confirmar", "he de consultar", "he de preguntar", "deixi'm mirar", "deixa'm mirar", "ho confirmo després", "li confirmo després", "quan ho sàpiga", "quan estigui segur", "quan estigui segura",
+    "để em coi", "để em kiểm tra", "để tôi kiểm tra", "để anh kiểm tra", "để chị kiểm tra", "để em hỏi", "để tôi hỏi", "em kiểm tra lịch", "tôi kiểm tra lịch", "chắc rồi em", "khi nào chắc", "xác nhận sau", "saya cek", "aku cek", "saya pastikan", "pastikan dulu", "tanya dulu", "saya tanya", "saya konfirmasi", "konfirmasi lagi nanti", "kalau sudah pasti", "kalau sudah yakin",
+    "هتأكد", "بتأكد", "سأتأكد", "أتأكد", "هشوف", "هسأل", "لما أعرف", "أراجع جدولي",
+];
+const STILL_TO_SEE_GLUED: &[&str] = &[
+    "我再確認", "我確認一下", "我先確認", "我要先確認", "我還要確認", "我得確認", "我得先確認", "我需要先確認", "讓我確認", "再確認一下行", "再確認看看", "確定了再", "確定後再", "確定之後再", "確定的話再", "確認了再", "確認後再", "確認完再", "確認好再", "問了再", "問過再", "問完再", "我查一下", "我對一下", "我看看", "我問問", "等我確",
+    "確認してから", "もう一度確認し", "予定を確認", "予定を見て", "スケジュールを", "手帳を見", "決まったら", "決まり次第", "はっきりしたら", "聞いてみ", "聞いてから", "확인하고", "확인후", "확인되면", "정해지면", "확실해지면", "물어보고", "일정보고", "ขอเช็ก", "ขอเช็ค", "ขอดูตาราง", "ขอถาม", "ถ้าแน่ใจแล้ว",
+];
+/// They will ring or tell, and nothing of what.
+const RINGS_BACK: &[&str] = &[
+    "i'll call you", "i'll call again", "i'll get back", "i'll let you know", "le llamo", "te llamo", "les llamo", "vuelvo a llamar", "le aviso", "te aviso", "je vous rappelle", "je rappelle", "je vous tiens au courant", "ich rufe", "rufe ich", "rufe", "ich melde mich", "melde ich mich", "gebe ihnen bescheid", "te ligo", "eu ligo", "ligo de volta", "volto a ligar",
+    "li truco", "et truco", "torno a trucar", "ja li dic", "l'aviso", "em gọi lại", "tôi gọi lại", "em báo lại", "tôi báo lại", "saya telepon lagi", "saya hubungi lagi", "saya kabari", "هكلمك", "هتصل بيك", "أتصل بك", "سأتصل بك", "هرد عليك", "أرد عليك",
+];
+const RINGS_BACK_GLUED: &[&str] = &[
+    "再打電話給你", "再打電話給您", "再打給你", "再打給您", "我再打來", "我再打過來", "再跟你說", "再跟您說", "跟你說", "跟您說", "再告訴你", "再告訴您", "再通知你", "再通知您", "再回你", "再回您", "再回覆你", "再回覆您", "再打來", "またお電話", "改めてお電話", "かけ直し", "다시전화", "다시연락", "전화드릴게요", "연락드릴게요", "จะโทรกลับ", "จะโทรมาใหม่", "แล้วจะโทรมา",
+];
+/// Done before they tell ([`asks_first`]).
+const FIRST_THEN: &[&str] = &["問了", "問過", "問完", "問一下", "看了", "看過", "查了", "確認", "確定", "商量", "討論", "決定"];
+/// Asked of the AI, not said of themselves.
+const FOR_ME_GLUED: &[&str] = &["幫我確認", "替我確認", "給我確認", "跟我確認", "和我確認", "向我確認", "幫我查", "幫我看"];
+/// When they will, which is nothing of what about.
+const SOON: &[&str] = &[
+    "later", "tomorrow", "soon", "tonight", "back", "luego", "mañana", "más", "tarde", "después", "plus", "tard", "demain", "bientôt", "später", "morgen", "noch", "nochmal", "mal", "wieder", "depois", "amanhã", "mais", "demà", "sau", "mai", "ngày", "nanti", "besok", "lagi", "بعدين", "بكرة", "تاني",
+];
+const SOON_GLUED: &[&str] = &["晚一點", "晚點", "待會", "等一下", "之後", "明天", "改天", "過幾天", "過兩天", "回頭", "後で", "後ほど", "明日", "나중에", "내일", "이따가", "이따"];
+
+/// "If …" that is a courtesy.
+const COURTESY: &[&str] = &[
+    "if possible", "if that's ok", "if that's okay", "if that's fine", "if that's alright", "if you don't mind", "if you can", "if you could", "if i may", "if you like", "if you want", "if it's not too much", "if it's no trouble", "if so", "if not", "si es posible", "si no le importa", "si puede", "si le parece", "si quiere", "si no es molestia", "si possible", "si ça ne vous dérange", "si vous voulez", "s'il vous plaît", "s'il te plaît",
+    "wenn möglich", "wenn es geht", "wenn sie möchten", "se possível", "se não se importar", "se puder", "se quiser", "si és possible", "si li sembla", "si us plau", "nếu được", "nếu có thể", "kalau bisa", "kalau boleh", "jika bisa", "jika memungkinkan", "لو سمحت", "لو سمحتي", "لو ممكن", "لو تكرمت", "إذا ممكن",
+];
+const COURTESY_GLUED: &[&str] = &[
+    "可以的話", "方便的話", "行的話", "不麻煩的話", "如果可以", "如果方便", "如果能", "ok的話", "よければ", "よろしければ", "できれば", "であれば", "でしたら", "だったら", "よかったら", "そしたら", "괜찮으시면", "괜찮으면", "가능하면", "가능하시면", "되시면", "ถ้าได้", "ถ้าเป็นไปได้", "ถ้าอย่างนั้น", "ถ้างั้น",
+];
+/// "If …" that says what they would ring about.
+const MATTERS: &[&str] = &[
+    "problem", "problems", "anything", "question", "questions", "you need", "let me know", "problema", "duda", "problème", "question", "besoin", "frage", "fragen", "etwas", "dúvida", "dubte", "vấn đề", "có gì", "masalah", "ada apa", "مشكلة", "حاجة", "سؤال",
+];
+const MATTERS_GLUED: &[&str] = &["問題", "有事", "事情", "聯絡", "需要", "變動", "何か", "連絡", "電話", "문제", "무슨", "연락", "전화", "ปัญหา"];
+/// What begins a condition; "si", "se" and "nếu" are told apart in [`condition`].
+const ON_CONDITION: &[&str] = &["if", "s'il", "unless", "provided", "providing", "assuming", "as long as", "siempre que", "a menos que", "salvo que", "sauf si", "à condition", "wenn", "falls", "sofern", "solange", "caso", "desde que", "sempre que", "miễn là", "kalau", "jika", "asal", "asalkan", "بشرط", "لو", "إذا"];
+
+struct NotYet {
+    still_to_see: Lists,
+    first: Vec<String>,
+    for_me: Lists,
+    rings_back: Lists,
+    soon: Lists,
+    courtesy: Lists,
+    matters: Lists,
+    on_condition: Vec<String>,
+}
+
+static NOT_SURE_YET: LazyLock<NotYet> = LazyLock::new(|| NotYet {
+    still_to_see: Lists::of(STILL_TO_SEE, STILL_TO_SEE_GLUED),
+    first: glued(FIRST_THEN),
+    for_me: Lists::of(&[], FOR_ME_GLUED),
+    rings_back: Lists::of(RINGS_BACK, RINGS_BACK_GLUED),
+    soon: Lists::of(SOON, SOON_GLUED),
+    courtesy: Lists::of(COURTESY, COURTESY_GLUED),
+    matters: Lists::of(MATTERS, MATTERS_GLUED),
+    on_condition: ON_CONDITION.iter().map(|w| fold_spaced(w)).chain([" condition ".to_string()]).collect(),
+});
+
+/// "I'll check my calendar", "I'll ring once I know": it is not settled with that.
+pub(super) fn still_to_see(turn: &str) -> bool {
+    // "Please check it for me" asks the AI to.
+    let (spaced, compact) = NOT_SURE_YET.for_me.cut(&fold_spaced(turn), &fold_compact(turn));
+    NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || split(turn).iter().any(|c| asks_first(c))
+}
+
+/// 「問了我太太再跟你說」: something first, and then they tell.
+fn asks_first(clause: &str) -> bool {
+    let n = &*NOT_SURE_YET;
+    let compact = fold_compact(clause);
+    n.first.iter().filter_map(|w| compact.find(w.as_str()).map(|i| &compact[i + w.len()..])).any(|rest| rest.contains('再') && n.rings_back.is_in("", rest))
+}
+
+/// A clause with a condition in it: what stands before that, the condition, what stands after.
+fn condition(clause: &str) -> Option<(String, String, String)> {
+    let cut = |text: &str, i: usize, w: &str| (text[..i].to_string(), text[i + w.len()..].to_string());
+    if !is_glued(clause) {
+        // "Sí" is no "si", nor is every "se" an "if"; "neu" is German for new.
+        let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’').to_lowercase();
+        let marked: Vec<String> = clause.split_whitespace().map(|w| if matches!(bare(w).as_str(), "si" | "nếu" | "se") { "condition".to_string() } else { w.to_string() }).collect();
+        let spaced = fold_spaced(&marked.join(" "));
+        let (i, w) = NOT_SURE_YET.on_condition.iter().filter_map(|w| spaced.find(w.as_str()).map(|i| (i, w))).min_by_key(|(i, _)| *i)?;
+        let (head, body) = cut(&spaced, i, w);
+        return Some((head, body, String::new()));
+    }
+    // 「안 오면요」
+    let korean = |w: &str| {
+        let w = w.trim_end_matches(|c: char| !c.is_alphanumeric()).trim_end_matches('요');
+        w.ends_with('면') && !["그러면", "이면", "라면", "화면", "측면"].iter().any(|n| w.ends_with(n))
+    };
+    let list: Vec<&str> = clause.split_whitespace().collect();
+    if let Some(i) = list.iter().position(|w| korean(w)) {
+        return Some((String::new(), list[..=i].join(" "), list[i + 1..].join(" ")));
+    }
+    let compact = fold_compact(clause);
+    let find = |list: &[&str]| list.iter().map(|w| fold_compact(w)).filter_map(|w| compact.find(w.as_str()).map(|i| (i, w))).min_by_key(|(i, _)| *i);
+    if let Some((i, w)) = find(&["如果", "要是", "假如", "萬一", "除非", "ถ้า"]) {
+        let (head, rest) = cut(&compact, i, &w);
+        let end = ["的話", "就"].iter().map(|w| fold_compact(w)).find_map(|w| rest.find(w.as_str()).map(|i| cut(&rest, i, &w)));
+        let (body, tail) = end.unwrap_or((rest, String::new()));
+        return Some((head, body, tail));
+    }
+    let (i, w) = find(&["的話", "れば", "たら", "場合は"])?;
+    let (body, tail) = cut(&compact, i, &w);
+    Some((String::new(), body, tail))
+}
+
+/// "Sure, if it doesn't rain": the yes hangs on something. Not a time ("if it's ten"), a
+/// courtesy, nor what they would ring about.
+fn on_condition(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    let yes = |text: &str| Clause::new(text, at, lang).says_yes();
+    let own = |text: &str| !own_words(text, &[], at).is_empty();
+    sentences(turn, at, lang).iter().filter(|s| !s.asks).any(|s| {
+        let clauses = split(s.text);
+        clauses.iter().enumerate().any(|(i, c)| {
+            let Some((head, body, tail)) = condition(c) else {
+                return false;
+            };
+            // "Let me know if …"
+            if has(&NOT_SURE_YET.courtesy, c) || has(&NOT_SURE_YET.matters, c) || has(&ABOUT.rings_again, c) || !own(&body) || own(&head) {
+                return false;
+            }
+            if !tail.is_empty() {
+                return yes(&tail);
+            }
+            clauses[i + 1..].iter().find(|c| !took_leave(c) && (own(c) || yes(c))).is_none_or(|c| yes(c))
+        })
+    })
+}
+
+/// "I'll ring you later" and nothing of what about.
+fn rings_back(turn: &str, at: NaiveDateTime) -> bool {
+    let n = &*NOT_SURE_YET;
+    parts(turn, at).iter().any(|p| !p.asks && has(&n.rings_back, p.text) && !says_if(p.sentence) && own_words(p.text, &[&n.rings_back, &n.soon], at).is_empty())
+}
+
+/// A yes with this in the same turn is for the owner to settle.
+pub(super) fn undecided(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    still_to_see(turn) || on_condition(turn, at, lang) || rings_back(turn, at)
+}
+
+/// Said later on, this takes a yes back; a mere "I'll ring you" does not.
+pub(super) fn unsettles(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    still_to_see(turn) || on_condition(turn, at, lang)
 }
