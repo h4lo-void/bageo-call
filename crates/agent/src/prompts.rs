@@ -4240,6 +4240,7 @@ mod tests {
     fn with_the_setting_on_the_prompts_are_mains_word_for_word() {
         use sha2::{Digest, Sha256};
         assert_eq!(MAIN_PROMPT_DIGESTS.len(), locale::ALL.len() * 2 * 3 * 2);
+        let mut bad = Vec::new();
         for (lang, assistant, stall, own, digest) in MAIN_PROMPT_DIGESTS {
             let mut c = ctx(*lang, *assistant, *stall);
             if *own {
@@ -4263,12 +4264,15 @@ mod tests {
                 assert_ne!(&got, digest, "{case}: the assistant's stalled call says it is an AI now");
                 continue;
             }
-            assert_eq!(&got, digest, "{case}");
+            if &got != digest {
+                bad.push(format!("{case} {got}"));
+            }
             if *assistant {
                 c.owner_admits_ai = true;
-                assert_eq!(&sha(&c), digest, "{case}: the assistant never reads the setting");
+                assert_eq!(&sha(&c), &got, "{case}: the assistant never reads the setting");
             }
         }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     /// The stalling prompt says how to treat the caller in its own block; it
@@ -4372,13 +4376,13 @@ mod tests {
     #[test]
     fn a_pass_on_is_only_for_what_was_not_answered_and_money_is_still_passed_on() {
         let marks = [
-            (Lang::En, "Do not promise that anyone will call back"),
-            (Lang::Ja, "折り返しや連絡は約束しません"),
-            (Lang::Ko, "다시 전화하거나 연락하겠다고 약속하지 않습니다"),
-            (Lang::Es, "No prometas que nadie devolverá la llamada"),
-            (Lang::Fr, "Ne promets pas qu'on rappellera"),
-            (Lang::De, "Versprich nicht, dass jemand zurückruft"),
-            (Lang::Pt, "Não prometa que alguém vai retornar"),
+            (Lang::En, "Pass on only if unanswered, once; no call-back promise."),
+            (Lang::Ja, "答えられなかったことだけ一度伝え、折り返しは約束しません。"),
+            (Lang::Ko, "답하지 못한 것만 한 번 전달하고, 다시 전화하겠다고 약속하지 않습니다."),
+            (Lang::Es, "transmite solo lo que no pudiste responder, una vez"),
+            (Lang::Fr, "ne promets pas de rappel"),
+            (Lang::De, "versprich keinen Rückruf"),
+            (Lang::Pt, "não prometa retorno"),
             (Lang::ZhTw, "不要說會回電或會聯絡"),
         ];
         for (lang, mark) in marks {
