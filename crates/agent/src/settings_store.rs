@@ -2365,11 +2365,12 @@ impl RuntimeSettings {
         (self.shop_mode && self.uses_builtin_prompt()).then(|| crate::prompts::shop_label(&self.shop_name))
     }
 
-    /// Whether a call is defended against sales / scam. Not while shop mode is in
-    /// effect ([`Self::shop`]); a number on the owner's Stall list still is. The
-    /// saved settings are never changed, so they come back with shop mode off.
+    /// Whether a call is defended against sales / scam. Not while shop mode is on,
+    /// with the built-in prompt or the owner's own; a number on the owner's Stall
+    /// list still is. The saved settings are never changed, so they come back with
+    /// shop mode off.
     pub fn scam_defence(&self, stall_listed: bool) -> bool {
-        stall_listed || self.shop().is_none()
+        stall_listed || !self.shop_mode
     }
 
     /// What else than a SIM's own row makes a call speak Cantonese: the voice
@@ -7830,7 +7831,8 @@ mod tests {
             assert_eq!((off.persona_stall_spam, off.scam_review_without_keywords), (stall, blind));
         }
         let own = store.apply_patch(&json!({ "shop_mode": true, "gemini_persona_prompt": "My own words.", "gemini_assistant_prompt": "My own words." })).unwrap();
-        assert!(own.scam_defence(false), "the owner's own prompt: shop mode is not in effect");
+        assert!(own.shop().is_none() && !own.scam_defence(false), "the owner's own prompt: no defence either");
+        assert!(own.scam_defence(true), "the owner's Stall list is still stalled");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

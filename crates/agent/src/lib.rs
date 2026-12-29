@@ -11339,12 +11339,14 @@ mod late_summary_notice_tests {
             // The model left the line out; a pitch all the same.
             (true, "", 0, Some(10)),
             (true, "sales", 0, None),
+            // Shop mode: not checked for sales.
+            (true, "shop sales", 0, Some(10)),
         ] {
             let w = world("rw").await;
             let start = if wants == "yes" { on(2, hour) } else { String::new() };
             let late = match wants {
                 "" => WRITTEN.to_string(),
-                "sales" => WRITTEN.replace("事情：", "事情：推銷電話："),
+                "sales" | "shop sales" => WRITTEN.replace("事情：", "事情：推銷電話："),
                 _ => format!("{WRITTEN}\n{}", check_line(wants, &start)),
             };
             let (url, asked) = summary_service(vec![None, Some(late)]).await;
@@ -11353,7 +11355,8 @@ mod late_summary_notice_tests {
             if kept {
                 told_free_and_answered(&s, &on(2, 10)).await;
             }
-            let (call_id, notes) = summed_up(&state, &s, ONESHOT, &[]).await;
+            let events: &[&str] = if wants == "shop sales" { &[SCAM_DEFENCE_OFF] } else { &[] };
+            let (call_id, notes) = summed_up(&state, &s, ONESHOT, events).await;
             drop(s);
             assert_eq!((w.store.list(0).await.len(), w.kept().len()), (usize::from(kept), usize::from(kept)), "{wants} {hour}");
             let input = asked.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
@@ -11795,7 +11798,8 @@ async fn settle_late_wish(state: &AppState, p: &summary_retry::Pending, text: &s
     let check = summary::booking_check(&p.input).filter(|_| !p.scam && !p.callback)?;
     let call = state.calls.get(&p.call_id).await?;
     let dialogue = summary::stored_labels(&p.input);
-    let sales = !p.trusted && summary::summary_says_sales(locale::notify_lang(), text) && !gemini_live::dialogue_own_matter(&dialogue);
+    let defended = !call.events.iter().any(|e| e == SCAM_DEFENCE_OFF);
+    let sales = defended && !p.trusted && summary::summary_says_sales(locale::notify_lang(), text) && !gemini_live::dialogue_own_matter(&dialogue);
     let no = summary::BookingWish { wants: "no".into(), ..Default::default() };
     let rt = state.settings_store.snapshot();
     let console = settings_store::effective_console_url(&rt.effective(&state.settings));
