@@ -648,10 +648,7 @@
     "sp_custom": "Anderer Dienst",
     "f_cal_suggest": "Kalendereinträge vorschlagen",
     "f_cal_suggest_h": "Wird im Anruf ein Datum vereinbart, enthält die Zusammenfassung einen Kalenderlink.",
-    "f_appt_mode": "Termine",
-    "f_appt_mode_h": "Bei „Erst mich fragen“ entscheidest du unter „Zu erledigen“ auf der Seite Anrufe oder in der Benachrichtigung.",
     "appt_off": "Aus",
-    "appt_confirm": "Erst mich fragen",
     "f_appt_sms": "Per SMS Bescheid geben",
     "f_appt_sms_h": "Nur Handynummern. Aus: die KI ruft zurück.",
     "f_appt_reply": "Standardantwort",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "Der gewählte Kalender fehlt. Wähle einen anderen",
     "appt_cal_err": "Kalender nicht lesbar",
     "appt_cal_phone": "Bitte am Handy einstellen",
-    "f_appt_cal_only": "Kalenderprüfung geht nur in der eigenständigen Handy-App",
     "tab_bookings": "Termine",
     "bo_settings": "Termineinstellungen",
     "bo_next_free": "Nächste freie Zeiten",
@@ -2100,6 +2096,10 @@
     "faq_overwrite": "Überschreiben",
     "faq_reason_edit": "Grund ändern",
     "faq_why_long": "Zu lang. Wurde nicht übernommen.",
-    "faq_why_range": "Außerhalb des Bereichs."
+    "faq_why_range": "Außerhalb des Bereichs.",
+    "appt_pc_cal": "KI bucht nach dem Kalender am Computer",
+    "appt_pc_direct_h": "Wird sofort gebucht, du wirst benachrichtigt.",
+    "appt_pc_off_b": "Noch {n} Termine. Sie werden nicht gelöscht.",
+    "appt_pc_off_unknown": "Bereits gebuchte Termine werden nicht gelöscht."
   }
 }

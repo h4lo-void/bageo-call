@@ -648,10 +648,7 @@
     "sp_custom": "다른 서비스",
     "f_cal_suggest": "캘린더 일정 제안",
     "f_cal_suggest_h": "통화에서 날짜가 정해지면 요약에 캘린더 링크가 붙습니다.",
-    "f_appt_mode": "일정 예약",
-    "f_appt_mode_h": "‘먼저 물어보기’면 ‘통화’ 페이지의 ‘처리할 일’이나 알림에서 결정하세요.",
     "appt_off": "끄기",
-    "appt_confirm": "먼저 물어보기",
     "f_appt_sms": "상대에게 문자로 알리기",
     "f_appt_sms_h": "휴대폰 번호만. 끄면 AI가 다시 겁니다.",
     "f_appt_reply": "기본 회신 방법",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "선택한 캘린더가 삭제되었습니다. 다시 선택하세요",
     "appt_cal_err": "캘린더를 읽을 수 없습니다",
     "appt_cal_phone": "휴대폰에서 설정하세요",
-    "f_appt_cal_only": "캘린더 확인은 휴대폰 단독 앱에서만 됩니다",
     "tab_bookings": "예약",
     "bo_settings": "예약 설정",
     "bo_next_free": "다음 빈 시간",
@@ -2100,6 +2096,10 @@
     "faq_overwrite": "덮어쓰기",
     "faq_reason_edit": "이유 수정",
     "faq_why_long": "너무 길어 넣지 않았습니다.",
-    "faq_why_range": "범위를 벗어났습니다."
+    "faq_why_range": "범위를 벗어났습니다.",
+    "appt_pc_cal": "AI가 컴퓨터 캘린더로 예약",
+    "appt_pc_direct_h": "바로 확정하고 알려 드립니다",
+    "appt_pc_off_b": "예약 {n}건이 남아 있습니다. 삭제되지 않습니다.",
+    "appt_pc_off_unknown": "이미 잡힌 예약은 삭제되지 않습니다."
   }
 }

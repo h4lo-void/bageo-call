@@ -648,10 +648,7 @@
     "sp_custom": "その他のサービス",
     "f_cal_suggest": "カレンダーの予定を提案する",
     "f_cal_suggest_h": "通話で日付が決まると、要約にカレンダーのリンクが付きます。",
-    "f_appt_mode": "予約の受付",
-    "f_appt_mode_h": "「先に確認」なら、「通話」ページの「対応待ち」か通知で決めてください。",
     "appt_off": "オフ",
-    "appt_confirm": "先に確認",
     "f_appt_sms": "相手に SMS で伝える",
     "f_appt_sms_h": "携帯番号のみ。オフだと AI がかけ直します。",
     "f_appt_reply": "既定の返事方法",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "選んだカレンダーは削除されました。選び直してください",
     "appt_cal_err": "カレンダーを読み取れません",
     "appt_cal_phone": "スマホで設定してください",
-    "f_appt_cal_only": "カレンダー確認はスマホ単体版でのみ使えます",
     "tab_bookings": "予約",
     "bo_settings": "予約の設定",
     "bo_next_free": "次の空き時間",
@@ -2100,6 +2096,10 @@
     "faq_overwrite": "上書き",
     "faq_reason_edit": "理由を変える",
     "faq_why_long": "長すぎるので入れませんでした。",
-    "faq_why_range": "範囲の外です。"
+    "faq_why_range": "範囲の外です。",
+    "appt_pc_cal": "AI がパソコンのカレンダーで予約",
+    "appt_pc_direct_h": "その場で確定し、お知らせします",
+    "appt_pc_off_b": "予約が {n} 件残っています。削除されません。",
+    "appt_pc_off_unknown": "確定済みの予約は削除されません。"
   }
 }

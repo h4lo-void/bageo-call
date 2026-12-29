@@ -648,10 +648,7 @@
     "sp_custom": "Autre service",
     "f_cal_suggest": "Suggérer des événements d'agenda",
     "f_cal_suggest_h": "Si une date est fixée pendant l'appel, le résumé contient un lien d'agenda.",
-    "f_appt_mode": "Rendez-vous",
-    "f_appt_mode_h": "Avec « Me demander d'abord », décidez dans « À traiter », page Appels, ou dans la notification.",
     "appt_off": "Désactivé",
-    "appt_confirm": "Me demander d'abord",
     "f_appt_sms": "Prévenir par SMS",
     "f_appt_sms_h": "Mobiles seulement. Désactivé : l'IA rappelle.",
     "f_appt_reply": "Réponse par défaut",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "L'agenda choisi a disparu. Choisissez-en un autre",
     "appt_cal_err": "Impossible de lire l'agenda",
     "appt_cal_phone": "Réglez ceci sur le téléphone",
-    "f_appt_cal_only": "La consultation d'agenda ne marche qu'avec l'appli autonome du téléphone",
     "tab_bookings": "Rendez-vous",
     "bo_settings": "Réglages des rendez-vous",
     "bo_next_free": "Prochains créneaux libres",
@@ -2100,6 +2096,10 @@
     "faq_overwrite": "Écraser",
     "faq_reason_edit": "Modifier le motif",
     "faq_why_long": "Trop long. Il n'a pas été inclus.",
-    "faq_why_range": "Hors limites."
+    "faq_why_range": "Hors limites.",
+    "appt_pc_cal": "L'IA réserve avec l'agenda de l'ordinateur",
+    "appt_pc_direct_h": "Réservé aussitôt, vous êtes prévenu.",
+    "appt_pc_off_b": "Il reste {n} rendez-vous. Ils ne sont pas supprimés.",
+    "appt_pc_off_unknown": "Les rendez-vous déjà pris ne sont pas supprimés."
   }
 }

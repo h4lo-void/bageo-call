@@ -648,10 +648,7 @@
     "sp_custom": "Outro serviço",
     "f_cal_suggest": "Sugerir eventos para a agenda",
     "f_cal_suggest_h": "Quando uma data é combinada na ligação, o resumo traz um link de agenda.",
-    "f_appt_mode": "Compromissos",
-    "f_appt_mode_h": "Com “Perguntar antes”, decida em “Pendências”, na página Chamadas, ou na notificação.",
     "appt_off": "Desligado",
-    "appt_confirm": "Perguntar antes",
     "f_appt_sms": "Avisar por SMS",
     "f_appt_sms_h": "Só celulares. Desligado: a IA liga de volta.",
     "f_appt_reply": "Resposta padrão",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "A agenda escolhida sumiu. Escolha outra",
     "appt_cal_err": "Não foi possível ler a agenda",
     "appt_cal_phone": "Ajuste isto no celular",
-    "f_appt_cal_only": "Ver a agenda só funciona no app autônomo do celular",
     "tab_bookings": "Reservas",
     "bo_settings": "Definições de reservas",
     "bo_next_free": "Próximos horários livres",
@@ -2100,6 +2096,10 @@
     "faq_overwrite": "Substituir",
     "faq_reason_edit": "Mudar o motivo",
     "faq_why_long": "Longo demais. Não entrou.",
-    "faq_why_range": "Fora do intervalo."
+    "faq_why_range": "Fora do intervalo.",
+    "appt_pc_cal": "A IA agenda pela agenda do computador",
+    "appt_pc_direct_h": "Agenda na hora e avisa você.",
+    "appt_pc_off_b": "Restam {n} compromissos. Eles não são apagados.",
+    "appt_pc_off_unknown": "Compromissos já feitos não são apagados."
   }
 }

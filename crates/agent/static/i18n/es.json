@@ -648,10 +648,7 @@
     "sp_custom": "Otro servicio",
     "f_cal_suggest": "Sugerir eventos para el calendario",
     "f_cal_suggest_h": "Si en la llamada se acuerda una fecha, el resumen trae un enlace al calendario.",
-    "f_appt_mode": "Citas",
-    "f_appt_mode_h": "Con «Preguntarme antes», decide en «Pendientes», en la página Llamadas, o en la notificación.",
     "appt_off": "Desactivado",
-    "appt_confirm": "Preguntarme antes",
     "f_appt_sms": "Avisar por SMS",
     "f_appt_sms_h": "Solo móviles. Apagado: la IA devuelve la llamada.",
     "f_appt_reply": "Respuesta predeterminada",
@@ -1880,7 +1877,6 @@
     "appt_cal_gone": "El calendario elegido ya no está. Elige otro",
     "appt_cal_err": "No se pudo leer el calendario",
     "appt_cal_phone": "Configúralo en el móvil",
-    "f_appt_cal_only": "Mirar el calendario solo funciona en la app autónoma del móvil",
     "tab_bookings": "Citas",
     "bo_settings": "Ajustes de citas",
     "bo_next_free": "Próximas horas libres",
@@ -2100,6 +2096,10 @@
     "faq_overwrite": "Sobrescribir",
     "faq_reason_edit": "Cambiar motivo",
     "faq_why_long": "Demasiado largo. No se incluyó.",
-    "faq_why_range": "Fuera de rango."
+    "faq_why_range": "Fuera de rango.",
+    "appt_pc_cal": "La IA reserva con el calendario del equipo",
+    "appt_pc_direct_h": "Se reserva al momento y se te avisa.",
+    "appt_pc_off_b": "Quedan {n} citas. No se borran.",
+    "appt_pc_off_unknown": "Las citas ya hechas no se borran."
   }
 }
