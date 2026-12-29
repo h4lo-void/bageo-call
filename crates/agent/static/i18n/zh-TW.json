@@ -2127,6 +2127,9 @@
     "bo_own_err_long": "最長 31 天，請縮短。",
     "bo_own_err_name": "名稱最多 80 字，請縮短。",
     "bo_own_err_many": "行程太多，請先刪掉舊的。",
-    "bo_own_err_gone": "這筆行程已刪除，請按「取消」。"
+    "bo_own_err_gone": "這筆行程已刪除，請按「取消」。",
+    "bo_own_err_range": "只能填最近 30 天到 5 年內的時間。",
+    "bo_own_lost": "有些月曆資料讀不到，請檢查預約和行程。檢查前，AI 只會先保留時間，等你同意。",
+    "bo_own_seen": "我檢查過了"
   }
 }

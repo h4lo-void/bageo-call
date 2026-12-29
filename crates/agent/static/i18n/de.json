@@ -2127,6 +2127,9 @@
     "bo_own_err_long": "Bitte auf höchstens 31 Tage kürzen.",
     "bo_own_err_name": "Bitte den Namen auf 80 Zeichen kürzen.",
     "bo_own_err_many": "Zu viele Termine. Lösche zuerst alte.",
-    "bo_own_err_gone": "Dieser Termin ist gelöscht. Tippe auf „Abbrechen“."
+    "bo_own_err_gone": "Dieser Termin ist gelöscht. Tippe auf „Abbrechen“.",
+    "bo_own_err_range": "Wähle eine Zeit von vor 30 Tagen bis in 5 Jahren.",
+    "bo_own_lost": "Einige Kalenderdaten sind nicht lesbar. Prüfe deine Termine und Einträge. Bis dahin hält die KI Zeiten nur vorläufig frei.",
+    "bo_own_seen": "Ich habe geprüft"
   }
 }

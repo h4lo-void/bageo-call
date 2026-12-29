@@ -2127,6 +2127,9 @@
     "bo_own_err_long": "Reduza para no máximo 31 dias.",
     "bo_own_err_name": "Encurte o nome para 80 caracteres.",
     "bo_own_err_many": "Eventos demais. Exclua os antigos primeiro.",
-    "bo_own_err_gone": "Este evento não existe mais. Toque em “Cancelar”."
+    "bo_own_err_gone": "Este evento não existe mais. Toque em “Cancelar”.",
+    "bo_own_err_range": "Escolha um horário entre os últimos 30 dias e os próximos 5 anos.",
+    "bo_own_lost": "Não foi possível ler alguns dados do calendário. Confira suas reservas e eventos. Até lá, a IA só guarda o horário até você confirmar.",
+    "bo_own_seen": "Já conferi"
   }
 }

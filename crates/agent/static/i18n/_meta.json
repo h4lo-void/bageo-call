@@ -11054,5 +11054,20 @@
     "where": "Bookings tab (web console): error: the event being saved or deleted no longer exists. English: This event is gone. Press “Cancel”.",
     "who": "the owner",
     "placeholders": []
+  },
+  "bo_own_err_range": {
+    "where": "Bookings tab (web console): error: the time is too long ago or too far ahead. English: Pick a time from the last 30 days to 5 years ahead.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_lost": {
+    "where": "Bookings tab (web console): warning above the calendar: the file with the owner's events or bookings was damaged, so the AI only holds times until the owner has checked. English: Some calendar data couldn't be read. Check your bookings and events. Until then, the AI only holds times for you to confirm.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_seen": {
+    "where": "Bookings tab (web console): button on that warning: the owner has checked the calendar. English: I've checked",
+    "who": "the owner",
+    "placeholders": []
   }
 }

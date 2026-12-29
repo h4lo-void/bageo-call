@@ -2127,6 +2127,9 @@
     "bo_own_err_long": "Limitez-le à 31 jours.",
     "bo_own_err_name": "Limitez le nom à 80 caractères.",
     "bo_own_err_many": "Trop d’événements. Supprimez d’abord les anciens.",
-    "bo_own_err_gone": "Cet événement n’existe plus. Touchez « Annuler »."
+    "bo_own_err_gone": "Cet événement n’existe plus. Touchez « Annuler ».",
+    "bo_own_err_range": "Choisissez une date entre les 30 derniers jours et les 5 prochaines années.",
+    "bo_own_lost": "Certaines données du calendrier sont illisibles. Vérifiez vos rendez-vous et événements. D’ici là, l’IA garde seulement les créneaux en attente de votre accord.",
+    "bo_own_seen": "J’ai vérifié"
   }
 }

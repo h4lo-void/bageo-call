@@ -2127,6 +2127,9 @@
     "bo_own_err_long": "Shorten it to 31 days or less.",
     "bo_own_err_name": "Shorten the name to 80 characters.",
     "bo_own_err_many": "Too many events. Delete old ones first.",
-    "bo_own_err_gone": "This event is gone. Press “Cancel”."
+    "bo_own_err_gone": "This event is gone. Press “Cancel”.",
+    "bo_own_err_range": "Pick a time from the last 30 days to 5 years ahead.",
+    "bo_own_lost": "Some calendar data couldn't be read. Check your bookings and events. Until then, the AI only holds times for you to confirm.",
+    "bo_own_seen": "I've checked"
   }
 }

@@ -1038,8 +1038,9 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
   #themeBtn .th-ic{display:block}
 }
 /* bookings settings */
-#apptSet input[type=time]{width:auto;flex:1 1 7rem;min-width:0;max-width:11rem;min-height:40px;padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit}
+.beer #apptSet input[type=time]{opacity:1;position:static;block-size:auto;inline-size:auto;flex:1 1 7rem;min-width:0;max-width:11rem;min-height:40px;padding:8px 12px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit}
 #apptSet .appt-dur select{width:auto;flex:0 1 10rem}
+#apptSet input::-webkit-calendar-picker-indicator{opacity:1;position:static;inline-size:auto;block-size:auto}
 #apptSet .inline.appt-dur input[type=number]{width:5.5rem}
 .appt-days{display:flex;flex-wrap:wrap;column-gap:16px}
 .appt-days label{display:flex;align-items:center;gap:6px;min-height:40px;cursor:pointer}
@@ -1258,6 +1259,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
     </div>
     <div id="boOffNotes"></div>
     <div id="boWaitList"></div>
+    <div class="banner warn" id="boOwnLost" role="alert" hidden>
+      <span class="grow" data-i18n="bo_own_lost"></span>
+      <button type="button" class="btn sm" id="boOwnSeen" data-i18n="bo_own_seen"></button>
+    </div>
     <div class="banner bo-undo" id="boUndo" role="status" hidden>
       <span class="grow" data-i18n="bo_own_deleted"></span>
       <button type="button" class="btn sm" id="boUndoBtn" data-i18n="bo_own_undo"></button>
@@ -1892,7 +1897,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           <label class="bsw"><span><b data-i18n="f_cal_suggest"></b><small data-i18n="f_cal_suggest_h"></small></span><span class="switch icon"><input type="checkbox" data-k="calendar_suggest" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
           <div class="hr"></div>
           <label class="bsw"><span><b data-i18n="tab_bookings"></b><small data-i18n="f_appt_ui_h"></small></span><span class="switch icon"><input type="checkbox" id="apptUiSwitch" checked /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
-          <div id="apptSet">
+          <div id="apptSet" class="appt-set">
             <div class="bfld"><label for="f-appointment_mode" data-i18n="f_appt_call_mode"></label>
               <select id="f-appointment_mode" data-k="appointment_mode" data-t="apptmode" style="max-width:20rem">
                 <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_note"></option><option value="calendar" data-i18n="appt_pc_cal"></option>
@@ -5593,6 +5598,7 @@ $("apptUiSwitch").addEventListener("change", async () => {
       const d = await api("/settings", jsonBody("PUT", on ? { appointment_ui: true } : { appointment_ui: false, appointment_mode: "off" }));
       S = d.settings || S;
       $("f-appointment_mode").value = apptModeShown();
+      boSync();
       toast(t("saved"));
     } catch (e) {
       box.checked = !on;
@@ -12609,6 +12615,7 @@ async function loadBookings() {
     if (!d || d.ok === false || !Array.isArray(d.bookings)) throw new Error(t("err_try_again"));
     d.closures = (off && off.closures) || (S.appointment_calendar && boData && boData.closures) || [];
     d.own = own.events === undefined ? (boData && boData.own) || null : own.events;
+    d.ownLost = own.lost === undefined ? !!(boData && boData.ownLost) : own.lost;
     boData = d;
     boError = own.error;
   } catch (e) {
@@ -12784,7 +12791,7 @@ async function boPaint() {
       ...options,
       headerToolbar: { start: "", center: "", end: "" },
       editable: false, eventStartEditable: false, eventDurationEditable: false,
-      nowIndicator: true, scrollTime: "08:00:00", longPressDelay: 500,
+      nowIndicator: true, slotEventOverlap: false, scrollTime: "08:00:00", longPressDelay: 500,
       eventContent: boEventContent,
       eventClick: (info) => {
         if (info.event.extendedProps.own) boOwnEdit(info.event.extendedProps.own);
@@ -12811,7 +12818,7 @@ function boRelease() {
 function boRender() {
   if (view !== "bookings" || !boMode()) return;
   if (boHeld()) { boStale = true; return; }
-  const sig = JSON.stringify([boData && [boData.bookings, boData.calendar, boData.closures, boData.own], boError, lang, boViewType(), S.appointment_accept, S.appointment_calendar, Array.from(boBusy), boIsoDay(new Date())]);
+  const sig = JSON.stringify([boData && [boData.bookings, boData.calendar, boData.closures, boData.own, boData.ownLost], boError, lang, boViewType(), S.appointment_accept, S.appointment_calendar, Array.from(boBusy), boIsoDay(new Date())]);
   if (sig === boSig) return;
   boSig = sig;
   const cal = boData && !boError ? boData.calendar : "off";
@@ -12825,6 +12832,7 @@ function boRender() {
   $("boTimeOff").hidden = !(boData && S.appointment_calendar);
   $("boEmpty").hidden = !(boData && !boData.bookings.length);
   $("boOwnAdd").hidden = !(boData && boData.own);
+  $("boOwnLost").hidden = !(boData && boData.ownLost);
   $("boUndo").hidden = !(boData && boData.own && boOwnGone);
   if (boData) $("boEmpty").textContent = t(boData.calendar === "off" ? "bo_empty_note" : S.appointment_accept === "hold" ? "bo_empty_cal" : "bo_empty_direct");
   $("boDragHint").hidden = boViewType().startsWith("list") || !(boData && boData.bookings.some((b) => b.can && b.can.move));
@@ -13165,7 +13173,7 @@ document.addEventListener("visibilitychange", () => {
 let boOwnGone = null;       // the event just deleted, to put back
 let boOwnNow = null;        // what the dialog is about
 let boOwnSending = false;
-const BO_OWN_ERR = { bad_time: "bo_own_err_time", too_long: "bo_own_err_long", too_many: "bo_own_err_many", not_found: "bo_own_err_gone" };
+const BO_OWN_ERR = { bad_time: "bo_own_err_range", too_long: "bo_own_err_long", too_many: "bo_own_err_many", not_found: "bo_own_err_gone" };
 const boOwnErrText = (e) => {
   const code = String((e.data && e.data.code) || "");
   return BO_OWN_ERR[code] ? t(BO_OWN_ERR[code]) : t(e.status === 0 ? "err_network" : "err_try_again");
@@ -13173,7 +13181,7 @@ const boOwnErrText = (e) => {
 async function boOwnLoad() {
   try {
     const d = await api("/booking/own");
-    if (d && Array.isArray(d.events)) return { events: d.events, error: "" };
+    if (d && Array.isArray(d.events)) return { events: d.events, lost: d.unreadable === true, error: "" };
     return { error: t("err_try_again") };
   } catch (e) {
     return e.status === 404 ? { events: null, error: "" } : { error: boOwnErrText(e) };
@@ -13358,6 +13366,17 @@ $("boOwnDel").addEventListener("click", async () => {
   }
 });
 // Added again as it was; a booking made there in the meantime is asked about first.
+$("boOwnSeen").addEventListener("click", async () => {
+  const btn = $("boOwnSeen");
+  btn.disabled = true;
+  try {
+    await api("/booking/own/seen", jsonBody("POST", {}));
+    await loadBookings();
+  } catch (e) {
+    if (e.status !== 401) toast(boOwnErrText(e), true);
+  }
+  btn.disabled = false;
+});
 $("boUndoBtn").addEventListener("click", async () => {
   const ev = boOwnGone;
   if (!ev) return;
