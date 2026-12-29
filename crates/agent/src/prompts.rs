@@ -282,6 +282,10 @@ crate::prompt_book::prompt_texts! {
     EN_FAQ_BLOCK = "en/faq_block";
     ZH_FAQ_PARTIAL = "zh-TW/faq_partial";
     EN_FAQ_PARTIAL = "en/faq_partial";
+    /// When to say a question will be passed on ([with_faq]). Not locked: it
+    /// narrows the locked line, it does not drop it.
+    ZH_FAQ_PASS_ON = "zh-TW/faq_pass_on";
+    EN_FAQ_PASS_ON = "en/faq_pass_on";
     ZH_FAQ_ADDRESS_SWAPS = "zh-TW/faq_address_swaps";
     EN_FAQ_ADDRESS_SWAPS = "en/faq_address_swaps";
     EN_SHOP_CALLBACK_WHO = "en/appointments_callback_who_shop_self";
@@ -1604,16 +1608,21 @@ pub fn with_faq(prompt: &str, lang: Lang, data: &str, partial: bool) -> String {
     let template = pick(&ZH_FAQ_BLOCK, &EN_FAQ_BLOCK);
     let more = pick(&ZH_FAQ_PARTIAL, &EN_FAQ_PARTIAL);
     let data = strip_faq_breakout(data);
+    let pass = pick(&ZH_FAQ_PASS_ON, &EN_FAQ_PASS_ON);
     let mut block = crate::prompt_book::fill_in(&template, &[("data", &data)]);
     if partial {
         block.push_str(&more);
     }
+    block.push_str(&pass);
     if let Some((head, tail)) = template.split_once("{data}") {
         if let Some(from) = prompt.find(head) {
             if let Some(at) = prompt[from + head.len()..].find(tail) {
                 let mut end = from + head.len() + at + tail.len();
                 if prompt[end..].starts_with(&more) {
                     end += more.len();
+                }
+                if prompt[end..].starts_with(&pass) {
+                    end += pass.len();
                 }
                 return format!("{}{block}{}", &prompt[..from], &prompt[end..]);
             }
@@ -1641,6 +1650,10 @@ fn without_faq_in(prompt: &str, lang: Lang) -> Option<String> {
     let mut end = from + head.len() + at + tail.len();
     if prompt[end..].starts_with(&more) {
         end += more.len();
+    }
+    let pass = pick(&ZH_FAQ_PASS_ON, &EN_FAQ_PASS_ON);
+    if prompt[end..].starts_with(&pass) {
+        end += pass.len();
     }
     let mut out = format!("{}{}", &prompt[..from], &prompt[end..]);
     let address = swap_pairs(&pick(&ZH_FAQ_ADDRESS_SWAPS, &EN_FAQ_ADDRESS_SWAPS));
@@ -4353,6 +4366,35 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_on_is_only_for_what_was_not_answered_and_money_is_still_passed_on() {
+        let marks = [
+            (Lang::En, "Do not promise that anyone will call back"),
+            (Lang::Ja, "折り返しや連絡は約束しません"),
+            (Lang::Ko, "다시 전화하거나 연락하겠다고 약속하지 않습니다"),
+            (Lang::Es, "No prometas que nadie devolverá la llamada"),
+            (Lang::Fr, "Ne promets pas qu'on rappellera"),
+            (Lang::De, "Versprich nicht, dass jemand zurückruft"),
+            (Lang::Pt, "Não prometa que alguém vai retornar"),
+            (Lang::ZhTw, "不要說會回電或會聯絡"),
+        ];
+        for (lang, mark) in marks {
+            let text = default_prompt(lang, true, "Alex");
+            assert!(text.contains(mark), "{lang:?} {text}");
+            assert!(text.contains("Alex"), "{lang:?}");
+        }
+        let en = default_prompt(Lang::En, true, "Alex");
+        assert!(en.contains("say you will pass the request on to Alex"), "{en}");
+        assert!(!en.contains("will get back to them"), "{en}");
+        let zh = build(&ctx(Lang::ZhTw, false, StallPrompt::Off));
+        assert!(zh.contains("不要答應晚點聯絡或回電"), "{zh}");
+        assert!(!zh.contains("我晚點看一下再跟你說"), "{zh}");
+        let faq = with_faq("before", Lang::En, "large tea 40", false);
+        assert!(faq.contains("only when this data does not answer it"), "{faq}");
+        assert!(faq.contains("Never guess what is not there"), "{faq}");
+        assert!(faq.contains("large tea 40"), "{faq}");
+    }
+
+    #[test]
     fn a_title_article_contracts_and_a_name_or_other_article_does_not() {
         let es = default_prompt(Lang::Es, true, "");
         assert!(es.contains("al dueño"), "{es}");
@@ -5630,7 +5672,7 @@ mod tests {
         // Taiwan hears Taiwanese and Hakka: the accent is wanted, the dialect is not,
         // and the sentence says both at once.
         assert!(tw.starts_with("【你是誰】你是台灣人，請多用台灣人說話方式跟腔調，講普通話、不主動講方言。你就是Alex本人"), "{tw}");
-        assert!(tw.contains("別跟對方說「沒辦法查／不清楚行程」") && tw.contains("我晚點看一下再跟你說"), "{tw}");
+        assert!(tw.contains("別跟對方說「沒辦法查／不清楚行程」") && tw.contains("不要答應晚點聯絡或回電"), "{tw}");
         let cn = scope_to_region(
             &build(&ctx(Lang::ZhCn, false, StallPrompt::Off)),
             Lang::ZhCn,
