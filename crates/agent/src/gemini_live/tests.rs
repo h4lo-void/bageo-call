@@ -3940,6 +3940,78 @@
         assert!(!closing_repeat_guard(true, false, false, false, true));
     }
 
+    /// Every language a call can be in: the turn after an errand's opening is
+    /// the opening again only when its words are.
+    #[test]
+    fn the_turn_after_an_opening_is_told_by_its_words_in_every_language() {
+        use crate::locale::{Ext, Lang, ALL};
+        crate::locales_store::testing::use_builtin();
+        let mut wrong = Vec::new();
+        let mut seen = 0;
+        for lang in ALL.into_iter().chain(Ext::all().map(Lang::Ext)) {
+            seen += 1;
+            let intro = kick::errand_opening_identity_line(lang, false, "Sam");
+            let matter = crate::locale::phrases(lang).unavailable.to_string();
+            let whole = format!("{intro} {matter}");
+            // One word (or, unspaced, two letters) left out in the middle.
+            let mut words: Vec<&str> = whole.split(' ').collect();
+            let changed = if words.len() > 6 {
+                words.remove(words.len() / 2);
+                words.join(" ")
+            } else {
+                let n = whole.chars().count() / 2;
+                whole.chars().enumerate().filter(|(i, _)| *i != n && *i != n + 1).map(|(_, c)| c).collect()
+            };
+            let mut check = |what: &str, opening: &str, said: &str, over: bool, want: AfterOpening| {
+                let got = after_opening(opening, said, over);
+                if got != want {
+                    wrong.push(format!("{} {what}: {got:?} for {said:?} after {opening:?}", lang.code()));
+                }
+            };
+            check("the introduction again", &intro, &intro, true, AfterOpening::Again);
+            check("the whole opening again", &whole, &whole, true, AfterOpening::Again);
+            check("the matter alone again", &whole, &matter, true, AfterOpening::Again);
+            check("a word less", &whole, &changed, true, AfterOpening::Again);
+            check("the matter", &intro, &matter, true, AfterOpening::New);
+            // Told from its first words, not at its end.
+            let mut weight = 0;
+            let first: String = matter.chars().take_while(|c| {
+                let go = weight < 30;
+                weight += if c.is_alphanumeric() { letter_weight(*c) } else { 0 };
+                go
+            }).collect();
+            check("its first words", &intro, &first, false, AfterOpening::New);
+        }
+        assert!(seen >= 57, "{seen}");
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// Whole sentences of real openings, and what the model said next.
+    #[test]
+    fn what_follows_an_opening_is_new_or_not() {
+        use AfterOpening::{Again, New, Unsure};
+        let en = "Hello, this is an AI assistant calling on behalf of Sam. I would like to know whether an activity can be booked for Monday, January 4th, 2027, at 14:00 for one hour, and what the cost would be.";
+        for (opening, said, over, want) in [
+            // A question of its own after an opening said in full.
+            (en, "Could you also tell me which times are still free that day?", false, New),
+            (en, "Is there a fee?", true, New),
+            // Asked once more in other words, as a real call went on.
+            (en, "I would like to book an activity for Monday, January 4th, at 14:00 for one hour.", true, Again),
+            // Greetings and thanks bring nothing.
+            (en, "Hello?", true, Again),
+            (en, "Hello,", false, Unsure),
+            (en, "", true, Again),
+            // The day comes late in a sentence that began like one said before.
+            ("Hei, dette er en AI-assistent som ringer på vegne av Sam. Jeg vil gjerne høre om det er mulig å booke en time, og hva det vil koste.",
+                "Jeg vil gjerne booke en time på søndag fjerde januar klokken fjorten", false, New),
+            // Hebrew, Hindi, Burmese: no spaces, marks or alphabet is counted on.
+            ("שלום, אני עוזר בינה מלאכותית שמתקשר בשמו של סם.", "אני רוצה להזמין שולחן ליום חמישי", false, New),
+            ("नमस्ते, मैं सैम की ओर से कॉल कर रही एक एआई असिस्टेंट हूँ।", "मुझे कल सुबह साढ़े दस बजे एक टेबल चाहिए", false, New),
+            ("မင်္ဂလာပါရှင်။ ကျွန်မက Sam ရဲ့ကိုယ်စားခေါ်ဆိုတဲ့ AI လက်ထောက်ဖြစ်ပါတယ်။", "မင်္ဂလာပါရှင်။ ကျွန်မက Sam ရဲ့ကိုယ်စားခေါ်ဆိုတဲ့ AI လက်ထောက်ဖြစ်ပါတယ်။", true, Again),
+        ] {
+            assert_eq!(after_opening(opening, said, over), want, "{said:?} (over={over}) after {opening:?}");
+        }
+    }
     #[test]
     fn latin_keywords_count_only_as_whole_words() {
         let mut hits = Vec::new();
