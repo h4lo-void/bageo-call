@@ -4761,7 +4761,7 @@ impl SessionEndReason {
 
 /// Absolute cap on Gemini Live talk (seconds). After this → goodbye WAV + hangup.
 pub const LIVE_MAX_SECS: u64 = 120;
-/// After first model audio, if caller never speaks this long → cant communicate.
+/// After the model's audio has played, if caller never speaks this long → cant communicate.
 /// Keep generous so short pauses / thinking do not force hangup.
 pub const LIVE_NO_CALLER_VOICE_SECS: u64 = 25;
 /// After last caller voice or model turn, idle this long with no new activity → wrap up.
@@ -7383,6 +7383,11 @@ pub async fn run_session(
     // Caller follows up on the owner's own matter: never judged sales/scam.
     let mut own_matter = false;
     let mut idle_nudges: u32 = 0;
+    // The no-caller-voice wait: where it runs from, and while a "still there?"
+    // is being said, the turns done when it was asked for.
+    let mut no_voice_from: Option<tokio::time::Instant> = None;
+    let mut no_voice_tick = tokio::time::Instant::now();
+    let mut still_there_turn: Option<u64> = None;
     // The caller's words since the AI last answered them, and whether those asked
     // us to hold on ("等一下，我去拿", "one moment"): a long quiet line is expected.
     let mut caller_recent = String::new();
@@ -9211,16 +9216,6 @@ pub async fn run_session(
                 }
             }
         }
-        // No caller speech long after first AI audio → cannot communicate.
-        if let Some(t0) = first_downlink_at {
-            if !caller_had_voice && t0.elapsed() >= Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS) {
-                break SessionExit {
-                    reason: SessionEndReason::CantCommunicate,
-                    force_hangup: true,
-                    wait_playout: Some(PlayoutWaitLog::NoCallerVoice),
-                };
-            }
-        }
         // An appointment's call-back: the answer has been given and nobody has
         // said anything since (both sides quiet CALLBACK_DONE_QUIET; the answer
         // ends on a goodbye), or the last reply a call-back may have is over:
@@ -9251,6 +9246,30 @@ pub async fn run_session(
         if ai_playing {
             last_activity_at = tokio::time::Instant::now();
         }
+        // No caller speech long after our words have played → cannot
+        // communicate. Our "still there?" only pauses that wait: started over by
+        // it, a dead line would be held far longer.
+        let now = tokio::time::Instant::now();
+        if still_there_turn.is_some_and(|n| turns_done > n && !ai_playing && !model_generating) {
+            still_there_turn = None;
+        }
+        if let Some(t0) = first_downlink_at {
+            let from = no_voice_from.get_or_insert(t0);
+            if ai_playing {
+                *from = match still_there_turn {
+                    Some(_) => *from + now.saturating_duration_since(no_voice_tick),
+                    None => now,
+                };
+            }
+            if !caller_had_voice && from.elapsed() >= Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS) {
+                break SessionExit {
+                    reason: SessionEndReason::CantCommunicate,
+                    force_hangup: true,
+                    wait_playout: Some(PlayoutWaitLog::NoCallerVoice),
+                };
+            }
+        }
+        no_voice_tick = now;
         // Persona: a silent line ("let me transfer you, please hold", "let me check") gets
         // 「喂？還在嗎？」 first instead of a hangup. Stalling does not wait that long:
         // a few quiet seconds after our reply has played out and the model asks
@@ -9440,6 +9459,7 @@ pub async fn run_session(
             && (stall_quiet || plain_quiet)
         {
             idle_nudges += 1;
+            still_there_turn = Some(turns_done);
             model_turn_pending = true;
             reply_clock.disarm();
             // The nudge asks for a turn: it is no repeat.

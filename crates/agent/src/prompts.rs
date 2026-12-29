@@ -4522,6 +4522,22 @@ mod tests {
     }
 
     #[test]
+    fn faq_an_answered_question_gets_no_pass_on_and_a_bare_price_no_small_unit() {
+        for lang in crate::locale::ALL {
+            let faq = with_faq("before", lang, "large tea 40", false);
+            let (stop, once, unit) = if zh_ins(lang) {
+                ("答完就停", "整通讲一次", "分、角")
+            } else {
+                ("answer it and stop", "once in the whole call", "never cents")
+            };
+            let once = if lang == Lang::ZhTw { "整通講一次" } else { once };
+            for part in [stop, once, unit] {
+                assert!(faq.contains(part), "{lang:?}: {part}\n{faq}");
+            }
+        }
+    }
+
+    #[test]
     fn asked_if_you_are_the_owner_the_prompt_does_not_hand_over_a_line_to_read_out() {
         let base = build(&ctx(Lang::En, false, StallPrompt::Off));
         let shop = with_shop(&base, Lang::En, false, "Alex", "Harbor");

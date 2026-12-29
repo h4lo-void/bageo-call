@@ -1607,6 +1607,73 @@ async fn replay_e11_persona_no_caller_voice_is_cant_communicate() {
     assert!(took + Duration::from_secs(1) >= cap && took < cap + Duration::from_secs(2), "{took:?}");
 }
 
+/// An opening longer than the no-voice wait: the wait starts when the phone has
+/// played it, so a caller who listens to the end still gets all of it.
+#[tokio::test]
+async fn replay_no_voice_wait_starts_after_a_long_opening_has_played() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    let t0 = tokio::time::Instant::now();
+    let opening = Duration::from_secs(27);
+    call.play_head.set_speech_tail(t0 + opening);
+    fast_clock();
+    let (r, force) = call.end_within(Duration::from_secs(120)).await;
+    let took = t0.elapsed();
+    report("no_voice_long_opening", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::CantCommunicate);
+    assert!(force);
+    let cap = opening + Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS);
+    assert!(took + Duration::from_secs(1) >= cap && took < cap + Duration::from_secs(2), "{took:?}");
+}
+
+/// The AI says more later: the wait starts again when that has played too.
+#[tokio::test]
+async fn replay_no_voice_wait_starts_again_after_later_words() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(Opts::default());
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    let t0 = tokio::time::Instant::now();
+    fast_clock();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    call.play_head.set_speech_tail(t0 + Duration::from_secs(30));
+    let (r, force) = call.end_within(Duration::from_secs(120)).await;
+    let took = t0.elapsed();
+    report("no_voice_later_words", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::CantCommunicate);
+    let cap = Duration::from_secs(30 + LIVE_IDLE_SECS);
+    assert!(took + Duration::from_secs(1) >= cap && took < cap + Duration::from_secs(2), "{took:?}");
+}
+
+/// A dead line: the "still there?" only pauses the wait while it plays, it does
+/// not start it over.
+#[tokio::test]
+async fn replay_no_voice_wait_is_only_paused_by_the_still_there_nudge() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let mut script = opened();
+    script.push(Step::Await("clientContent", 2));
+    let fake = Fake::start(vec![script]).await;
+    let call = Call::start(Opts { persona: true, ..Opts::default() });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    let t0 = tokio::time::Instant::now();
+    fast_clock();
+    while fake.count(0, "clientContent") < 2 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let nudge = Duration::from_secs(3);
+    call.play_head.set_speech_tail(tokio::time::Instant::now() + nudge);
+    let (r, force) = call.end_within(Duration::from_secs(120)).await;
+    let took = t0.elapsed();
+    report("no_voice_nudge", &fake, &r, force);
+    assert_eq!(r.unwrap(), SessionEndReason::CantCommunicate);
+    let cap = nudge + Duration::from_secs(LIVE_NO_CALLER_VOICE_SECS);
+    assert!(took + Duration::from_secs(1) >= cap && took < cap + Duration::from_secs(2), "{took:?}");
+}
+
 /// E11 (9702–9719, paused clock): not persona, quiet line: no nudge, the idle
 /// end at `LIVE_IDLE_SECS` comes first: CantCommunicate (no caller voice), hangup asked.
 #[tokio::test]

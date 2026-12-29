@@ -123,6 +123,7 @@ crate::prompt_book::prompt_texts! {
     /// The date and time as the prompt is made ([`ApptSession::opening`]), and
     /// what is said when the call is picked up on another day.
     EN_APPOINTMENTS_CLOCK = "en/appointments_clock";
+    EN_APPOINTMENTS_CAL_WAITING = "en/appointments_cal_waiting";
     EN_APPOINTMENTS_NEW_DAY = "en/appointments_new_day";
     EN_APPOINTMENTS_PROMPT_NOTE_CALL = "en/appointments_prompt_note_call";
     EN_APPOINTMENTS_PROMPT_NOTE_BODY = "en/appointments_prompt_note_body";
@@ -2494,6 +2495,20 @@ impl Desk {
     fn coming_of(&self, number: &str, now: NaiveDateTime) -> HashSet<String> {
         let k = self.kept();
         k.coming.iter().filter(|(_, n, start)| n.as_deref() == Some(number) && *start > now).map(|(t, ..)| t.clone()).collect()
+    }
+
+    /// The times of `number` to come that still wait for the owner, kept for them or not.
+    fn waiting_of(&self, number: &str, now: NaiveDateTime) -> Vec<NaiveDateTime> {
+        let k = self.kept();
+        let mut times: Vec<NaiveDateTime> = k
+            .coming
+            .iter()
+            .filter(|(t, n, start)| n.as_deref() == Some(number) && *start > now && !k.booked.iter().any(|(b, ..)| b == t))
+            .map(|(.., start)| *start)
+            .collect();
+        times.sort();
+        times.dedup();
+        times
     }
 
     fn hold(&self, hold: Hold, now: NaiveDateTime) {
@@ -6439,6 +6454,8 @@ struct CallCalendar {
     changes: bool,
     /// The owner does not let callers change what they have.
     fixed: bool,
+    /// The AI is told what this number still waits for ([`ApptSession::waiting_note`]).
+    tells_waiting: bool,
     desk: Arc<Desk>,
     serial: String,
     rules: Rules,
@@ -6755,6 +6772,7 @@ impl ApptSession {
             http: link.http.clone(),
             rt: Arc::new(rt.clone()),
             changes: caller_may_change(rt, link.phone, &self.caller_id, self.region(serial).as_deref(), &desk),
+            tells_waiting: true,
             fixed: !rt.appointment_caller_changes,
             desk,
             serial: serial.to_string(),
@@ -7047,7 +7065,7 @@ impl ApptSession {
     /// Not on this call after all (a caller who is stalled from the start).
     pub fn without_changes(&mut self) {
         if let Some(c) = self.calendar.as_mut() {
-            c.changes = false;
+            (c.changes, c.tells_waiting) = (false, false);
         }
         self.book.book().follows_changes = false;
     }
@@ -7148,7 +7166,26 @@ impl ApptSession {
     /// "tomorrow" before the first note or answer with a date reaches it, and
     /// without one it counts from the UTC day.
     pub fn opening(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.prompt_stub() + &clock_line(&EN_APPOINTMENTS_CLOCK, now.naive_local())
+        self.prompt_stub() + &clock_line(&EN_APPOINTMENTS_CLOCK, now.naive_local()) + &self.waiting_note()
+    }
+
+    /// What this number asked for before and the owner has not decided on; empty for
+    /// a hidden or partial number.
+    fn waiting_note(&self) -> String {
+        let Some(cal) = self.calendar.as_ref().filter(|c| c.tells_waiting) else {
+            return String::new();
+        };
+        let Some(number) = self.number(cal) else {
+            return String::new();
+        };
+        let times = cal.desk.waiting_of(&number, self.now().naive_local());
+        if times.is_empty() {
+            return String::new();
+        }
+        let active = self.active();
+        let owner = crate::prompts::owner_label(active.lang, active.caller_owner(active.lang));
+        let list: Vec<String> = times.into_iter().map(|at| format!("- {} ({})", say_stamp(&stamp(at), active.lang), stamp(at))).collect();
+        EN_APPOINTMENTS_CAL_WAITING.fill(&[("owner", &owner), ("list", &list.join("\n"))])
     }
 
     /// The date once more, for a call picked up on another day than its prompt
@@ -7160,7 +7197,7 @@ impl ApptSession {
     /// [`Self::prompt_note`] for the prompt of a later session of the call, which
     /// has no [`Self::prompt_stub`]: with all of its rules, however long.
     pub fn session_note(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self.own_rule() + &self.not_here_rule() + &self.change_rule()
+        self.note_with(if self.everyday { &EN_APPOINTMENTS_EVERYDAY_RULE } else { &EN_APPOINTMENTS_CAL_RULE }, now) + &self.own_rule() + &self.not_here_rule() + &self.change_rule() + &self.waiting_note()
     }
 
     /// What the prompt says of appointments made before the call; empty unless
@@ -26057,6 +26094,43 @@ pub(crate) mod calendar_calls {
             let notes = w.appt(&t.id).await.caller_notes;
             assert_eq!((notes.len(), notes[0].as_str(), notes[4].chars().count()), (CALLER_NOTES_MAX, "n2", CALLER_NOTE_MAX));
             assert!(notes[4].ends_with('\u{0301}'), "no letter is cut from its accent");
+        }
+
+        /// Ringing again at once, the same number is known to have asked for a time
+        /// that still waits for the owner, one not kept for them too.
+        #[tokio::test]
+        async fn a_time_still_waiting_is_known_when_the_number_calls_again() {
+            let w = world("rw").await;
+            let rt = settings("hold");
+            let s = w.call("hold").await;
+            let at = on(2, 15);
+            propose(&s, &at, json!({})).await;
+            exchange(&s);
+            propose(&s, &at, json!({ "confirmed_by_caller": true })).await;
+            let t = w.tasks_of(&s, CALLER).await.remove(0);
+            s.book.close();
+            let a = t.appointment.clone().unwrap();
+            assert_eq!((a.status.as_str(), a.auto_error.as_str(), a.hold_until.as_str()), (PENDING, "outside_hours", ""));
+
+            let again = w.call_with(&rt, CALLER).await;
+            for text in [again.opening(again.now()), again.session_note(again.now())] {
+                assert!(text.contains(&format!("({at})")) && text.contains("not booked"), "{text}");
+            }
+            for caller in ["0912000002", "", "0912"] {
+                let other = w.call_with(&rt, caller).await;
+                assert!(!other.opening(other.now()).contains(&at), "{caller:?}");
+            }
+            let mut stalled = w.call_with(&rt, CALLER).await;
+            stalled.without_changes();
+            assert!(!stalled.opening(stalled.now()).contains(&at));
+            let declined = Appointment { status: DECLINED.into(), ..a };
+            w.store.patch(&t.id, TaskPatch { appointment: Some(declined), ..Default::default() }).await.unwrap();
+            let later = w.call_with(&rt, CALLER).await;
+            assert!(!later.opening(later.now()).contains(&at));
+            // A booked one is not said to wait.
+            w.had("direct", &on(3, 10), "Alex").await;
+            let booked = w.call_with(&rt, CALLER).await;
+            assert!(!booked.opening(booked.now()).contains(&on(3, 10)));
         }
 
         /// The switch is off (or the calendar may not be looked at): nothing can
