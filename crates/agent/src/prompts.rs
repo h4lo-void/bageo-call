@@ -2225,12 +2225,17 @@ pub fn owner_label(lang: Lang, owner: &str) -> String {
     }
 }
 
-/// `text` with `{owner}` written in, and a title that starts with an article
-/// contracted with the preposition in front of it (`a el` → `al`). A person's
-/// name, or a title on another article, stays as written.
+/// `text` with `{owner}` written in, and the stand-in for a name, when none is
+/// set, contracted with the preposition in front of it (`a el dueño` → `al
+/// dueño`).
 fn put_owner(text: &str, lang: Lang, owner: &str) -> String {
-    let name = owner_label(lang, owner);
-    contract_title(&text.replace("{owner}", &name), &name)
+    contract_stand_in(&text.replace("{owner}", &owner_label(lang, owner)), lang, owner)
+}
+
+/// [`contract_title`] for the stand-in only: a name the owner set stays as they
+/// wrote it, "El Sayed" and "Le Minh Anh" too.
+fn contract_stand_in(text: &str, lang: Lang, owner: &str) -> String {
+    if prompt_name(owner).is_empty() { contract_title(text, &owner_label(lang, owner)) } else { text.to_string() }
 }
 
 /// The article of `title` and the words after it, when `title` is that article
@@ -2951,7 +2956,7 @@ pub fn build_parts_with(ctx: &Ctx, calendar: bool) -> (String, String) {
     )
     .replace("{owner}", &owner);
     // The persona is the part that says "a {owner}" in the call's language.
-    (put_owner(&base, ctx.lang, ctx.owner), contract_title(&rest, &owner))
+    (put_owner(&base, ctx.lang, ctx.owner), contract_stand_in(&rest, ctx.lang, ctx.owner))
 }
 
 /// Most characters turning `persona_stay_owner` off may add to a call's prompt
@@ -4438,6 +4443,18 @@ mod tests {
         assert!(!de.contains("für der Besitzer") && !de.contains("von der Besitzer") && !de.contains("an der Besitzer"), "{de}");
         assert_eq!(contract_title("a il proprietario", "il proprietario"), "al proprietario");
         assert_eq!(contract_title("a Elena", "Elena"), "a Elena");
+        // A name that begins like an article is no title.
+        for name in ["El Sayed", "Le Minh Anh", "O Neill Silva", "Der Kiureghian"] {
+            for lang in [Lang::Es, Lang::Fr, Lang::De, Lang::Pt] {
+                for assistant in [true, false] {
+                    let plain = default_prompt_template(lang, assistant).replace("{owner}", name);
+                    assert_eq!(default_prompt(lang, assistant, name), plain, "{lang:?} {name}");
+                    let whole = build(&Ctx { lang, assistant, owner: name, ..ctx(lang, assistant, StallPrompt::Off) });
+                    let rest = name.split_once(' ').unwrap().1;
+                    assert_eq!(whole.matches(name).count(), whole.matches(rest).count(), "{lang:?} {name}: {whole}");
+                }
+            }
+        }
         let built = build(&Ctx { lang: Lang::Es, assistant: true, owner: "", ..ctx(Lang::Es, true, StallPrompt::Off) });
         assert!(built.contains("al dueño") && !built.contains(" a el dueño"), "{built}");
     }

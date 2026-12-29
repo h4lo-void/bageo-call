@@ -92,7 +92,7 @@ For an appointment that is not in the phone's calendar, after you accept you can
 
 **Things people ask.** Under Settings, You. Give *Note for the AI* to an AI you use, add a menu or notes, then *Import*. Check prices before you save. You can also *Add one* yourself.
 
-When you change phones, include *Settings* and *To do items and bookings* in the backup. The question book, hours and address are in *Settings*. Time off and saved bookings are in *To do items and bookings*.
+When you change phones, include *Settings* and *To do items and bookings* in the backup. The question book, hours, address and time off are in *Settings*. Saved bookings are in *To do items and bookings*.
 
 After an import or a restore, the new phone has a different calendar. Under Settings, *Appointments & calendar*, choose again which calendar to write to.
 
