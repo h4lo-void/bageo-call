@@ -4416,7 +4416,8 @@ mod tests {
         let es = default_prompt(Lang::Es, true, "");
         assert!(es.contains("al dueño"), "{es}");
         assert!(es.contains("del dueño"), "{es}");
-        assert!(!es.contains("a el dueño") && !es.contains("de el dueño"), "{es}");
+        // "haga el dueño" contains the letters "a el"; the preposition is a whole word.
+        assert!(!es.contains(" a el dueño") && !es.contains(" de el dueño"), "{es}");
         let named = default_prompt(Lang::Es, true, "María");
         assert!(named.contains("a María"), "{named}");
         assert!(!named.contains("al María"), "{named}");
@@ -4438,7 +4439,7 @@ mod tests {
         assert_eq!(contract_title("a il proprietario", "il proprietario"), "al proprietario");
         assert_eq!(contract_title("a Elena", "Elena"), "a Elena");
         let built = build(&Ctx { lang: Lang::Es, assistant: true, owner: "", ..ctx(Lang::Es, true, StallPrompt::Off) });
-        assert!(built.contains("al dueño") && !built.contains("a el dueño"), "{built}");
+        assert!(built.contains("al dueño") && !built.contains(" a el dueño"), "{built}");
     }
 
     #[test]
