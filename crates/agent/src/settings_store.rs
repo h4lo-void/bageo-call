@@ -1775,6 +1775,14 @@ pub fn combine_settings(cur: &Value, inc: &Value, settings: bool, keys: bool, wh
     out
 }
 
+/// Whether shop mode stays on after a restore of the settings item.
+/// A computer has no switch for it, so a backup cannot leave it on. The phone
+/// app keeps the backup's switch. The shop name and the opening lines are not
+/// this value. An environment variable or an API patch is not a restore.
+pub(crate) fn shop_mode_after_settings_restore(backup_on: bool, standalone: bool) -> bool {
+    standalone && backup_on
+}
+
 #[cfg(test)]
 mod combine_tests {
     use super::*;
@@ -3982,6 +3990,14 @@ impl SettingsStore {
         let cur = serde_json::to_value(&st.overrides)?;
         let now = serde_json::to_value(&*st.current)?;
         let mut merged = combine_settings(&cur, &inc, settings, keys, whole_keys);
+        if settings {
+            if let Some(m) = merged.as_object_mut() {
+                let backup_on = m.get("shop_mode").and_then(Value::as_bool).unwrap_or(false);
+                if backup_on && !shop_mode_after_settings_restore(backup_on, crate::config::is_embedded()) {
+                    m.insert("shop_mode".to_string(), json!(false));
+                }
+            }
+        }
         if let Some(m) = merged.as_object_mut() {
             keep_this_computers(m, &cur);
             never_shorter(m, &inc, &cur, &now);
@@ -7370,7 +7386,8 @@ mod tests {
         let backup = String::from_utf8(store.overrides_json()).unwrap();
         store.apply_patch(&json!({ "shop_mode": false, "shop_name": "" })).unwrap();
         let back = store.replace_from_backup(&backup, true, false, false).unwrap();
-        assert!(back.shop_mode && back.shop_name == on.shop_name);
+        // A computer has no switch, so a restored backup leaves shop mode off.
+        assert!(!back.shop_mode && back.shop_name == on.shop_name);
         // The page's note for an own prompt: a saved built-in copy of another language is not one.
         let copy = crate::prompts::default_prompt_template(crate::locale::Lang::En, false);
         store.apply_patch(&json!({ "gemini_persona_prompt": copy })).unwrap();
@@ -7378,6 +7395,112 @@ mod tests {
         store.apply_patch(&json!({ "gemini_persona_prompt": "My own words." })).unwrap();
         assert_eq!(store.masked_json()["builtin_prompts"]["persona"], json!(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A computer has no shop-mode switch. Restoring settings from a phone
+    /// backup leaves the switch off and keeps the shop name and the four
+    /// opening lines. The phone app keeps the switch. Restoring keys only, or
+    /// an API patch, does not force it off.
+    #[test]
+    fn a_computer_restore_of_settings_leaves_shop_mode_off_and_keeps_the_name_and_opening() {
+        assert!(!crate::config::is_embedded(), "this process is the computer, not the phone app");
+        assert!(!shop_mode_after_settings_restore(true, false));
+        assert!(!shop_mode_after_settings_restore(false, false));
+        assert!(shop_mode_after_settings_restore(true, true), "the phone app keeps the switch");
+        assert!(!shop_mode_after_settings_restore(false, true));
+
+        let dir = std::env::temp_dir().join(format!("bageo-call-shop-restore-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("config").join("settings.json"), r#"{"language":"zh-TW"}"#).unwrap();
+        let store = SettingsStore::load(base);
+        let on = store.apply_patch(&json!({
+            "shop_mode": true,
+            "shop_name": "晴天小館",
+            "opening_persona": "喂，你好",
+            "opening_assistant": "你好，我是 AI 助理。",
+            "opening_shop_persona": "你好，晴天小館。",
+            "opening_shop_assistant": "晴天小館您好",
+        })).unwrap();
+        assert!(on.shop_mode);
+        let backup = String::from_utf8(store.overrides_json()).unwrap();
+        store.apply_patch(&json!({
+            "shop_mode": false,
+            "shop_name": "別家",
+            "opening_persona": "不該留下",
+            "opening_assistant": "",
+            "opening_shop_persona": "",
+            "opening_shop_assistant": "",
+        })).unwrap();
+        let back = store.replace_from_backup(&backup, true, false, false).unwrap();
+        assert!(!back.shop_mode, "a computer has no switch");
+        assert_eq!(back.shop_name, on.shop_name);
+        assert_eq!(back.opening_persona, on.opening_persona);
+        assert_eq!(back.opening_assistant, on.opening_assistant);
+        assert_eq!(back.opening_shop_persona, on.opening_shop_persona);
+        assert_eq!(back.opening_shop_assistant, on.opening_shop_assistant);
+        let saved = String::from_utf8(store.overrides_json()).unwrap();
+        assert!(saved.contains("\"shop_mode\": false"), "{saved}");
+
+        // Counterexample: restoring keys only leaves a switch the API turned on.
+        store.apply_patch(&json!({ "shop_mode": true })).unwrap();
+        let keys_only = store.replace_from_backup(r#"{"owner_name":"No"}"#, false, true, false).unwrap();
+        assert!(keys_only.shop_mode, "keys-only restore leaves an API switch alone");
+        assert_ne!(keys_only.owner_name, "No", "settings not chosen stay here");
+        assert_eq!(keys_only.shop_name, on.shop_name);
+
+        // Counterexample: the API can turn it on again after a settings restore.
+        let off = store.replace_from_backup(&backup, true, false, false).unwrap();
+        assert!(!off.shop_mode);
+        let again = store.apply_patch(&json!({ "shop_mode": true })).unwrap();
+        assert!(again.shop_mode && again.shop_name == on.shop_name);
+
+        // A backup that never had the switch does not turn it on.
+        let plain = store.replace_from_backup(r#"{"owner_name":"Lee"}"#, true, false, false).unwrap();
+        assert!(!plain.shop_mode);
+        assert_eq!(plain.owner_name, "Lee");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The three user guides say shop mode withholds the name on answered
+    /// calls, texts and call-backs, not on AI errands, and that an own prompt
+    /// does not keep scam protection on.
+    #[test]
+    fn shop_mode_docs_say_answered_calls_not_errands_and_an_own_prompt_too() {
+        let en_features = include_str!("../../../docs/en/FEATURES.md");
+        let en_settings = include_str!("../../../docs/en/SETTINGS.md");
+        let tw_features = include_str!("../../../docs/zh-TW/FEATURES.md");
+        let tw_settings = include_str!("../../../docs/zh-TW/SETTINGS.md");
+        let cn_features = include_str!("../../../docs/zh-CN/FEATURES.md");
+        let cn_settings = include_str!("../../../docs/zh-CN/SETTINGS.md");
+        for page in [en_features, en_settings, tw_features, tw_settings, cn_features, cn_settings] {
+            assert!(!page.contains("Calls, texts and call-backs never give your name"), "old English sentence still in a guide");
+            assert!(!page.contains("通話、簡訊和回電都不報你的名字"), "old Traditional Chinese sentence still in a guide");
+            assert!(!page.contains("通话、短信和回拨都不报你的名字"), "old Simplified Chinese sentence still in a guide");
+        }
+        for page in [en_features, en_settings] {
+            assert!(page.contains("Answered calls, texts and call-backs never give your name"));
+            assert!(page.contains("AI errands still give your name"));
+            assert!(page.contains("including with your own prompt"));
+            // Counterexample: the stall list and a blank opening are unchanged.
+            assert!(page.contains("Stall list"));
+            assert!(page.contains("a blank opening still uses the shop's default"));
+        }
+        for page in [tw_features, tw_settings] {
+            assert!(page.contains("接聽的電話、簡訊和回電都不報你的名字"));
+            assert!(page.contains("AI 代打照常報名字"));
+            assert!(page.contains("自己寫提示詞時也一樣"));
+            assert!(page.contains("拖延名單"));
+            assert!(page.contains("沒填開頭仍用店家的預設句"));
+        }
+        for page in [cn_features, cn_settings] {
+            assert!(page.contains("接听的电话、短信和回拨都不报你的名字"));
+            assert!(page.contains("AI 代打照常报名字"));
+            assert!(page.contains("自己写提示词时也一样"));
+            assert!(page.contains("拖延名单"));
+            assert!(page.contains("没填开头仍用店家的默认句"));
+        }
     }
 
     #[test]

@@ -443,6 +443,52 @@ mod tests {
         assert!(TEMPLATE.matches("(!ext || !tsPageOwn(el))").count() == 2);
     }
 
+    /// Shop mode turns scam protection off on both pages even when the owner's
+    /// own prompt is in use. The note under talk style only says the style is
+    /// not applied (`ts_custom`). Shop mode off still puts the saved switches back.
+    #[test]
+    fn shop_mode_turns_scam_off_on_both_pages_even_with_an_own_prompt() {
+        assert!(
+            TEMPLATE.contains("syncShopScam(!!(S && S.shop_mode));"),
+            "calls.html still gates scam-off on the own prompt"
+        );
+        assert!(
+            !TEMPLATE.contains("(!own || savedCopy)"),
+            "calls.html still skips scam-off for an own prompt"
+        );
+        assert!(
+            MOBILE_TEMPLATE.contains("const shop = $(\"shopModeOn\").checked;"),
+            "standalone.html still treats an own prompt as shop mode off"
+        );
+        assert!(
+            !MOBILE_TEMPLATE.contains("$(\"shopModeOn\").checked && $(\"tsCustomNote\").hidden"),
+            "standalone.html still hides the scam-off state for an own prompt"
+        );
+        assert!(
+            MOBILE_TEMPLATE.contains("$(\"subScam\").textContent = $(\"shopModeOn\").checked ? t(\"off\")"),
+            "the settings summary still follows the saved scam switches"
+        );
+        assert!(TEMPLATE.contains("data-i18n=\"f_shop_no_scam\""));
+        assert!(MOBILE_TEMPLATE.contains("data-i18n=\"f_shop_no_scam\""));
+        assert!(TEMPLATE.contains("id=\"tsCustomNote\" data-i18n=\"ts_custom\""));
+        assert!(MOBILE_TEMPLATE.contains("id=\"tsCustomNote\" data-i18n=\"ts_custom\""));
+        assert!(!TEMPLATE.contains("ts_custom_shop") && !MOBILE_TEMPLATE.contains("ts_custom_shop"));
+        for code in codes() {
+            let text = file(code).unwrap();
+            assert!(!text.contains("\"ts_custom_shop\""), "{code} still has ts_custom_shop");
+            assert!(text.contains("\"ts_custom\""), "{code} lost ts_custom");
+        }
+        let meta = include_str!("../static/i18n/_meta.json");
+        assert!(!meta.contains("\"ts_custom_shop\""));
+        assert!(meta.contains("\"ts_custom\""));
+        // Counterexample: an own prompt still shows the talk-style note, and
+        // shop mode off still restores the saved scam switches.
+        assert!(TEMPLATE.contains("$(\"tsCustomNote\").hidden = !own;"));
+        assert!(MOBILE_TEMPLATE.contains("$(\"tsCustomNote\").hidden = !custom || savedCopy"));
+        let restore = "else if (el.dataset.shopOff) { delete el.dataset.shopOff; el.checked = !!S[k]; }";
+        assert!(TEMPLATE.contains(restore) && MOBILE_TEMPLATE.contains(restore));
+    }
+
     #[test]
     fn the_language_is_picked_from_address_then_cookie_then_browser() {
         let cookie = Some("a=b; pca_lang=ja; c=d");

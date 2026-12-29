@@ -9016,10 +9016,7 @@ function tsSync() {
   const own = !!cur && cur !== String(curDefaultPrompt() || "").trim() && cur !== String(curDefaultTemplate() || "").trim();
   $("f-talk_style_level").disabled = false;
   $("tsCustomNote").hidden = !own;
-  // Bageo also knows a saved copy of an older or other-language built-in prompt.
-  const style = pickedStyle();
-  const savedCopy = !!(S && S.builtin_prompts && S.builtin_prompts[style]) && cur === String(S[`gemini_${style}_prompt`] || "").trim();
-  syncShopScam(!!(S && S.shop_mode) && (!own || savedCopy));
+  syncShopScam(!!(S && S.shop_mode));
   showOpening();
   $("tsField").classList.remove("off");
   $("abExtraCount").textContent = String(textLen($("f-about_extra").value));
