@@ -266,5 +266,48 @@
       "un attimo di pazienza",
       "un secondo"
     ]
+  },
+  "REACH_OWNER_CUES": {
+    "type": "&[&str]",
+    "value": [
+      "帮你打给",
+      "帮您打给",
+      "替你打给",
+      "替您打给",
+      "打给他",
+      "打给她",
+      "帮你转接",
+      "帮您转接",
+      "calling him",
+      "calling her",
+      "calling them",
+      "call him for you",
+      "call her for you",
+      "call them for you",
+      "putting you through",
+      "put you through",
+      "connecting you",
+      "おつなぎ",
+      "つなぎます",
+      "繋ぎます",
+      "お繋ぎ",
+      "연결해",
+      "바꿔 드",
+      "le llamo",
+      "lo llamo",
+      "la llamo",
+      "les llamo",
+      "je l'appelle",
+      "je vous le passe",
+      "je le passe",
+      "je la passe",
+      "rufe ihn",
+      "rufe sie",
+      "ich verbinde",
+      "ligar para ele",
+      "ligar para ela",
+      "passar para ele",
+      "passar para ela"
+    ]
   }
 }

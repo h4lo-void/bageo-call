@@ -432,10 +432,39 @@ pub fn is_hold_line(ai_said: &str) -> bool {
 }
 
 /// [is_hold_line] with only the wordings that ask the caller not to hang up or to
-/// stay on the line ("hold on", "ちょっと待って" also say "one moment" in passing):
-/// what counts before the caller's words named an emergency.
+/// stay on the line ("hold on", "ちょっと待って" also say "one moment" in passing).
+/// Those wordings alone are ordinary customer-service speech ("please hold",
+/// 「請不要掛」, 「そのままお待ちください」 while a calendar is checked). They do
+/// not by themselves dial the owner; see [`should_start_urgent_dial`].
 pub fn is_strong_hold_line(ai_said: &str) -> bool {
     hold_cues(true, ai_said)
+}
+
+/// The AI said it is reaching the owner now (the assistant's transfer line,
+/// 「我現在幫你打給他」/ "I'm calling him for you"), not that it will call the
+/// caller back later.
+pub fn says_will_reach_owner(ai_said: &str) -> bool {
+    use crate::core_pack::words::urgent_call::REACH_OWNER_CUES;
+    static FOLDED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let cues = FOLDED.get_or_init(|| REACH_OWNER_CUES.iter().map(|c| crate::urgency::fold_compact(c)).filter(|c| !c.is_empty()).collect());
+    let said = crate::urgency::fold_compact(ai_said);
+    cues.iter().any(|c| said.contains(c.as_str()))
+}
+
+/// Whether the AI's latest words should start dialing the owner.
+///
+/// 「請不要掛」/ "please hold" / 「そのままお待ちください」 by itself does not:
+/// that is what the AI says while it looks something up. It does when the
+/// caller has already named an emergency and the AI asked them to hold or said
+/// it is reaching the owner, and also when this line both asks them to stay
+/// and says the owner is being reached (the transfer line, even if the keyword
+/// list missed the caller's words).
+pub fn should_start_urgent_dial(caller_urgent: bool, ai_said: &str) -> bool {
+    let reaching = says_will_reach_owner(ai_said);
+    if caller_urgent && (reaching || is_hold_line(ai_said)) {
+        return true;
+    }
+    reaching && is_strong_hold_line(ai_said)
 }
 
 use crate::core_pack::words::urgent_call::{HOLD_CUES_STRONG, HOLD_CUES_WEAK};
@@ -1679,6 +1708,52 @@ mod tests {
         assert!(!is_hold_line("Sure, what is this about?"));
     }
 
+    /// Ordinary "please hold" / 「請不要掛」 / 「そのままお待ちください」, including
+    /// while a calendar is checked, does not dial the owner. A caller who named
+    /// an emergency, and an AI line that says the owner is being reached, still does.
+    #[test]
+    fn a_customer_service_hold_does_not_dial_the_owner_by_itself() {
+        for said in [
+            "Please hold while I check the calendar.",
+            "少々そのままお待ちください",
+            "請不要掛斷，我幫您查一下",
+            "請不要掛斷，我幫您查一下行事曆",
+            "請稍候，我幫您確認一下行事曆",
+            "好的請稍等，我看一下。",
+            "One moment please.",
+            "Okay, hold on a moment, don't hang up.",
+            "Please stay on the line.",
+        ] {
+            assert!(
+                !should_start_urgent_dial(false, said),
+                "a hold with no emergency and no transfer must not dial: {said}"
+            );
+        }
+        let calm = "Want to grab lunch tomorrow?";
+        assert!(!crate::urgency::is_urgent(calm));
+        assert!(!should_start_urgent_dial(crate::urgency::is_urgent(calm), "Please hold while I check the calendar."));
+
+        for (caller, ai) in [
+            ("我是他姐姐，我爸爸剛被送急診，請馬上找他。", "我現在幫你打給他，請先不要掛。"),
+            ("我是他表哥，我妈妈刚被送去急诊，请马上找他。", "我现在帮你打给他，请先不要挂。"),
+            ("This is his sister, our dad was just taken to the hospital, I need to reach him right now.", "I'm calling him for you now, please don't hang up."),
+            ("This is his sister, our dad was just taken to the hospital, I need to reach him right now.", "Okay, hold on a moment, don't hang up."),
+            ("父が病院に運ばれました、本人と話したいです。", "今おつなぎします、電話を切らないでください。"),
+            ("긴급한 일이에요, 본인과 통화해야 해요.", "지금 연결해 드릴게요, 끊지 마세요."),
+            ("Es una emergencia, por favor comuníquelo ahora mismo.", "Ahora mismo le llamo, por favor no cuelgue."),
+            ("C'est urgent, passez-le-moi tout de suite.", "Je l'appelle tout de suite, ne raccrochez pas."),
+            ("Es ist ein Notfall, bitte verbinden Sie mich.", "Ich rufe ihn jetzt an, bitte legen Sie nicht auf."),
+            ("É uma emergência, por favor chame-o.", "Vou ligar para ele agora, por favor não desligue."),
+        ] {
+            assert!(crate::urgency::is_urgent(caller), "the matter is urgent: {caller}");
+            assert!(should_start_urgent_dial(true, ai), "urgent caller and a transfer line still dials: {ai}");
+        }
+        // The transfer sentence alone (keywords missed) still dials; a lookup does not.
+        assert!(should_start_urgent_dial(false, "I'm calling him for you now, please don't hang up."));
+        assert!(should_start_urgent_dial(false, "我現在幫你打給他，請先不要掛。"));
+        assert!(!should_start_urgent_dial(true, "Sure, what is it about?"));
+    }
+
     #[test]
     fn a_line_said_twice_is_found() {
         assert!(repeats_a_line("Attends un instant. Ne raccroche pas. Attends un instant. Ne raccroche pas."));
@@ -2155,6 +2230,17 @@ mod tests {
             "dito lang po kayo sa linya", "dito ka lang sa linya", "maghintay po sa linya",
             "kapatmayın", "telefonu kapatmayın", "kapatma", "hatta kalın", "hatta kal", "hatta bekleyin", "hattan ayrılmayın", "ayrılmayın",
         ];
+        const OLD_REACH: &[&str] = &[
+            "帮你打给", "帮您打给", "替你打给", "替您打给", "打给他", "打给她", "帮你转接", "帮您转接",
+            "calling him", "calling her", "calling them", "call him for you", "call her for you", "call them for you",
+            "putting you through", "put you through", "connecting you",
+            "おつなぎ", "つなぎます", "繋ぎます", "お繋ぎ",
+            "연결해", "바꿔 드",
+            "le llamo", "lo llamo", "la llamo", "les llamo",
+            "je l'appelle", "je vous le passe", "je le passe", "je la passe",
+            "rufe ihn", "rufe sie", "ich verbinde",
+            "ligar para ele", "ligar para ela", "passar para ele", "passar para ela",
+        ];
         const OLD_WEAK: &[&str] = &[
             "请稍候", "请稍等", "稍等一下", "你等一下", "等我一下", "先等一下", "hold on", "hang on", "少々お待ち", "お待ちください", "ちょっと待って", "待っててね", "待ってて",
             "잠깐만 기다려", "잠시만 기다려", "기다려 주세요", "기다려 줘", "espera un momento", "espere un momento", "patientez",
@@ -2171,10 +2257,12 @@ mod tests {
         };
         assert_eq_slice(*HOLD_CUES_STRONG, OLD_STRONG);
         assert_eq_slice(*HOLD_CUES_WEAK, OLD_WEAK);
+        assert_eq_slice(*crate::core_pack::words::urgent_call::REACH_OWNER_CUES, OLD_REACH);
         let file = std::fs::read_to_string(crate::core_pack::export::words_dir().join("urgent_call.json")).unwrap();
         let mut expected = std::collections::BTreeMap::new();
         expected.insert("HOLD_CUES_STRONG".to_string(), crate::core_pack::export::entry(&OLD_STRONG));
         expected.insert("HOLD_CUES_WEAK".to_string(), crate::core_pack::export::entry(&OLD_WEAK));
+        expected.insert("REACH_OWNER_CUES".to_string(), crate::core_pack::export::entry(&OLD_REACH));
         assert_eq!(crate::core_pack::export::render(&expected), file);
     }
 }
