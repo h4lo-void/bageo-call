@@ -12,6 +12,7 @@ use crate::urgency::{fold_compact, fold_spaced};
 mod aside;
 
 use aside::Of;
+pub(super) use aside::has_hour;
 
 /// The values of the `day_said` parameter, and how many days on each is.
 pub(super) const VALUES: [(&str, i64); 3] = [("today", 0), ("tomorrow", 1), ("day_after_tomorrow", 2)];
@@ -56,6 +57,13 @@ const GLUED: &[(i64, &[&str])] = &[
     (1, &["明天", "明日", "明早", "明晚", "明朝", "明晩", "明兒", "聽日", "あした", "내일", "พรุ่งนี้"]),
     (0, &["今天", "今日", "本日", "今早", "今晚", "今晩", "今夜", "오늘", "วันนี้", "คืนนี้"]),
 ];
+
+/// The day they have been speaking of: an hour beside it is an hour of that one.
+const THAT_DAY: &[&str] = &[
+    "that same day", "that day", "the same day", "same day", "ese mismo día", "ese día", "el mismo día", "aquel día", "ce jour-là", "ce même jour", "le même jour", "ce jour", "dem Tag", "diesem Tag", "am selben Tag", "nesse mesmo dia", "nesse dia", "no mesmo dia", "esse dia", "hôm đó", "ngày đó", "bữa đó", "hôm ấy", "hari itu",
+    "اليوم ده", "اليوم دا", "ذلك اليوم", "نفس اليوم", "هداك اليوم",
+];
+const THAT_DAY_GLUED: &[&str] = &["那一天", "那天", "當天", "その日", "同じ日", "当日", "그날", "같은날", "วันนั้น", "วันเดียวกัน"];
 
 /// Holds one of the words and speaks of no day.
 const NO_DAY: &[&str] = &[
@@ -129,7 +137,10 @@ fn clauses(text: &str) -> Vec<&str> {
 fn mentions(text: &str) -> Vec<(i64, Of)> {
     let mut out = Vec::new();
     let mut last = String::new();
-    for clause in clauses(without_greeting(text)) {
+    let all = clauses(without_greeting(text));
+    for (c, clause) in all.iter().copied().enumerate() {
+        let next = all.get(c + 1).copied().unwrap_or_default();
+        let elsewhere = || all.iter().enumerate().any(|(i, other)| (i != c && aside::has_hour(other)) || (i > c && aside::has_part(other)));
         let mut spaced = fold_spaced(clause);
         let mut compact = fold_compact(clause);
         for w in NO_DAY {
@@ -147,9 +158,10 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
         });
 
         let list: Vec<&str> = spaced.split_whitespace().collect();
-        let mut found: Vec<(usize, usize, i64)> = Vec::new();
-        for (days, words) in SPACED {
-            for w in *words {
+        // None: "that day".
+        let mut found: Vec<(usize, usize, Option<i64>)> = Vec::new();
+        for (days, words) in std::iter::once((None, THAT_DAY)).chain(SPACED.iter().map(|(days, words)| (Some(*days), *words))) {
+            for w in words {
                 let phrase = fold_spaced(w);
                 let phrase: Vec<&str> = phrase.split_whitespace().collect();
                 for from in 0..list.len() {
@@ -157,7 +169,7 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
                     let before = from.checked_sub(1).map_or(last.as_str(), |b| list[b]);
                     let morning = phrase.len() == 1 && is_morning(phrase[0], Some(&before));
                     if list[from..].starts_with(&phrase) && !morning && !found.iter().any(|(a, b, _)| from < *b && *a < to) {
-                        found.push((from, to, *days));
+                        found.push((from, to, days));
                     }
                 }
             }
@@ -170,19 +182,24 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
             let after = list[*to..end].join(" ");
             let hour = hour(found.len() == 1, taken, &list[start..end].join(" "), &after);
             taken = aside::has_hour(&after);
-            out.push((*days, aside::in_words(&list[start..end], from - start, to - start, *days, hour)));
+            let Some(days) = *days else { continue };
+            let mut of = aside::in_words(&list[start..end], from - start, to - start, days, hour);
+            if days == 0 && !hour && !matches!(of, Of::Goal | Of::Else) && aside::wants_to_book(&list[start..end], from - start, to - start, &found.get(n + 1).map_or_else(|| fold_spaced(next), |day| list[day.1..].join(" "))) {
+                of = Of::Wish(elsewhere());
+            }
+            out.push((days, of));
         }
         last = list.last().map(|w| w.to_string()).unwrap_or(last);
 
-        let mut found: Vec<(usize, usize, i64)> = Vec::new();
+        let mut found: Vec<(usize, usize, Option<i64>)> = Vec::new();
         let mut rest = compact.clone();
-        for (days, words) in GLUED {
-            for w in *words {
+        for (days, words) in std::iter::once((None, THAT_DAY_GLUED)).chain(GLUED.iter().map(|(days, words)| (Some(*days), *words))) {
+            for w in words {
                 let word = fold_compact(w);
                 while let Some(from) = rest.find(&word) {
                     let to = from + word.len();
                     rest.replace_range(from..to, &"|".repeat(word.len()));
-                    found.push((from, to, *days));
+                    found.push((from, to, days));
                 }
             }
         }
@@ -194,16 +211,35 @@ fn mentions(text: &str) -> Vec<(i64, Of)> {
             let after = &compact[*to..end];
             let hour = hour(found.len() == 1, taken, &compact[start..end], after);
             taken = aside::has_hour(after);
-            out.push((*days, aside::in_glued(&compact[start..*from], &compact[*to..end], *days, hour)));
+            let Some(days) = *days else { continue };
+            let before = &compact[start..*from];
+            let mut of = aside::in_glued(before, after, days, hour);
+            if days == 0 && !hour && !matches!(of, Of::Goal | Of::Else) && aside::wants_to_book_glued(before, &compact[*from..*to], after, &found.get(n + 1).map_or_else(|| fold_compact(next), |day| compact[day.1..].to_string())) {
+                of = Of::Wish(elsewhere());
+            }
+            out.push((days, of));
         }
     }
     out
 }
 
-/// How many days on from today the days are that `text` names that way, each once;
-/// without those that only say when they call.
-fn days_named(text: &str) -> Vec<i64> {
-    let mut out: Vec<i64> = mentions(text).into_iter().filter(|(_, of)| *of != Of::Else).map(|(days, _)| days).collect();
+/// The same, and whether a wish to book, said today, is one for today: with an hour, when
+/// they name no other day.
+fn wishes(text: &str) -> Vec<(i64, Of)> {
+    let mut list = mentions(text);
+    let other = list.iter().any(|(days, of)| *days != 0 && matches!(of, Of::Time | Of::Goal | Of::Open));
+    for (_, of) in &mut list {
+        if let Of::Wish(hour) = *of {
+            *of = if hour && !other { Of::Open } else { Of::Else };
+        }
+    }
+    list
+}
+
+/// How many days on from today the days of `list` are, each once; without those that only
+/// say when they call.
+fn days_named(list: &[(i64, Of)]) -> Vec<i64> {
+    let mut out: Vec<i64> = list.iter().filter(|(_, of)| *of != Of::Else).map(|(days, _)| *days).collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -213,30 +249,41 @@ fn days_named(text: &str) -> Vec<i64> {
 /// to, and the others are said of something else: "tomorrow at ten, I'm just letting you
 /// know today". Two they may be weighing against each other stay two.
 fn days_wanted(text: &str) -> Vec<i64> {
-    let list = mentions(text);
+    let list = wishes(text);
     let of = |wanted: fn(&Of) -> bool| list.iter().filter(|(_, of)| wanted(of)).map(|(days, _)| *days).collect::<Vec<i64>>();
     let firm = of(|of| matches!(of, Of::Time | Of::Goal));
     match firm.first() {
         Some(day) if firm.iter().chain(&of(|of| matches!(of, Of::Open | Of::Either))).all(|d| d == day) => vec![*day],
-        _ => days_named(text),
+        _ => days_named(&list),
     }
 }
 
 /// The day [`day_in`] finds in `text` may be of something else: "I have to ask my husband
 /// tomorrow", "how late are you open today?".
 pub(super) fn in_passing(text: &str) -> bool {
-    let list = mentions(text);
+    let list = wishes(text);
     list.iter().any(|(_, of)| matches!(of, Of::Unclear | Of::Either)) && !list.iter().any(|(_, of)| matches!(of, Of::Time | Of::Goal | Of::Open))
 }
 
 /// `text` names a weekday, a date or a day they may want: more than "next week".
 pub(super) fn names_a_day(text: &str, today: NaiveDate) -> bool {
-    mentions(text).iter().any(|(_, of)| matches!(of, Of::Time | Of::Goal | Of::Open)) || names_another(text, None, today)
+    names_one_wanted(text) || names_another(text, None, today)
+}
+
+fn names_one_wanted(text: &str) -> bool {
+    wishes(text).iter().any(|(_, of)| matches!(of, Of::Time | Of::Goal | Of::Open))
+}
+
+/// The days `text` only names for something else: their calling as well.
+pub(super) fn asides(text: &str, today: NaiveDate) -> Vec<NaiveDate> {
+    let list = mentions(text);
+    let aside = |of: &Of| matches!(of, Of::Unclear | Of::Either | Of::Else);
+    list.iter().filter(|(days, _)| list.iter().all(|(other, of)| other != days || aside(of))).map(|(days, _)| today + Duration::days(*days)).collect()
 }
 
 /// It names more than one of them, whichever [`day_in`] takes.
 pub(super) fn names_several(text: &str) -> bool {
-    days_named(text).len() > 1
+    days_named(&wishes(text)).len() > 1
 }
 
 /// "Còn bàn không", "đóng cửa chưa": the no at the end of a clause asks in Vietnamese.
@@ -351,7 +398,77 @@ pub(super) fn day_in(text: &str, today: NaiveDate) -> Said {
 
 /// `text` names `day` as one counted from `today`, and no other one that way.
 pub(super) fn names_as(text: &str, day: NaiveDate, today: NaiveDate) -> bool {
-    matches!(days_named(text)[..], [n] if today + Duration::days(n) == day)
+    matches!(days_named(&mentions(text))[..], [n] if today + Duration::days(n) == day)
+}
+
+/// `day` in words for the model, `today` being the date: "in three days" is a weekday.
+pub(super) fn as_said(day: NaiveDate, today: NaiveDate) -> String {
+    in_words((day - today).num_days()).filter(|_| day - today < Duration::days(3)).map_or_else(|| day.format("%A").to_string(), str::to_string)
+}
+
+/// The weekdays, Monday 0, and the days of a month `text` names.
+fn dates_named(text: &str) -> (Vec<u32>, Vec<u32>) {
+    let (mut weekdays, mut days) = named_there(text);
+    // The 7th of January 2030 is a Monday. A month on it is another weekday, a week on
+    // another date.
+    let at = |month: u32, day: u32| NaiveDate::from_ymd_opt(2030, month, day).unwrap_or_default().and_time(NaiveTime::MIN);
+    weekdays.extend((0..7).filter(|w| crate::booking::speaks_of(text, at(1, 7 + w), &[at(2, 7 + w)])));
+    days.extend((1..=31).filter(|n| crate::booking::speaks_of(text, at(1, *n), &[at(1, *n) + Duration::days(7)])));
+    // "December 27", "27 de diciembre".
+    let spaced = fold_spaced(text);
+    let list: Vec<&str> = spaced.split_whitespace().collect();
+    let of_one_month = |words: String, n: u32| {
+        let fits = |m: &u32| NaiveDate::from_ymd_opt(2028, *m, n).is_some_and(|d| !crate::booking::speaks_of_another(&words, d.and_time(NaiveTime::MIN)));
+        (1..=12).filter(fits).count() == 1
+    };
+    for (i, w) in list.iter().enumerate() {
+        let Some(n) = w.parse::<u32>().ok().filter(|n| (1..=31).contains(n)) else { continue };
+        let word = |k: usize| list.get(k).copied().unwrap_or_default();
+        // "At ten may I…"
+        let month_after = !(word(i + 1) == "may" && ["i", "we"].contains(&word(i + 2)));
+        // "27 December 10 Uhr": the month is that of the number before it.
+        let day = |k: Option<usize>| k.and_then(|k| list[k].trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok()).is_some();
+        let has_day = |k: usize| day(k.checked_sub(1)) || (k > 1 && ["de", "of"].contains(&list[k - 1]) && day(k.checked_sub(2)));
+        let before = i.checked_sub(1).is_some_and(|k| !has_day(k) && of_one_month(format!("{} {n}", list[k]), n));
+        let next = if word(i + 1) == "de" { word(i + 2) } else { word(i + 1) };
+        if before || (month_after && !next.is_empty() && of_one_month(format!("{n} {next}"), n)) {
+            days.push(n);
+        }
+    }
+    for list in [&mut weekdays, &mut days] {
+        list.sort_unstable();
+        list.dedup();
+    }
+    (weekdays, days)
+}
+
+/// The one date `text` names, however it does; None as well when that is not clear.
+/// `known`: the dates the call has been about, the latest last. "Friday" is the last of
+/// those that is one, else the next one there is.
+pub(super) fn date_in(text: &str, today: NaiveDate, known: &[NaiveDate]) -> Option<NaiveDate> {
+    match day_in(text, today) {
+        Said::Nothing => return None,
+        Said::Counted(_, day) => return (!in_passing(text)).then_some(day),
+        Said::Otherwise if names_one_wanted(text) || wishes(text).iter().any(|(_, of)| *of == Of::Either) => return None,
+        // "Tomorrow, Friday": one of the two is a mistake.
+        Said::Otherwise if clauses(text).iter().any(|c| !mentions(c).is_empty() && !has_hour(c) && dates_named(c) != (Vec::new(), Vec::new())) => return None,
+        Said::Otherwise => {}
+    }
+    let (weekdays, days) = dates_named(text);
+    if weekdays.len() > 1 || days.len() > 1 || weekdays.len() + days.len() == 0 {
+        return None;
+    }
+    let is = |d: &NaiveDate| weekdays.iter().all(|w| d.weekday().num_days_from_monday() == *w) && days.iter().all(|n| d.day() == *n);
+    // In the month that is said; the hour, whichever it is, has to fit there.
+    let fits = |d: &NaiveDate| [0, 30, 15, 45].iter().any(|m| (0..24).filter_map(|h| d.and_hms_opt(h, *m, 0)).any(|at| !crate::booking::speaks_of_another(text, at)));
+    let next = || (0..366).map(|n| today + Duration::days(n)).filter(is).find(fits).filter(|_| !names_longer(text));
+    let day = known.iter().rev().copied().filter(is).find(fits).or_else(next)?;
+    // "El viernes 10" is not the next Friday, and "Friday 10" may be the hour.
+    let spaced = fold_spaced(text);
+    let list: Vec<&str> = spaced.split_whitespace().collect();
+    let beside = |w: &[&str]| w[1].parse::<u32>().is_ok_and(|n| (1..=31).contains(&n) && n != day.day()) && dates_named(w[0]).0.len() == 1;
+    let hour = |i: usize| list.get(i).is_some_and(|w| ["a", "am", "p", "pm", "h", "uhr", "heures", "o"].contains(w));
+    (!list.windows(2).enumerate().any(|(i, w)| beside(w) && !hour(i + 2))).then_some(day)
 }
 
 /// The dates `value` of the parameter may stand for. `began`: when the call did. On a
@@ -489,6 +606,44 @@ mod tests {
         }
         for (said, asks) in [("Hôm nay còn bàn không", true), ("Ngày mai 10 giờ được không ạ", true), ("Hôm nay đóng cửa chưa", true), ("Ngày mai không được", false), ("Hôm nay thì không", false), ("tomorrow, no", false)] {
             assert_eq!(asks_with_no(said), asks, "{said}");
+        }
+    }
+
+    /// A weekday, a day of a month or both, as far as they go together.
+    #[test]
+    fn the_date_that_is_named_is_found() {
+        // A Tuesday.
+        let today = date(2030, 12, 24);
+        let (friday, january) = (date(2030, 12, 27), date(2031, 1, 10));
+        let mut wrong = Vec::new();
+        for (said, known, day) in [
+            ("我想約12月27號禮拜五早上十點。", None, Some(friday)), ("请问是要约12月27号（周五）上午10点吗？", None, Some(friday)), ("12月27日金曜日の午前10時でよろしいでしょうか。", None, Some(friday)), ("So that's Friday, December 27 at 10:00 a.m., correct?", None, Some(friday)), ("12월 27일 금요일 오전 10시 맞으실까요?", None, Some(friday)),
+            ("¿Entonces el viernes 27 de diciembre a las 10:00 de la mañana, correcto?", None, Some(friday)), ("Donc le vendredi 27 décembre à 10 h 00, c'est bien ça ?", None, Some(friday)), ("Also Freitag, der 27. Dezember um 10:00 Uhr, richtig?", None, Some(friday)), ("Então sexta-feira, 27 de dezembro, às 10:00, certo?", None, Some(friday)),
+            ("จองวันศุกร์ที่ 27 ธันวาคม 10 โมงเช้า ใช่ไหมคะ", None, Some(friday)), ("Dạ, vậy là thứ sáu ngày 27 tháng 12, lúc 10 giờ sáng đúng không ạ?", None, Some(friday)), ("Jadi hari Jumat tanggal 27 Desember jam 10 pagi, betul?", None, Some(friday)), ("يعني يوم الجمعة 27 ديسمبر الساعة 10 الصبح، صح؟", None, Some(friday)),
+            ("Friday at ten", None, Some(friday)), ("禮拜五十點半", None, Some(friday)), ("the 27th", None, Some(friday)), ("tomorrow at ten", None, Some(date(2030, 12, 25))), ("今天先跟你說，禮拜五下午三點", None, Some(friday)),
+            // Another Friday.
+            ("Friday, January 10 at 10 a.m.", None, Some(january)), ("el viernes 10 de enero a las 10", None, Some(january)), ("1月10號禮拜五", None, Some(january)), ("Friday, January 10 at 10 a.m.", Some(friday), Some(january)), ("Friday at ten", Some(january), Some(january)), ("下禮拜五", Some(date(2031, 1, 3)), Some(date(2031, 1, 3))),
+            // It is not clear which, or there is none.
+            ("下禮拜五", None, None), ("el viernes 10", None, None), ("禮拜五或禮拜六", None, None), ("Friday or tomorrow", None, None), ("明天禮拜五", None, None), ("next week", None, None), ("我明天要問我先生", None, None), ("at ten", None, None),
+        ] {
+            let known: Vec<NaiveDate> = known.into_iter().collect();
+            let got = date_in(said, today, &known);
+            if got != day {
+                wrong.push(format!("{said}: {got:?} {:?} {:?}", dates_named(said), mentions(said)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!((as_said(friday, today), as_said(date(2030, 12, 25), today)), ("Friday".to_string(), "tomorrow".to_string()));
+    }
+
+    #[test]
+    fn a_wish_to_book_today_is_for_no_day() {
+        let today = date(2026, 12, 29);
+        for said in ["我今天想約個位子", "今日は席を予約したいのですが", "I'd like to book a table today", "오늘 예약하고 싶은데요", "hoy quiero reservar una mesa", "je voudrais réserver une table aujourd'hui", "ich möchte heute einen Tisch reservieren", "hoje eu queria marcar um horário", "วันนี้อยากจองโต๊ะ", "hôm nay tôi muốn đặt bàn", "hari ini saya mau pesan meja", "النهارده عايز أحجز طاولة"] {
+            assert_eq!(day_in(said, today), Said::Nothing, "{said}: {:?}", mentions(said));
+        }
+        for said in ["我想約今天", "我今天晚上想約個位子", "我今天想約個位子，晚上七點", "今天可以約嗎", "今日の予約をしたい", "I'd like to book today", "I'd like to book a table for today", "I'd like to book a table today, in the evening", "오늘로 예약하고 싶어요", "quiero reservar una mesa para hoy", "ich möchte heute Abend einen Tisch reservieren"] {
+            assert_eq!(day_in(said, today), Said::Counted(0, today), "{said}: {:?}", mentions(said));
         }
     }
 

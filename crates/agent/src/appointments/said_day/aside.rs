@@ -26,6 +26,9 @@ pub(super) enum Of {
     Unclear,
     /// The same, and it may be a second choice: "or some time today".
     Either,
+    /// They want to book, today: "I'd like to book a table today" does not say for when.
+    /// True: there is an hour or a part of the day elsewhere in what they said.
+    Wish(bool),
     /// Their calling, or their thanks.
     Else,
 }
@@ -114,6 +117,42 @@ const AFTER_GLUED: &[&str] = &[
     "呢", "可以嗎", "可不可以", "行嗎", "行不行", "好嗎", "好不好", "好了", "方便", "有空", "有位", "有沒有", "比較", "還有", "約", "訂", "預約", "過去", "過來", "能不能", "也可以", "都可以", "可以", "にして", "にし", "に変", "に予約", "に行", "に伺", "でお願い", "で予約", "でも", "の予約", "はどう", "はいかが", "は空", "は大丈夫", "は可能", "は行け", "はいけ", "なら", "がいい", "が良",
     "大丈夫", "空い", "空き", "行き", "行け", "伺", "予約", "로", "은어때", "은어떠", "은되", "은가능", "은괜찮", "이좋", "이나", "어때", "어떠", "되", "돼", "될", "가능", "괜찮", "예약", "갈", "자리", "시간", "ได้", "ดีกว่า", "ว่าง", "สะดวก", "แทน", "จอง", "มีคิว", "มีที่", "มีโต๊ะ",
 ];
+
+/// "I'd like to book": to want, to book, and to make what is booked.
+const WANTS: &[&str] = &[
+    "want to", "wanted to", "wanna", "like to", "love to", "looking to", "need to", "hoping to", "trying to", "quiero", "queremos", "quisiera", "quería", "querría", "necesito", "gustaría", "voudrais", "voudrait", "aimerais", "souhaite", "souhaiterais", "veux", "voulais", "möchte", "möchten", "wollte", "ich will", "will ich", "würde gern", "würde gerne",
+    "quero", "queria", "gostaria", "preciso", "muốn", "cần đặt", "mau", "ingin", "pengen", "perlu", "أريد", "اريد", "عايز", "عايزة", "عاوز", "عاوزة", "أود", "بدي", "أبغى", "حاب",
+];
+const TO_BOOK: &[&str] = &["book*", "reserv*", "buch*", "marcar", "agendar", "đặt", "hẹn", "pesan", "booking", "أحجز", "احجز", "نحجز", "حجز"];
+const TO_MAKE: &[&str] = &["make", "arrange", "schedule", "set up", "pedir", "sacar", "hacer", "prendre", "faire", "machen", "vereinbaren", "ausmachen", "fazer", "buat", "bikin", "أعمل", "اعمل", "آخذ", "اخد"];
+const BOOKED: &[&str] = &[
+    "appointment*", "table", "slot", "cita", "citas", "mesa", "hora", "turno", "rendez*", "rdv", "termin", "tisch", "consulta", "horário", "vaga", "lịch", "lịch hẹn", "bàn", "janji", "jadwal", "meja", "tempat", "موعد", "ميعاد", "طاولة", "حجز",
+];
+/// The day itself, no part of it.
+const TODAY: &[&str] = &["today", "hoy", "aujourd'hui", "heute", "hoje", "hôm nay", "hari ini", "اليوم", "النهارده"];
+/// Beside that it is the day they want: a part of it, or whether there is room.
+const PARTS: &[&str] = &[
+    "morning", "noon", "midday", "afternoon", "evening", "night", "tonight", "lunch", "dinner", "breakfast", "brunch", "later", "manana", "mediodía", "tarde", "noche", "cena", "cenar", "almuerzo", "comer", "matin", "midi", "soir", "déjeuner", "dîner", "vormittag", "mittag", "nachmittag", "abend", "nacht", "früh", "mittagessen", "abendessen", "noch",
+    "manhã", "noite", "almoço", "jantar", "ainda", "buổi", "trưa", "chiều", "tối nay", "pagi", "siang", "sore", "malam", "الصبح", "الصباح", "الظهر", "العصر", "المغرب", "المساء", "المسا", "الليل", "بالليل",
+];
+const ROOM: &[&str] = &[
+    "possible", "available", "free", "any time", "anytime", "what time", "posible", "libre", "puede", "cualquier hora", "qué hora", "disponible", "dispo", "quelle heure", "geht", "frei", "uhrzeit", "possível", "disponível", "que horas", "được", "còn", "trống", "mấy giờ", "bisa", "kosong", "berapa", "ممكن", "متاح", "فاضي", "فاضية", "ينفع", "كام",
+];
+
+const WANTS_GLUED: &[&str] = &["想要", "想", "要", "需要", "打算", "希望", "อยากจะ", "อยาก", "ต้องการ", "จะ"];
+const TO_BOOK_GLUED: &[&str] = &["預約", "預訂", "預定", "約", "訂", "定位", "掛號", "จอง", "นัด"];
+/// Between the day, the wanting and the booking.
+const WANTS_BETWEEN_GLUED: &[&str] = &["我們", "我", "是", "就", "也", "還", "先", "再", "來", "主要", "只", "跟你們", "跟您", "跟你", "向你們", "麻煩你們", "請你們", "幫", "ผม", "ดิฉัน", "ฉัน", "หนู", "ก็", "มา", "เลย"];
+/// The booking first, as Japanese and Korean have it, and the wanting.
+const BOOKED_GLUED: &[&str] = &["予約", "席", "예약", "자리"];
+const WANTS_AFTER_GLUED: &[&str] = &["したい", "したく", "とりたい", "取りたい", "入れたい", "しようと", "하고싶", "하고자", "하려", "잡고싶", "잡으려"];
+/// "今日の予約": the booking is one for today.
+const FOR_IT_GLUED: &[&str] = &["の", "に", "で", "로", "으로", "에", "的"];
+const TODAY_GLUED: &[&str] = &["今天", "今日", "本日", "오늘", "วันนี้"];
+const PARTS_GLUED: &[&str] = &[
+    "早上", "上午", "中午", "下午", "晚上", "傍晚", "晚餐", "午餐", "早餐", "宵夜", "午前", "午後", "朝", "昼", "夕方", "夜", "晩", "ランチ", "ディナー", "오전", "오후", "아침", "점심", "저녁", "밤", "เช้า", "สาย", "บ่าย", "เย็น", "ค่ำ", "เที่ยง", "คืนนี้",
+];
+const ROOM_GLUED: &[&str] = &["幾點", "隨時", "可以", "行嗎", "好嗎", "還有", "有空", "有位", "有沒有", "空い", "空き", "何時", "いつでも", "大丈夫", "でき", "行き", "行っ", "伺", "되나", "돼", "될까", "가능", "몇시", "아무때", "ว่าง", "ไหม", "มั้ย", "กี่โมง"];
 
 /// Of languages none of this knows a word of.
 const NOT_KNOWN: &[&str] = &[
@@ -255,6 +294,92 @@ static GLUED: LazyLock<GluedWords> = LazyLock::new(|| GluedWords {
     goal_after: Glued::new(GOAL_AFTER_GLUED),
 });
 
+struct Wishes {
+    wants: Phrases,
+    to_book: Phrases,
+    to_make: Phrases,
+    booked: Phrases,
+    today: Phrases,
+    parts: Phrases,
+    room: Phrases,
+    wants_glued: Glued,
+    to_book_glued: Glued,
+    between_glued: Glued,
+    booked_glued: Glued,
+    wants_after_glued: Glued,
+    for_it_glued: Glued,
+    today_glued: Glued,
+    parts_glued: Glued,
+    room_glued: Glued,
+}
+
+static WISHES: LazyLock<Wishes> = LazyLock::new(|| Wishes {
+    wants: Phrases::new(WANTS),
+    to_book: Phrases::new(TO_BOOK),
+    to_make: Phrases::new(TO_MAKE),
+    booked: Phrases::new(BOOKED),
+    today: Phrases::new(TODAY),
+    parts: Phrases::new(PARTS),
+    room: Phrases::new(ROOM),
+    wants_glued: Glued::new(WANTS_GLUED),
+    to_book_glued: Glued::new(TO_BOOK_GLUED),
+    between_glued: Glued::new(WANTS_BETWEEN_GLUED),
+    booked_glued: Glued::new(BOOKED_GLUED),
+    wants_after_glued: Glued::new(WANTS_AFTER_GLUED),
+    for_it_glued: Glued::new(FOR_IT_GLUED),
+    today_glued: Glued::new(TODAY_GLUED),
+    parts_glued: Glued::new(PARTS_GLUED),
+    room_glued: Glued::new(ROOM_GLUED),
+});
+
+/// "I'd like to book a table today", and no word of when: that is when they ask. "Book it
+/// for today" and "I'd like to book today" name the day. `next`: what follows, for "today,
+/// I'd like to book".
+pub(super) fn wants_to_book(list: &[&str], from: usize, to: usize, next: &str) -> bool {
+    let (words, w) = (&*WORDS, &*WISHES);
+    let (before, after) = (&list[..from], &list[to..]);
+    if w.today.starts(&list[from..to]) != Some(to - from) || (words.before.ends(before).is_some() && w.booked.ends(before).is_none()) {
+        return false;
+    }
+    let mut said: Vec<&str> = list.to_vec();
+    if words.fill.cut(before).is_empty() && words.fill.cut(after).is_empty() {
+        said.extend(next.split_whitespace());
+    }
+    // "Good morning" stands before both.
+    let Some(want) = (0..said.len()).find(|i| w.wants.starts(&said[*i..]).is_some()) else {
+        return false;
+    };
+    let said = &said[want.min(from)..];
+    (w.to_book.within(said) || (w.to_make.within(said) && w.booked.within(said))) && !w.parts.within(said) && !w.room.within(said)
+}
+
+/// The same in a script without spaces, `today` between `before` and `after`.
+pub(super) fn wants_to_book_glued(before: &str, today: &str, after: &str, next: &str) -> bool {
+    let (words, w) = (&*GLUED, &*WISHES);
+    if !w.today_glued.starts(today).is_some_and(|rest| rest.is_empty()) || words.before.ends(before).is_some() || w.for_it_glued.starts(after).is_some() {
+        return false;
+    }
+    let said = if ["", "は", "은", "는"].contains(&after) { format!("{after}{next}") } else { after.to_string() };
+    if w.parts_glued.within(&said) || w.room_glued.within(&said) {
+        return false;
+    }
+    let past = |mut rest: &str| {
+        while let Some(next) = w.between_glued.starts(rest) {
+            rest = next;
+        }
+        rest.len()
+    };
+    let from = |len: usize| &said[said.len() - len..];
+    let wants_first = w.wants_glued.starts(from(past(&said))).is_some_and(|rest| w.to_book_glued.starts(from(past(rest))).is_some());
+    let booked = w.booked_glued.0.iter().filter_map(|b| said.find(b.as_str())).min();
+    wants_first || booked.is_some_and(|at| w.wants_after_glued.within(&said[at..]))
+}
+
+/// A part of the day is named.
+pub(super) fn has_part(clause: &str) -> bool {
+    WISHES.parts.within(&fold_spaced(clause).split_whitespace().collect::<Vec<_>>()) || WISHES.parts_glued.within(&fold_compact(clause))
+}
+
 /// "At ten", "in the morning": a word of an hour or of a part of the day.
 fn of_the_clock(word: &str) -> bool {
     let day = NaiveDate::from_ymd_opt(2030, 1, 7).unwrap_or_default().and_time(NaiveTime::MIN);
@@ -262,7 +387,7 @@ fn of_the_clock(word: &str) -> bool {
 }
 
 /// An hour is named, not asked for.
-pub(super) fn has_hour(clause: &str) -> bool {
+pub(in crate::appointments) fn has_hour(clause: &str) -> bool {
     let (spaced, compact) = (fold_spaced(clause), fold_compact(clause));
     let list: Vec<&str> = spaced.split_whitespace().collect();
     let beside = |word: &str, before: bool, no: &[&str]| {

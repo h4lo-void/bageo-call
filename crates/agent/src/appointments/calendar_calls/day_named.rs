@@ -563,3 +563,167 @@ async fn of_two_days_they_compare_neither_is_taken() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// "I'd like to book a table today", and then only an hour: today is when they ask.
+#[tokio::test]
+async fn wanting_to_book_today_is_not_wanting_today() {
+    let mut wrong = Vec::new();
+    for (first, then) in [
+        ("你好，我今天想約個位子。", "早上十點可以嗎？"), ("你好，我今天想约个位子。", "早上十点可以吗？"), ("我今天要預約剪頭髮。", "十點有空嗎？"), ("今天，我想訂個位子。", "早上十點可以嗎？"), ("今日は席を予約したいのですが。", "午前10時は空いていますか。"), ("今日、予約をお願いしたいんですけど。", "午前10時は空いていますか。"),
+        ("Hi, I'd like to book a table today.", "Ten in the morning?"), ("Good morning, today I'm looking to make a reservation.", "Ten in the morning?"), ("안녕하세요, 오늘 자리를 예약하고 싶은데요.", "오전 10시 돼요?"), ("오늘 예약 좀 하려고요.", "오전 10시 돼요?"), ("Hola, hoy quiero reservar una mesa.", "¿A las diez de la mañana?"),
+        ("Hola, quería pedir una cita hoy.", "¿A las diez de la mañana?"), ("Bonjour, je voudrais réserver une table aujourd'hui.", "À dix heures ?"), ("Aujourd'hui j'aimerais prendre rendez-vous.", "À dix heures ?"), ("Guten Morgen, ich möchte heute einen Tisch reservieren.", "Um zehn Uhr?"), ("Oi, hoje eu queria marcar um horário.", "Às dez da manhã?"),
+        ("สวัสดีครับ วันนี้อยากจองโต๊ะครับ", "10 โมงได้ไหมครับ"), ("Chào em, hôm nay anh muốn đặt bàn.", "10 giờ sáng được không?"), ("Halo, hari ini saya mau pesan meja.", "Jam 10 pagi bisa?"), ("مرحبا، النهارده عايز أحجز طاولة", "الساعة 10 الصبح ينفع؟"),
+    ] {
+        let c = Call::at(NOW).await;
+        c.caller(first);
+        c.ai("...");
+        c.caller(then);
+        // Today it may be as well.
+        for (start, told) in [("2030-12-25T10:00", "tomorrow"), ("2030-12-25T10:00", "other"), ("2030-12-24T10:00", "today")] {
+            let v = c.runs(CHECK, json!({ "start": start, "day_said": told })).await;
+            if v["free"] != true {
+                wrong.push(format!("{first} {start} {told}: {v}"));
+            }
+        }
+    }
+    // The day they want is there beside it.
+    for said in ["我今天想約個位子，明天早上十點。", "我今天想約明天的位子。", "I'd like to book a table today, for tomorrow at ten.", "Hoy quiero reservar una mesa para mañana.", "今日は明日の10時に席を予約したいんです。", "오늘 예약하고 싶은데 내일로요."] {
+        let c = Call::at(NOW).await;
+        c.caller(said);
+        let v = c.runs(CHECK, json!({ "start": "2030-12-24T10:00", "day_said": "today" })).await;
+        if !is_sent_back(&v, "2030-12-25") {
+            wrong.push(format!("{said}: {v}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "I'd like to book for today", "is there a table today?": that is the day they want.
+#[tokio::test]
+async fn booking_for_today_is_wanting_today() {
+    let mut wrong = Vec::new();
+    for said in [
+        "我想約今天。", "今天還有位子嗎？", "今天可以約嗎？", "我今天下午想約個位子。", "今晚想訂位。", "我今天想約個位子，早上十點。", "今天想約幾點都可以。", "我想约今天。", "今天还有位子吗？", "今日の予約をしたいのですが。", "今日は空いていますか。", "今日の午後に予約したいです。", "I'd like to book for today.", "Do you have a table today?",
+        "I'd like to book a table this evening, today.", "I'd like to book a table today at ten.", "오늘로 예약하고 싶어요.", "오늘 자리 있나요?", "Quiero reservar para hoy.", "¿Tienen mesa hoy?", "Hoy por la tarde quiero reservar una mesa.", "Je voudrais réserver pour aujourd'hui.", "Vous avez une table aujourd'hui ?", "Ich möchte für heute reservieren.",
+        "Haben Sie heute noch einen Tisch frei?", "Ich möchte heute Nachmittag einen Tisch reservieren.", "Quero reservar para hoje.", "Tem mesa hoje?", "อยากจองวันนี้ครับ", "วันนี้มีโต๊ะว่างไหมครับ", "Tôi muốn đặt cho hôm nay.", "Hôm nay còn bàn không?", "Saya mau pesan untuk hari ini.", "Hari ini ada meja kosong?", "عايز أحجز ليوم النهارده", "في طاولة فاضية النهارده؟",
+    ] {
+        let c = Call::at(NOW).await;
+        c.caller(said);
+        c.ai("...");
+        c.caller("OK");
+        for told in ["tomorrow", "other"] {
+            let v = c.runs(CHECK, json!({ "start": "2030-12-25T10:00", "day_said": told })).await;
+            if !is_sent_back(&v, "2030-12-24") {
+                wrong.push(format!("{said} {told}: {v}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// In the languages of [`FRIDAY`]: another hour on that day, and their family they will
+/// tell tomorrow.
+const TELLS_THEM_TOMORROW: [&str; 13] = [
+    "那天下午兩點可以的話，我明天再跟家裡說一聲就好。", "那天下午两点可以的话，我明天再跟家里说一声就好。", "その日の午後2時が大丈夫なら、明日家族に伝えておきます。", "If two in the afternoon works that day, I'll just tell my family tomorrow.", "그날 오후 2시가 되면 내일 가족한테 말해 둘게요.",
+    "Si ese día a las dos de la tarde se puede, mañana se lo digo a mi familia.", "Si 14 heures est possible ce jour-là, je le dirai à ma famille demain.", "Wenn es an dem Tag um 14 Uhr geht, sage ich morgen nur meiner Familie Bescheid.", "Se der às duas da tarde nesse dia, amanhã eu aviso a minha família.",
+    "ถ้าวันนั้นบ่ายสองได้ พรุ่งนี้ผมบอกที่บ้านเองครับ", "Nếu hôm đó 2 giờ chiều được thì ngày mai tôi báo gia đình thôi.", "Kalau hari itu jam 2 siang bisa, besok saya bilang ke keluarga saja.", "لو اليوم ده الساعة 2 ينفع، بكرة هقول لأهلي",
+];
+
+/// Friday is settled, and the model takes the tomorrow of something else for the day.
+#[tokio::test]
+async fn once_a_day_is_settled_one_of_something_else_is_sent_back_to_it() {
+    let mut wrong = Vec::new();
+    let mut see = |what: String, v: Value| {
+        if !is_sent_back(&v, "2030-12-27") || !v["hint"].as_str().unwrap_or_default().contains("The caller said Friday") {
+            wrong.push(format!("{what}: {v}"));
+        }
+    };
+    for (n, later) in TELLS_THEM_TOMORROW.into_iter().enumerate() {
+        for looked in [true, false] {
+            let c = settled_on_friday(n, looked).await;
+            c.ai("...");
+            c.caller(later);
+            for told in ["tomorrow", "other"] {
+                let v = c.runs(CHECK, json!({ "start": "2030-12-25T14:00", "day_said": told })).await;
+                see(format!("{later} {looked} {told}"), v);
+            }
+            for told in ["tomorrow", "other"] {
+                let v = c.runs(CHECK, json!({ "start": "2030-12-27T14:00", "day_said": told })).await;
+                if v["free"] != true {
+                    see(format!("{later} {looked} {told}, Friday"), v);
+                }
+            }
+        }
+    }
+    // Without a stop, with the weekday said again, today, and a call they will make.
+    for (later, sent, told) in [
+        ("那天下午兩點可以的話我明天再跟家裡說一聲就好", "2030-12-25T14:00", "tomorrow"), ("禮拜五下午兩點可以的話，我明天再跟家裡說一聲就好。", "2030-12-25T14:00", "tomorrow"), ("If Friday at two works, I'll just tell my family tomorrow.", "2030-12-25T14:00", "tomorrow"), ("那天下午兩點可以的話，我今天先跟家裡說一聲。", "2030-12-24T14:00", "today"),
+        ("Two on that day is fine as well, I'll let my wife know today.", "2030-12-24T14:00", "today"), ("那天下午兩點可以的話，我明天再打給你。", "2030-12-25T14:00", "tomorrow"), ("If two works that day, I'll call you again tomorrow.", "2030-12-25T14:00", "tomorrow"),
+    ] {
+        let c = settled_on_friday(0, true).await;
+        c.ai("...");
+        c.caller(later);
+        see(later.into(), c.runs(CHECK, json!({ "start": sent, "day_said": told })).await);
+
+        let c = Call::at(NOW).await;
+        c.caller(FRIDAY[0].0);
+        c.checks("2030-12-27T10:00").await;
+        c.ai("...");
+        c.caller(later);
+        see(format!("{later} (only looked up)"), c.runs(CHECK, json!({ "start": sent, "day_said": told })).await);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    // Tomorrow is settled, and today is for something else.
+    let c = Call::at(NOW).await;
+    c.caller("明天早上十點可以嗎？");
+    assert_eq!(c.checks("2030-12-25T10:00").await["free"], true);
+    c.ai("可以的。");
+    c.caller("好，那我今天先跟家裡說一聲。");
+    let v = c.runs(CHECK, json!({ "start": "2030-12-24T10:00", "day_said": "today" })).await;
+    assert!(is_sent_back(&v, "2030-12-25"), "{v}");
+}
+
+/// They do go over to that day: by their own word for it, by the AI's question, or
+/// because the settled one is not to be had.
+#[tokio::test]
+async fn and_gone_over_to_that_day_it_is_taken() {
+    let mut wrong = Vec::new();
+    for (said, start, told) in [
+        ("還是改明天好了", "2030-12-25T14:00", "tomorrow"), ("那今天三點可以嗎", "2030-12-24T14:00", "today"), ("Actually, could we make it tomorrow?", "2030-12-25T14:00", "tomorrow"), ("Can I come today instead?", "2030-12-24T14:00", "today"), ("やっぱり明日にしてください。", "2030-12-25T14:00", "tomorrow"), ("그럼 오늘 2시 돼요?", "2030-12-24T14:00", "today"),
+        ("Mejor mañana a las dos.", "2030-12-25T14:00", "tomorrow"), ("Plutôt aujourd'hui à 14 heures.", "2030-12-24T14:00", "today"), ("Dann lieber morgen.", "2030-12-25T14:00", "tomorrow"), ("Melhor amanhã.", "2030-12-25T14:00", "tomorrow"), ("เปลี่ยนเป็นพรุ่งนี้ได้ไหม", "2030-12-25T14:00", "tomorrow"), ("Đổi sang ngày mai được không?", "2030-12-25T14:00", "tomorrow"),
+        ("Pindah ke besok saja.", "2030-12-25T14:00", "tomorrow"), ("خليها بكرة", "2030-12-25T14:00", "tomorrow"), ("禮拜五不行了，改明天下午兩點。", "2030-12-25T14:00", "tomorrow"),
+        ("禮拜五我臨時有事，明天我休假。", "2030-12-25T14:00", "tomorrow"), ("星期五突然要加班，明天比較有時間。", "2030-12-25T14:00", "tomorrow"), ("I'm free tomorrow, how about two?", "2030-12-25T14:00", "tomorrow"), ("Friday doesn't work after all, I could come tomorrow.", "2030-12-25T14:00", "tomorrow"),
+    ] {
+        let c = settled_on_friday(0, true).await;
+        c.ai("...");
+        c.caller(said);
+        let v = c.runs(CHECK, json!({ "start": start, "day_said": told })).await;
+        if v["free"] != true {
+            wrong.push(format!("{said}: {v}"));
+        }
+    }
+    for (n, later) in TELLS_THEM_TOMORROW.into_iter().enumerate() {
+        let c = settled_on_friday(n, true).await;
+        c.ai("...");
+        c.caller(later);
+        c.ai("Would you like tomorrow at two instead?");
+        c.caller("OK");
+        let v = c.runs(CHECK, json!({ "start": "2030-12-25T14:00", "day_said": "tomorrow" })).await;
+        if v["free"] != true {
+            wrong.push(format!("{later}, asked: {v}"));
+        }
+    }
+    // Friday was full: nothing is settled.
+    let c = Call::at(NOW).await;
+    c.w.taken("2030-12-27T00:00", "2030-12-28T00:00");
+    c.caller("禮拜五早上十點有位子嗎？");
+    assert_eq!(c.checks("2030-12-27T10:00").await["free"], false);
+    c.ai("禮拜五都滿了。");
+    c.caller("我明天要帶小孩過去看診。");
+    let v = c.runs(CHECK, json!({ "start": "2030-12-25T14:00", "day_said": "tomorrow" })).await;
+    if v["free"] != true {
+        wrong.push(format!("full: {v}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
