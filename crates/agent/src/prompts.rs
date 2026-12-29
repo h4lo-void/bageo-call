@@ -4372,13 +4372,13 @@ mod tests {
     #[test]
     fn a_pass_on_is_only_for_what_was_not_answered_and_money_is_still_passed_on() {
         let marks = [
-            (Lang::En, "Pass on only if unanswered, once; no call-back promise."),
-            (Lang::Ja, "答えられなかったことだけ一度伝え、折り返しは約束しません。"),
-            (Lang::Ko, "답하지 못한 것만 한 번 전달하고, 다시 전화하겠다고 약속하지 않습니다."),
+            (Lang::En, "Say you will pass it on only for what is left unanswered, once; promise no call-back."),
+            (Lang::Ja, "相手を待たせず、答えられなかったことだけ一度「お伝えします」と言い、折り返しは約束しません。"),
+            (Lang::Ko, "상대를 기다리게 하지 않고, 답하지 못한 것만 한 번 ‘전달하겠습니다’라고 하고, 다시 전화하겠다고 약속하지 않습니다."),
             (Lang::Es, "no prometas devolver la llamada"),
-            (Lang::Fr, "pas de rappel"),
+            (Lang::Fr, "ne promets pas de rappel"),
             (Lang::De, "versprich keinen Rückruf"),
-            (Lang::Pt, "sem retorno"),
+            (Lang::Pt, "não prometa retorno"),
             (Lang::ZhTw, "不要說會回電或會聯絡"),
         ];
         for (lang, mark) in marks {

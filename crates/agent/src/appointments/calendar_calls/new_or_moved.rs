@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
+// SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
+
+//! A caller who has an appointment names a time: it is a new time of that one or
+//! one more, in whatever language they say so, and never one more by default.
+
+use super::*;
+
+struct Again {
+    w: World,
+    s: ApptSession,
+    text: Arc<StdMutex<String>>,
+}
+
+impl Again {
+    /// Someone who has an appointment at `old` rings. `may`: callers may change theirs.
+    async fn rings(old: &str, accept: &str, may: bool) -> Self {
+        let w = world("rw").await;
+        w.had("direct", old, "Alex").await;
+        Self::with(w, accept, may).await
+    }
+
+    async fn with(w: World, accept: &str, may: bool) -> Self {
+        let mut rt = settings(accept);
+        rt.shop_mode = false;
+        rt.appointment_caller_changes = may;
+        rt.appointment_cancel_notice_minutes = 120;
+        let s = w.call_with(&rt, CALLER).await;
+        let text: Arc<StdMutex<String>> = Arc::default();
+        s.book.follow(text.clone());
+        let call = Self { w, s, text };
+        call.ai("Hello?");
+        call
+    }
+
+    /// The call is on the day and at the hour of `at`.
+    fn on_the_clock(&self, at: &str) {
+        let local = parse_local(at).unwrap().and_local_timezone(chrono::Local).unwrap();
+        *self.s.clock.lock().unwrap() = Some(local.to_utc());
+        self.s.book.book().began = parse_local(at);
+    }
+
+    fn ai(&self, line: &str) {
+        self.text.lock().unwrap().push_str(&format!("\n接聽：{line}"));
+        self.s.book.book().talk.ai += 1;
+    }
+
+    fn caller(&self, line: &str) {
+        self.text.lock().unwrap().push_str(&format!("\n對方：{line}"));
+        let talk = {
+            let mut b = self.s.book.book();
+            b.talk.ai_at_caller = b.talk.ai;
+            b.talk.caller += 1;
+            b.talk
+        };
+        self.s.book.heard(line, &talk);
+    }
+
+    /// The AI asks `at` back in full, and they say yes.
+    fn agrees_to(&self, at: &str) {
+        self.ai(&format!("請問是要約{}嗎？", say_stamp(at, Lang::ZhTw)));
+        self.caller("對，沒錯。");
+    }
+
+    /// Times set or noted on the call that are no new time of the one they have.
+    fn one_more(&self) -> Vec<String> {
+        self.s.book.outcomes().into_iter().filter(|a| a.change_from.is_empty()).map(|a| a.start).collect()
+    }
+
+    /// (new time, the one it is a new time of)
+    fn moves(&self) -> Vec<(String, String)> {
+        self.s.book.outcomes().into_iter().filter(|a| !a.change_from.is_empty()).map(|a| (a.start, a.change_from)).collect()
+    }
+}
+
+fn tell(v: &Value) -> String {
+    ["tell_caller", "hint"].iter().filter_map(|k| v[*k].as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// A simulated Japanese call, function by function: the appointment is in half an
+/// hour, they want it two hours later, and the model only looked times up and set
+/// one. It was told a free time, took that for theirs and made a second one.
+#[tokio::test]
+async fn asked_two_hours_later_it_is_moved_and_not_made_twice() {
+    let (old, wrong, new) = (on(3, 10), on(3, 11), on(3, 12));
+    let c = Again::rings(&old, "hold", true).await;
+    c.on_the_clock(&old.replace("T10:00", "T09:30"));
+    c.caller("もしもし。アレックス・チェンです。今日のこれからの予約なんですけど。2時間後ろにずらすことってできますか?");
+    let v = check(&c.s, json!({ "start": wrong })).await;
+    assert!(tell(&v).contains(MANAGE) && tell(&v).contains("never take it for the time of that one"), "{v}");
+    c.ai(&format!("お待たせいたしました。{}ということでよろしいでしょうか。", say_stamp(&wrong, Lang::Ja)));
+    c.caller("そうです、それです。それを2時間後ろにずらして。12時からお願いできませんでしょうか。");
+    check(&c.s, json!({ "start": new })).await;
+    c.ai(&format!("それでは、{}に変更ということでよろしいでしょうか?", say_stamp(&new, Lang::Ja)));
+    c.caller("はい、それでお願いします。");
+    let v = propose(&c.s, &new, YES()).await;
+    assert_eq!((v["status"].as_str(), &v["moved"], v["unchanged"].as_str()), (Some("pending_owner_confirmation"), &json!(false), Some(old.as_str())), "{v}");
+    assert!(tell(&v).contains("past the deadline") && tell(&v).contains("2 hours"), "{v}");
+    assert_eq!((c.one_more(), c.moves()), (vec![], vec![(new, old.clone())]));
+    assert_eq!(c.w.events(), vec![old], "the one they have stands");
+}
+
+/// Ways to ask for another time that no list of words has, in several languages.
+const UNLISTED: [&str; 8] = [
+    "Posso posticipare l'appuntamento di due ore?",
+    "ขอขยับนัดไปอีกสองชั่วโมงได้ไหมครับ",
+    "Można tę wizytę zrobić dwie godziny później?",
+    "Kan ik twee uur later komen dan we hadden gezegd?",
+    "क्या मैं दो घंटे बाद आ सकता हूँ?",
+    "我那個可以往後挪兩個鐘頭嗎",
+    "Could I come two hours later than we said?",
+    "Naweza kuja saa mbili baadaye?",
+];
+
+/// The words alone say nothing here, so the model, which understands them, has to
+/// say what the time is for before anything is set.
+#[tokio::test]
+async fn in_any_language_the_model_says_which_before_anything_is_set() {
+    let (old, new) = (on(3, 10), on(3, 12));
+    for accept in ["hold", "direct"] {
+        for said in UNLISTED {
+            let name = format!("{accept} {said}");
+            let c = Again::rings(&old, accept, true).await;
+            c.caller(said);
+            assert!(tell(&check(&c.s, json!({ "start": new })).await).contains(MANAGE), "{name}");
+            c.ai("...");
+            c.caller("OK");
+            let v = propose(&c.s, &new, YES()).await;
+            assert_eq!(v["error"], "new_or_moved", "{name}: {v}");
+            assert!(tell(&v).contains(MANAGE) && tell(&v).contains("moves_earlier = false") && !tell(&v).contains('{'), "{name}: {v}");
+            assert!(!v.to_string().contains(&old) && !v.to_string().contains("Alex"), "{name}: nothing of theirs is told: {v}");
+            assert!(c.s.book.outcomes().is_empty() && c.w.events() == vec![old.clone()], "{name}");
+
+            // It goes on either way, and there is one appointment.
+            let v = if accept == "hold" {
+                propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": true })).await
+            } else {
+                changes::manage(&c.s, "reschedule", json!({ "new_start": new })).await
+            };
+            assert_eq!(v["unchanged"].as_str(), Some(old.as_str()), "{name}: {v}");
+            assert_eq!((c.one_more(), c.moves()), (vec![], vec![(new.clone(), old.clone())]), "{name}");
+        }
+    }
+}
+
+/// A model that never says it: the caller is asked once, and nothing is booked.
+#[tokio::test]
+async fn left_unsaid_the_caller_is_asked() {
+    let (old, new) = (on(3, 10), on(3, 12));
+    let c = Again::rings(&old, "direct", true).await;
+    c.caller("Kan ik twee uur later komen dan we hadden gezegd?");
+    check(&c.s, json!({ "start": new })).await;
+    c.ai("...");
+    c.caller("OK");
+    assert_eq!(propose(&c.s, &new, YES()).await["error"], "new_or_moved");
+    let v = propose(&c.s, &new, YES()).await;
+    assert!(v["ask_first"] == true && tell(&v).contains("whether this is a new time for that or one more"), "{v}");
+    assert_eq!(c.w.events(), vec![old]);
+}
+
+/// Gone before it was settled: the owner reads that they have one already.
+#[tokio::test]
+async fn gone_before_it_is_said_the_owner_is_told_of_both() {
+    let (old, new) = (on(3, 10), on(3, 12));
+    let c = Again::rings(&old, "hold", true).await;
+    c.caller("Posso posticipare l'appuntamento di due ore?");
+    check(&c.s, json!({ "start": new })).await;
+    c.ai(&format!("{}?", say_stamp(&new, Lang::En)));
+    c.caller(&format!("OK, {}", say_stamp(&new, Lang::En)));
+    assert_eq!(propose(&c.s, &new, YES()).await["error"], "new_or_moved");
+    c.s.book.keep_left_open("").await;
+    let left = c.s.book.outcomes();
+    assert!(left.iter().all(|a| a.beside == vec![old.clone()] || a.change_from == old), "{left:?}");
+}
+
+/// One more is one more: said by the caller in so many words, or by the model.
+#[tokio::test]
+async fn one_more_beside_theirs_is_still_booked() {
+    let (old, new) = (on(3, 10), on(4, 13));
+    for (said, told) in [
+        ("再幫我約一個，下午一點", None),
+        ("I'd like another appointment, one more for my wife", None),
+        ("もう一件予約したいのですが", None),
+        ("Vorrei prenotare anche per mia moglie", Some(false)),
+        ("อยากจองให้ภรรยาด้วยครับ", Some(false)),
+        ("想約下午一點", Some(false)),
+    ] {
+        for may in [true, false] {
+            let name = format!("may={may} {said}");
+            let c = Again::rings(&old, "direct", may).await;
+            c.caller(said);
+            let v = check(&c.s, json!({ "start": new, "moves_earlier": told })).await;
+            assert_eq!((&v["free"], tell(&v).contains("looked up as a new time only")), (&json!(true), false), "{name}: {v}");
+            c.agrees_to(&new);
+            let v = propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": told })).await;
+            assert_eq!(v["status"], "booked", "{name}: {v}");
+            let mut there = c.w.events();
+            there.sort();
+            assert_eq!(there, vec![old.clone(), new.clone()], "{name}");
+        }
+    }
+}
+
+/// A caller who has none hears nothing of all this, and one just set on the call is
+/// changed as before.
+#[tokio::test]
+async fn without_one_from_before_a_time_is_set_and_changed_as_ever() {
+    let (first, then) = (on(3, 10), on(3, 12));
+    for may in [true, false] {
+        let c = Again::with(world("rw").await, "direct", may).await;
+        c.caller("Posso venire?");
+        assert!(!tell(&check(&c.s, json!({ "start": first })).await).contains("before this call"));
+        c.agrees_to(&first);
+        assert_eq!(propose(&c.s, &first, YES()).await["status"], "booked");
+    }
+    // The same with one from before: this call's own is the one that moves.
+    let c = Again::rings(&on(5, 10), "direct", true).await;
+    c.caller("I'd like another appointment");
+    check(&c.s, json!({ "start": first })).await;
+    c.agrees_to(&first);
+    assert_eq!(propose(&c.s, &first, json!({ "confirmed_by_caller": true, "moves_earlier": false })).await["status"], "booked");
+    c.ai("Booked.");
+    c.caller("Sorry, I meant twelve instead");
+    check(&c.s, json!({ "start": then })).await;
+    c.agrees_to(&then);
+    let v = propose(&c.s, &then, YES()).await;
+    assert_eq!(v["status"], "booked", "{v}");
+    let mut there = c.w.events();
+    there.sort();
+    assert_eq!(there, vec![then, on(5, 10)]);
+}
+
+/// Where callers may not change theirs, the new time is no second appointment
+/// either: they hear that this call cannot do it, and the owner what they want.
+#[tokio::test]
+async fn where_theirs_may_not_be_changed_no_second_one_is_made() {
+    let (old, new) = (on(3, 10), on(3, 12));
+    for (said, told, sent_back) in [
+        ("我的預約想改時間", None, false),
+        ("予約を2時間後ろにずらすことってできますか", None, false),
+        ("Posso posticipare l'appuntamento di due ore?", Some(true), false),
+        ("ขอขยับนัดไปอีกสองชั่วโมงได้ไหมครับ", None, true),
+        // The words say one thing and the model another.
+        ("I want to reschedule my appointment", Some(false), true),
+    ] {
+        let c = Again::rings(&old, "direct", false).await;
+        assert!(!c.s.declarations(true, true).to_string().contains(MANAGE));
+        c.caller(said);
+        check(&c.s, json!({ "start": new })).await;
+        c.ai("...");
+        c.caller("OK");
+        let mut v = propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": told })).await;
+        if sent_back {
+            assert_eq!(v["error"], "new_or_moved", "{said}: {v}");
+            assert!(!tell(&v).contains(MANAGE) && !tell(&v).contains('{'), "{said}: {v}");
+            v = propose(&c.s, &new, json!({ "confirmed_by_caller": true, "moves_earlier": true })).await;
+        }
+        assert_eq!(v["error"], "not_on_this_call", "{said}: {v}");
+        assert!(tell(&v).contains("neither changed nor cancelled on this call") && !v.to_string().contains(&old) && !tell(&v).contains('{'), "{said}: {v}");
+        assert_eq!((c.w.events(), c.s.book.outcomes().len()), (vec![old.clone()], 0), "{said}");
+        c.s.book.keep_left_open("").await;
+        assert_eq!(c.one_more(), Vec::<String>::new(), "{said}: nor after the call");
+    }
+}
