@@ -5229,7 +5229,8 @@ pub(crate) fn universal_script(
     if universal::price_unknown(&b) {
         s.push_str("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and say you will pass it on.\n");
     }
-    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
+    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated. A person's name stays that name: inflect it only as the language requires, never turn it into another.\n");
+    s.push_str("The person you call for is not on this call: never ask the other side what that person would like or how many they are, and never speak of that person's yes as theirs. You have nothing to look up, so never ask them to wait while you check.\n");
     s.push('\n');
     s.push_str(&clock_block(clock, "the person you call for"));
     s.push_str(&matter_weekdays(&b, clock));
@@ -5256,8 +5257,22 @@ fn matter_weekdays(b: &universal::UniversalBrief, clock: &CallClock) -> String {
         .collect();
     dates.sort_unstable();
     dates.dedup();
+    // 10:30 was said as ten o'clock.
+    let mut times: Vec<&str> = Vec::new();
+    let task = b.outbound_context().task;
+    for w in task.split(|c: char| !(c.is_ascii_digit() || c == ':')) {
+        let w = w.trim_matches(':');
+        if chrono::NaiveTime::parse_from_str(w, "%H:%M").is_ok() && !times.contains(&w) {
+            times.push(w);
+        }
+    }
+    let times = if times.is_empty() {
+        String::new()
+    } else {
+        format!("\nTimes in the matter: {}. Say each in full, the minutes too.", times.join(", "))
+    };
     if dates.is_empty() {
-        return String::new();
+        return times;
     }
     // A date weeks ahead was called "today" to the shop, which then offered
     // today's times.
@@ -5269,7 +5284,7 @@ fn matter_weekdays(b: &universal::UniversalBrief, clock: &CallClock) -> String {
             format!("{} is a {}{mark}", d.format("%Y-%m-%d"), d.format("%A"))
         })
         .collect();
-    format!("\nDates in the matter: {}. Say each with exactly that weekday.", days.join("; "))
+    format!("\nDates in the matter: {}. Say each with exactly that weekday.{times}", days.join("; "))
 }
 
 /// The country whose habits and clock a call follows: the SIM it dials
@@ -13356,7 +13371,7 @@ mod tests {
                 for p in promises {
                     assert!(!low.contains(p), "promise {p:?} in {note}");
                 }
-                assert!(low.contains("nothing is settled yet and you have taken down their offer"), "{note}");
+                assert!(low.contains("nothing is settled yet and, only if they offered something"), "{note}");
                 assert!(low.contains("not a set or translated formula"), "{note}");
                 assert!(low.contains("thank them"), "{note}");
                 assert!(low.contains("do not promise who will reply or call back, or when"), "{note}");
@@ -13367,7 +13382,7 @@ mod tests {
             }
         }
         let leaving = leaving_instruction(false, "Alex", "Is 7:30 free?");
-        assert!(leaving.contains("say in one sentence that nothing is settled yet and you have taken down their offer (your own everyday words for this call, not a set or translated formula), then thank them and say goodbye."));
+        assert!(leaving.contains("say in one sentence that nothing is settled yet and, only if they offered something, that you have taken it down (your own everyday words for this call, not a set or translated formula), then thank them and say goodbye."));
         assert_eq!(leaving, leaving_instruction(true, "Alex", "Is 7:30 free?"));
     }
 
@@ -13829,6 +13844,9 @@ mod tests {
         assert!(s.contains("2026-12-30 is a Wednesday; 2027-01-04 is a Monday, not today; 2027-01-05 is a Tuesday, not today."), "{s}");
         assert!(s.contains("a time of day the way people there say it aloud"), "{s}");
         assert!(s.contains("Do not say goodbye while they have not answered"), "{s}");
+        assert!(s.contains("Times in the matter: 16:00. Say each in full"), "{s}");
+        assert!(s.contains("never ask them to wait while you check"), "{s}");
+        assert!(s.contains("A person's name stays that name"), "{s}");
         assert!(b.six_sentence_prompt_block("Hi").contains("never tell the other side that nothing is placed before they themselves agree"));
         assert!(s.contains("say what you call for, with its day and time"), "{s}");
         assert!(s.contains("If they cut in before you have said it, say the rest first"), "{s}");

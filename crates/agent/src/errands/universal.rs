@@ -3301,17 +3301,30 @@ fn time_rule(item: &Value, source: &str) -> Option<LimitRule> {
         (said.contains(&(hour * MILLI)) || said.contains(&(hour12 * MILLI)))
             && (minute == 0 || said.contains(&(i128::from(minute) * MILLI)) || (minute == 30 && source.contains('半')))
     };
-    if let Some(start) = parse_local(&local) {
-        if !grounded(start.time()) || (!window_end.is_empty() && !parse_local(&window_end).is_some_and(|end| end >= start && grounded(end.time()))) {
+    // An end the words do not say is left out, and the start alone is the
+    // time: "15:30, one hour" comes back with an end of 16:30, and refusing
+    // the whole rule had every offer of 15:30 told to the owner as another
+    // time.
+    let end_said = if let Some(start) = parse_local(&local) {
+        if !grounded(start.time()) {
             return None;
+        }
+        match window_end.as_str() {
+            "" => true,
+            w => grounded(parse_local(w).filter(|end| *end >= start)?.time()),
         }
     } else {
         let start = chrono::NaiveTime::parse_from_str(&local, "%H:%M").ok()?;
-        // An end before the start is past midnight ([time_within]).
-        if !grounded(start) || (!window_end.is_empty() && !chrono::NaiveTime::parse_from_str(&window_end, "%H:%M").is_ok_and(grounded)) {
+        if !grounded(start) {
             return None;
         }
-    }
+        // An end before the start is past midnight ([time_within]).
+        match window_end.as_str() {
+            "" => true,
+            w => grounded(chrono::NaiveTime::parse_from_str(w, "%H:%M").ok()?),
+        }
+    };
+    let window_end = if end_said { window_end } else { String::new() };
     Some(LimitRule::Time { local, tz: str_of(item.get("tz"), 60), window_end })
 }
 
@@ -5473,6 +5486,16 @@ mod tests {
         // The model's 21:00 is not in the words.
         let b = brief("Reserva a las 20 h", "a las 20 h", "21:00", "");
         assert!(matches!(offer(&b, "21:00"), ProposalVerdict::AskOwner(_)) && b.outbound_context().task.contains("a las 20 h"), "{b:?}");
+    }
+
+    #[test]
+    fn an_end_the_words_do_not_say_leaves_the_exact_time() {
+        let source = "2026-12-31 at 15:30, one hour";
+        for (local, end) in [("2026-12-31T15:30", "2026-12-31T16:30"), ("15:30", "16:30")] {
+            let item = json!({"local": local, "window_end": end, "tz": ""});
+            assert_eq!(time_rule(&item, source), Some(LimitRule::Time { local: local.into(), tz: String::new(), window_end: String::new() }), "{local}");
+        }
+        assert_eq!(time_rule(&json!({"local": "2026-12-31T17:00", "window_end": "", "tz": ""}), source), None);
     }
 
     /// "7, if not then 6:30 to 8": the model gives both; a time in the window
