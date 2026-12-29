@@ -12491,8 +12491,9 @@ function boPutBack(sheet) {
   sheet.revert();
   sheet.revert = null;
 }
-$("boAskNo").addEventListener("click", () => $("boAskDlg").close());
+$("boAskNo").addEventListener("click", () => { boPutBack(boSheet); $("boAskDlg").close(); });
 $("boAskDlg").addEventListener("close", () => {
+  if ($("boAskDlg").open) return;   // a late "close" of the one before
   if (boSheet && !boSheet.done) boPutBack(boSheet);
   setTimeout(boRelease, 0);
 });
