@@ -7587,7 +7587,8 @@ mod tests {
     /// shop's phone had an identity of its own, to the letter. The digest was that of then
     /// until the language note stopped telling the model to translate the rules and say
     /// them; that is the only text here that changed. Then the assistant's hard line
-    /// ruled out suggesting a parcel spot.
+    /// ruled out suggesting a parcel spot, and the assistant's opening line and ending
+    /// gained their direction on gender, pronouns and time-of-day greetings.
     #[test]
     fn with_shop_mode_off_nothing_that_goes_out_has_changed() {
         use crate::gemini_live::StallPrompt;

@@ -5231,6 +5231,7 @@ pub(crate) fn universal_script(
     }
     s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated. A person's name stays that name: inflect it only as the language requires, never turn it into another.\n");
     s.push_str("The person you call for is not on this call: never ask the other side what that person would like or how many they are, and never speak of that person's yes as theirs. You have nothing to look up, so never ask them to wait while you check.\n");
+    s.push_str("Say goodbye as people end a phone call in that language, never a face-to-face or final farewell; wish a good weekend or time of day only when it is true now.\n");
     s.push('\n');
     s.push_str(&clock_block(clock, "the person you call for"));
     s.push_str(&matter_weekdays(&b, clock));
@@ -5362,7 +5363,7 @@ fn script_plan(
     let home = crate::phone_region::country_of_code(home_code);
     let destination = crate::phone_region::errand_destination(number, sim.or(home));
     let international = destination.as_ref().map_or(number, |n| n.e164.as_str());
-    let mut plan = crate::gemini_live::plan_for_number(international, sim, setting, home_code, sims, choice, destination.as_ref());
+    let mut plan = crate::gemini_live::plan_for_number(international, sim, setting, home_code, sims, choice, destination.as_ref(), false);
     let country = destination.as_ref().map(|n| n.country);
     let explicit = plan.sim_country.as_deref().and_then(|cc| sims.get(cc)).is_some_and(|row| {
         country.is_some_and(|cc| {
@@ -13818,6 +13819,7 @@ mod tests {
             let clock = CallClock::for_number(&e.number, sim);
             let whole = universal_script(&b, lang, None, e.identity == "owner", rig.rt.persona_stay_owner, &rig.rt.owner_name, &clock);
             assert!(whole.contains(&format!("Open the call in {}", lang.name_en())), "{whole}");
+            assert!(whole.contains("Say goodbye as people end a phone call in that language"), "{whole}");
             // The day's lines after it carry clock times; the brief's part is before.
             let s = whole.split("\nOpen the call in").next().unwrap_or_default().to_string();
             assert!(s.contains(hello), "{lang:?}: {s}");

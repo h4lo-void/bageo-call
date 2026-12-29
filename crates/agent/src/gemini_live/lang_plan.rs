@@ -132,6 +132,25 @@ impl PartialEq for CallLangPlan {
 
 impl Eq for CallLangPlan {}
 
+/// Countries with more than one everyday language of their own: with no
+/// language set for the SIM, the owner's setting language is the one there when
+/// it is among them, not the country's first.
+const SHARED_COUNTRIES: &[(&str, &[&str])] = &[
+    ("be", &["nl", "fr", "de"]),
+    ("ch", &["de", "fr", "it"]),
+    ("lu", &["fr", "de", "lb"]),
+    ("ca", &["en", "fr"]),
+    ("fi", &["fi", "sv"]),
+    ("ma", &["ar", "fr"]),
+    ("dz", &["ar", "fr"]),
+    ("tn", &["ar", "fr"]),
+    ("mr", &["ar", "fr"]),
+];
+
+fn speaks_setting(country: &str, lang: crate::locale::Lang) -> bool {
+    SHARED_COUNTRIES.iter().any(|(c, langs)| *c == country && langs.contains(&lang.code()))
+}
+
 /// A call's languages, from the caller ID, the country of the SIM that took the
 /// call (`sim`, ISO 3166 alpha-2; `None` = the phone app does not say), the
 /// setting `language`, the owner's country calling code (`home_code`, digits:
@@ -143,9 +162,10 @@ impl Eq for CallLangPlan {}
 /// whose language the AI speaks ([`crate::locale::country_lang`]): that
 /// language; whose country answers its own way ([`crate::prompts::local_hello`]:
 /// Vietnam, Italy, Thailand…): that way, whatever the SIM's language. Otherwise
-/// the SIM's main language (`sim_languages`), else the
-/// language of the SIM's country (a Japanese SIM opens in Japanese), else
-/// `language`. Chinese never switches between its two variants. SIM unknown: a
+/// the SIM's main language (`sim_languages`), else
+/// `language` when the SIM's country speaks it besides its first
+/// ([`SHARED_COUNTRIES`]), else the language of the SIM's country (a Japanese
+/// SIM opens in Japanese), else `language`. Chinese never switches between its two variants. SIM unknown: a
 /// `+` number of another country than the owner's ([`opening_lang_for`], then
 /// the country's own way of answering). A local number, a hidden one and a
 /// `00` prefix stay on the setting.
@@ -264,7 +284,7 @@ pub fn call_lang_plan_chosen(
 ) -> CallLangPlan {
     let home = crate::phone_region::country_of_code(home_code);
     let number = crate::phone_region::normalize(caller_id, sim.map(str::trim).filter(|s| !s.is_empty()).or(home));
-    plan_for_number(caller_id, sim, lang, home_code, sim_langs, choice, number.as_ref())
+    plan_for_number(caller_id, sim, lang, home_code, sim_langs, choice, number.as_ref(), true)
 }
 
 /// Use one reading of the destination for the SIM's explicit choices, the
@@ -277,6 +297,8 @@ pub(crate) fn plan_for_number(
     sim_langs: &std::collections::BTreeMap<String, crate::settings_store::SimLang>,
     choice: &Cantonese,
     number: Option<&crate::phone_region::CallerNumber>,
+    // False for an errand: the shop's country keeps its first language.
+    incoming: bool,
 ) -> CallLangPlan {
     use crate::locale::{country_lang, Lang};
     let at_call = |code: &str| crate::locales_store::lang_at(code, crate::locales_store::Stage::Call);
@@ -317,10 +339,11 @@ pub(crate) fn plan_for_number(
         }
         _ => None,
     };
+    let own = incoming && sim_lang.is_none() && sim.is_some_and(|s| speaks_setting(s, lang));
     let opening = match sim {
         Some(_) if caller_hello.is_some() => None,
         Some(sim) => {
-            let main = sim_main.filter(|l| !(l.is_zh() && lang.is_zh())).unwrap_or(lang);
+            let main = sim_main.filter(|l| !own && !(l.is_zh() && lang.is_zh())).unwrap_or(lang);
             let caller = set_for_number
                 .or_else(|| number.filter(|n| n.country != sim).and_then(|n| country_lang(n.country)))
                 .filter(|l| !(l.is_zh() && main.is_zh()));
@@ -353,7 +376,7 @@ pub(crate) fn plan_for_number(
             match number.map(|n| n.country).filter(|c| *c != sim) {
                 Some(c) if country_lang(c).is_some() => None,
                 Some(c) => crate::prompts::local_hello(c),
-                None if sim_main.is_none() => crate::prompts::local_hello(sim),
+                None if sim_main.is_none() && !own => crate::prompts::local_hello(sim),
                 None => None,
             }
         }
