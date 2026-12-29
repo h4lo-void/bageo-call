@@ -10919,5 +10919,140 @@
     "where": "booking settings on the computer console, whose only calendar is the computer's own. English: Appointments already made are not deleted.",
     "who": "the owner",
     "placeholders": []
+  },
+  "bo_view_month": {
+    "where": "Bookings tab (web console): button showing the calendar by month. English: Month",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_week": {
+    "where": "Bookings tab (web console): button showing the calendar by week. English: Week",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_day": {
+    "where": "Bookings tab (web console): button showing the calendar by day. English: Day",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_view_list": {
+    "where": "Bookings tab (web console): button showing the bookings as a list. English: List",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_views": {
+    "where": "Bookings tab (web console): screen-reader name of the group of month / week / day / list buttons. English: Calendar view",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_prev": {
+    "where": "Bookings tab (web console): arrow button: the period before the one shown. English: Earlier",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_next": {
+    "where": "Bookings tab (web console): arrow button: the period after the one shown. English: Later",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_st_past": {
+    "where": "Bookings tab (web console): state of a booking whose time has passed. English: Past",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_list_none": {
+    "where": "Bookings tab (web console): list view with no booking in the dates shown. English: Nothing in this period.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_drag_h": {
+    "where": "Bookings tab (web console): hint under the calendar. English: Drag a booking to change its time.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_add": {
+    "where": "Bookings tab (web console): button and dialog title: add the owner's own calendar event. English: Add event",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_edit": {
+    "where": "Bookings tab (web console): dialog title: change the owner's own event. English: Edit event",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_mark": {
+    "where": "Bookings tab (web console): label on the calendar that tells the owner's own event apart from a customer booking. English: My event",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_h": {
+    "where": "Bookings tab (web console): one line in the own-event dialog: the AI will not book this time and never says the name to callers. English: The AI avoids this time and keeps the name private.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_name": {
+    "where": "Bookings tab (web console): field: optional name of the event. English: Name (optional)",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_allday": {
+    "where": "Bookings tab (web console): switch and calendar text: the event lasts all day. English: All day",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_start": {
+    "where": "Bookings tab (web console): field: when the event starts. English: Starts",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_end": {
+    "where": "Bookings tab (web console): field: when the event ends. English: Ends",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_taken": {
+    "where": "Bookings tab (web console): shown above the list of customer bookings the event overlaps. English: Already booked at this time:",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_force": {
+    "where": "Bookings tab (web console): button: save the event although it overlaps a booking. English: Add anyway",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_deleted": {
+    "where": "Bookings tab (web console): notice after deleting, next to an Undo button. English: Event deleted.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_undo": {
+    "where": "Bookings tab (web console): button: put the just-deleted event back. English: Undo",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_err_time": {
+    "where": "Bookings tab (web console): error: the end is not after the start, or a time is missing. English: Set the end after the start.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_err_long": {
+    "where": "Bookings tab (web console): error: the event is longer than 31 days. English: Shorten it to 31 days or less.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_err_name": {
+    "where": "Bookings tab (web console): error: the name is too long. English: Shorten the name to 80 characters.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_err_many": {
+    "where": "Bookings tab (web console): error: the limit of saved events is reached. English: Too many events. Delete old ones first.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "bo_own_err_gone": {
+    "where": "Bookings tab (web console): error: the event being saved or deleted no longer exists. English: This event is gone. Press “Cancel”.",
+    "who": "the owner",
+    "placeholders": []
   }
 }

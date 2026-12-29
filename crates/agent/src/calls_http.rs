@@ -124,6 +124,28 @@ async fn beercss_file(Path(file): Path<String>, headers: HeaderMap) -> Response 
     asset_response(&headers, &assets[i], BEERCSS[i].1, "Accept-Encoding")
 }
 
+/// EventCalendar 5.24.4 (static/vendor/eventcalendar, MIT): the calendar on the
+/// console's Bookings tab, unchanged. Name, type, text.
+const EVENTCALENDAR: [(&str, &str, &str); 2] = [
+    ("event-calendar.min.js", "text/javascript; charset=utf-8", include_str!("../static/vendor/eventcalendar/event-calendar.min.js")),
+    ("event-calendar.min.css", "text/css; charset=utf-8", include_str!("../static/vendor/eventcalendar/event-calendar.min.css")),
+];
+/// The release's files (its README has the checksum of every file).
+#[cfg(test)]
+const EVENTCALENDAR_JS_SHA256: &str = "fbf06635d8e198c8fc2db92769aecea7d10a4a213961599c6a9921fb87cc5eeb";
+#[cfg(test)]
+const EVENTCALENDAR_CSS_SHA256: &str = "80d350fbd06347109904c8405029f4705cf89dbd4836e95a5b804bfce06bfe32";
+
+/// `GET /calls/vendor/eventcalendar/<file>`: one of [`EVENTCALENDAR`]. Public like the page.
+async fn eventcalendar_file(Path(file): Path<String>, headers: HeaderMap) -> Response {
+    static ASSETS: std::sync::OnceLock<Vec<crate::console_i18n::Asset>> = std::sync::OnceLock::new();
+    let Some(i) = EVENTCALENDAR.iter().position(|f| f.0 == file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let assets = ASSETS.get_or_init(|| EVENTCALENDAR.iter().map(|f| crate::console_i18n::asset_of(f.2.to_string())).collect());
+    asset_response(&headers, &assets[i], EVENTCALENDAR[i].1, "Accept-Encoding")
+}
+
 /// Bageo's look on Beer CSS that the phone page and the console share (static/beer-ui.css).
 const BEER_UI_CSS: &str = include_str!("../static/beer-ui.css");
 
@@ -465,14 +487,26 @@ fn script_hashes(page: &str) -> Vec<String> {
 /// The console page's content security policy: only its own scripts run
 /// (each by its hash, nothing else inline, nothing from elsewhere), it talks
 /// only to this agent, and no other site may frame it. Styles may be inline
-/// (the page sets them on its elements).
+/// (the page sets them on its elements). A page that names EventCalendar may
+/// also run that one file, fetched and put in the page as text.
 pub(crate) fn console_csp(page: &str) -> String {
+    let mut scripts = script_hashes(page);
+    if page.contains("/vendor/eventcalendar/") {
+        scripts.push(text_hash(EVENTCALENDAR[0].2));
+    }
     format!(
         "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
          media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
          form-action 'self'; frame-ancestors 'none'",
-        script_hashes(page).join(" ")
+        scripts.join(" ")
     )
+}
+
+/// The `sha256-…` source of a script with exactly this text.
+fn text_hash(text: &str) -> String {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(text.as_bytes())))
 }
 
 /// [`console_csp`] of a page that is the same every time (one per language page).
@@ -5507,7 +5541,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The console runs only its own two scripts: each is named by its hash,
+    /// The console runs only its own two scripts and EventCalendar: each is named by its hash,
     /// the language data block is not a script, and nothing else may run.
     #[tokio::test]
     async fn the_console_runs_only_its_own_scripts() {
@@ -5522,7 +5556,8 @@ pub(crate) mod tests {
             let hashes = script_hashes(&page.body);
             assert_eq!(hashes.len(), 2, "{code}: the theme script and the page script");
             let script_src = csp.split(';').map(str::trim).find(|d| d.starts_with("script-src ")).unwrap();
-            assert_eq!(script_src, format!("script-src {}", hashes.join(" ")), "{code}");
+            let calendar = text_hash(EVENTCALENDAR[0].2);
+            assert_eq!(script_src, format!("script-src {} {calendar}", hashes.join(" ")), "{code}");
             assert!(!script_src.contains("unsafe") && !script_src.contains("'self'") && !script_src.contains('*'), "{code}");
             for part in ["default-src 'self'", "object-src 'none'", "base-uri 'none'", "connect-src 'self'", "frame-ancestors 'none'"] {
                 assert!(csp.contains(part), "{code}: {part}");
@@ -5550,6 +5585,31 @@ pub(crate) mod tests {
         assert!(script_hashes("<p>no scripts</p><script>unclosed").is_empty());
     }
 
+    /// The console's calendar comes from this agent, byte for byte as released;
+    /// only the console's policy names it.
+    #[tokio::test]
+    async fn event_calendar_is_served_from_here_unchanged() {
+        use sha2::Digest as _;
+        for (file, want, kind) in [
+            ("event-calendar.min.js", EVENTCALENDAR_JS_SHA256, "text/javascript; charset=utf-8"),
+            ("event-calendar.min.css", EVENTCALENDAR_CSS_SHA256, "text/css; charset=utf-8"),
+        ] {
+            assert!(include_str!("../static/vendor/eventcalendar/README.md").contains(want), "{file}");
+            let res = eventcalendar_file(Path(file.to_string()), HeaderMap::new()).await;
+            assert_eq!(res.status(), StatusCode::OK, "{file}");
+            assert_eq!(res.headers()[header::CONTENT_TYPE], kind);
+            let body = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+            let digest: String = sha2::Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(digest, want, "{file}");
+        }
+        for bad in ["event-calendar.min.js.map", "../calls.html", "README.md", "LICENSE", ""] {
+            let res = eventcalendar_file(Path(bad.to_string()), HeaderMap::new()).await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{bad}");
+        }
+        let calendar = text_hash(EVENTCALENDAR[0].2);
+        assert!(console_csp(&crate::console_i18n::page("en").body).contains(&calendar));
+        assert!(!console_csp(&crate::console_i18n::mobile_page("en").body).contains(&calendar));
+    }
     /// The phone page's Beer CSS comes from this agent, as released, under the
     /// page's own policy (styles and images from here, no script, no other site).
     #[tokio::test]
@@ -9604,6 +9664,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/mobile/", get(mobile_ui))
         .route("/i18n/{file}", get(i18n_file))
         .route("/vendor/beercss/{file}", get(beercss_file))
+        .route("/vendor/eventcalendar/{file}", get(eventcalendar_file))
         .route("/beer-ui.css", get(beer_ui_css))
         .route("/manifest.webmanifest", get(|| async { static_file(MANIFEST, "application/manifest+json") }))
         .route("/icon-192.png", get(|| async { static_file(ICON_192, "image/png") }))
