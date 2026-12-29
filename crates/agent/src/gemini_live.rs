@@ -11153,7 +11153,7 @@ pub async fn run_session(
                                     if persona && stall_play && ivr_since.is_none() && ivr_enter.is_none() {
                                         if crate::stall_review::ivr_cue(&in_tx_window) {
                                             ivr_enter = Some("menu words");
-                                        } else if crate::stall_review::repeated_recording(&in_tx_window) {
+                                        } else if crate::stall_review::recording_replay(shop_call, &in_tx_window, &caller_turn_text) {
                                             ivr_enter = Some("message played again");
                                         }
                                     }

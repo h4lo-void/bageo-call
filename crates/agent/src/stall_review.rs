@@ -1024,6 +1024,14 @@ pub fn ivr_cue(text: &str) -> bool {
 /// again in other words, or one short line; a recording repeats all of it. Two
 /// or more sentences that add up to 60 letters (24 in Chinese, Japanese, Korean,
 /// Thai), or one of 80 (32).
+/// A recording playing again. Shop mode only counts a replay inside the turn
+/// under way: a recording does not wait for the AI, and a caller who says the
+/// same thing again after the AI has spoken is not one. A voice menu is a
+/// separate check ([ivr_cue]) and is not changed here.
+pub fn recording_replay(shop: bool, window: &str, this_turn: &str) -> bool {
+    repeated_recording(if shop { this_turn } else { window })
+}
+
 pub fn repeated_recording(text: &str) -> bool {
     let dense_script = |c: char| {
         matches!(c,
@@ -1523,6 +1531,25 @@ mod tests {
 
     /// The whole instruction stays small enough for a quick answer.
     const MAX_INSTRUCTION_CHARS: usize = 19_000;
+
+    /// Shop mode: the same words again after the AI has spoken are not a recording.
+    /// A replay inside the turn under way still is, and so is the same repeat when
+    /// shop mode is off. A voice menu is unchanged.
+    #[test]
+    fn m277_shop_repeat_after_the_ai_spoke_is_not_a_recording() {
+        let once = "我要訂明天晚上六點半的位子。四個大人兩個小孩可以嗎？";
+        let again = format!("{once}\n{once}");
+        assert!(repeated_recording(&again), "the old check still sees the repeat");
+        assert!(!recording_replay(true, &again, once), "shop, the second time is a new turn");
+        assert!(recording_replay(true, &again, &again), "shop, a replay inside the turn still hangs up");
+        assert!(recording_replay(false, &again, once), "not a shop: the repeat across turns still counts");
+        let en = "I'd like to book a table for four tomorrow at seven. Do you have a high chair for the baby?";
+        let en_again = format!("{en}\n{en}");
+        assert!(!recording_replay(true, &en_again, en));
+        assert!(recording_replay(false, &en_again, en));
+        let menu = "查帳單請按1，轉接專人請按9";
+        assert!(ivr_cue(menu), "a voice menu still hangs up");
+    }
 
     #[test]
     fn turkish_menus_put_the_key_before_the_verb() {
