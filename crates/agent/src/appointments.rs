@@ -5070,7 +5070,7 @@ impl CallAppointments {
         let lines = self.lines();
         let all: Vec<NaiveDateTime> = own.iter().filter_map(|a| parse_local(&a.start)).chain(self.book().changes.theirs.iter().copied()).collect();
         let (named, kept) = crate::agreed::named_off_or_kept(&lines[0], &all);
-        let words = crate::agreed::may_want(&lines[0], false).unwrap_or_default().trim().to_string();
+        let words = crate::agreed::may_want(&lines[0], &all, false).unwrap_or_default().trim().to_string();
         // "Both", and the model has asked for each of three.
         let asked = self.book().slots.iter().filter(|s| s.cancel_asked).count();
         let some = crate::agreed::takes_all_off(&words).is_some_and(|n| n != 0 && n != all.len() && n != asked);
@@ -5128,7 +5128,8 @@ impl CallAppointments {
         };
         let text = self.text();
         let from = text.get(..at).map_or(0, |before| before.rfind('\n').map_or(0, |i| i + 1));
-        crate::agreed::may_want(&lines_of_call(&text[from..]), false).is_none()
+        let theirs = self.book().changes.theirs.clone();
+        crate::agreed::may_want(&lines_of_call(&text[from..]), &theirs, false).is_none()
     }
 
     /// What the caller asked for is about an appointment from before the call.
@@ -5178,7 +5179,7 @@ impl CallAppointments {
         let one = crate::agreed::meant(&lines[0], &theirs).and_then(|at| list.iter().find(|p| parse_local(&p.appt.start) == Some(at)));
         // "Cancel both": the ones from before the call are meant too, when there are two.
         let count = list.len() + self.book().slots.len();
-        let several = crate::agreed::may_want(&lines[0], false).and_then(crate::agreed::takes_all_off);
+        let several = crate::agreed::may_want(&lines[0], &theirs, false).and_then(crate::agreed::takes_all_off);
         let all = several.is_some_and(|n| n == 0 || n == count);
         let (off, stay) = crate::agreed::named_off_or_kept(&lines[0], &theirs);
         // Never of one they keep.
@@ -5210,7 +5211,7 @@ impl CallAppointments {
         };
         if !seen_to {
             let kept = crate::agreed::keeps(&lines[0], &theirs).is_some_and(|at| at.is_none() || at == one.and_then(|p| parse_local(&p.appt.start)));
-            if let Some(words) = crate::agreed::may_want(&lines[0], false).filter(|_| !kept) {
+            if let Some(words) = crate::agreed::may_want(&lines[0], &theirs, false).filter(|_| !kept) {
                 for p in list.iter().filter(|p| all || (several.is_none() && one.is_some_and(|one| one.task.id == p.task.id))) {
                     if self.moved_on(&p.task.id) {
                         continue;
@@ -5221,7 +5222,7 @@ impl CallAppointments {
                     }
                 }
                 self.book().changes.unnamed |= !all && (one.is_none() || several.is_some());
-            } else if let (Some(words), Some(p)) = (crate::agreed::may_want(&lines[0], true), one) {
+            } else if let (Some(words), Some(p)) = (crate::agreed::may_want(&lines[0], &theirs, true), one) {
                 let mut b = self.book();
                 let c = &mut b.changes;
                 if c.request_of(&p.task.id).is_none() && !c.asks.iter().any(|a| a.task == p.task.id) {

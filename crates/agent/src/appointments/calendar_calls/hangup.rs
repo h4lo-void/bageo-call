@@ -8,6 +8,7 @@ use super::*;
 use chrono::Weekday;
 
 mod line_back;
+mod once_it_is_set;
 
 /// Shop mode off, as most calls are; a caller may change what they have.
 fn usual(accept: &str) -> RuntimeSettings {
