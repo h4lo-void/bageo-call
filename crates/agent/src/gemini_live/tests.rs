@@ -4788,7 +4788,8 @@
         use crate::locale::Lang;
         let ext = |c: &str| Lang::Ext(crate::locale::Ext::from_code(c).unwrap());
         let none = std::collections::BTreeMap::new();
-        let opening = |n: &str, sim: &str, lang: Lang| super::call_lang_plan(n, Some(sim), lang, "32", &none).opening;
+        let plan = |n: &str, sim: &str, lang: Lang| super::call_lang_plan(n, Some(sim), lang, "32", &none);
+        let opening = |n: &str, sim: &str, lang: Lang| plan(n, sim, lang).opening;
         for (sim, lang, local) in [
             ("be", ext("nl"), "0470123456"),
             ("ch", Lang::Fr, "0791234567"),
@@ -4797,11 +4798,13 @@
             ("dz", Lang::Fr, "0551234567"),
             ("mr", Lang::Fr, "22123456"),
         ] {
-            assert_eq!(opening(local, sim, lang), None, "{sim} {lang:?}");
-            assert_eq!(opening("", sim, lang), None, "{sim} hidden {lang:?}");
+            for n in [local, ""] {
+                let p = plan(n, sim, lang);
+                assert_eq!((p.opening, p.local_hello), (None, None), "{sim} {n:?} {lang:?}");
+            }
         }
-        // A language the country does not share keeps the country's.
-        assert_eq!(opening("0712345678", "ke", Lang::Fr), Some(Lang::En));
+        // A language the country does not share keeps the country's way.
+        assert!(plan("0612345678", "ma", Lang::En).local_hello.is_some());
         assert_eq!(opening("0470123456", "be", Lang::En), Some(Lang::Fr));
         // A number from abroad still opens in its own country's.
         assert_eq!(opening("+81312345678", "be", ext("nl")), Some(Lang::Ja));

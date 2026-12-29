@@ -324,9 +324,15 @@ impl CallLanguage {
         let parts = script_parts(said);
         // Beside a whole sentence, a greeting or a word or two in another
         // script (「السلام عليكم」 before English) tells nothing.
-        let beside_sentence = parts.len() > 1 && parts.iter().any(|p| whole_sentence(p));
+        // Few words and few letters: Thai and the like write a sentence in one.
+        let stray = |p: &str| {
+            greeting_only(p)
+                || (words_or_letters(p) < SHORT_TURN_WORDS
+                    && p.chars().filter(|c| c.is_alphabetic()).count() < 2 * SENTENCE_MIN_OTHER)
+        };
+        let beside_sentence = parts.len() > 1 && parts.iter().any(|p| !stray(p) && whole_sentence(p));
         for part in parts {
-            if beside_sentence && !whole_sentence(part) && (greeting_only(part) || words_or_letters(part) < SHORT_TURN_WORDS) {
+            if beside_sentence && stray(part) {
                 continue;
             }
             if let Some(heard) = self.caller_part(part) {

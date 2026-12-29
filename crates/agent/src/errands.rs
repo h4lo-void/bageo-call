@@ -5265,9 +5265,8 @@ struct ScriptLang {
 ///   data for: the setting's, not the SIM's country's.
 ///
 /// Where a country has more than one language (Switzerland, Belgium, Canada,
-/// India, Singapore) it is its main one, or the setting's where the call's
-/// opening takes it too; the call follows the other side into another language
-/// on a clear sentence of theirs.
+/// India, Singapore) it is its main one; the call follows the other side into
+/// another language on a clear sentence of theirs.
 #[cfg(test)]
 fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>) -> ScriptLang {
     script_lang_chosen(number, sim, setting, home_code, sims, &crate::gemini_live::Cantonese::default())
@@ -5304,7 +5303,7 @@ fn script_plan(
     let home = crate::phone_region::country_of_code(home_code);
     let destination = crate::phone_region::errand_destination(number, sim.or(home));
     let international = destination.as_ref().map_or(number, |n| n.e164.as_str());
-    let mut plan = crate::gemini_live::plan_for_number(international, sim, setting, home_code, sims, choice, destination.as_ref());
+    let mut plan = crate::gemini_live::plan_for_number(international, sim, setting, home_code, sims, choice, destination.as_ref(), false);
     let country = destination.as_ref().map(|n| n.country);
     let explicit = plan.sim_country.as_deref().and_then(|cc| sims.get(cc)).is_some_and(|row| {
         country.is_some_and(|cc| {
