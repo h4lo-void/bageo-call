@@ -2425,6 +2425,14 @@ fn stall_session_setup(setup: &Value, prompt: &str, model: &str, thinking_level:
 
 /// Stall just engaged: switch to the stall prompt at the next pause, or by this.
 const STALL_PROMPT_SWITCH_FORCE_SECS: u64 = 8;
+/// A switch that is due still lets the AI finish the sentence it is saying, this much longer.
+const SWITCH_MID_REPLY_GRACE: Duration = Duration::from_secs(12);
+
+/// A due session switch is made without waiting for a pause, but not in the
+/// middle of the AI's sentence unless that goes on past the grace.
+fn switch_forced(due: tokio::time::Instant, now: tokio::time::Instant, mid_reply: bool) -> bool {
+    now >= due && (!mid_reply || now >= due + SWITCH_MID_REPLY_GRACE)
+}
 
 /// A normal call with appointments on declares their two functions
 /// ([`crate::appointments::tool_declarations`]); every other session has none.
@@ -4102,12 +4110,34 @@ pub(crate) fn strip_model_asides(s: &str) -> String {
             from = at + open;
         }
     }
+    if let Some(at) = dumped_tail(&out) {
+        out.truncate(at);
+        out.truncate(out.trim_end().len());
+    }
     if out != s {
         while out.contains("  ") {
             out = out.replace("  ", " ");
         }
     }
     out
+}
+
+/// Where a dumped document starts in a line: a code fence, or an English tail
+/// after words in another script that carries Markdown (a numbered heading,
+/// bold, a code span). Plain English, addresses and links are speech.
+fn dumped_tail(s: &str) -> Option<usize> {
+    if let Some(at) = s.find("```") {
+        return Some(at);
+    }
+    let foreign = |c: char| c > '\u{24f}' && !('\u{2000}'..='\u{206f}').contains(&c);
+    let (i, c) = s.char_indices().rev().find(|&(_, c)| foreign(c))?;
+    let start = i + c.len_utf8();
+    let tail = &s[start..];
+    let heading = tail.trim_start().split_once(". ").is_some_and(|(n, rest)| {
+        !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(|c: char| c.is_ascii_uppercase()) && rest.contains(':')
+    });
+    let markup = heading || tail.contains('`') || tail.contains("**") || tail.contains("## ");
+    (markup && tail.split_whitespace().count() >= 12).then_some(start)
 }
 
 /// The bytes of a `*label*: "quoted"` note at the start of `s`, if it is one.
@@ -4228,6 +4258,18 @@ mod stage_direction_tests {
         }
     }
 
+    /// A due switch waits for the AI to finish its sentence, within the grace.
+    #[test]
+    fn a_due_switch_does_not_cut_the_ais_sentence() {
+        use super::{switch_forced, SWITCH_MID_REPLY_GRACE};
+        let due = tokio::time::Instant::now();
+        let sec = std::time::Duration::from_secs(1);
+        assert!(!switch_forced(due, due - sec, false));
+        assert!(switch_forced(due, due, false));
+        assert!(!switch_forced(due, due + sec, true));
+        assert!(switch_forced(due, due + SWITCH_MID_REPLY_GRACE, true));
+    }
+
     /// The model's own notes in its transcript are not words of the call.
     #[test]
     fn the_models_notes_are_left_out_of_the_record() {
@@ -4236,7 +4278,12 @@ mod stage_direction_tests {
         assert_eq!(merge_dialogue_fragments(de), "接聽：Ich werde Sam mit dem Paket informieren.");
         let np = "接聽：बुकिङ भोलि बुधबार? (Moving your Friday booking to tomorrow at 10:30, right?) हो?";
         assert_eq!(merge_dialogue_fragments(np), "接聽：बुकिङ भोलि बुधबार? हो?");
+        let dump = "接聽：मोबाइलमा एप नै खुल्1. Understand the User's Intent: The user wants to set up a Git remote named `upstream` and associate it with a URL.";
+        assert_eq!(merge_dialogue_fragments(dump), "接聽：मोबाइलमा एप नै खुल्");
         for kept in [
+            "接聽：好的，網址是 https://example.com/help，email 是 help@example.com，you can write to us there any time you like.",
+            "接聽：हजुर, I will tell Sam that you called about the parcel and that it needs a signature at the door tomorrow.",
+            "接聽：Sure. 1. Call the bank: use the number on the card. 2. Ask for the desk that handles parcels and payments.",
             "接聽：I can pass that on (the parcel for the second floor, you said).",
             "接聽：我們的地址在二樓（the second floor）",
             "接聽：press *1* and then the hash key",
@@ -8283,8 +8330,9 @@ pub async fn run_session(
                 || rotate_due.is_some()
                 || test_due
                 || age >= Duration::from_secs(LIVE_ROTATE_AFTER_SECS);
+            let mid_reply = model_generating || !play_head.drained_for(Duration::ZERO, PLAYER_DRAIN_SLACK_BYTES);
             let forced = ws_dead
-                || rotate_due.map_or(false, |d| now >= d)
+                || rotate_due.map_or(false, |d| switch_forced(d, now, mid_reply))
                 || age >= Duration::from_secs(LIVE_ROTATE_FORCE_SECS);
             let pause = !activity_open
                 && !model_turn_pending
