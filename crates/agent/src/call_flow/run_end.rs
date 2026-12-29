@@ -48,8 +48,19 @@ pub(crate) async fn run_gemini_session_to_end(
     let caller_at_end = caller.clone();
     if !scam_defence {
         if let Some(_lease) = media_call_guard.lease_current().await {
-            if let Some(c) = active_call.lock().await.as_mut() {
-                c.push_event(SCAM_DEFENCE_OFF);
+            let id = {
+                let mut slot = active_call.lock().await;
+                if let Some(c) = slot.as_mut() {
+                    c.push_event(SCAM_DEFENCE_OFF);
+                    Some(c.id.clone())
+                } else {
+                    None
+                }
+            };
+            // In the index at connect, not only in memory: a hard stop still
+            // knows this call was not defended.
+            if let Some(id) = id {
+                state.calls.note_live(&id, SCAM_DEFENCE_OFF).await;
             }
         }
     }
