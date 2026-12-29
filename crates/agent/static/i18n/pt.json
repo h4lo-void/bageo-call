@@ -2097,11 +2097,9 @@
     "faq_reason_edit": "Mudar o motivo",
     "faq_why_long": "Longo demais. Não entrou.",
     "faq_why_range": "Fora do intervalo.",
-    "appt_pc_offline": "Abra o Bageo no celular",
-    "appt_pc_old": "Atualize o Bageo no celular",
-    "appt_pc_need": "No Bageo: Avançado → Permissões do app → Agenda → Permitir",
-    "appt_pc_readonly": "Somente leitura. Bageo: Avançado → Permissões do app → Agenda → Permitir",
-    "appt_pc_none": "Exiba uma agenda no app do celular",
-    "appt_pc_err": "Não foi possível ler a agenda. Abra o Bageo no celular"
+    "appt_pc_cal": "A IA agenda pela agenda do computador",
+    "appt_pc_cal_h": "A agenda do celular é opcional. Permita no Bageo (Avançado → Permissões do app → Agenda): a IA evita os eventos dele e copia as reservas para lá.",
+    "appt_pc_unread": "Não foi possível ler a agenda do celular. Novas reservas aguardam seu sim.",
+    "appt_pc_remind_h": "Só na cópia da agenda do celular."
   }
 }

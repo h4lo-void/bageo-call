@@ -162,11 +162,15 @@ After each call the AI writes a short summary. There is normally nothing else to
 |---|---|
 | Summary service | Uses your Gemini key by default. To use another service, choose Another service, then fill in the API address, the model, and the API key. Any service that speaks the OpenAI format works, for example `https://api.openai.com/v1`. |
 | Suggest calendar events | When a date was agreed on the call (a delivery, an appointment), the summary includes an Add to calendar link. |
-| Appointments | **Off**, **Take a note and ask me** or **Check phone calendar** (see below). With the note, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app this is *Booking calls*. |
+| Appointments | **Off**, **Take a note and ask me** or **AI books from this computer's calendar** (see below). With the note, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app this is *Booking calls*, and the third choice is *Check phone calendar*. |
 | Text the caller | After you decide, the phone that took the call texts them (mobile numbers only). Off: the AI calls them back instead. |
 | Default reply | **Automatic (by number)**: a text to a mobile, an AI call-back to a landline. You can also choose Always a text, or Always an AI call-back. A number that cannot be called back (abroad, a toll-free number, and the like) and a hidden number are not told. |
 
-**Check the phone calendar.** On the computer console, pick it under *Settings → Summary & calendar*, *Booking calls*; in the standalone phone app, under *Settings → Appointments & calendar*. The phone needs calendar access (with a computer: in Bageo on the phone, *Advanced → App permissions → Calendar → Allow*). With a computer, the phone must be connected, bookings go into its primary calendar (or else the first one that can be written), and when the AI cannot check, it takes a note and waits for you.
+**Standalone phone app: check the phone calendar.** Under *Settings → Appointments & calendar*, set *Booking calls* to *Check phone calendar* and allow calendar access.
+
+**With a computer: AI books from this computer's calendar.** Pick it on the console under *Settings → Summary & calendar*. The AI answers from the bookings, time off and hours on the computer, shared by all connected phones. Without any setup on a phone it can check times, hold them, book right away, and let callers cancel or change.
+
+A phone calendar is optional: in Bageo on the phone, *Advanced → App permissions → Calendar → Allow*. The AI then also avoids that phone's events (for calls on every phone) and copies bookings there. Only one phone gets the copy: the one that took the call if it has access, else another; it goes into the primary calendar, or else the first one that can be written. When a phone that has access cannot be read, the time is held until you accept; take the access back and it is no longer looked at.
 
 | Setting | What it does |
 |---|---|
@@ -175,8 +179,8 @@ After each call the AI writes a short summary. There is normally nothing else to
 | Length, Gap between | Default 1 hour and no gap. Length 5 minutes to 8 hours, gap up to 2 hours. |
 | Earliest notice, Book up to | With the first off, at least 30 minutes ahead. The second defaults to 30 days, 1 to 180. |
 | Hold for | Default 48 hours, 30 minutes to 7 days, at most until the time itself. |
-| Remind me before | Off by default. Adds a reminder to the calendar event. |
-| Add bookings to, Check these | With none picked, the primary calendar. Shown calendars are checked by default, and the one written to always is. Of other events only busy or free is used. |
+| Remind me before | Off by default. Adds a reminder to the calendar event; with a computer, only to the copy on the phone. |
+| Add bookings to, Check these (standalone phone app) | With none picked, the primary calendar. Shown calendars are checked by default, and the one written to always is. Of other events only busy or free is used. |
 | Callers can cancel or change | Off by default. Needs a clear yes from the caller; anything uncertain is left to you. |
 | Cancel ahead | Shown only while the row above is on. No limit by default, up to 30 days. A cancel or change asked later than this is not done; you decide. The AI only says that it is passed on to you (answering as you, that it has been noted), and promises no reply. Your own cancel and time off are not held to it, nor is a booking the caller made in the last 10 minutes. A booking the caller has just moved is judged by the time it had before. It does not apply after going back to an older version. |
 | What to ask | Name, Phone, Party size, What it's for, Please note, or your own. Nothing by default. |

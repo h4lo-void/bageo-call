@@ -2097,11 +2097,9 @@
     "faq_reason_edit": "Edit reason",
     "faq_why_long": "Too long. It was left out.",
     "faq_why_range": "Out of range.",
-    "appt_pc_offline": "Open Bageo on the phone",
-    "appt_pc_old": "Update Bageo on the phone",
-    "appt_pc_need": "Bageo: Advanced → App permissions → Calendar → Allow",
-    "appt_pc_readonly": "Read only. Bageo: Advanced → App permissions → Calendar → Allow",
-    "appt_pc_none": "Show a calendar in the phone's calendar app",
-    "appt_pc_err": "Can't read the calendar. Open Bageo on the phone"
+    "appt_pc_cal": "AI books from this computer's calendar",
+    "appt_pc_cal_h": "Phone calendar is optional. Allow it in Bageo on the phone (Advanced → App permissions → Calendar): the AI also avoids the phone's events and copies bookings there.",
+    "appt_pc_unread": "Phone calendar unreadable. New bookings wait for your yes.",
+    "appt_pc_remind_h": "Only on the copy in a phone calendar."
   }
 }

@@ -1818,9 +1818,10 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
           <div id="apptSet">
             <div class="bfld"><label for="f-appointment_mode" data-i18n="f_appt_call_mode"></label>
               <select id="f-appointment_mode" data-k="appointment_mode" data-t="apptmode" style="max-width:20rem">
-                <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_note"></option><option value="calendar" data-i18n="appt_cal"></option>
+                <option value="off" data-i18n="appt_off"></option><option value="confirm" data-i18n="appt_note"></option><option value="calendar" data-i18n="appt_pc_cal"></option>
               </select>
-              <div class="help" id="apptNoteHelp" data-i18n="f_appt_note_h" hidden></div></div>
+              <div class="help" id="apptNoteHelp" data-i18n="f_appt_note_h" hidden></div>
+              <div class="help" id="apptPcCalHelp" data-i18n="appt_pc_cal_h" hidden></div></div>
             <input type="hidden" id="f-appointment_hours" data-k="appointment_hours" data-t="hours" />
             <input type="hidden" id="f-appointment_ask" data-k="appointment_ask" data-t="json" />
             <input type="hidden" id="f-appointment_ask_custom" data-k="appointment_ask_custom" data-t="json" />
@@ -1875,7 +1876,7 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                     <input type="number" class="bk-m" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_minutes" /><span class="help" data-i18n="unit_minutes"></span>
                   </div>
                   <div class="field-err" role="alert" hidden></div></div>
-                <label class="bsw"><span><b data-i18n="f_appt_event_remind"></b></span><span class="switch icon"><input type="checkbox" id="apptEventRemindOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+                <label class="bsw"><span><b data-i18n="f_appt_event_remind"></b><small data-i18n="appt_pc_remind_h"></small></span><span class="switch icon"><input type="checkbox" id="apptEventRemindOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
                 <div class="bfld" id="apptEventRemindBox" hidden>
                   <div class="inline appt-dur" id="f-appointment_event_reminder_minutes" data-k="appointment_event_reminder_minutes" data-t="dur" data-on="apptEventRemindOn" data-start="30" data-min="1" data-max="10080" role="group" data-i18n-aria="f_appt_event_remind">
                     <input type="number" class="bk-h" min="0" step="1" inputmode="numeric" data-i18n-aria="unit_hours" /><span class="help" data-i18n="unit_hours"></span>
@@ -1884,8 +1885,6 @@ details[open]>:not(summary){animation:q-fade .22s var(--q-ease)}
                   <div class="field-err" role="alert" hidden></div></div>
                 <div class="bfld"><label for="f-appointment_horizon_days" data-i18n="f_appt_horizon"></label>
                   <div class="inline"><input type="number" id="f-appointment_horizon_days" data-k="appointment_horizon_days" data-t="int" min="1" max="180" step="1" inputmode="numeric" /><span class="muted" data-i18n="unit_days"></span></div></div>
-                <div class="bfld"><span class="lbl" data-i18n="f_appt_calendars"></span>
-                  <div class="help" data-i18n="appt_cal_phone"></div></div>
                 <label class="bsw"><span><b data-i18n="f_appt_caller_changes"></b></span><span class="switch icon"><input type="checkbox" id="apptCallerChangesOn" data-k="appointment_caller_changes" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
                 <div class="bfld" id="apptCancelNoticeBox" hidden><span class="lbl" id="lbl-appt-cancel-notice" data-i18n="f_appt_cancel_notice"></span>
                   <div class="inline appt-dur" id="f-appointment_cancel_notice_minutes" data-k="appointment_cancel_notice_minutes" data-t="notice" role="group" aria-labelledby="lbl-appt-cancel-notice">
@@ -5355,8 +5354,9 @@ $("apptAskNew").addEventListener("keydown", (e) => {
   apptAskAdd();
 });
 
-// What the calendar on the phone can do right now, as GET /bookings says it.
-const APPT_CAL_NOTES = { offline: "appt_pc_offline", off: "appt_pc_old", no_permission: "appt_pc_need", readonly: "appt_pc_readonly", no_calendar: "appt_pc_none", error: "appt_pc_err" };
+// The computer's calendar is the record and a phone's is optional: only a phone that may be read
+// and cannot be right now is worth a word.
+const APPT_CAL_NOTES = { offline: "appt_pc_unread", error: "appt_pc_unread" };
 let apptCalState = "", apptStatusSeq = 0;
 const apptCalSaved = () => !!S && S.appointment_ui !== false && apptModeShown() === "calendar";
 function apptStatusRender() {
@@ -5386,6 +5386,7 @@ function apptSync() {
   const accept = $("f-appointment_accept").value;
   $("apptReplyBox").hidden = mode === "off";
   $("apptNoteHelp").hidden = mode !== "confirm";
+  $("apptPcCalHelp").hidden = !cal;
   $("apptCalMain").hidden = !cal;
   $("apptCalMore").hidden = !cal;
   $("apptDirectHelp").hidden = accept === "hold";

@@ -64,7 +64,7 @@ Transcript / recording: http://192.168.1.20:8787/calls/#call=…
 | AI errand call | An AI errand you gave it has ended, or could not start. | `ai_errand` |
 | New phone: test the call audio, Call audio test result, Call audio problem | A new phone needs a test call, the result of that test, or the audio later got worse. See [First use on a new phone](PHONE.md#first-use-on-a-new-phone-test-the-call-audio). | `audio_fit` |
 | Appointment to confirm | The caller set a time with the AI. See [Appointments](#appointments). | `appointment_pending` |
-| Booked | The AI booked a time during the call (with *Check phone calendar*). Later changes to an appointment, or a reminder text that did not go out, use this `event` too. | `appointment_booked` |
+| Booked | The AI booked a time during the call. Later changes to an appointment, or a reminder text that did not go out, use this `event` too. | `appointment_booked` |
 | Call Forwarded to Your Phone | Someone who can be forwarded called, and Transfer is Don't answer: send to your phone. | `whitelist_direct_transfer` |
 | Urgent Call Alert | Someone who can be forwarded called, the AI answered first, and the caller said it was urgent. | `whitelist_urgent_transfer` |
 | Voicemail | A voicemail was saved. | `voicemail` |
@@ -134,7 +134,7 @@ The card uses the default reply. To use another, decide on the web. After you ta
 
 **Only the first decision counts**, whether you make it on the web, on the card, or through the [API](API.md#appointments-and-tasks). Deciding again gets "This appointment has already been handled".
 
-**Add it to a calendar.** For an appointment that is not in the phone's calendar, the links in the bot's reply, in the notice, and on the web open the calendar you picked: Google Calendar, Outlook.com, Microsoft 365, and Yahoo Calendar open a filled-in new-event form; Apple Calendar or `.ics` is an `.ics` file. The key on an `.ics` link can open only that file. It is not your console password. Bageo does not need your calendar account. With *Check phone calendar* on and write access on the phone, *Accept* writes the event there.
+**Add it to a calendar.** For an appointment that is not in the phone's calendar, the links in the bot's reply, in the notice, and on the web open the calendar you picked: Google Calendar, Outlook.com, Microsoft 365, and Yahoo Calendar open a filled-in new-event form; Apple Calendar or `.ics` is an `.ics` file. The key on an `.ics` link can open only that file. It is not your console password. Bageo does not need your calendar account. When the standalone phone app checks the phone calendar and may write to it, *Accept* writes the event there; with a computer, a phone that has access gets a copy.
 
 **AI call-back.** The call-back that tells them the result uses the language they spoke on that call. If that is not clear, it keeps the language of the call. Cantonese still follows your setting. It waits until they pick up and speak, says who is calling, says your answer once, then says goodbye. If it cannot be placed, you are notified too.
 

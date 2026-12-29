@@ -2097,11 +2097,9 @@
     "faq_reason_edit": "Grund ändern",
     "faq_why_long": "Zu lang. Wurde nicht übernommen.",
     "faq_why_range": "Außerhalb des Bereichs.",
-    "appt_pc_offline": "Öffne Bageo auf dem Handy",
-    "appt_pc_old": "Aktualisiere Bageo auf dem Handy",
-    "appt_pc_need": "In Bageo: Erweitert → App-Berechtigungen → Kalender → Zulassen",
-    "appt_pc_readonly": "Nur Lesen. Bageo: Erweitert → App-Berechtigungen → Kalender → Zulassen",
-    "appt_pc_none": "Blende im Handy-Kalender einen Kalender ein",
-    "appt_pc_err": "Kalender nicht lesbar. Öffne Bageo auf dem Handy"
+    "appt_pc_cal": "KI bucht nach dem Kalender am Computer",
+    "appt_pc_cal_h": "Der Handykalender ist optional. In Bageo erlauben (Erweitert → App-Berechtigungen → Kalender): Die KI meidet dann auch Handytermine und kopiert Buchungen dorthin.",
+    "appt_pc_unread": "Handykalender nicht lesbar. Neue Buchungen warten auf dein Ja.",
+    "appt_pc_remind_h": "Nur an der Kopie im Handykalender."
   }
 }

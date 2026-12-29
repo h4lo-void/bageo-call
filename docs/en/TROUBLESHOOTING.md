@@ -79,9 +79,10 @@ Before the `*`, apart from a leading 0, there must be at least 3 digits, for exa
 | The phone app is too old | Update the module on that phone. See [Phone setup](PHONE.md). |
 | The phone has no signal, is in airplane mode, or the carrier did not accept it | Sort that out on the phone, then press *Send the text again*. |
 | A landline, a toll-free number or a hidden number has no *Text* | Those numbers cannot receive a text. You can have the AI call back instead, or choose not to tell them. See [Summary & calendar](SETTINGS.md#summary--calendar). |
-| The console says to open or update Bageo on the phone | Open Bageo on the phone and check it is connected to the computer; update an old version. Until then the AI only takes a note and waits for you. |
-| It asks you to allow calendar access | With a computer: in Bageo on the phone, *Advanced → App permissions → Calendar → Allow*. Standalone: press *Allow*. |
-| *Read only* | Allow writing to the calendar on the phone (with a computer: *Advanced → App permissions → Calendar → Allow* in Bageo); in the standalone phone app you can also pick a writable one under *Add bookings to*. Until then every time waits for your yes. |
+| The console says the phone calendar cannot be read | Open Bageo on the phone and check it is connected to the computer. Until then new bookings wait for your yes. |
+| With a computer, the AI does not avoid events on the phone | A phone calendar is optional: in Bageo on the phone, *Advanced → App permissions → Calendar → Allow*. |
+| *Allow calendar access to check times* | Press *Allow*. |
+| *Read only: bookings are not added* | Allow writing to the calendar, or pick a writable one under *Add bookings to*. Until then every time waits for your yes. |
 | *No calendar to check. Show one in your calendar app* | Show a calendar in the phone's calendar app. |
 | *This time is taken. Press again to book anyway.* | Press again if you want it anyway. |
 | You have appointments after upgrading and want to go back to 2.7.6 or older | Restore the backup you made before upgrading; do not just install the older app. If you switch back and then change a to-do, the new data on appointments is lost. |

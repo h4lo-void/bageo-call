@@ -64,7 +64,7 @@ https://calendar.google.com/calendar/render?action=TEMPLATE&…
 | AI 代打 | 你交办的 AI 代打结束，或没能开始。 | `ai_errand` |
 | 新手机：请测试通话声音、通话声音测试结果、通话声音出问题 | 新手机需要测试电话、测试结果、声音后来变差。见[新手机第一次使用](PHONE.md#新手机第一次使用测试通话声音)。 | `audio_fit` |
 | 预约待你确认 | 对方跟 AI 约了时间。见[日程预约](#日程预约)。 | `appointment_pending` |
-| 已排入预约 | AI 在通话中直接订下预约（查手机日历时）。之后预约有变动或提醒短信没发到，也用这个 `event`。 | `appointment_booked` |
+| 已排入预约 | AI 在通话中直接订下预约。之后预约有变动或提醒短信没发到，也用这个 `event`。 | `appointment_booked` |
 | 来电已转到你的手机 | 白名单的人打来，而且「转接方式」是不接、直接转到你的手机。 | `whitelist_direct_transfer` |
 | 来电急事通知 | 白名单的人打来、AI 先接，对方说有急事时。 | `whitelist_urgent_transfer` |
 | 语音留言 | 存下一则语音留言。 | `voicemail` |

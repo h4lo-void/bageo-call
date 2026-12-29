@@ -2097,11 +2097,9 @@
     "faq_reason_edit": "이유 수정",
     "faq_why_long": "너무 길어 넣지 않았습니다.",
     "faq_why_range": "범위를 벗어났습니다.",
-    "appt_pc_offline": "휴대전화에서 Bageo를 열어 주세요",
-    "appt_pc_old": "휴대전화의 Bageo를 업데이트하세요",
-    "appt_pc_need": "휴대전화 Bageo: 고급 → 앱 권한 → 캘린더 → 허용",
-    "appt_pc_readonly": "읽기 전용입니다. Bageo: 고급 → 앱 권한 → 캘린더 → 허용",
-    "appt_pc_none": "휴대전화 캘린더 앱에서 캘린더 표시를 켜세요",
-    "appt_pc_err": "캘린더를 읽을 수 없습니다. 휴대전화에서 Bageo를 여세요"
+    "appt_pc_cal": "AI가 컴퓨터 캘린더로 예약",
+    "appt_pc_cal_h": "휴대전화 캘린더는 선택입니다. Bageo의 고급 → 앱 권한 → 캘린더에서 허용하면 AI가 휴대전화 일정도 피하고 예약을 복사합니다.",
+    "appt_pc_unread": "휴대전화 캘린더를 읽을 수 없습니다. 새 예약은 승인 대기",
+    "appt_pc_remind_h": "휴대전화 캘린더의 사본에만 추가됩니다"
   }
 }

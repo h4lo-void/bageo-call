@@ -2097,11 +2097,9 @@
     "faq_reason_edit": "Cambiar motivo",
     "faq_why_long": "Demasiado largo. No se incluyó.",
     "faq_why_range": "Fuera de rango.",
-    "appt_pc_offline": "Abre Bageo en el teléfono",
-    "appt_pc_old": "Actualiza Bageo en el teléfono",
-    "appt_pc_need": "En Bageo: Avanzado → Permisos de la app → Calendario → Permitir",
-    "appt_pc_readonly": "Solo lectura. Bageo: Avanzado → Permisos de la app → Calendario → Permitir",
-    "appt_pc_none": "Muestra un calendario en la app del teléfono",
-    "appt_pc_err": "No se lee el calendario. Abre Bageo en el teléfono"
+    "appt_pc_cal": "La IA reserva con el calendario del equipo",
+    "appt_pc_cal_h": "El calendario del teléfono es opcional. Permítelo en Bageo (Avanzado → Permisos de la app → Calendario): la IA evitará sus eventos y copiará allí las reservas.",
+    "appt_pc_unread": "No se lee el calendario del teléfono. Las reservas esperan tu sí.",
+    "appt_pc_remind_h": "Solo en la copia del calendario del teléfono."
   }
 }

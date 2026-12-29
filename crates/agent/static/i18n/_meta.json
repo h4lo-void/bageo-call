@@ -10900,33 +10900,23 @@
     "who": "the owner",
     "placeholders": []
   },
-  "appt_pc_offline": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Open Bageo on the phone",
+  "appt_pc_cal": {
+    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: AI books from this computer's calendar",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_pc_old": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Update Bageo on the phone",
+  "appt_pc_cal_h": {
+    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: Phone calendar is optional. Allow it in Bageo on the phone (Advanced → App permissions → Calendar): the AI also avoids the phone's events and copies bookings there.",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_pc_need": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Bageo: Advanced → App permissions → Calendar → Allow",
+  "appt_pc_unread": {
+    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: Phone calendar unreadable. New bookings wait for your yes.",
     "who": "the owner",
     "placeholders": []
   },
-  "appt_pc_readonly": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Read only. Bageo: Advanced → App permissions → Calendar → Allow",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "appt_pc_none": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Show a calendar in the phone's calendar app",
-    "who": "the owner",
-    "placeholders": []
-  },
-  "appt_pc_err": {
-    "where": "booking settings on the computer console, the calendar's state and what to do on the phone. English: Can't read the calendar. Open Bageo on the phone",
+  "appt_pc_remind_h": {
+    "where": "booking settings on the computer console; the computer's calendar is the record, a phone calendar is optional. English: Only on the copy in a phone calendar.",
     "who": "the owner",
     "placeholders": []
   }

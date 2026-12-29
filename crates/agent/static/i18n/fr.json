@@ -2097,11 +2097,9 @@
     "faq_reason_edit": "Modifier le motif",
     "faq_why_long": "Trop long. Il n'a pas été inclus.",
     "faq_why_range": "Hors limites.",
-    "appt_pc_offline": "Ouvrez Bageo sur le téléphone",
-    "appt_pc_old": "Mettez à jour Bageo sur le téléphone",
-    "appt_pc_need": "Bageo : Avancé → Autorisations de l'application → Agenda → Autoriser",
-    "appt_pc_readonly": "Lecture seule. Bageo : Avancé → Autorisations de l'application → Agenda → Autoriser",
-    "appt_pc_none": "Affichez un agenda dans l'appli du téléphone",
-    "appt_pc_err": "Agenda illisible. Ouvrez Bageo sur le téléphone"
+    "appt_pc_cal": "L'IA réserve avec l'agenda de l'ordinateur",
+    "appt_pc_cal_h": "L'agenda du téléphone est facultatif. Autorisez-le dans Bageo (Avancé → Autorisations de l'application → Agenda) : l'IA évite aussi ses événements et y copie les réservations.",
+    "appt_pc_unread": "Agenda du téléphone illisible. Les réservations attendent votre accord.",
+    "appt_pc_remind_h": "Uniquement sur la copie dans l'agenda du téléphone."
   }
 }
