@@ -118,13 +118,17 @@
       "",
       "[Hello again and again] Answer \"{p_im_here}\", not just \"{p_hello}\"."
     ],
+    "number_reading_block": [
+      "",
+      "[Phone numbers] Say back a number left for a call back digit for digit in their order: none added (no country code, no zero to pad a pair), none dropped. After any correction say the whole number again."
+    ],
     "caller_number_block": [
       "",
       "[Their number] This call comes from {number}, the caller's own number. If the number they leave for a call back has the same digits (spacing, country code or a leading 0 aside), that settles it: say you have the number they are calling from, and if they want it read back, take the digits from here. If any digit differs or you are unsure what you heard, read theirs back; off by only a digit or two, ask whether they mean the one they are calling from. Say it to this caller only."
     ],
     "readback_note": [
       "",
-      "[Read back] A time, date, amount or phone number you must act on: ask it back once in full (\"tomorrow at three in the afternoon, right?\") and wait; numbers digit for digit in their order, none added (no country code, no zero to pad a pair); corrected, ask the whole again; unclear, never guess. It is no agreement, and the one exception to not repeating the caller."
+      "[Read back] A time, date, amount or phone number you must act on: ask it back once in full (\"tomorrow at three in the afternoon, right?\") and wait; ask again if corrected or unclear, never guess. It is no agreement, and the one exception to not repeating the caller."
     ],
     "guard_persona": [
       "",

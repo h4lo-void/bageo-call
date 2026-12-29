@@ -43,6 +43,8 @@ use crate::urgent_call::TransferWho;
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
     AI_PROMPT = "en/contacts_ai_prompt";
+    ZH_NUMBER_READING_BLOCK = "zh-TW/number_reading_block";
+    EN_NUMBER_READING_BLOCK = "en/number_reading_block";
     ZH_CALLER_NUMBER_BLOCK = "zh-TW/caller_number_block";
     EN_CALLER_NUMBER_BLOCK = "en/caller_number_block";
     ZH_CONTACTS_URGENT_INTRO_1 = "zh-TW/contacts_urgent_intro_1";
@@ -1906,22 +1908,25 @@ pub(crate) fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contac
     with_caller_block(prompt, lang, &blk)
 }
 
-/// `prompt` with the number this call comes from, so a number the caller
-/// leaves can be checked against it. A hidden number adds nothing, nor does a
-/// blacklist or stall contact.
+/// `prompt` with how a number left for a call back is said back, and the number
+/// this call comes from, so what they leave can be checked against it. A hidden
+/// number gets the first only; a blacklist or stall contact neither.
 pub fn with_caller_number(prompt: &str, caller_id: &str, sim_country: Option<&str>, lang: Lang) -> String {
     let number = caller_id.trim();
-    if number.chars().filter(char::is_ascii_digit).count() < 6
-        || !number.chars().all(|c| c.is_ascii_digit() || "+ -()".contains(c))
-        || lookup_exact(number, sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall")
-    {
+    let shown = number.chars().filter(char::is_ascii_digit).count() >= 6 && number.chars().all(|c| c.is_ascii_digit() || "+ -()".contains(c));
+    if (!shown && !number.is_empty()) || (shown && lookup_exact(number, sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall")) {
         return prompt.to_string();
     }
-    let block = match lang {
-        Lang::ZhTw => ZH_CALLER_NUMBER_BLOCK.fill(&[("number", &number)]),
-        Lang::ZhCn => crate::prompt_book::fill_in(&crate::zh_convert::to_cn(&ZH_CALLER_NUMBER_BLOCK.get()), &[("number", &number)]),
-        _ => EN_CALLER_NUMBER_BLOCK.fill(&[("number", &number)]),
+    let text = |zh: &crate::prompt_book::Text, en: &crate::prompt_book::Text| match lang {
+        Lang::ZhTw => zh.get().to_string(),
+        Lang::ZhCn => crate::zh_convert::to_cn(&zh.get()),
+        _ => en.get().to_string(),
     };
+    let mut block = text(&ZH_NUMBER_READING_BLOCK, &EN_NUMBER_READING_BLOCK);
+    if shown {
+        let theirs = text(&ZH_CALLER_NUMBER_BLOCK, &EN_CALLER_NUMBER_BLOCK);
+        block.push_str(&crate::prompt_book::fill_in(&theirs, &[("number", &number)]));
+    }
     with_caller_block(prompt, lang, &block)
 }
 
@@ -4135,11 +4140,16 @@ mod tests {
         for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn] {
             let with = with_caller_number("PROMPT", "+12025550143", None, lang);
             assert!(with.contains("+12025550143") && !with.contains("{number}"), "{with}");
-            for hidden in ["", "unknown", "private", "Anonymous"] {
+            let hidden = with_caller_number("PROMPT", "", None, lang);
+            assert!(hidden.starts_with("PROMPT") && hidden.len() > "PROMPT".len() && !hidden.contains("+1"), "{hidden}");
+            for hidden in ["unknown", "private", "Anonymous"] {
                 assert_eq!(with_caller_number("PROMPT", hidden, None, lang), "PROMPT", "{hidden:?}");
             }
         }
-        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::En).contains("Say it to this caller only"));
+        let en = with_caller_number("PROMPT", "+12025550143", None, Lang::En);
+        assert!(en.contains("Say it to this caller only") && en.contains("digit for digit in their order, none added"), "{en}");
+        assert!(en.contains("say the whole number again"), "{en}");
+        assert!(with_caller_number("PROMPT", "", None, Lang::ZhTw).contains("成對唸的數字不要自己補零"));
     }
 
     #[test]
