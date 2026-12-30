@@ -1975,6 +1975,22 @@ const PERSONA_BYE_SILENCE: Duration = Duration::from_secs(6);
 /// Notes a call gets at most after the AI asked the caller to wait
 /// ([`crate::end_call::asks_to_wait`]).
 const WAIT_NOTES_MAX: u32 = 2;
+
+/// How often a shop's call hears that it can only take notes
+/// ([`crate::prompts::shop_only_notes`]), and the AI's turns between two: said once, the
+/// AI kept a caller on the line for eight turns "still looking for the address".
+const SHOP_NOTES_MAX: u32 = 3;
+const SHOP_NOTE_EVERY: u64 = 4;
+/// How often the AI is told to put right what it said is done on a shop's call
+/// ([`crate::shop_claims::says_done`]).
+const SHOP_PUT_RIGHT_MAX: u32 = 2;
+
+/// The note is due after this turn of the AI. `told`: how many went, and after which turn.
+fn shop_note_due(told: (u32, u64), turns_done: u64) -> bool {
+    let (n, last) = told;
+    n == 0 || (n < SHOP_NOTES_MAX && turns_done >= last + SHOP_NOTE_EVERY)
+}
+
 /// Farewells exchanged on the caller's announced end (「係咁先啦」, then our
 /// 「好，拜拜」): how long the line stays open for their own bye, which usually
 /// follows at once. Quiet that long, the call ends.
@@ -8240,8 +8256,9 @@ pub async fn run_session(
     // Ordinary calls: what the second look says the call is about (scenario),
     // its one short cue owed for the pause after the AI's turn.
     let mut scenario_router =
-        crate::scenario::Router::new(crate::locale::Lang::parse(call_lang), scope_region, appt.is_some())
-            .with_calendar(appt.as_ref().is_some_and(|a| a.looks_at_calendar()));
+        crate::scenario::Router::new(crate::locale::Lang::parse(call_lang), appt.is_some())
+            .with_calendar(appt.as_ref().is_some_and(|a| a.looks_at_calendar()))
+            .as_assistant(owner_note_assistant);
     // Appointments: the call's prompt has their short part; the whole one goes in
     // as a note in the pause after the AI's turn once the caller talks times.
     let mut appt_block_due = new_day;
@@ -8283,6 +8300,14 @@ pub async fn run_session(
     // Shop mode as this session started. Not the setting as it is now: a save
     // during the call is the next call's.
     let shop_call = stall.as_ref().is_some_and(|c| c.shop);
+    let mut shop_told: (u32, u64) = (0, 0);
+    // The AI's turn last looked at for what it said is done, and how often it was put right.
+    let mut shop_claim_turn = 0u64;
+    let mut shop_put_right: u32 = 0;
+    let mut shop_put_right_retry_at: Option<tokio::time::Instant> = None;
+    // The caller's turn whose answer was put right: the claim is still in the words
+    // said since that turn, the correction after it.
+    let mut shop_put_right_eou = None;
     // Calls no keyword flagged are looked at too (setting scam_review_without_keywords).
     let blind_looks = stall.as_ref().is_some_and(|c| c.review_without_keywords);
     let mut stall_engage_now: Option<crate::calls::ScamJudgement> = stall
@@ -8642,7 +8667,7 @@ pub async fn run_session(
                 if no_more_appointments {
                     appt = None;
                     appt_block_due = false;
-                    scenario_router = crate::scenario::Router::new(crate::locale::Lang::parse(call_lang), scope_region, false);
+                    scenario_router = crate::scenario::Router::new(crate::locale::Lang::parse(call_lang), false).as_assistant(owner_note_assistant);
                 }
                 if let Ok(mut j) = c.judgement.lock() {
                     if let Some(j) = j.as_mut() {
@@ -10384,6 +10409,44 @@ pub async fn run_session(
                         said_done_seen = usize::MAX;
                         appt_unfinished_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
                         warn!("Gemini Live appointment not booked note send failed serial={serial}: {e:#}");
+                    }
+                }
+            }
+        }
+        // A shop's call that called no function: the AI has told the caller that
+        // something is changed, confirmed, ready or free. It is to put that right
+        // while they are still on the line.
+        if shop_call
+            && errand.is_none()
+            && !stall_on
+            && last_tool_turn.is_none()
+            && !model_turn_pending
+            && shop_put_right < SHOP_PUT_RIGHT_MAX
+            && shop_claim_turn != turns_done
+            && shop_put_right_eou != Some(local_eou_sent)
+            && crate::owner_note::may_send(owner_pause)
+            && audio_chunks_out > chunks_at_last_caller_eou
+            && turns_done > turns_at_last_caller_eou
+            && shop_put_right_retry_at.is_none_or(|t| tokio::time::Instant::now() >= t)
+        {
+            shop_claim_turn = turns_done;
+            if crate::shop_claims::says_done(&ai_reply_text, call_language.lang()) {
+                let payload = in_spoken_language(crate::prompts::client_turn(&crate::prompts::shop_said_done(prompt_lang)), Some(call_language.spoken()));
+                match send_text_before_deadline(&mut sink, payload, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini shop said done note send").await {
+                    Ok(()) => {
+                        shop_put_right_retry_at = None;
+                        shop_put_right += 1;
+                        shop_put_right_eou = Some(local_eou_sent);
+                        model_turn_pending = true;
+                        reply_clock.disarm();
+                        repeat_guard.clear();
+                        last_activity_at = tokio::time::Instant::now();
+                        info!("Gemini Live shop call: said to be done and is not, the AI is told serial={serial} n={shop_put_right}");
+                    }
+                    Err(e) => {
+                        shop_claim_turn = 0;
+                        shop_put_right_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+                        warn!("Gemini Live shop said done note send failed serial={serial}: {e:#}");
                     }
                 }
             }
@@ -13030,6 +13093,8 @@ pub async fn run_session(
                                         stall_tx: &mut stall_tx,
                                         stall_engine: &mut stall_engine,
                                         scenario_router: &mut scenario_router,
+                                        shop_call,
+                                        shop_told: &mut shop_told,
                                         appt_block_due: &mut appt_block_due,
                                         appt_block_sent: &mut appt_block_sent,
                                         call_language: &mut call_language,
@@ -14272,6 +14337,8 @@ struct TurnCompleteCtx<'a> {
     stall_tx: &'a mut String,
     stall_engine: &'a mut Option<crate::stall_script::StallEngine>,
     scenario_router: &'a mut crate::scenario::Router,
+    shop_call: bool,
+    shop_told: &'a mut (u32, u64),
     appt_block_due: &'a mut bool,
     appt_block_sent: &'a mut bool,
     call_language: &'a mut crate::lang_lock::CallLanguage,
@@ -14657,7 +14724,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
         let scenario_cue =
             ctx.scenario_router.take_pending(ctx.stall_engage_now_some, spoken, other);
         if let Some((scenario, _)) = &scenario_cue {
-            if *scenario == crate::scenario::Scenario::ScheduleInvite && !*ctx.appt_block_sent {
+            if matches!(scenario, crate::scenario::Scenario::ScheduleInvite | crate::scenario::Scenario::WorkRequest) && !*ctx.appt_block_sent {
                 *ctx.appt_block_due = ctx.appt.is_some();
             }
         }
@@ -14668,10 +14735,18 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             }
             _ => None,
         };
+        // A shop's call with no function to book or change anything, once the caller
+        // has been answered and again every few turns.
+        let answered = ctx.chunks_at_last_caller_eou > 0 && ctx.audio_chunks_out > ctx.chunks_at_last_caller_eou;
+        let shop_note = (ctx.shop_call && ctx.appt.is_none() && answered && shop_note_due(*ctx.shop_told, ctx.turns_done)).then(|| {
+            *ctx.shop_told = (ctx.shop_told.0 + 1, ctx.turns_done);
+            crate::prompts::shop_only_notes(ctx.prompt_lang)
+        });
         let note = scenario_cue
             .iter()
             .map(|(_, cue)| cue.as_str())
             .chain(appt_note.as_deref())
+            .chain(shop_note.as_deref())
             .collect::<Vec<_>>()
             .join("\n");
         if !note.is_empty() {
@@ -14694,6 +14769,9 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
                             ctx.turns_done,
                             cue.chars().count()
                         );
+                    }
+                    if shop_note.is_some() {
+                        info!("shop_note sent n={} turn={} serial={serial}", ctx.shop_told.0, ctx.turns_done);
                     }
                     if let Some(n) = &appt_note {
                         info!(
