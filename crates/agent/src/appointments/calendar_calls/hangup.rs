@@ -2417,8 +2417,9 @@ fn minutes_to(at: &str) -> u32 {
     u32::try_from((parse_local(at).unwrap() - chrono::Local::now().naive_local()).num_minutes()).unwrap()
 }
 
+/// Two over: the call may have begun in the minute before this one.
 fn deadline(at: &str, late: bool) -> u32 {
-    if late { minutes_to(at) + 1 } else { minutes_to(at) - 1 }
+    if late { minutes_to(at) + 2 } else { minutes_to(at) - 1 }
 }
 
 fn with_deadline(accept: &str, minutes: u32) -> RuntimeSettings {
