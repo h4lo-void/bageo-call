@@ -1694,14 +1694,114 @@ async fn replay_e11_plain_idle_line_is_cant_communicate() {
     assert!(took + Duration::from_secs(1) >= cap && took < cap + Duration::from_secs(2), "{took:?}");
 }
 
-/// The number they left was heard one digit off the one they call from: in the pause after
-/// the AI's answer it is told so once, as a note that asks for no turn. The same number: that
-/// it is settled. A hidden number, a stalled call: nothing.
+/// A call whose caller is known by `id`, played from `script`, with its transcript.
+async fn number_call(script: Vec<Step>, id: &str) -> (Fake, Call, Arc<StdMutex<String>>) {
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let fake = Fake::start(vec![script]).await;
+    let mut cfg = stall_cfg(None, false);
+    let number = id.to_string();
+    cfg.caller_context = Some(CallerContextFn(Arc::new(move || crate::stall_review::CallerContext { number: number.clone(), ..Default::default() })));
+    let words: Arc<StdMutex<String>> = Arc::default();
+    let call = Call::start(Opts { stall: Some(cfg), transcript: Some(words.clone()), ..lang_opts(en_plan(&[])) });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    call.say(caller_turn(600));
+    (fake, call, words)
+}
+
+/// The stopped reply ends once the session has asked for `n` turns, and `reply` follows.
+fn then_replies(s: &mut Vec<Step>, n: usize, reply: &str) {
+    s.extend([
+        Step::Await("clientContent", n),
+        Step::Send(interrupted()),
+        Step::Send(turn_complete()),
+        Step::Pause(400),
+        Step::Send(model_audio(300)),
+        Step::Send(out_text(reply)),
+        Step::Send(turn_complete()),
+    ]);
+}
+
+/// The number they left was heard one digit off the one they call from: the reply is
+/// stopped before it reads that out, and asked for again with the right digits, once.
 #[tokio::test]
-async fn replay_a_number_heard_wrong_is_told_in_the_next_pause() {
+async fn replay_a_number_heard_wrong_is_put_right_before_it_is_read_out() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.extend([Step::Send(in_text("My number is 202 555 0193. Read it back, please.")), Step::Send(model_audio(200)), Step::Send(out_text("Got it,"))]);
+    then_replies(&mut s, 2, "So that is 202 555 0143, right?");
+    let (fake, call, words) = number_call(s, "+12025550143").await;
+    let read = wait_until(|| words.lock().unwrap().contains("0143, right?")).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let notes = notes_with(&fake, "Number check");
+    let asked = asks_at_once(&fake, 0, "Number check");
+    let written = words.lock().unwrap().clone();
+    let (r, force) = call.hang_up().await;
+    report("number_heard_wrong", &fake, &r, force);
+    assert!(read, "{written}");
+    assert_eq!((notes.len(), asked), (1, 1), "{notes:?}");
+    assert!(notes[0].contains("2 0 2 5 5 5 0 1 4 3") && notes[0].contains("has not heard it"), "{notes:?}");
+    assert!(!written.contains("Got it"), "nobody heard it: {written}");
+}
+
+/// They said it right and the AI reads it back wrong: put right at once, while that reply
+/// still goes on or as it ends, and twice a call at most.
+#[tokio::test]
+async fn replay_a_number_read_out_wrong_is_put_right_at_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (first, over, second, asks) in [
+        ("It is two oh two, five five five, oh one nine three. Is there anything", false, "Sorry, not 0193, it is 202 555 0143. Right?", 1),
+        ("It is 202 555 0193.", true, "Sorry, it is 202 555 0143. Right?", 1),
+        ("It is 202 555 0193.", true, "Sorry, it is 202 555 0173.", 2),
+    ] {
+        let mut s = opened();
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.extend([Step::Send(in_text("My number is 202 555 0143. Read it back, please.")), Step::Send(model_audio(300)), Step::Send(out_text(first))]);
+        if over {
+            s.push(Step::Send(json!({ "serverContent": { "generationComplete": true } })));
+        }
+        then_replies(&mut s, 2, second);
+        if asks == 2 {
+            then_replies(&mut s, 3, "Sorry, 202 555 0173.");
+        }
+        let (fake, call, words) = number_call(s, "+12025550143").await;
+        assert!(wait_until(|| asks_at_once(&fake, 0, "Number check") == asks).await, "{first}: {:?}", client_texts(&fake, 0));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let notes = notes_with(&fake, "read their number out wrong");
+        let written = words.lock().unwrap().clone();
+        let (r, force) = call.hang_up().await;
+        report("number_read_wrong", &fake, &r, force);
+        assert_eq!(notes.len(), asks, "{first}: {notes:?}");
+        assert!(notes.iter().all(|n| n.contains("2 0 2 5 5 5 0 1 4 3")), "{notes:?}");
+        assert!(written.contains("Sorry"), "{written}");
+    }
+}
+
+/// Another number, or one far off, read back as they gave it: nothing is stopped.
+#[tokio::test]
+async fn replay_a_number_of_another_phone_is_let_be() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut s = opened();
+    said_and_answered(&mut s, 1, "Call my office, 415 555 0199.", "Sure, 415 555 0199. Is there anything else?");
+    let (fake, call, words) = number_call(s, "+12025550143").await;
+    assert!(wait_until(|| words.lock().unwrap().contains("anything else")).await);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let notes = notes_with(&fake, "Number check");
+    let (r, force) = call.hang_up().await;
+    report("number_of_another", &fake, &r, force);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// Only the beginning of the number was heard: in the pause after the AI's answer it is told
+/// so once, as a note that asks for no turn. The same number: that it is settled. A hidden
+/// number, a stalled call: nothing.
+#[tokio::test]
+async fn replay_a_number_cut_short_is_told_in_the_next_pause() {
     let _one = ONE_AT_A_TIME.lock().await;
     for (said, ai, id, stalled, told) in [
-        ("My number is 202 555 0193.", "Got it, 202 555 0193?", "+12025550143", false, Some("2 0 2 5 5 5 0 1 4 3")),
+        ("My number is 202 555 0.", "Got it.", "+12025550143", false, Some("2 0 2 5 5 5 0 1 4 3")),
         ("My number is 202 555 0143. Read it back, please.", "I have your number.", "+12025550143", false, Some("every one of these digits")),
         ("My number is 202 555 0143.", "It is 202 555 0143.", "+12025550143", false, None),
         ("My number is 202 555 0193.", "Got it.", "", false, None),
@@ -6055,6 +6155,90 @@ async fn replay_redo_a_reply_in_the_old_language_is_asked_for_again() {
     assert!(notes[0].contains("Japanese"), "{notes:?}");
     assert!(drift.is_empty(), "{drift:?}");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// The AI's words of a stopped reply and of the one after it, on a call whose caller says
+/// `said`: `script` goes on once that reply is asked for.
+async fn redo_call(said: &str, began: &str, script: Vec<Step>, more: Vec<Vec<Step>>) -> (Fake, Call, Arc<StdMutex<String>>) {
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.extend([Step::Send(in_text(said)), Step::Send(model_audio(200)), Step::Send(out_text(began)), Step::Await("clientContent", 2)]);
+    s.extend([Step::Send(interrupted()), Step::Send(turn_complete())]);
+    s.extend(script);
+    let mut scripts = vec![s];
+    scripts.extend(more);
+    let fake = Fake::start(scripts).await;
+    let words: Arc<StdMutex<String>> = Arc::default();
+    let call = Call::start(Opts { transcript: Some(words.clone()), ..lang_opts(en_plan(&[])) });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| asks_at_once(&fake, 0, REDO_MARK) == 1).await, "asked for again");
+    (fake, call, words)
+}
+
+/// Their language is new to the AI's speech-to-text, so a new session is due in the next
+/// pause: not between the stopped reply and the one asked for, which would be lost with
+/// the old session. The half line nobody heard is not in the record.
+#[tokio::test]
+async fn replay_redo_no_new_session_before_the_reply_asked_for() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let reply = "وعليكم السلام، سأبلغ سام أن الطرد وصل.";
+    let then = vec![Step::Pause(900), Step::Send(model_audio(300)), Step::Send(out_text(reply)), Step::Send(turn_complete())];
+    let (fake, call, words) = redo_call(
+        "السلام عليكم، أنا من شركة التوصيل وعندي طرد لكم اليوم، هل أنتم في البيت؟",
+        "I understand, I'll",
+        then,
+        vec![vec![Step::Await("setup", 1), Step::Send(setup_complete())]],
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let early = fake.connections();
+    let heard = wait_until(|| words.lock().unwrap().contains(reply)).await;
+    let switched = wait_until(|| fake.connections() == 2).await;
+    let written = words.lock().unwrap().clone();
+    let (r, force) = call.hang_up().await;
+    report("redo_no_new_session", &fake, &r, force);
+    assert_eq!(early, 1);
+    assert!(heard, "{written}");
+    assert!(switched, "in the pause after it");
+    assert!(!written.contains("I understand"), "{written}");
+}
+
+/// They change language and say goodbye in one breath: the reply asked for is not taken for
+/// our goodbye said twice.
+#[tokio::test]
+async fn replay_redo_at_a_goodbye_is_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let reply = "かしこまりました。失礼いたします。";
+    let then = vec![Step::Pause(400), Step::Send(model_audio(300)), Step::Send(out_text(reply)), Step::Send(turn_complete())];
+    let (fake, call, words) = redo_call("宅配便です。荷物は管理人室に預けておきました。ありがとうございました、さようなら。", "Thank you, have a", then, vec![]).await;
+    let heard = wait_until(|| words.lock().unwrap().contains(reply)).await;
+    let written = words.lock().unwrap().clone();
+    let (r, force) = call.end_within(Duration::from_secs(30)).await;
+    report("redo_goodbye", &fake, &r, force);
+    assert!(heard, "{written}");
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+}
+
+/// No sound of the reply asked for: it is asked for once more after two seconds.
+#[tokio::test]
+async fn replay_redo_with_no_sound_is_asked_for_once_more() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let then = vec![Step::Await("clientContent", 3), Step::Send(model_audio(300)), Step::Send(out_text(JA_AI)), Step::Send(turn_complete())];
+    let (fake, call, words) = redo_call(JA_SENTENCE, "I understand this", then, vec![]).await;
+    let t0 = tokio::time::Instant::now();
+    assert!(wait_until(|| asks_at_once(&fake, 0, REDO_MARK) == 2).await);
+    let after = t0.elapsed();
+    let heard = wait_until(|| words.lock().unwrap().contains(JA_AI)).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let asked = asks_at_once(&fake, 0, REDO_MARK);
+    let (r, force) = call.hang_up().await;
+    report("redo_once_more", &fake, &r, force);
+    assert!(after > Duration::from_millis(1500) && after < Duration::from_millis(3500), "{after:?}");
+    assert!(heard);
+    assert_eq!(asked, 2, "no third time");
 }
 
 /// The model answered in the caller's language by itself: nothing is stopped, the

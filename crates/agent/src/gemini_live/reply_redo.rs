@@ -16,7 +16,14 @@
 //!
 //! The same for a sales or scam caller who says goodbye before the AI has said
 //! anything as the one who keeps them talking: the first line of that ("wait,
-//! don't hang up") is replaced by a short goodbye.
+//! don't hang up") is replaced by a short goodbye. And for a phone number heard
+//! or read out a digit or two off the one they call from ([`crate::said_number`]):
+//! the reply is asked for with the right digits.
+//!
+//! Until the reply asked for begins, the call waits for it ([`ReplyRedo::awaited`]):
+//! no new session (it would open with nothing asked of it, and the caller heard
+//! "are you still there?" 15 s later), and the end of the stopped reply is no end
+//! of a turn. With no sound of it after [`AGAIN_AFTER`] it is asked for once more.
 
 use std::time::Duration;
 
@@ -42,6 +49,12 @@ const DROP_MAX: Duration = Duration::from_secs(1);
 /// follow this much later.
 const END_MAX: Duration = Duration::from_secs(3);
 
+/// The reply asked for has not begun by then: it is asked for once more.
+const AGAIN_AFTER: Duration = Duration::from_secs(2);
+
+/// Less than this of a stopped reply heard: its words leave the record.
+pub(super) const HARDLY_HEARD_MS: u64 = 500;
+
 /// Why a reply is asked for again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Redo {
@@ -49,6 +62,8 @@ pub(super) enum Redo {
     Language(Spoken),
     /// The caller is leaving and was never kept: a short goodbye.
     LetGo,
+    /// The caller's number is to be read out right ([`ReplyRedo::fix`]).
+    Number,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -66,7 +81,11 @@ pub(super) struct ReplyRedo {
     due: Option<Redo>,
     dropping: Option<Dropping>,
     /// Asked for then, and not begun yet.
-    told: Option<Instant>,
+    told: Option<(Instant, Redo)>,
+    /// It was asked for twice.
+    again: bool,
+    /// The note on the caller's number, until the reply it is for begins.
+    fix: Option<String>,
     languages: u32,
 }
 
@@ -83,7 +102,6 @@ impl ReplyRedo {
 
     /// A reply is under way, `said` so far: whether it is to be stopped.
     pub(super) fn reply_goes(&mut self, said: &str) {
-        self.told = None;
         if self.leaving.take().is_some() {
             self.due = Some(Redo::LetGo);
             return;
@@ -104,6 +122,34 @@ impl ReplyRedo {
         }
     }
 
+    /// Sound of a reply goes out: the one asked for has begun.
+    pub(super) fn begun(&mut self) {
+        if self.told.is_some() {
+            self.forget_told();
+        }
+    }
+
+    fn forget_told(&mut self) {
+        (self.told, self.again, self.fix) = (None, false, None);
+    }
+
+    /// The reply under way has the caller's number wrong, or is about to: it is
+    /// asked for with `note`. A change of language seen with it takes the note along.
+    pub(super) fn number(&mut self, note: String) {
+        self.due.get_or_insert(Redo::Number);
+        self.fix = Some(note);
+    }
+
+    /// The note on the caller's number that goes with what is asked for.
+    pub(super) fn fix(&self) -> Option<&str> {
+        self.fix.as_deref()
+    }
+
+    /// A reply is to be asked for, or was and has not begun.
+    pub(super) fn awaited(&self) -> bool {
+        self.due.is_some() || self.told.is_some()
+    }
+
     /// The caller is leaving and was never kept talking. Their words come in just
     /// before the reply's first audio: that reply is on its way and is the one to
     /// stop, or with none after [`REPLY_WAIT`] the goodbye is asked for as it is.
@@ -119,20 +165,42 @@ impl ReplyRedo {
             self.leaving = None;
             self.due = Some(Redo::LetGo);
         }
-        let due = self.due.take()?;
+        if !quiet {
+            // They talk: the model answers that, and the number is looked at again then.
+            self.begun();
+            if self.due == Some(Redo::Number) {
+                (self.due, self.fix) = (None, None);
+            }
+        }
+        let due = match (self.due.take(), self.told) {
+            (Some(due), _) => {
+                self.again = false;
+                due
+            }
+            (None, Some((since, redo))) if !self.again && at.duration_since(since) >= AGAIN_AFTER => {
+                self.again = true;
+                redo
+            }
+            (None, Some((since, _))) if self.again && at.duration_since(since) >= END_MAX => {
+                self.forget_told();
+                return None;
+            }
+            _ => return None,
+        };
         self.dropping = coming.then_some(Dropping::Coming(at));
-        self.told = Some(at);
+        self.told = Some((at, due));
         Some(due)
     }
 
     /// The reply asked for has not begun: the line is not closed on that quiet.
     pub(super) fn busy(&self, at: Instant) -> bool {
-        self.leaving.is_some() || self.due.is_some() || self.told.is_some_and(|t| at.duration_since(t) < END_MAX)
+        self.leaving.is_some() || self.due.is_some() || self.told.is_some_and(|(t, _)| at.duration_since(t) < END_MAX)
     }
 
     /// The note could not be sent: the reply under way is heard after all.
     pub(super) fn not_told(&mut self) {
-        (self.dropping, self.told) = (None, None);
+        self.dropping = None;
+        self.forget_told();
     }
 
     /// A new connection: nothing of the old one is watched or dropped.
@@ -307,6 +375,65 @@ mod tests {
         assert_eq!(r.take_due(false, false, t0 + REPLY_WAIT), None);
         assert_eq!(r.take_due(false, true, t0 + REPLY_WAIT), Some(Redo::LetGo));
         assert_eq!(r.take_due(false, true, t0 + REPLY_WAIT), None, "once");
+    }
+
+    /// The reply asked for is waited for, asked for once more after two seconds
+    /// without a sound, and let be after that or once they talk.
+    #[test]
+    fn a_reply_that_does_not_come_is_asked_for_once_more() {
+        crate::locales_store::testing::use_builtin();
+        let t0 = Instant::now();
+        let en = lang("en");
+        let asked = || {
+            let mut r = ReplyRedo::default();
+            r.moved(lang("ar"), en);
+            r.reply_goes("يا هلا.");
+            assert!(r.awaited());
+            assert_eq!(r.take_due(true, true, t0), Some(Redo::Language(en)));
+            r
+        };
+        let mut r = asked();
+        assert_eq!(r.take_due(false, true, t0 + AGAIN_AFTER / 2), None);
+        assert!(r.awaited());
+        let t1 = t0 + AGAIN_AFTER;
+        assert_eq!(r.take_due(false, true, t1), Some(Redo::Language(en)));
+        assert_eq!(r.take_due(false, true, t1 + AGAIN_AFTER), None, "twice at most");
+        assert!(r.awaited());
+        assert_eq!(r.take_due(false, true, t1 + END_MAX), None);
+        assert!(!r.awaited());
+        for they_talk in [false, true] {
+            let mut r = asked();
+            if they_talk {
+                assert_eq!(r.take_due(false, false, t0), None);
+            } else {
+                r.begun();
+            }
+            assert!(!r.awaited());
+            assert_eq!(r.take_due(false, true, t1), None);
+        }
+    }
+
+    #[test]
+    fn a_wrong_number_is_asked_for_with_its_note() {
+        crate::locales_store::testing::use_builtin();
+        let t0 = Instant::now();
+        let mut r = ReplyRedo::default();
+        r.number("note".into());
+        assert_eq!(r.take_due(true, true, t0), Some(Redo::Number));
+        assert_eq!(r.fix(), Some("note"));
+        r.begun();
+        assert_eq!(r.fix(), None);
+        // With a change of language: one stop, both told.
+        r.moved(lang("ar"), lang("en"));
+        r.number("note".into());
+        r.reply_goes("يا هلا.");
+        assert_eq!(r.take_due(true, true, t0), Some(Redo::Language(lang("en"))));
+        assert_eq!(r.fix(), Some("note"));
+        // Never over the caller.
+        let mut r = ReplyRedo::default();
+        r.number("note".into());
+        assert_eq!(r.take_due(true, false, t0), None);
+        assert_eq!((r.take_due(false, true, t0), r.fix()), (None, None));
     }
 
     #[test]
