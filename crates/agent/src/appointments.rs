@@ -4931,6 +4931,80 @@ impl CallAppointments {
     /// A new time of an earlier appointment that they asked to cancel after that
     /// is over.
     pub fn seal_unconfirmed(&self) {
+        self.seal_held();
+        self.take_corrected_hours();
+    }
+
+    /// A time that waits for the owner and that the caller turned down for another hour of
+    /// that day ("No, Thursday at eleven"), without the model calling for it again: it is
+    /// at the hour they said, still unconfirmed. The owner never gets the one they said no
+    /// to as the one they want.
+    fn take_corrected_hours(&self) {
+        let open: Vec<(String, String)> = {
+            let b = self.book();
+            let waits = |a: &Appointment| a.tentative() && a.time_unconfirmed && a.one_of.is_empty();
+            b.slots.iter().filter(|s| waits(&s.appt)).map(|s| (s.appt.tag.clone(), s.appt.start.clone())).collect()
+        };
+        for (tag, start) in open {
+            let Some((at, to)) = parse_local(&start).and_then(|at| Some((at, self.hour_instead(at)?))) else {
+                continue;
+            };
+            info!("appointment start={start} was turned down for {}: that is the one left", stamp(to));
+            let mut b = self.book();
+            if b.slots.iter().any(|s| s.appt.tag != tag && s.appt.start == stamp(to)) {
+                self.let_go(&mut b, |a| a.tag == tag);
+                continue;
+            }
+            if let Some(desk) = self.desk.get() {
+                desk.release(&tag);
+            }
+            for s in b.slots.iter_mut().filter(|s| s.appt.tag == tag) {
+                let long = parse_local(&s.appt.end).map_or(Span::hours(1), |end| end - at);
+                s.appt.start = stamp(to);
+                s.appt.end = stamp(to + long);
+                s.appt.hold_until.clear();
+                s.appt.remind_at.clear();
+                s.waits_yes = false;
+            }
+        }
+    }
+
+    /// The hour the caller named when they said no to `at`, which the AI had put to them;
+    /// None: they did not, or it is not clear which one they mean.
+    fn hour_instead(&self, at: NaiveDateTime) -> Option<NaiveDateTime> {
+        if !self.is_written_down() || self.words_agree(&stamp(at)) {
+            return None;
+        }
+        let lines = self.lines()[0].clone();
+        let lang = self.book().talk.lang;
+        let same = |a: NaiveDateTime, b: NaiveDateTime| a.hour() % 12 == b.hour() % 12 && a.minute() == b.minute();
+        let hours = |text: &str, bare: bool| hours_in(text, at.date(), bare);
+        let asked = lines.iter().rposition(|l| !l.caller && hours(&l.text, false).iter().any(|h| same(*h, at)))?;
+        let answer = asked + 1 + lines[asked + 1..].iter().position(|l| l.caller)?;
+        let turn = lines[answer].text.as_str();
+        if !crate::agreed::refuses(&[turn], at, &[], lang) && !crate::agreed::objects_elsewhere(&lines, at, &[], lang) {
+            return None;
+        }
+        // The AI said it after them: a figure of theirs is an hour then, not "two people".
+        let echo = lines[answer + 1..].iter().rev().filter(|l| !l.caller).map(|l| hours(&l.text, true)).find(|h| !h.is_empty());
+        let mut said = hours(turn, echo.is_some());
+        if said.iter().any(|h| same(*h, at)) {
+            return None;
+        }
+        if let Some(echo) = echo {
+            said.retain(|h| echo.iter().any(|e| same(*h, *e)));
+        }
+        let first = *said.first()?;
+        if said.iter().any(|h| !same(*h, first)) {
+            return None;
+        }
+        // Of the two halves of the clock the one `at` is in, unless that is at night.
+        let by_day = |h: &&NaiveDateTime| (7..=21).contains(&h.hour());
+        let half = |h: &&NaiveDateTime| (h.hour() < 12) == (at.hour() < 12);
+        said.iter().filter(by_day).find(half).or_else(|| said.iter().find(by_day)).or(said.first()).copied()
+    }
+
+    fn seal_held(&self) {
         self.drop_changes_called_off();
         let mut b = self.book();
         let mut held = std::mem::take(&mut b.held);
@@ -7465,7 +7539,7 @@ impl ApptSession {
     /// "tomorrow" before the first note or answer with a date reaches it, and
     /// without one it counts from the UTC day.
     pub fn opening(&self, now: chrono::DateTime<chrono::Local>) -> String {
-        self.prompt_stub() + &clock_line(&EN_APPOINTMENTS_CLOCK, now.naive_local()) + &self.waiting_note()
+        self.prompt_stub() + &clock_line(&EN_APPOINTMENTS_CLOCK, now.naive_local()) + &crate::spoken_clock::note(self.active().lang) + &self.waiting_note()
     }
 
     /// What earlier calls of this number came to, as the AI is told in its prompt;
@@ -10283,6 +10357,48 @@ fn half_hours(day: chrono::NaiveDate) -> impl Iterator<Item = NaiveDateTime> {
     (0..48).filter_map(move |n| day.and_hms_opt(n / 2, n % 2 * 30, 0))
 }
 
+/// The hours of `day` that `text` names, both halves of the clock where it does not say
+/// which. `bare`: a figure by itself is one too ("kell 11"), in whichever language.
+fn hours_in(text: &str, day: chrono::NaiveDate, bare: bool) -> Vec<NaiveDateTime> {
+    let mut out: Vec<NaiveDateTime> = half_hours(day).filter(|at| booking::names_time(text, *at)).collect();
+    let mut add = |h: u32, m: u32| {
+        for h in [Some(h), (1..12).contains(&h).then_some(h + 12)].into_iter().flatten() {
+            out.extend(day.and_hms_opt(h, m, 0));
+        }
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |i: usize| chars.get(i).and_then(|&c| crate::extract::typed_digit(c));
+    let number = |from: usize| -> (u32, usize) {
+        let digits: String = (from..).map_while(digit).take(5).collect();
+        (digits.parse().unwrap_or(u32::MAX), digits.len())
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        if digit(i).is_none() {
+            i += 1;
+            continue;
+        }
+        let (h, len) = number(i);
+        let after = i + len;
+        if matches!(chars.get(after), Some(':' | '：')) {
+            let (m, minutes) = number(after + 1);
+            if h < 24 && m < 60 && minutes == 2 {
+                add(h, m);
+            }
+            i = after + 1 + minutes;
+            continue;
+        }
+        // "31. detsember" is the day.
+        if bare && len <= 2 && (1..24).contains(&h) && h != day.day() {
+            add(h, 0);
+        }
+        i = after;
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// A no in `clause` can be one to the day in it.
 fn no_to_day(clause: &str) -> bool {
     !said_day::moves_there(clause) && !said_day::asks_with_no(clause)
@@ -11364,10 +11480,10 @@ pub fn date_line(now: NaiveDateTime) -> String {
     clock_line(&EN_APPOINTMENTS_CLOCK, now)
 }
 
-/// `text` with the date and time it is `now`, and today's and tomorrow's dates.
+/// `text` with the date and time it is `now`, and the dates of today and the two days after.
 fn clock_line(text: &crate::prompt_book::Text, now: NaiveDateTime) -> String {
     let day = |d: i64| (now.date() + Span::days(d)).format("%a %Y-%m-%d").to_string();
-    text.fill(&[("now", &now.format("%Y-%m-%d %H:%M")), ("weekday", &now.format("%A")), ("today", &day(0)), ("tomorrow", &day(1))])
+    text.fill(&[("now", &now.format("%Y-%m-%d %H:%M")), ("weekday", &now.format("%A")), ("today", &day(0)), ("tomorrow", &day(1)), ("day_after", &day(2))])
 }
 
 fn bad_time(why: &str, now: NaiveDateTime) -> Value {

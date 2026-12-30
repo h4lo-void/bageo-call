@@ -683,9 +683,9 @@ pub(crate) fn spoken_digit_char(ch: char) -> Option<char> {
         '4' | '４' | '四' => Some('4'),
         '5' | '５' | '五' => Some('5'),
         '6' | '６' | '六' => Some('6'),
-        '7' | '７' | '七' => Some('7'),
+        '7' | '７' | '七' | '拐' => Some('7'),
         '8' | '８' | '八' => Some('8'),
-        '9' | '９' | '九' | '勾' => Some('9'),
+        '9' | '９' | '九' | '勾' | '鉤' | '钩' => Some('9'),
         _ => None,
     }
 }
@@ -746,10 +746,16 @@ fn phone_digit(ch: char) -> Option<(char, bool)> {
     Some((d, ch.is_ascii_digit() || ('０'..='９').contains(&ch)))
 }
 
+/// A digit typed as one, in any script.
+pub(crate) fn typed_digit(ch: char) -> Option<char> {
+    phone_digit(ch).filter(|(_, typed)| *typed).map(|(d, _)| d)
+}
+
 /// A digit of another script's numerals, as speech-to-text may type it.
 fn script_digit(ch: char) -> Option<char> {
-    // Arabic, Persian, Devanagari, Bengali, Thai, Lao, Myanmar, Khmer.
-    const ZEROS: [u32; 8] = [0x0660, 0x06F0, 0x0966, 0x09E6, 0x0E50, 0x0ED0, 0x1040, 0x17E0];
+    // Arabic, Persian, Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu,
+    // Kannada, Malayalam, Thai, Lao, Myanmar, Khmer.
+    const ZEROS: [u32; 15] = [0x0660, 0x06F0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66, 0x0E50, 0x0ED0, 0x1040, 0x17E0];
     let c = u32::from(ch);
     ZEROS.iter().find(|&&z| (z..z + 10).contains(&c)).and_then(|&z| char::from_digit(c - z, 10))
 }
@@ -1311,6 +1317,9 @@ mod tests {
     #[test]
     fn spoken_contact_fullwidth_and_yao() {
         let c = extract_spoken_contact("號碼是０９幺２３４５６７８", "+886900111222").unwrap();
+        assert_eq!(c.contact, "0912345678");
+        // The way digits are told apart on the phone in Chinese.
+        let c = extract_spoken_contact("請回電洞勾么二三四五六拐八", "+886900111222").unwrap();
         assert_eq!(c.contact, "0912345678");
     }
 

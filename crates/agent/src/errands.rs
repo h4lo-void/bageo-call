@@ -3350,6 +3350,15 @@ impl CallHooks {
         self.script_lang.unwrap_or_else(locale::current)
     }
 
+    /// The time it is now where this call goes ([`CallClock`]); None when their
+    /// clock is not known.
+    pub(crate) fn there_now(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        let number = self.store.get(&self.errand_id)?.number;
+        let home = crate::phone_region::country_of_code(&locale::country_code()).unwrap_or_default();
+        let clock = CallClock::for_number(&number, home);
+        (!clock.day_unknown).then(|| clock.theirs.map_or(clock.owner, |(t, _)| t))
+    }
+
     /// What the owner types on the web console during the call (taken once).
     pub fn take_says(&self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.says.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -4794,7 +4803,18 @@ pub fn question_out_in_turn(
 /// reply is already asked for (as for the other notes of a turn's end).
 /// `sent`: the reminders so far.
 pub fn wait_without_asking(said: &str, question_out: bool, tool_in_turn: bool, line_free: bool, sent: u32) -> bool {
-    line_free && !question_out && !tool_in_turn && sent < ASK_NOT_SENT_MAX && crate::end_call::asks_to_wait(said)
+    line_free && !question_out && !tool_in_turn && sent < ASK_NOT_SENT_MAX && (crate::end_call::asks_to_wait(said) || promises_to_check(said))
+}
+
+/// "I'll check it now and tell you" in Urdu and Hindi, which
+/// [`crate::end_call::asks_to_wait`] does not know: a shop was told so and
+/// waited, and nobody had been asked.
+fn promises_to_check(said: &str) -> bool {
+    const WORDS: [&str; 8] = ["ایک منٹ", "انتظار کریں", "ہولڈ کریں", "چیک کر کے بتات", "چیک کرکے بتات", "معلوم کر کے بتات", "चेक करके बताता", "चेक करके बताती"];
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Urdu speech-to-text says "کر" twice now and then.
+    let said = said.replace("کر کر ", "کر ");
+    WORDS.iter().any(|w| said.contains(w))
 }
 
 /// The reminder after [`wait_without_asking`]: call ask_owner, silently, and
@@ -6633,6 +6653,10 @@ pub async fn after_call(
         }
         return;
     };
+    let mut e = e;
+    if answered && !e.is_final() && store.cause(id).is_none() && !store.live().get(id).is_some_and(|l| l.vm_silent) {
+        keep_left_questions(store, &mut e);
+    }
     let (vm_silent, left_asking, they_hung_up, owner_answered, new_price) = {
         let live = store.live();
         let l = live.get(id);
@@ -6924,6 +6948,132 @@ async fn finish(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, result: Out
     if let Some(e) = close(store, id, result, code, at).await {
         notify(cb, &e).await;
     }
+}
+
+/// The questions of a call the program adds itself, at most.
+const LEFT_QUESTIONS_MAX: usize = 3;
+/// A reply to a question that says less than this ([`said_weight`]) is a yes, a
+/// no or a name: the question was answered.
+const LEFT_REPLY_LEAST: usize = 16;
+
+/// What the other side asked and the AI had no answer to, for the owner to
+/// read after the call. The AI is told to hand such a question to ask_owner,
+/// and on 61 of 136 calls it said "I don't have that, I will pass it on" and
+/// called nothing. Found by where the call stood, not by the words of the
+/// reply, so it works in any language: a question of theirs after the AI has
+/// said what it calls for, with no question to the owner before they spoke
+/// again, and a reply of some length with no number in it (and, as the owner,
+/// not their name). `lines`: who (`callee`, `ai`, `system`) and what.
+fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>) -> Vec<String> {
+    struct Said {
+        theirs: String,
+        reply: String,
+        asked: bool,
+    }
+    let mut said: Vec<Said> = Vec::new();
+    let mut opened = false;
+    for (who, text) in lines {
+        match who {
+            "callee" if opened => match said.last_mut().filter(|s| s.reply.is_empty() && !s.asked) {
+                Some(s) => s.theirs.push_str(&format!(" {text}")),
+                None => said.push(Said { theirs: text.to_string(), reply: String::new(), asked: false }),
+            },
+            "ai" => {
+                opened = true;
+                if let Some(s) = said.last_mut() {
+                    s.reply.push_str(&format!(" {text}"));
+                }
+            }
+            "system" => {
+                if let Some(s) = said.last_mut() {
+                    s.asked |= kept.iter().any(|q| !q.text.is_empty() && text.contains(q.text.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let own_name = own_name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
+    let mut out: Vec<String> = Vec::new();
+    for s in said {
+        let answered = said_weight(&s.reply) < LEFT_REPLY_LEAST
+            // Not the one of 「確認一下」.
+            || universal::numbers_in(&s.reply).iter().any(|n| *n > 2 * universal::MILLI)
+            || own_name.as_ref().is_some_and(|n| s.reply.to_lowercase().contains(n.as_str()));
+        if s.asked || answered {
+            continue;
+        }
+        let question = one_line(&questions_in(&s.theirs), QUESTION_MAX_CHARS);
+        let known = kept.iter().map(|q| q.text.as_str()).chain(out.iter().map(String::as_str)).any(|q| same_question(q, &question));
+        if !question.is_empty() && !known {
+            out.push(question);
+        }
+    }
+    out.drain(..out.len().saturating_sub(LEFT_QUESTIONS_MAX));
+    out
+}
+
+/// The sentences of `said` that ask something, but whether they talk to an AI.
+fn questions_in(said: &str) -> String {
+    let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));
+    let mut out = String::new();
+    let mut from = 0;
+    let ends = said
+        .char_indices()
+        .filter(|(_, c)| matches!(c, '.' | '。' | '!' | '！' | '?' | '？' | '؟' | '।' | '۔' | '።' | '։' | '\n') || (greek && *c == ';'))
+        .map(|(i, c)| i + c.len_utf8())
+        .chain(std::iter::once(said.len()));
+    for end in ends {
+        let sentence = said[from..end].trim();
+        from = end;
+        // Armenian writes its mark inside the word that asks.
+        // Thai, Lao, Burmese and Khmer are written without one; anywhere else a
+        // sentence without it that has a question word ("when you like") asks nothing.
+        let unmarked = sentence.chars().any(|c| matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF));
+        let asks = sentence.ends_with(['?', '？', '؟'])
+            || sentence.contains(['¿', '՞'])
+            || (greek && sentence.ends_with(';'))
+            || (unmarked && crate::end_call::ends_on_question(sentence));
+        if asks && sentence.chars().any(char::is_alphanumeric) && !crate::stall_script::asks_if_ai(sentence) {
+            out.push_str(sentence);
+            out.push(' ');
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// [`left_unanswered`] of errand `id`'s call that has just ended, kept with
+/// the errand's questions.
+fn keep_left_questions(store: &ErrandStore, e: &mut Errand) {
+    let own_name = (e.identity == "owner").then(|| {
+        let facts = e.brief.as_ref().map(|b| &b.public_facts);
+        facts.map(|f| if f.owner_ref.trim().is_empty() { f.booking_name.clone() } else { f.owner_ref.clone() }).unwrap_or_default()
+    });
+    let left = {
+        let live = store.live();
+        let Some(l) = live.get(&e.id) else { return };
+        let open = l.open.iter().map(|o| (o.who, o.text.as_str()));
+        left_unanswered(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name.as_deref())
+    };
+    if left.is_empty() {
+        return;
+    }
+    let owner_lang = locale::notify_lang();
+    let at = now_stamp();
+    let new: Vec<Question> = left
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| Question {
+            id: format!("left{}", i + 1),
+            untranslated: crate::summary::needs_translation(&text, owner_lang),
+            text,
+            answered_by: Some("absent".to_string()),
+            asked_at: at.clone(),
+            ..Default::default()
+        })
+        .collect();
+    info!(errand = e.id.as_str(), n = new.len(), "errand: questions of theirs the AI did not pass on, kept for the owner");
+    e.questions.extend(new.iter().cloned());
+    store.update(&e.id, |x| x.questions.extend(new));
 }
 
 /// [`finish`] but the owner not told yet: the errand as it ended, None when
@@ -11830,6 +11980,69 @@ mod tests {
     /// The same line over and over to someone who only waits: the goodbye is
     /// due at the second, the end at the next. A price or a question of theirs,
     /// a question of the AI's, or a short word starts or keeps no count.
+    /// Real calls: the shop asked, the AI said it did not have that and called
+    /// nothing. The question is kept for the owner, in any language; what was
+    /// asked, answered or no question of the matter is not.
+    #[test]
+    fn questions_the_ai_did_not_pass_on_are_kept_for_the_owner() {
+        let left = |lines: &[(&str, &str)], name: Option<&str>| left_unanswered(lines.iter().copied(), &[], name);
+        for (lang, opening, asked, reply, want) in [
+            ("sq", "Përshëndetje, ky është një asistent AI.", "Mirëdita. Për ta konfirmuar rezervimin, mund të më thoni se për cilin aktivitet bëhet fjalë dhe sa persona do të jenë?", "Nuk e kam këtë informacion. Do ta përcjell pyetjen tuaj.", "sa persona"),
+            ("sv", "Hej, det här är en AI-assistent.", "Det går bra. Vilken aktivitet gäller det och hur många blir ni?", "Jag har inte den informationen och kommer att föra vidare era frågor till Sam.", "hur många"),
+            ("tr", "Merhaba, ben bir yapay zeka asistanıyım.", "Tabii. Kaç kişi olacaksınız?", "Bu detaylara sahip değilim, bu soruyu Sam'e ileteceğim.", "Kaç kişi"),
+            ("ar", "مرحبًا، أنا مساعد ذكاء اصطناعي.", "يا هلا بك. الموعد بيكون بالصالون ولا خدمة منزلية؟", "ليس لدي هذه المعلومات حالياً، يجب علي التحقق من ذلك أولاً.", "خدمة منزلية"),
+            ("fa", "سلام، من سام هستم.", "به روی چشم. میشه لطفاً نام خانوادگی و نوع بیمه‌تون رو بفرمایید؟", "الان در دسترس ندارم و باید اول چکشون کنم.", "بیمه"),
+            ("el", "Γεια σας, είμαι ένας βοηθός.", "Φυσικά. Πόσα άτομα θα είστε;", "Δεν έχω αυτή την πληροφορία, θα τη μεταφέρω στον Σαμ.", "Πόσα άτομα"),
+            ("hy", "Բարև ձեզ, ես ԱԲ օգնական եմ։", "Շատ լավ։ Քանի՞ հոգու համար է ամրագրումը։", "Այդ տեղեկությունը չունեմ, հարցը կփոխանցեմ Սեմին։", "Քանի՞"),
+            ("ja", "AIアシスタントです。", "承知いたしました。何名様でのご利用でしょうか?", "人数は聞いておりませんので、その質問はサムに確認いたします。", "何名様"),
+            ("yue", "你好，我係 Sam。", "明白，請問係新症定舊症呢？", "我唔清楚呀，要確認一下先知道。", "新症"),
+            ("th", "สวัสดี นี่คือผู้ช่วย AI", "ได้ค่ะ ไปทั้งหมดกี่ท่านคะ?", "ดิฉันไม่มีข้อมูลส่วนนี้ค่ะ จะส่งคำถามต่อให้ค่ะ", "กี่ท่าน"),
+            ("lt", "Laba diena, aš esu asistentas.", "Supratau. Kiek žmonių dalyvaus ir kokią programą pasirinktumėte?", "Neturiu šios informacijos, todėl perduosiu šį klausimą.", "Kiek žmonių"),
+        ] {
+            // Their "how can I help you?" before the opening is no question of the matter.
+            let got = left(&[("callee", "Hello? How can I help?"), ("ai", opening), ("callee", asked), ("ai", reply)], None);
+            assert_eq!(got.len(), 1, "{lang}: {got:?}");
+            assert!(got[0].contains(want) && !got[0].contains("help"), "{lang}: {got:?}");
+        }
+        let en = ("ai", "Hello, this is Sam. I'd like to book a table for Monday at two.");
+        // Answered: a yes, a number, their own name; an AI or not is no matter.
+        for (asked, reply) in [
+            ("For Monday, right?", "Yes, please."),
+            ("What time would you like?", "I would like to come at 14:00 on Monday, please."),
+            ("Am I speaking to Sam himself?", "Yes, this is Sam speaking, thank you for asking."),
+            ("Am I talking to a real person or an AI?", "You are talking to a real person, thank you very much."),
+            ("That works. We will see you then.", "Thank you very much for your help, have a nice day."),
+            ("Rica ederim, ne zaman isterseniz yardımcı olurum.", "Teşekkür ederim, detayları öğrenince tekrar ararım."),
+            ("好的，那您先忙，有什么需要再联系我们。", "好的，非常感谢您的帮助，我们之后再联系。"),
+        ] {
+            assert!(left(&[en, ("callee", asked), ("ai", reply)], Some("Sam")).is_empty(), "{asked}");
+        }
+        // Handed to ask_owner already, in the call.
+        let kept = [Question { id: "q1".into(), text: "How many people?".into(), ..Default::default() }];
+        let lines = [en, ("callee", "Sure, how many people will you be?"), ("system", "The AI asks you: How many people?"), ("ai", "I do not have that at hand and have to check it first.")];
+        assert!(left_unanswered(lines, &kept, None).is_empty());
+        // Asked in two breaths, and again later: once each, the last three at most.
+        let no = ("ai", "I do not have that at hand and have to check it first.");
+        let lines = [en, ("callee", "Sure."), ("callee", "How many people will there be?"), no, ("callee", "How many people will there be?"), no,
+            ("callee", "What is your phone number?"), no, ("callee", "Would you sit inside or on the terrace?"), no, ("callee", "Is there any allergy we should know of?"), no];
+        let got = left(&lines, None);
+        assert_eq!(got.len(), LEFT_QUESTIONS_MAX, "{got:?}");
+        assert!(got[2].contains("allergy") && got[0].contains("phone"), "{got:?}");
+        // Nobody replied (they hung up): nothing was left to pass on by the AI.
+        assert!(left(&[en, ("callee", "How many people?")], None).is_empty());
+    }
+
+    /// "I'll check it now and tell you" in Urdu or Hindi is making them wait.
+    #[test]
+    fn a_promise_to_check_is_heard_in_urdu_and_hindi() {
+        for said in ["میں آپ کو یہ ابھی چیک کر کے بتاتا ہوں۔", "میں آپ کو یہ ابھی چیک کر کر کے بتاتا ہوں۔", "ایک منٹ، میں دیکھتا ہوں۔", "मैं अभी चेक करके बताता हूँ।"] {
+            assert!(wait_without_asking(said, false, false, true, 0), "{said}");
+        }
+        for said in ["یہ معلومات آگے پہنچا دوں گا۔", "मेरे पास यह जानकारी नहीं है।"] {
+            assert!(!wait_without_asking(said, false, false, true, 0), "{said}");
+        }
+    }
+
     #[test]
     fn the_same_line_over_and_over_is_counted() {
         let mut same = SameLine::default();

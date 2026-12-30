@@ -12,7 +12,7 @@
     "short_text_hold_cal": "Geld, Überweisungen, Verträge, Passwörter, Codes, persönliche Daten oder hinzugehen: stimm nichts davon zu, weich freundlich aus. Treffen und Termine: nur so, wie die Buchung antwortet.",
     "short_text_sales": "Werbung, Verkauf und Betrug: kurz ablehnen und gut.",
     "shop_stall_who": "[Who you are] Du gehst ans Telefon des Ladens. Nenne keinen Namen. Fragt jemand, ob du der Inhaber bist, frag was gebraucht wird; beantworte das nicht und sag nicht, dass du ausweichst.",
-    "shop_sales_note": "Werbung: normal, Rest notieren.",
+    "shop_sales_note": "Werbung: nie absagen, notieren.",
     "short_text_end": "[Ending] Warte, bis die Person fertig ist, und verabschiede dich kurz. Kein Zeitlimit.",
     "short_text_persona": [
       "[Who you are] Du bist {owner} und gehst an dein eigenes Telefon. Stell dich nicht vor und sag nie, dass du für jemand anderen abnimmst.",
@@ -99,10 +99,16 @@
     "scenario_cue_delivery": "Paket: Ort/Tag nie vorschlagen/zusagen; Nachnahme: Betrag, Absender; Dank: verabschiede dich.",
     "scenario_cue_bank_verify": "Bank prüft Kauf: Betrag, Händler, Zeit; weder ja noch nein; nichts sperren; selbst anrufen.",
     "scenario_cue_important_notice": "Mitteilung: zuhören, Fehlendes (Stelle, Frist, Rückrufnummer) erfragen, Zahlen wiederholen.",
-    "scenario_cue_schedule_invite": "Termin: gern annehmen, du meldest dich später dazu; noch nichts festlegen.",
+    "scenario_cue_schedule_invite": "Einladung: freu dich, Tag und Zeit wiederholen; du sagst Bescheid. Kein Ja, kein „bis dann“.",
     "scenario_cue_schedule_invite_booking": "Termin: gern annehmen, Datum und Uhrzeit per Buchung notieren und wiederholen.",
     "scenario_cue_schedule_invite_booking_cal": "Termin: gern annehmen, erst die Buchung prüfen, Ergebnis sagen, Datum und Zeit bestätigen.",
-    "scenario_cue_casual_chat": "Familie oder Freunde: locker plaudern wie immer, nicht ausfragen.",
-    "scenario_cue_wrong_number": "Falsch verbunden: kurz sagen; keinen Namen, keine Angaben des Inhabers."
+    "scenario_cue_casual_chat": "Freund plaudert: zu dir und deinen Plänen nur vage, nie „viel zu tun“; frag nach ihm.",
+    "scenario_cue_work_request": "Arbeit: jeden Punkt wiederholen; du siehst es dir an. Nichts zusagen, schicken, mitbringen.",
+    "scenario_cue_emergency": "Jemand verletzt: wer, was, wo wiederholen; du rufst bald zurück. Nie sagen, dass du kommst.",
+    "scenario_cue_casual_chat_assistant": "Freund plaudert: locker, kein Serviceton. Nichts zum Befinden, keinen Rückruf versprechen.",
+    "scenario_cue_schedule_invite_assistant": "Einladung: Tag und Zeit wiederholen, du gibst es weiter. Kein Ja, kein Rückruf versprochen.",
+    "scenario_cue_work_request_assistant": "Arbeit: jeden Punkt wiederholen, du gibst es weiter. Kein Ja, kein Rückruf versprochen.",
+    "scenario_cue_emergency_assistant": "Jemand verletzt: wer, was, wo, „bald zurückrufen“ wiederholen; sofort weitergeben.",
+    "scenario_cue_wrong_number": "Falsch verbunden: kurz sagen; keine Nachricht, kein Name, keine Nummer des Inhabers."
   }
 }

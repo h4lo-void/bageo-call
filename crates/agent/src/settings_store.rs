@@ -7673,6 +7673,7 @@ mod tests {
             let shop = on.call_prompt(StallPrompt::Off, Some(lang), false);
             let was = off.call_prompt(StallPrompt::Off, Some(lang), false);
             let note = crate::prompts::shop_sales_note(lang);
+            assert!(["別回絕", "turn nothing down", "断らず"].iter().any(|w| note.contains(w)), "{note}");
             let old = if lang.is_zh() { "簡單回絕就好" } else if lang == crate::locale::Lang::Ja { "短く断って" } else { "decline briefly" };
             assert!(shop.contains(&note), "{style} {lang:?}: {shop}");
             assert!(!shop.contains(old), "{style} {lang:?} still rejects sales");
@@ -7847,7 +7848,7 @@ mod tests {
             for calendar in [false, true] {
                 let rt = answers_as(style, Some("Sunny Cafe"));
                 let en = rt.call_prompt(StallPrompt::Off, Some(Lang::Fr), calendar);
-                for part in ["only what the owner wrote", "not even \"usually\"", "note their name", "Only a tool books", "no refund, redo or repair", "a price is no stock"] {
+                for part in ["only what the owner wrote", "not even \"usually\"", "say it is noted; note their name", "Only a tool books", "no refund, redo or repair", "a price is no stock"] {
                     assert!(en.contains(part), "{style} {calendar} {part}: {en}");
                 }
                 let zh = rt.call_prompt(StallPrompt::Off, Some(Lang::ZhTw), calendar);
@@ -7885,6 +7886,13 @@ mod tests {
             if !lang.is_zh() {
                 assert!(mine.contains("on my way") && mine.contains("make nothing up"), "{mine}");
             }
+            // As the owner: what to answer when asked how they are, and no yes to work either.
+            let is = |text: &str, zh: [&str; 2], en: &str| if lang.is_zh() { zh.iter().any(|w| text.contains(w)) } else { text.contains(en) };
+            assert!(is(&mine, ["老樣子", "老样子"], "same as ever") && is(&mine, ["改、寄、帶東西", "改、寄、带东西"], "change, send or bring"), "{lang:?}: {mine}");
+            assert!(is(&mine, ["打給醫院", "打给医院"], "not going or calling anywhere"), "{lang:?}: {mine}");
+            // The assistant: nobody hears back because it said so.
+            assert!(!assistant.contains("hear back") && !assistant.contains("會有回覆") && !assistant.contains("会有回复"), "{lang:?}: {assistant}");
+            assert!(is(&assistant, ["由他決定，不要說會", "由他决定，不要说会"], "not yours to say"), "{lang:?}: {assistant}");
         }
     }
 
