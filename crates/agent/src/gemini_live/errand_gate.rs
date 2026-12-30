@@ -142,6 +142,12 @@ impl OutboundAudioGate {
         true
     }
 
+    /// Someone picked up after the recording: what the model says from its next
+    /// turn on may go out again.
+    pub fn on_person_after_recording(&mut self) {
+        self.recording_silent = false;
+    }
+
     pub fn set_to_recording(&mut self, on: bool) {
         self.to_recording = on;
     }

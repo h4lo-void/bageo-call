@@ -1941,6 +1941,24 @@ const ERRAND_STRAY_NOTE: &str = "[Your reply was stopped: it was in a language n
 /// the AI: context only (`turnComplete` false), once, while the queue plays.
 const ERRAND_QUEUE_RESTATE_NOTE: &str = "[The call has been put through to a queue after you had already talked with someone. When a person comes on, they have not heard you yet: do not start the call over and do not say your opening again. Greet them in a word, then say again in one or two sentences what you are calling about, in the language of the call, and go on from where the matter stands. Say nothing to the queue's recording.]";
 
+/// Words in a row that nobody says by chance the way a note to the model has them.
+const NOTE_WORDS: usize = 7;
+
+/// The AI reads out one of the notes above instead of doing what it says. Word
+/// for word only: put into another language it cannot be told from the call's
+/// own matter, whose words the notes and the task share.
+fn reads_out_note(said: &str) -> bool {
+    fn words(s: &str) -> Vec<String> {
+        s.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    }
+    let said = words(said);
+    said.len() >= NOTE_WORDS
+        && [ERRAND_AFTER_RECORDING_NOTE, ERRAND_OPENING_AGAIN, ERRAND_STRAY_NOTE, ERRAND_QUEUE_RESTATE_NOTE].into_iter().any(|note| {
+            let note = words(note);
+            said.windows(NOTE_WORDS).any(|w| note.windows(NOTE_WORDS).any(|n| n == w))
+        })
+}
+
 /// [`ERRAND_QUEUE_RESTATE_NOTE`] as the model gets it.
 fn errand_queue_restate_note() -> String {
     crate::stall_script::client_note(ERRAND_QUEUE_RESTATE_NOTE)
@@ -8209,6 +8227,8 @@ pub async fn run_session(
     // Voicemail or a closed-hours recording, and no message was asked for: the
     // gate keeps the AI silent and the line closes once it is quiet.
     let mut errand_vm_silent = false;
+    // What is said after such a greeting has been over for a while: someone may have picked up.
+    let mut errand_vm_words: Option<String> = None;
     // An errand: the program's gate at the one exit of the model's audio to
     // the other side (errand_gate). Shared by the call's serial.
     let errand_gate: Option<errand_gate::GateHandle> = errand.as_ref().map(|_| errand_gate::attach(serial));
@@ -11792,7 +11812,7 @@ pub async fn run_session(
                                 let mut leak_keep: Option<String> = None;
                                 if !out_leak_turn {
                                     if let Some(t) = output_transcription_text(&v) {
-                                        let keep = if looks_like_leaked_internals(t) {
+                                        let keep = if looks_like_leaked_internals(t) || (errand.is_some() && reads_out_note(&format!("{raw_out_text}{t}"))) {
                                             Some(String::new())
                                         } else {
                                             narration_start(t).map(|i| t[..i].trim_end().to_string())
@@ -12323,18 +12343,44 @@ pub async fn run_session(
                                     if let Some(e) = &errand {
                                         // Only the words since our last reply can signal a new
                                         // menu, and only new words of theirs a person after it.
+                                        let quiet_before = errand_words_at.replace(tokio::time::Instant::now()).map(|t| t.elapsed());
                                         if errand_queue || errand_vm_at.is_some() || errand_voicemail {
                                             errand_rec.not_a_menu();
+                                            if errand_vm_silent && quiet_before.is_some_and(|q| q >= recording::PICKED_UP_AFTER) {
+                                                errand_vm_words = Some(String::new());
+                                            }
+                                            if let Some(words) = errand_vm_words.as_mut().filter(|_| errand_vm_silent) {
+                                                words.push_str(s_raw);
+                                                if recording::asks(words) && !crate::errands::voicemail_message(words) {
+                                                    // Somebody asks who is there: the AI may talk after all.
+                                                    in_tx_window = errand_vm_words.take().unwrap_or_default();
+                                                    (errand_vm_silent, errand_vm_at) = (false, None);
+                                                    if let Some(g) = &errand_gate {
+                                                        errand_gate::with(g, |g| g.on_person_after_recording());
+                                                    }
+                                                    e.note_recording(false, false);
+                                                    errand_person_due = true;
+                                                    let now = tokio::time::Instant::now();
+                                                    // That asks for the opening: no second cue.
+                                                    errand_heard_at = None;
+                                                    first_delivery_window_start = now;
+                                                    first_delivery_deadline = now + FIRST_DELIVERY_TIMEOUT;
+                                                    fd_grace = Duration::ZERO;
+                                                    info!("Errand call: someone picked up after the voicemail greeting serial={serial} — the AI answers them");
+                                                }
+                                            }
                                         } else {
-                                            let since = errand_words_at.replace(tokio::time::Instant::now());
-                                            if since.is_some_and(|t| t.elapsed() >= recording::GAP) {
+                                            if quiet_before.is_some_and(|q| q >= recording::GAP) {
                                                 errand_rec.gap();
                                             }
                                             match errand_rec.words(s_raw, ai_turn_open && !activity_open) {
                                                 recording::Heard::Nothing => {}
                                                 recording::Heard::Recording => {
                                                     errand_menu_since.get_or_insert_with(tokio::time::Instant::now);
-                                                    e.note_recording(true, errand_rec.is_menu());
+                                                    // Someone who has talked with the AI is no voicemail.
+                                                    if errand_rec.is_menu() || !errand_rec.person_spoke() {
+                                                        e.note_recording(true, errand_rec.is_menu());
+                                                    }
                                                     info!(
                                                         "Errand call: voice menu or recording serial={serial} menu={} — the AI waits up to {}s for a person",
                                                         errand_rec.is_menu(),
@@ -12343,6 +12389,8 @@ pub async fn run_session(
                                                 }
                                                 recording::Heard::MaybePerson => {
                                                     errand_menu_since = None;
+                                                    // The result is read from what was said, not put down as voicemail.
+                                                    e.note_recording(false, false);
                                                     errand_person_due = errand_rec.take_refused();
                                                     // They have only now picked up: the waits for
                                                     // the AI's first words start here.
@@ -12354,6 +12402,9 @@ pub async fn run_session(
                                                     info!("Errand call: new words after the recording serial={serial} — the AI answers them (asked={errand_person_due})");
                                                 }
                                                 recording::Heard::Person => {
+                                                    if errand_menu_since.take().is_some() {
+                                                        errand_person_due = errand_rec.take_refused();
+                                                    }
                                                     e.note_recording(false, true);
                                                     info!("Errand call: a person came on after the recording serial={serial}");
                                                 }
@@ -12908,8 +12959,12 @@ pub async fn run_session(
                                 // Reply latency: the first audio of the turn that is heard
                                 // (gemini-4-live's first part of a turn is one empty sample).
                                 let first_heard = turn_audio.first_heard(new_turn_audio, n);
-                                if has_audio && (n > 0 || gate_drop) {
-                                    errand_rec.model_audio(n > 0);
+                                if has_audio && (n > 0 || gate_drop) && errand_rec.model_audio(n > 0) {
+                                    errand_menu_since = None;
+                                    if let Some(e) = &errand {
+                                        e.note_recording(false, false);
+                                    }
+                                    info!("Errand call: the AI answers a word after the recording serial={serial}");
                                 }
                                 if n > 0 {
                                     reply_redo.begun();
@@ -13281,6 +13336,7 @@ pub async fn run_session(
                                 let said_now = output_transcription_text(&v).filter(|_| !(out_leak_turn || repeat_drop || gate_drop));
                                 if let Some(s) = said_now {
                                     push_tx_window(&mut raw_out_text, s, 400);
+                                    errand_rec.ai_said(s);
                                 }
                                 if errand.is_some()
                                     && ai_in_call_lang
@@ -13302,6 +13358,10 @@ pub async fn run_session(
                                     ai_in_call_lang |= !redo_awaited && reply_redo::in_call_language(&raw_out_text, &call_language);
                                     if !ai_turn_open {
                                         errand_rec.model_turn();
+                                    }
+                                    if errand_rec.knock() {
+                                        errand_person_due = true;
+                                        info!("Errand call: two replies kept off the line serial={serial} — the next one is let through, once");
                                     }
                                 }
                                 if turn_done {

@@ -12061,6 +12061,170 @@ async fn replay_errand_a_person_after_the_menu_hears_who_is_calling() {
     }
 }
 
+/// They answer the AI and, asked to say it again, say it word for word: every
+/// reply of the AI's is heard and the call is a person's.
+#[tokio::test]
+async fn replay_errand_a_person_who_says_it_again_is_talked_to() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (hello, said) in [
+        ("喂，安娜美髮。", "明天下午三點已經滿了，四點半和五點都還有位子，是美玲老師幫您剪。"),
+        ("Anna's Salon.", "We are fully booked at three tomorrow, but half past four and five are both still free with Julia."),
+        ("はい、アンナ美容室です。", "三時はあいにく埋まっておりまして、四時半か五時でしたら佐藤がご案内できます。"),
+        ("네, 안나 미용실입니다.", "내일 세 시는 이미 예약이 꽉 찼고요 네 시 반하고 다섯 시에는 자리가 있습니다."),
+        ("Salon Anna, bonjour.", "Nous sommes complets à quinze heures, mais il reste seize heures trente et dix-sept heures avec Julie."),
+        ("ร้านแอนนาค่ะ", "บ่ายสามโมงเต็มแล้วค่ะ เหลือสี่โมงครึ่งกับห้าโมงเย็นค่ะ"),
+        ("Салон «Анна».", "На три часа завтра всё занято, но на половину пятого и на пять часов ещё есть места у Юлии."),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("said-again", false);
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+        for (theirs, ms) in [(hello, 400), (said, 300), (said, 500)] {
+            s.push(Step::Send(in_text(theirs)));
+            s.push(Step::Send(model_audio(ms)));
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::Pause(400));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "said-again") });
+        assert!(wait_until(|| fake.sent() >= 10).await, "{said}");
+        let all = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 1_200 * 32).await;
+        let by = store.replay_answered_by("said-again");
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(all, "{said}: the last reply is heard");
+        assert_eq!(by, "-", "{said}");
+    }
+}
+
+/// Their long greeting said twice is taken for a recording. A "hello?" gets the
+/// AI heard at once, and the call is not put down as voicemail.
+#[tokio::test]
+async fn replay_errand_a_hello_after_a_greeting_said_twice_is_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (greeting, word) in [
+        ("感謝您的來電，這裡是安娜美髮沙龍中山北路門市，敝姓林，很高興為您服務。", "喂？"),
+        ("Thank you for calling Anna's hair and beauty salon on Main Street, this is Kate speaking.", "Hello?"),
+        ("お電話ありがとうございます、アンナ美容室表参道店の佐藤でございます。", "もしもし？"),
+        ("Bienvenue au salon de coiffure Anna, rue de la République, Julie à votre service.", "Allô ?"),
+        ("Willkommen beim Friseursalon Anna in der Hauptstraße, Sie sprechen mit Julia Becker.", "Hallo?"),
+        ("Cảm ơn quý khách đã gọi đến tiệm tóc Anna đường Lê Lợi, em là Lan xin nghe máy.", "A lô?"),
+        ("Здравствуйте, вы позвонили в салон красоты «Анна» на Невском, меня зовут Юлия.", "Алло?"),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("hello-again", false);
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+        for (theirs, ms) in [(greeting, 400), (greeting, 300)] {
+            s.push(Step::Send(in_text(theirs)));
+            s.push(Step::Send(model_audio(ms)));
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::Send(in_text(word)));
+        s.push(Step::Await("clientContent", 1));
+        s.push(Step::Send(model_audio(500)));
+        s.push(Step::Send(turn_complete()));
+        s.push(Step::Pause(400));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "hello-again") });
+        let answered = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 900 * 32).await;
+        let by = store.replay_answered_by("hello-again");
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(answered, "{word}: the AI is heard again");
+        assert_eq!(by, "-", "{word}: no voicemail");
+    }
+}
+
+/// The same greeting over and over: two replies are kept off the line, then the
+/// model is told and its next one goes out.
+#[tokio::test]
+async fn replay_errand_a_third_reply_is_not_kept_off_the_line() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("knock", false);
+    let greeting = "Thank you for calling Anna's hair and beauty salon on Main Street, this is Kate speaking.";
+    let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+    for ms in [400, 300, 300] {
+        s.push(Step::Send(in_text(greeting)));
+        s.push(Step::Send(model_audio(ms)));
+        s.push(Step::Send(turn_complete()));
+    }
+    s.push(Step::Await("clientContent", 1));
+    s.push(Step::Send(model_audio(500)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "knock") });
+    let heard = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 900 * 32).await;
+    let _ = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(heard);
+    assert_eq!(notes_with(&fake, "nothing you said to it was heard").len(), 1);
+}
+
+/// A voicemail greeting with no message to leave, and then somebody picks up
+/// and asks who is there: the AI answers, and it is no voicemail any more.
+#[tokio::test]
+async fn replay_errand_somebody_who_picks_up_after_the_voicemail_greeting_is_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (greeting, word) in [
+        ("您好，我現在無法接聽電話，請在嗶聲後留言。", "喂？哪位？"),
+        ("Hi, I can't take your call right now. Please leave a message after the tone.", "Hello? Who is this?"),
+        ("Bonjour, je ne suis pas disponible. Laissez un message après le bip.", "Allô ? Qui est à l'appareil ?"),
+        ("Ich bin gerade nicht erreichbar. Bitte hinterlassen Sie eine Nachricht nach dem Signalton.", "Hallo? Wer ist da?"),
+        ("ただいま電話に出ることができません。発信音の後にメッセージをお願いします。", "もしもし？どちら様ですか？"),
+        ("Оставьте сообщение после сигнала.", "Алло? Кто это?"),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("vm-pickup", false);
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Pause(500),
+            Step::Send(in_text(greeting)),
+            Step::Pause(2_300),
+            Step::Send(in_text(word)),
+            Step::Await("clientContent", 1),
+            Step::Send(model_audio(500)),
+            Step::Send(turn_complete()),
+            Step::Pause(400),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "vm-pickup") });
+        assert!(wait_until(|| fake.sent() >= 1).await, "{greeting}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        call.say(caller_turn(600));
+        assert!(wait_until(|| store.replay_answered_by("vm-pickup") == "recording").await, "{greeting}: voicemail");
+        let answered = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 500 * 32).await;
+        let by = store.replay_answered_by("vm-pickup");
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(answered, "{word}");
+        assert_eq!(by, "-", "{word}");
+        assert_eq!(notes_with(&fake, "nothing you said to it was heard").len(), 1, "{word}");
+    }
+}
+
+/// visit-ko-01's kind: a note to the model read out word for word is cut, words
+/// that only share a few with it are not.
+#[test]
+fn a_note_read_out_is_told_from_talk() {
+    for said in [
+        "Hello. Say who is calling and what for, and answer what they said.",
+        "say what this call needs now, in the language of the call",
+        "When a person comes on, they have not heard you yet",
+    ] {
+        assert!(super::reads_out_note(said), "{said}");
+    }
+    for said in [
+        "Hello, I am calling about the booking for tomorrow, and I would like to say who is calling: Mr Lin.",
+        "Say it again, please, in the language of your choice.",
+        "내일 오전 11시에 스케일링 예약이 가능한지 알아보고 확인을 부탁드리고자 연락드렸습니다.",
+        "你好，請問明天下午三點有位子嗎？",
+        "Do not mention it, thank you very much.",
+    ] {
+        assert!(!super::reads_out_note(said), "{said}");
+    }
+}
+
 /// hotel-fr-01, message-te-01, refund-ml-01, refund-kn-01, visit-af-02, visit-ta-01:
 /// they pick up in the language of the place and the AI begins its opening in the
 /// one of its script. It is stopped and the opening asked for in theirs.
