@@ -1163,6 +1163,16 @@ fn note_other_scripts(text: &str, heard: &mut Vec<u32>) {
     }
 }
 
+/// Urdu and Hindi sound the same: speech-to-text writes a word of the one in the
+/// other's script («हूँ» for «ہوں»), and left out it is a hole in the line.
+fn sister_script(lang: crate::locale::Lang) -> Option<u32> {
+    match lang.code() {
+        "ur" => Some(script_block('\u{0939}')),
+        "hi" => Some(script_block('\u{06C1}')),
+        _ => None,
+    }
+}
+
 /// The AI's words have a letter of a script none of its languages use and
 /// the other side has not spoken (`heard`, [`note_other_scripts`]).
 fn has_unheard_script(text: &str, heard: &[u32]) -> bool {
@@ -8178,7 +8188,8 @@ pub async fn run_session(
     // call that belongs before it (offer_hold); messages it lets go come first.
     let mut offer_hold = offer_hold::OfferHold::new(
         errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide()).map(|b| b.outbound_context().task).as_deref(),
-    );
+    )
+    .at_times(errand_brief.as_ref().map(|b| b.set_times()).unwrap_or_default());
     let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // A reply to a new price came without its function call: the note that
     // asks for the call is due.
@@ -11150,7 +11161,7 @@ pub async fn run_session(
                                                 if let Some(g) = &errand_gate {
                                                     errand_gate::with(g, |g| g.arm_auth_hold());
                                                     if play_head.ai_audible(Duration::ZERO) {
-                                                        note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                        reply_goes_on |= note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                                         play_head.request_flush();
                                                     }
                                                 }
@@ -11616,6 +11627,9 @@ pub async fn run_session(
                                 if errand.is_some() {
                                     for s in extract_transcription_snippets(&v).0 {
                                         note_other_scripts(&s, &mut caller_scripts);
+                                    }
+                                    if let Some(b) = call_language.lang().and_then(sister_script).filter(|b| !caller_scripts.contains(b)) {
+                                        caller_scripts.push(b);
                                     }
                                 }
                                 let ai_stt_slip = if errand.is_some() {

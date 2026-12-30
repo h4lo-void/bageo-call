@@ -310,7 +310,7 @@ const SIX_LINES: [&str; 6] = [
     "You are an AI assistant calling for someone; when asked, say so. Introduce yourself with this line: {identity}",
     "Do only what the list below allows. Promise nothing else for the person you call for: pass it on or ask them. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
     "Use only the facts in the task and the details you may give out; for anything else, say you do not have it and will pass the question on, and make up no name, address or number. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know; ask the person you call for only what only they know and the other side cannot do without.",
-    "A date, time, amount or code of the task said back as another one: say the right one before anything else. When what you call for cannot be had then (closed, full): say you heard that and ask what is free instead. One they name that you may have misheard: ask before you accept it.",
+    "A date, time, amount or code of the task said back wrong: say the right one first. When what you call for cannot be had then (closed, full): say you heard that and ask what is free instead; name no other day, time or number yourself. One you may have misheard: ask again.",
     "End only with thanks; do not say who will do what next.",
 ];
 
@@ -602,6 +602,16 @@ impl UniversalBrief {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The day and hour the task gives, each of them; none when one is a window
+    /// or has no day.
+    pub fn set_times(&self) -> Vec<chrono::NaiveDateTime> {
+        let times = self.limits.iter().filter_map(|l| match &l.kind {
+            LimitRule::Time { local, window_end, .. } => Some(parse_local(local).filter(|_| window_end.trim().is_empty())),
+            _ => None,
+        });
+        times.collect::<Option<Vec<_>>>().unwrap_or_default()
     }
 
     /// What the AI may decide on its own: nothing while [AI_MAY_DECIDE] is off.
@@ -1564,7 +1574,13 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
         }
     }
     if let Some(limit) = brief.limits.iter().find(|l| unread_time_limit(l)) {
-        return ask(OwnerWhy::TimeDiffers, &limit.id);
+        // Called another time only where one that was read says so: "one hour" beside
+        // "16:00" had the owner told that 16:00 was not what they asked for.
+        let differs = brief.limits.iter().any(|l| {
+            matches!(&l.kind, LimitRule::Time { local, window_end, .. }
+                if !only_preferred(local, window_end, &brief.limits) && time_within(&p.time_local, local, window_end) == Some(false))
+        });
+        return ask(if differs { OwnerWhy::TimeDiffers } else { OwnerWhy::NotAuthorized }, &limit.id);
     }
     for l in &brief.limits {
         if let LimitRule::Time { local, window_end, .. } = &l.kind {
@@ -3004,7 +3020,7 @@ limits: the conditions the person sets that the call must keep. For each, copy i
 - time: local and window_end use YYYY-MM-DDTHH:MM when the source states a full date, or HH:MM for a time of day. When the owner allows a window, use its earliest and latest times, even if they prefer one time in that window. Keep the date and time constraints in public_task so the assistant can ask for them. Use 24-hour times and the whole task to interpret AM/PM. If unclear use text. tz is Area/City when known.\n\
 - text: any other condition, rule in a few words.\n\
 actions: what the person lets the assistant agree to on its own (book, order, cancel, move a booking, and the like), each short, in the errand's language, with its source words and no amount in it. An errand that only asks something or passes something on has no actions.\n\
-leave: where the person says the assistant may decide, choose or agree by itself, in any wording, the exact words of the errand that say so, as short as they can be; else empty.\n\
+leave: the exact words of the errand that let the assistant decide, choose or agree by itself, in any wording, as short as they can be; else empty. Asking what is free is none.\n\
 hidden: the exact words of the errand the other side must not hear: what the person would pay at most (a money limit or a budget, in digits or in words), and a most or a least of how many they would take. Nothing else is hidden: an exact number, a size, a kind, how it is picked up or delivered, a date or a time is what the call is for.\n\
 public_task: the errand as the call may say it, in the errand's language and the person's own words, with only the hidden and the leave words taken out. Everything else stays, even when it is listed in limits: exactly how many, what size and kind, how it is picked up or delivered, when. Add nothing.\n\
 agreed: where the errand says the person has already agreed to these terms with the other side (an order, a booking or a price agreed before this call, only to be confirmed), the exact words of the errand that say so; else empty. Leave to agree is not that.\n\
@@ -5189,6 +5205,31 @@ mod tests {
         assert_eq!(evaluate_proposal(&b, &old_brief), ProposalVerdict::StaleRevision);
     }
 
+    /// "One hour" came back as a time the program could not read, beside the 16:00 it
+    /// could: the owner was told that 16:00 was not the time they asked for.
+    #[test]
+    fn a_time_that_was_read_is_not_called_another_for_one_that_was_not() {
+        let task = "Call this clinic and book for 2027-01-04 at 16:00, one hour.";
+        let read = |limits: Value| {
+            let mut b = prepare(None, task, task, "Sam", "", "Sam");
+            let t = parse_terms(&json!({"limits": limits, "actions": [], "leave": [], "hidden": [], "public_task": ""}).to_string(), task, "hk").unwrap();
+            apply_terms(&mut b, &t, false, false);
+            b
+        };
+        let whole = json!({"kind": "time", "source": "2027-01-04 at 16:00", "local": "2027-01-04T16:00", "window_end": "", "tz": ""});
+        let hour = json!({"kind": "time", "source": "one hour", "local": "", "window_end": "", "tz": ""});
+        let at = |time: &str| Proposal { action: "book".into(), time_local: time.into(), brief_revision: 1, quote_revision: 1, ..Default::default() };
+        let b = read(json!([whole, hour]));
+        for (time, want) in [("2027-01-04T16:00", OwnerWhy::NotAuthorized), ("2027-01-05T16:00", OwnerWhy::TimeDiffers), ("2027-01-04T17:00", OwnerWhy::TimeDiffers)] {
+            assert_eq!(why(&evaluate_proposal(&b, &at(time))), Some(want), "{time}");
+        }
+        assert_eq!(why(&evaluate_proposal(&read(json!([hour])), &at("2027-01-04T16:00"))), Some(OwnerWhy::NotAuthorized), "nothing to call it another by");
+        assert_eq!(b.set_times(), [parse_local("2027-01-04T16:00").unwrap()]);
+        assert!(read(json!([hour])).set_times().is_empty());
+        let window = json!({"kind": "time", "source": "2027-01-04 at 16:00", "local": "2027-01-04T16:00", "window_end": "2027-01-04T16:00", "tz": ""});
+        assert!(read(json!([window])).set_times().is_empty(), "a window: any time in it may be named");
+    }
+
     /// L05: an order that may already stand is only asked about.
     #[test]
     fn l05_possible_commit_only_queries_the_existing_order() {
@@ -5891,7 +5932,7 @@ mod tests {
             assert!(order.contains("a name, day, time or purpose"), "{order}");
             for block in [&order, &only_asks.six_sentence_prompt_block_for("Hi", as_owner, true)] {
                 // Closed then, or full: heard, and what is free instead asked for.
-                assert!(block.contains("cannot be had") && block.contains("ask what is free instead"), "{block}");
+                assert!(block.contains("cannot be had") && block.contains("ask what is free instead; name no other day, time or number yourself"), "{block}");
                 assert!(block.contains("say the right one"), "{block}");
             }
             let none = crate::errands::own_voice(as_owner, owner_reply_about(&gift(false), &OwnerReply::None, &q, &Proposal::default())).to_string();

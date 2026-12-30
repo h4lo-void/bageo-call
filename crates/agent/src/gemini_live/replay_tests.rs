@@ -3087,6 +3087,38 @@ async fn replay_errand_what_comes_after_a_function_stays_in_the_record() {
     assert!(text.contains("I will tell you how many we are"), "{text}");
     drop(fake);
 }
+/// The same after check_proposal. A clinic had booked, the AI said at length that it
+/// still has to be confirmed, and the record had "thank you" (heard_share=0.05).
+#[tokio::test]
+async fn replay_errand_what_comes_after_check_proposal_stays_in_the_record() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "record-offer";
+    let (root, store) = dated_errand(id, "2027-01-01", "14:00", false);
+    let mut steps = vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello.")), Step::Await("clientContent", 1),
+    ];
+    steps.extend(own_turn("Hello, this is Sam. I'd like to book a table for Friday, January 1st at two in the afternoon."));
+    let offer = json!({"action": "book", "time_local": "2027-01-02T14:00", "currency_explicit": false, "includes_all_fees": true, "clarifying_with_callee": false});
+    steps.extend([
+        Step::Send(in_text("You are down for the 2nd at two.")),
+        Step::Send(model_audio(1000)), Step::Send(out_text("Thank")), Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, offer)),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(2000)), Step::Send(out_text(" you, and it still has to be confirmed before it counts.")),
+        Step::Send(turn_complete()), Step::Pause(100),
+        Step::Send(in_text("All right.")),
+    ]);
+    steps.extend(own_turn("Thank you."));
+    steps.extend([Step::Pause(300), Step::Close]);
+    let fake = Fake::start(vec![steps]).await;
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let call = Call::start(Opts { callback: true, server_vad: true, hold_queue: true, transcript: Some(transcript.clone()), ..errand_opts(&store, id) });
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    let text = merge_dialogue_fragments(&transcript.lock().unwrap());
+    assert!(text.contains("still has to be confirmed before it counts"), "{text}");
+    drop(fake);
+}
 #[tokio::test]
 async fn replay_errand_pickup_no_cue_over_pending_audio_or_menu() {
     let _one = ONE_AT_A_TIME.lock().await;
