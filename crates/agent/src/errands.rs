@@ -22,6 +22,7 @@
 //! Errands are kept in `errands.json` in the data folder (the newest 500); the
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
+mod call_days;
 mod they_booked;
 pub(crate) mod universal;
 
@@ -4004,6 +4005,7 @@ impl CallHooks {
     pub async fn check_proposal(&self, args: &Value) -> Option<(universal::ProposalVerdict, universal::Proposal)> {
         let mut out = None;
         let local = self.local_currency();
+        let args = &self.offer_as_said(args);
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
             let Some(b) = e.brief.as_mut() else { return };
@@ -4049,7 +4051,20 @@ impl CallHooks {
 
     /// An offer as the tool hands it over, to compare with the ones asked about.
     pub fn offer_of(&self, args: &Value) -> universal::Proposal {
-        universal::Proposal::from_call_args(args, "", 0, 0, &self.local_currency())
+        universal::Proposal::from_call_args(&self.offer_as_said(args), "", 0, 0, &self.local_currency())
+    }
+
+    /// `args` of an offer with its day and its money as the other side said them
+    /// ([call_days::CallPlace::offer]).
+    fn offer_as_said(&self, args: &Value) -> Value {
+        let Some(e) = self.store.get(&self.errand_id) else { return args.clone() };
+        let said: Vec<(&'static str, String)> = {
+            let live = self.store.live();
+            let Some(l) = live.get(&self.errand_id) else { return args.clone() };
+            l.lines.iter().map(|x| (x.who, x.text.clone())).chain(l.open.iter().map(|o| (o.who, o.text.clone()))).collect()
+        };
+        let of = |who: &str| said.iter().filter(|(w, _)| *w == who).map(|(_, t)| t.as_str()).collect::<Vec<_>>();
+        place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset()).offer(args, &of("callee"), &of("ai"))
     }
 
     /// The owner's reply to an offer's question, for the call (plan §4.3):
@@ -6758,6 +6773,20 @@ fn owner_answers(e: &Errand) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// Where and when errand `e`'s call is at `now` (Bageo's clock), its number read as `home`
+/// reads it.
+fn place_of(e: &Errand, home: &str, now: chrono::DateTime<chrono::FixedOffset>) -> call_days::CallPlace {
+    let clock = CallClock::for_number_at(now, &e.number, home);
+    call_days::CallPlace {
+        now: Some(clock.theirs.as_ref().map_or(clock.owner, |(t, _)| *t).naive_local()),
+        sure: !clock.day_unknown,
+        bases: vec![clock.owner.date_naive(), now.with_timezone(&chrono::Utc).date_naive()],
+        asked_on: utc_of(&e.created_at).map(|t| t.with_timezone(now.offset()).date_naive()),
+        currency: universal::country_currency(&terms_country(&e.sim_country, &e.number, home)).unwrap_or_default(),
+        open: unanswered(e),
+    }
+}
+
 /// The waits before each round of asking for a result while the service is busy.
 #[cfg(not(test))]
 const RESULT_PAUSES: [Duration; 4] = [Duration::ZERO, Duration::from_secs(4), Duration::from_secs(12), Duration::from_secs(30)];
@@ -6792,8 +6821,10 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
         return unreadable();
     };
     let home = if e.sim_country.trim().is_empty() { home_region(&RuntimeSettings::from_base(cb.settings)) } else { e.sim_country.clone() };
-    let now = chrono::Local::now().format("%Y-%m-%d %H:%M (%A)").to_string();
-    let mut system = universal::result_prompt(lang.name_en(), &now);
+    let now = chrono::Local::now();
+    let place = place_of(e, &home, now.fixed_offset());
+    let mut system = universal::result_prompt(lang.name_en(), &now.format("%Y-%m-%d %H:%M (%A)").to_string());
+    system.push_str(&place.told());
     let answers = owner_answers(e);
     let yes_unheard = unheard && !b.only_asks;
     if yes_unheard {
@@ -6810,7 +6841,7 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     // All the model was given, and the names it may know: a writing in none of it is a slip.
     let heard = format!("{user}\n{}\n{}", e.who(), b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n"));
     let mut slipped: Option<(Outcome, universal::Effects)> = None;
-    let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, owner_answered: &owner_answered, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who(), yes_unheard };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, owner_answered: &owner_answered, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who(), yes_unheard, place };
     let mut tries = 0;
     let (total, pauses) = result_waits();
     let planned = crate::summary::planned(cb.settings);
@@ -6925,6 +6956,19 @@ fn keep_effects(store: &ErrandStore, id: &str, fx: &universal::Effects) {
     });
 }
 
+/// Takes out the questions the program had kept itself ([`keep_left_questions`]) that the
+/// result's read says need nothing of the owner: a greeting, a complaint, one answered later.
+fn drop_no_questions(store: &ErrandStore, id: &str, none: &[String]) {
+    if none.is_empty() {
+        return;
+    }
+    let same = |a: &str, b: &str| {
+        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        !plain(a).is_empty() && plain(a) == plain(b)
+    };
+    store.update(id, |e| e.questions.retain(|q| !(q.id.starts_with("left") && q.answered_by.as_deref() == Some("absent") && none.iter().any(|n| same(n, &one_line(&q.text, 200))))));
+}
+
 fn fallback_result(call_summary: &str) -> Outcome {
     let w = words(locale::notify_lang());
     Outcome {
@@ -6993,8 +7037,11 @@ fn quote_then_left(brief: &universal::UniversalBrief, dialogue: &str, decided: b
 
 /// The owner's result line for [quote_then_left], after the summary. A reading
 /// that says it is done is theirs to check: they gave no yes.
-fn note_quote_left(outcome: &mut Outcome) {
+/// Where they said themselves that it is booked (`they_hold`), or that nothing is
+/// (`not_placed`), it is not "may be registered".
+fn note_quote_left(outcome: &mut Outcome, they_hold: bool, not_placed: bool) {
     let line = locale::words(locale::notify_lang()).er_quote_left.clone();
+    let line = if they_hold { universal::not_agreed_yet(locale::notify_lang()).to_string() } else { line };
     if matches!(outcome.outcome.as_str(), "done" | "partial") {
         outcome.outcome = "need_owner".into();
         outcome.event = None;
@@ -7003,7 +7050,7 @@ fn note_quote_left(outcome: &mut Outcome) {
             outcome.reason_code = "missing_evidence".into();
         }
     }
-    if !outcome.summary.contains(line.as_str()) {
+    if !not_placed && !outcome.summary.contains(line.as_str()) {
         outcome.summary = if outcome.summary.is_empty() { line } else { format!("{}\n{line}", outcome.summary) };
     }
 }
@@ -7150,12 +7197,12 @@ pub async fn after_call(
             let (mut r, effects) = universal_result(cb, &e, brief, dialogue, call_summary, store.yes_unheard(id, one_answer)).await;
             if quote_left {
                 let said = r.summary.clone();
-                note_quote_left(&mut r);
+                note_quote_left(&mut r, effects.they_hold, effects.not_placed && !effects.they_hold);
                 // An offer or a note of theirs with no price in it: nothing about a price.
                 let theirs: Vec<String> = dialogue.lines().filter_map(|l| l.strip_prefix("對方：")).map(str::to_lowercase).collect();
                 let priced = theirs.iter().chain(e.questions.iter().map(|q| &q.text)).any(|t| !universal::money_mentions(t).is_empty());
                 let noted = theirs.iter().any(|t| crate::core_pack::words::errands::WILL_REGISTER.iter().any(|w| universal::has_words(t, w)));
-                if !priced && (noted || !e.questions.is_empty()) && !said.trim().is_empty() {
+                if !priced && !effects.they_hold && (noted || !e.questions.is_empty()) && !said.trim().is_empty() {
                     r.summary = said;
                 }
             }
@@ -7166,6 +7213,7 @@ pub async fn after_call(
                 voicemail_kept(&mut r, dialogue, &effects);
             }
             keep_effects(store, id, &effects);
+            drop_no_questions(store, id, &effects.no_question);
             let redial_ok = effects.redial_ok;
             if r.outcome == "voicemail" {
                 // Voicemail took a message after all: still nobody picked up,
@@ -9480,6 +9528,8 @@ mod role_tests;
 
 #[cfg(test)]
 mod outcome_tests;
+#[cfg(test)]
+mod result_right_tests;
 
 #[cfg(test)]
 pub(crate) mod terms_tests;
@@ -11495,7 +11545,7 @@ mod tests {
         assert!(!quote_then_left(&plain, "接聽：幾點？\n對方：我不知道，再見。", false, true, false), "no price at all");
         for done in ["done", "partial", "need_owner"] {
             let mut r = Outcome { outcome: done.into(), summary: "訂好了".into(), event: Some(Slot { title: "order".into(), ..Default::default() }), ..Default::default() };
-            note_quote_left(&mut r);
+            note_quote_left(&mut r, false, false);
             assert_eq!(r.summary, format!("訂好了\n{line}"), "the summary stays, the line comes after");
             assert_eq!(r.outcome, "need_owner", "{done}");
         }        let rig = Rig::new();

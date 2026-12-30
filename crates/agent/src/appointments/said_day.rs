@@ -491,6 +491,154 @@ pub(super) fn dates_of(value: &str, now: NaiveDateTime, began: Option<NaiveDateT
     Some((*days, dates))
 }
 
+/// The same words in languages only an errand's call may be in, as they are written,
+/// the longer ones first. Not "homme" alone: it is a man in French.
+const MORE: &[(i64, &[&str])] = &[
+    (
+        2,
+        &[
+            "parīt", "poryt", "ülehomme", "ülehomseks", "ylihuomenna", "pozítří", "pozajtra", "pojutrišnjem", "prekosutra", "прекосутра", "вдругиден", "задутре", "паслязаўтра", "poimâine", "demà passat", "pasadomañá", "holnapután", "pasnesër", "ზეგ", "kesho kutwa", "öbür gün",
+            "etzi", "oormôre", "нөгөөдөр", "бүрсігүні", "পরশু", "परवा", "पर्सि", "પરમ દિવસે", "நாளை மறுநாள்", "ఎల్లుండి", "ನಾಡಿದ್ದು", "ನಾಳಿದ್ದು", "മറ്റന്നാൾ", "අනිද්දා",
+        ],
+    ),
+    (
+        1,
+        &[
+            "rīt", "rītdien", "rytoj", "homseks", "homme hommikul", "homme lõuna", "homme pärastlõunal", "homme õhtul", "homme õhtuks", "homme kell", "zítra", "zajtra", "jutri", "sutra", "сутра", "утре", "заўтра", "mâine", "demà", "mañá", "holnapra", "nesër", "ხვალ", "kesho",
+            "bihar", "môre", "маргааш", "ертең", "ertaga", "վաղը", "আগামীকাল", "उद्या", "भोलि", "આવતીકાલે", "કાલે", "ਕੱਲ੍ਹ", "ਭਲਕੇ", "நாளை", "రేపు", "ನಾಳೆ", "നാളെ", "හෙට", "bukas ng", "bukas po",
+        ],
+    ),
+    (
+        0,
+        &[
+            "šodien", "šiandien", "täna", "tänään", "dnes", "danes", "danas", "данас", "днес", "денес", "сёння", "astăzi", "azi", "avui", "hoxe", "დღეს", "gaur", "vandag", "өнөөдөр", "бүгін", "bugun", "այսօր", "আজ", "આજે", "ਅੱਜ", "இன்று", "ఈరోజు", "ఈ రోజు", "ಇಂದು", "ಇವತ್ತು",
+            "ഇന്ന്", "අද",
+        ],
+    ),
+];
+/// Scripts without spaces.
+const MORE_GLUED: &[(i64, &[&str])] = &[(2, &["ມື້ຮື", "ខានស្អែក", "သန်ဘက်ခါ"]), (1, &["ມື້ອື່ນ", "ថ្ងៃស្អែក", "မနက်ဖြန်"]), (0, &["ມື້ນີ້", "ថ្ងៃនេះ", "ဒီနေ့"])];
+
+/// How the weekdays begin in them, Monday first; `=`: the whole word.
+const MORE_WEEKDAYS: [&[&str]; 7] = [
+    &[
+        "pirmdien", "pirmadien", "esmaspäev", "maanantai", "måndag", "mandag", "maandag", "lunedì", "poniedział", "pondělí", "pondel", "ponedelj", "ponedjelj", "понедељ", "понеделник", "понедельник", "понеділ", "панядзел", "=luni", "hétfő", "δευτέρα", "pazartesi", "יום שני", "دوشنبه",
+        "सोमवार", "সোমবার", "સોમવાર", "ਸੋਮਵਾਰ", "திங்கள்", "திங்கட்", "సోమవార", "ಸೋಮವಾರ", "തിങ്കളാഴ്ച", "සඳුදා", "jumatatu", "dilluns", "astelehen", "ორშაბათ", "երկուշաբթի", "isnin",
+    ],
+    &[
+        "otrdien", "antradien", "teisipäev", "tiistai", "tisdag", "tirsdag", "dinsdag", "martedì", "wtorek", "wtork", "úterý", "úterek", "utorok", "utorak", "=torek", "уторак", "вторник", "вівтор", "аўтор", "marți", "=kedd", "kedden", "τρίτη", "=salı", "יום שלישי", "سه‌شنبه", "سه شنبه",
+        "मंगळवार", "मंगलवार", "মঙ্গলবার", "મંગળવાર", "ਮੰਗਲਵਾਰ", "செவ்வாய்", "మంగళవార", "ಮಂಗಳವಾರ", "ചൊവ്വാഴ്ച", "අඟහරුවාදා", "jumanne", "dimarts", "astearte", "სამშაბათ", "երեքշաբթի",
+    ],
+    &[
+        "trešdien", "trečiadien", "kolmapäev", "keskiviikko", "onsdag", "woensdag", "mercoledì", "środ", "střed", "=streda", "=stredu", "=sreda", "=sredo", "=sredu", "srijed", "=среда", "=среду", "сряда", "=середа", "=середу", "miercuri", "szerda", "τετάρτη", "çarşamba", "יום רביעי", "چهارشنبه",
+        "बुधवार", "বুধবার", "બુધવાર", "ਬੁੱਧਵਾਰ", "புதன்", "బుధవార", "ಬುಧವಾರ", "ബുധനാഴ്ച", "බදාදා", "jumatano", "dimecres", "asteazken", "ოთხშაბათ", "չորեքշաբթի",
+    ],
+    &[
+        "ceturtdien", "ketvirtadien", "neljapäev", "torstai", "torsdag", "donderdag", "giovedì", "czwart", "čtvrtek", "štvrtok", "četrtek", "četvrtak", "четвртак", "четверг", "=четвер", "четвъртък", "четврток", "чацвер", "=joi", "csütörtök", "πέμπτη", "perşembe", "יום חמישי", "پنجشنبه",
+        "गुरुवार", "गुरूवार", "বৃহস্পতিবার", "ગુરુવાર", "ਵੀਰਵਾਰ", "வியாழ", "గురువార", "ಗುರುವಾರ", "വ്യാഴാഴ്ച", "alhamisi", "dijous", "ostegun", "ხუთშაბათ", "հինգշաբթի",
+    ],
+    &[
+        "piektdien", "penktadien", "reede", "perjantai", "fredag", "vrijdag", "venerdì", "piątek", "piątk", "pátek", "piatok", "=petek", "=petak", "петак", "петък", "петок", "пятниц", "п'ятниц", "п’ятниц", "пятніц", "vineri", "péntek", "παρασκευή", "=cuma", "=cumaya", "יום שישי", "=جمعه",
+        "शुक्रवार", "শুক্রবার", "શુક્રવાર", "ਸ਼ੁੱਕਰਵਾਰ", "வெள்ளி", "శుక్రవార", "ಶುಕ್ರವಾರ", "വെള്ളിയാഴ്ച", "සිකුරාදා", "ijumaa", "divendres", "ostiral", "პარასკევ", "ուրբաթ",
+    ],
+    &[
+        "sestdien", "šeštadien", "laupäev", "lauantai", "lördag", "lørdag", "zaterdag", "sabato", "sobot", "subot", "субот", "суббот", "събота", "сабота", "sâmbătă", "szombat", "σάββατο", "cumartesi", "יום שבת", "=שבת", "=شنبه", "शनिवार", "শনিবার", "શનિવાર", "ਸ਼ਨੀਵਾਰ", "சனி", "శనివార",
+        "ಶನಿವಾರ", "ശനിയാഴ്ച", "සෙනසුරාදා", "jumamosi", "dissabte", "larunbat", "შაბათ", "=շաբաթ",
+    ],
+    &[
+        "svētdien", "sekmadien", "pühapäev", "sunnuntai", "söndag", "søndag", "zondag", "domenica", "niedziel", "neděl", "nedeľ", "nedelj", "nedjelj", "недељ", "воскресен", "неділ", "нядзел", "duminică", "vasárnap", "κυριακή", "=pazar", "=pazara", "יום ראשון", "یکشنبه", "रविवार",
+        "রবিবার", "રવિવાર", "ਐਤਵਾਰ", "ஞாயிற", "ఆదివార", "ಭಾನುವಾರ", "ഞായറാഴ്ച", "ඉරිදා", "jumapili", "diumenge", "igande",
+    ],
+];
+
+/// `text` in small letters, a space between its words and nothing else.
+fn plain_words(text: &str) -> String {
+    let mark = |c: char| c.is_whitespace() || ".,;:!?…()[]«»\"“”„，。、！？；：।؟،-–—/".contains(c);
+    let low = text.to_lowercase();
+    format!(" {} ", low.split(mark).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
+}
+
+/// How many days on from today the days are that `text` counts that way, each once, in
+/// every language there is a word for.
+pub(crate) fn counted(text: &str) -> Vec<i64> {
+    let mut out: Vec<i64> = mentions(text).into_iter().map(|(days, _)| days).collect();
+    let mut rest = plain_words(text);
+    for (days, words) in MORE {
+        for w in *words {
+            // An ending may follow in the scripts of South Asia ("நாளைக்கு").
+            let whole = !w.chars().any(|c| matches!(c, '\u{0900}'..='\u{0DFF}'));
+            let word = if whole { format!(" {w} ") } else { format!(" {w}") };
+            if rest.contains(&word) {
+                rest = rest.replace(&word, " | ");
+                out.push(*days);
+            }
+        }
+    }
+    let mut rest = text.to_string();
+    for (days, words) in MORE_GLUED {
+        for w in *words {
+            if rest.contains(w) {
+                rest = rest.replace(w, "|");
+                out.push(*days);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The one day `text` is about, counted that way: how many days on from today.
+pub(crate) fn counted_one(text: &str, today: NaiveDate) -> Option<i64> {
+    // "The part comes tomorrow, so it is ready the day after in the afternoon": the one
+    // with an hour or a part of the day beside it.
+    let timed = || {
+        let mut days: Vec<i64> = clauses(text).into_iter().filter(|c| has_hour(c) || aside::has_part(c)).flat_map(counted).collect();
+        days.sort_unstable();
+        days.dedup();
+        Some(days).filter(|d| d.len() == 1).map(|d| d[0])
+    };
+    match (day_in(text, today), &counted(text)[..]) {
+        (Said::Otherwise, [_, _, ..]) => timed(),
+        (Said::Counted(n, _), _) => Some(n),
+        (Said::Nothing, [n]) if !more_weekdays(text).iter().any(|w| (today + Duration::days(*n)).weekday().num_days_from_monday() != *w) => Some(*n),
+        _ => None,
+    }
+}
+
+fn more_weekdays(text: &str) -> Vec<u32> {
+    let plain = plain_words(text);
+    let says = |w: &str| match w.strip_prefix('=') {
+        Some(word) => plain.contains(&format!(" {word} ")),
+        None => plain.contains(&format!(" {w}")),
+    };
+    (0..7).zip(MORE_WEEKDAYS).filter(|(_, words)| words.iter().any(|w| says(w))).map(|(d, _)| d).collect()
+}
+
+/// Every day `text` names, `today` being the date: counted from it, by its weekday or by
+/// its date (the next one there is).
+pub(crate) fn days_of(text: &str, today: NaiveDate) -> Vec<NaiveDate> {
+    let mut out: Vec<NaiveDate> = counted(text).into_iter().map(|n| today + Duration::days(n)).collect();
+    let (mut weekdays, days) = dates_named(text);
+    weekdays.extend(more_weekdays(text));
+    weekdays.sort_unstable();
+    weekdays.dedup();
+    let next = |weekday: Option<u32>, day: Option<u32>| {
+        let is = |d: &NaiveDate| weekday.is_none_or(|w| d.weekday().num_days_from_monday() == w) && day.is_none_or(|n| d.day() == n);
+        (0..366).map(|n| today + Duration::days(n)).find(is)
+    };
+    match (&weekdays[..], &days[..]) {
+        ([w], [n]) => out.extend(next(Some(*w), Some(*n))),
+        _ => {
+            out.extend(weekdays.iter().filter_map(|w| next(Some(*w), None)));
+            out.extend(days.iter().filter_map(|n| next(None, Some(*n))));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

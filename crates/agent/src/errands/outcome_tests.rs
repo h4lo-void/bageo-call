@@ -384,7 +384,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
     let label = |o: &str| format!("<{o}>");
     let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
     let read = |b: &universal::UniversalBrief, lang: &str, said: &[String], dialogue: &str, reply: Value| {
-        let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false };
+        let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default() };
         universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap()
     };
     let quote = |currency: &str| json!([{"line": 1, "quote": "兩盒總共900元", "total": 900, "currency": currency, "includes_all_fees": false}]);
@@ -442,7 +442,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
 fn read_result(b: &universal::UniversalBrief, lang: &str, said: &[String], dialogue: &str, reply: Value) -> Outcome {
     let label = |o: &str| format!("<{o}>");
     let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
-    let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default() };
     universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome
 }
 

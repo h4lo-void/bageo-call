@@ -64,7 +64,7 @@ use crate::settings_store::RuntimeSettings;
 use crate::tasks::{ReplyMethod, TaskIntent, TaskPatch, TaskRecord, TaskStatus, TaskStore};
 
 mod desk_book;
-mod said_day;
+pub(crate) mod said_day;
 mod undecided;
 
 pub use desk_book::{calendar_of, keep_calendar_here, tasks_left_by_calls, OwnPut};
