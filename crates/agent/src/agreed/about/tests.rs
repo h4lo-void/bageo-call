@@ -282,7 +282,7 @@ fn asking_somebody_first_once_it_is_booked_is_a_doubt() {
 #[test]
 fn a_yes_with_a_courtesy_is_still_one() {
     let wrong: Vec<&str> = [
-        "應該可以吧。", "對。多少錢？", "對，如果有問題再打給我。", "好，可以的話請他帶型錄。", "對，沒錯，有事我再打給你。", "對，沒錯。我明天再打給你。", "Yes, that's right. I'll call you tomorrow.", "Sí, correcto. Mañana vuelvo a llamar.", "Oui, c'est ça. Je vous rappelle demain.", "Dạ đúng rồi. Ngày mai tôi gọi lại.", "好，到時候人數再跟你說。", "好，麻煩你再幫我確認一下，謝謝。",
+        "對。多少錢？", "對，如果有問題再打給我。", "好，可以的話請他帶型錄。", "對，沒錯，有事我再打給你。", "對，沒錯。我明天再打給你。", "Yes, that's right. I'll call you tomorrow.", "Sí, correcto. Mañana vuelvo a llamar.", "Oui, c'est ça. Je vous rappelle demain.", "Dạ đúng rồi. Ngày mai tôi gọi lại.", "好，到時候人數再跟你說。", "好，麻煩你再幫我確認一下，謝謝。",
         "Yes, if that's okay.", "Yes, please. Let me know if anything changes.", "Yes. If there's a problem I'll call you.", "Yes, that's right. How much is it?", "はい、大丈夫です。何かあれば連絡します。", "はい、よろしければお願いします。",
         "네, 괜찮아요. 무슨 일 있으면 전화할게요.", "네, 그러면 그렇게 해 주세요.", "Sí, perfecto. Si hay algún problema le llamo.", "Sí, por favor, si es posible.", "Oui, s'il vous plaît.", "Oui, parfait. S'il y a un problème, je vous rappelle.",
         "Ja, gerne, wenn möglich.", "Ja, das passt. Wenn etwas ist, rufe ich an.", "Sim, pode marcar. Se tiver algum problema eu ligo.", "Sí, si us plau.", "Vâng ạ, nếu có gì em gọi lại nhé.", "Iya, boleh. Kalau ada masalah saya telepon.", "نعم، لو سمحت.", "نعم، تمام. لو في مشكلة هكلمك.",

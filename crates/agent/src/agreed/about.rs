@@ -691,9 +691,9 @@ const CONSIDERS_GLUED: &[&str] = &["還在考慮", "正在考慮", "在考慮", 
 
 /// It is only hoped, or not known: no yes, and nothing against one that is set.
 const HOPED: &[&str] = &[
-    "hopefully", "presumably", "in theory", "with any luck", "fingers crossed", "all being well", "touch wood", "no estoy seguro", "no estoy segura", "ojalá", "en teoría", "si todo va bien", "pas certain", "pas certaine", "en théorie", "j'espère", "si tout va bien", "hoffentlich", "theoretisch", "wenn alles gut geht", "tomara", "em teoria", "se tudo der certo",
+    "hopefully", "presumably", "in theory", "with any luck", "fingers crossed", "all being well", "touch wood", "no estoy seguro", "no estoy segura", "ojalá", "en teoría", "si todo va bien", "pas certain", "pas certaine", "en théorie", "j'espère", "si tout va bien", "hoffentlich", "i guess", "i suppose", "i think so", "should be fine", "should be alright", "should be okay", "nothing firm", "can't say yet", "stays open", "stay open", "only when", "only if", "supongo", "me imagino que", "creo que sí", "sin cerrar", "je suppose", "j'imagine", "je pense que oui", "en attente", "müsste eigentlich", "müsste gehen", "ich denke schon", "erst mal offen", "nichts festes", "acho que sim", "acho que dá", "acho que deve", "suponho", "imagino que", "por enquanto", "deixa aberto", "theoretisch", "wenn alles gut geht", "tomara", "em teoria", "se tudo der certo",
 ];
-const HOPED_GLUED: &[&str] = &["應該都得", "應該差不多", "應該得", "沒問題的話", "順利的話", "理論上", "落實", "おそらく"];
+const HOPED_GLUED: &[&str] = &["應該都得", "應該差不多", "應該得", "沒問題的話", "順利的話", "理論上", "落實", "應該可以吧", "應該行吧", "應該是可以", "說不準", "說不定", "先放著", "先放一邊", "先擱著", "定死", "才知道", "才算數", "おそらく", "何とも言え", "とりあえず置い", "미정", "일단그대로", "아마", "해야알"];
 /// To a word on the appointment itself this puts it off.
 const SOME_OTHER_TIME_GLUED: &[&str] = &["之後再說", "以後再說", "到時候再說", "到時再說", "晚點再說"];
 const UNDECIDED_GLUED: &[&str] = &[
