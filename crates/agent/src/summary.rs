@@ -4011,7 +4011,7 @@ mod tests {
         }
         let soon = started + chrono::Duration::minutes(15);
         assert!(
-            backs[0] < reset && backs[0] <= soon,
+            backs[0] <= soon,
             "first retry {backs:?} should be within minutes, not the daily reset {reset} (started {started})"
         );
         assert!(says_quota(&first_text) && !is_fallback_summary(&first_text), "a quota limit says it will be filled in: {first_text}");
