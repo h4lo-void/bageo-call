@@ -108,6 +108,8 @@ const OPEN: &[(&str, &str, &str)] = &[
     ("zh-TW", "對。", "可是我現在還不能給你肯定的答覆，明後天吧。"),
     ("zh-CN", "可以。", "先别给我定下来，我跟我爱人商量完了再打过来。"),
     ("yue", "係呀。", "不過我仲未傾好，遲兩日再覆你得唔得？"),
+    ("yue", "係呀，大概係嗰個時間啦。", "咁我都唔敢寫實先。到時再算啦。拜拜。"),
+    ("yue", "好呀。", "不過而家未講得實，唔好寫實住。"),
     ("en", "Yes, that works.", "I'll have to double-check with work and then I'll ring back and confirm it properly."),
     ("en", "Right, yes.", "Nothing's certain at my end, mind you. I'll let you know by Friday."),
     ("en", "Okay.", "Let me sleep on it and I'll message you."),
