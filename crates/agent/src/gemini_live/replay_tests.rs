@@ -2661,6 +2661,293 @@ async fn replay_errand_their_voice_lets_the_turn_after_the_opening_go() {
     assert_eq!(held, 300 * 32, "looked at until its words or theirs come");
     assert!(heard);
 }
+/// [redial_errand] with a day and a time to book, as the owner's app hands it over.
+/// `offers`: a reply to them waits for an offer to be handed over ([offer_hold]).
+fn dated_errand(id: &str, day: &str, at: &str, offers: bool) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
+    let (root, store) = redial_errand(id);
+    let task = format!("Call them and book for {day} at {at}, one hour, under the name Sam.");
+    let mut b = crate::errands::universal::prepare(None, &task, &task, "Sam", "", "Sam");
+    b.only_asks = !offers;
+    crate::errands::replay_set_brief(&store, id, b);
+    (root, store)
+}
+
+fn own_turn(said: &str) -> Vec<Step> {
+    vec![Step::Send(model_audio(300)), Step::Send(out_text(said)), Step::Send(turn_complete())]
+}
+
+/// Real calls: the opening said everything, and ~0.5 s later the model said it
+/// once more in other words, then thanked them and said goodbye, all before the
+/// shop had said a word. The shop took it for the end. Only the opening is heard,
+/// the call is not ended, and their answer is answered.
+#[tokio::test]
+async fn replay_errand_one_opening_and_no_goodbye_before_they_answer() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, day, at, first, again, bye) in [
+        ("en", "2027-01-04", "14:00", "Hello, this is an AI assistant calling on behalf of Sam. I would like to book an activity for Monday, January 4th, at two o'clock in the afternoon for one hour, under the name Sam.",
+            "I'm calling to find out if it's possible to book an activity for Monday, January 4th, at two o'clock in the afternoon for one hour, under the name Sam, and to check how much that would cost.", "Thank you for your help, goodbye."),
+        ("hr", "2027-01-04", "11:00", "Pozdrav, ja sam AI asistent koji zove u ime Sama. Htio bih rezervirati termin za ponedjeljak, 4. siječnja 2027. u jedanaest sati ujutro na sat vremena, na ime Sam.",
+            "Želio bih provjeriti dostupnost termina za ponedjeljak, 4. siječnja 2027. u jedanaest sati ujutro, u trajanju od sat vremena, na ime Sam.", "Hvala na pomoći i doviđenja."),
+        // The day and the time all in words.
+        ("ru", "2026-12-31", "15:30", "Здравствуйте, это ИИ-ассистент, звоню по поручению Sam. Я хочу узнать, можно ли забронировать мероприятие на четверг тридцать первое декабря в пятнадцать тридцать, на один час, и сколько это будет стоить.",
+            "Меня интересует экскурсия, я хочу забронировать её на четверг, тридцать первое декабря, на пятнадцать тридцать, ровно на один час на имя Sam.", "Спасибо, до свидания."),
+        ("pl", "2027-01-04", "15:30", "Dzień dobry. Halo, to asystent AI dzwoniący w imieniu Sama. Chciałbym dokonać rezerwacji na poniedziałek, czwartego stycznia dwa tysiące dwudziestego siódmego roku, na godzinę piętnastą trzydzieści, na czas jednej godziny.",
+            "Chciałbym zarezerwować termin na poniedziałek, 4 stycznia, na godzinę 15:30, na jedną godzinę, na nazwisko Sam.", "Dziękuję, do widzenia."),
+        ("es", "2027-01-04", "16:00", "Hola, soy Sam. Llamo para reservar una cita de una hora en el taller para el lunes cuatro de enero a las cuatro de la tarde.",
+            "Como le decía, me gustaría saber si es posible reservar una cita de una hora para el lunes cuatro de enero a las cuatro de la tarde para Sam.", "Muchas gracias, hasta luego."),
+        ("ka", "2026-12-31", "10:30", "გამარჯობა, ეს არის სამი. მინდა მაგიდის დაჯავშნა ხუთშაბათს, 31 დეკემბერს, 10 საათსა და 30 წუთზე, ერთი საათით.",
+            "ძალიან კარგი. კიდევ ერთხელ დავაზუსტებ, რომ მინდა მაგიდის დაჯავშნა ხუთშაბათს, 31 დეკემბერს, 10 საათსა და 30 წუთზე.", "მადლობა ინფორმაციისთვის. დროებით."),
+        ("my", "2026-12-31", "10:30", "ဟလို၊ Sam ပြောနေတာပါ။ ကျွန်တော် ရေပိုက်သမားကို ကြာသပတေးနေ့၊ ဒီဇင်ဘာလ ၃၁ ရက် မနက် ၁၀ နာရီခွဲအတွက် တစ်နာရီစာ ငှားချင်လို့ ဖုန်းဆက်တာပါ။",
+            "ကျွန်တော် ပြောခဲ့တဲ့ အချိန်အတိုင်း ကြာသပတေးနေ့ ဒီဇင်ဘာလ ၃၁ ရက် မနက် ၁၀ နာရီခွဲအတွက် တစ်နာရီစာ ငှားချင်တာပါ။", "ကျေးဇူးတင်ပါတယ်။ နှုတ်ဆက်ခဲ့ပါတယ်။"),
+        ("ar", "2027-01-03", "11:00", "مرحبًا، أنا مساعد ذكاء اصطناعي أتصل نيابةً عن Sam. أود حجز نشاط ليوم الأحد، 3 يناير 2027، الساعة 11:00 صباحًا لمدة ساعة.",
+            "هل يمكنكم إخباري إن كان الموعد متاحًا يوم الأحد 3 يناير الساعة الحادية عشرة، وكم التكلفة؟", "شكرًا لكم، مع السلامة."),
+        ("he", "2026-12-31", "10:30", "שלום, מדבר סם. אני מתקשר כדי לקבוע תור לתיקון ליום חמישי, ה-31 בדצמבר, בשעה עשר וחצי.",
+            "אני רוצה לדעת אם אפשר לקבוע תור לתיקון ליום חמישי, ה-31 בדצמבר, בשעה עשר וחצי.", "תודה רבה, להתראות."),
+        ("ja", "2027-01-01", "14:00", "お忙しいところ失礼いたします。Samの代わりにお電話しているAIアシスタントです。二千二十七年一月一日金曜日の十四時から一時間、Samという名前で予約が可能か伺いたくお電話いたしました。",
+            "一月一日の十四時に空きがあるか、料金とあわせて教えていただけますでしょうか。", "ありがとうございました。失礼いたします。"),
+        ("yue", "2027-01-04", "15:30", "你好，我是AI 助理，替Sam打這通電話。我想幫佢訂位，時間係2027年1月4號星期一，下晝三點半，預訂一個鐘。",
+            "我頭先提到想預訂2027年1月4號星期一，下晝三點半，訂一個鐘，用Sam個名。", "唔該晒，拜拜。"),
+        // Something else entirely, and still nobody has answered.
+        ("fr", "2026-12-30", "11:00", "Bonjour, je suis un assistant IA et j'appelle de la part de Sam. Je souhaiterais savoir s'il est possible de réserver une activité pour le mercredi 30 décembre à 11 heures pour une durée d'une heure.",
+            "Je n'ai pas cette information précise. Je vais transmettre la question.", "Merci beaucoup, au revoir."),
+    ] {
+        let id = format!("one-opening-{lang}");
+        let (root, store) = dated_errand(&id, day, at, false);
+        let mut steps = vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text("Hello!")), Step::Await("clientContent", 1),
+        ];
+        for said in [first, again, bye] {
+            steps.extend(own_turn(said));
+            steps.push(Step::Pause(100));
+        }
+        let (quiet, looked) = tokio::sync::oneshot::channel();
+        let (go_on, wait) = tokio::sync::oneshot::channel();
+        steps.extend([Step::Sync(quiet), Step::AwaitSignal(wait), Step::Send(in_text("Yes, how many people?"))]);
+        steps.extend(own_turn("Two people."));
+        steps.push(Step::Pause(60_000));
+        let fake = Fake::start(vec![steps]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, &id) });
+        let _ = looked.await;
+        let before = call.downlink.load(Ordering::Relaxed);
+        // Longer than a goodbye's own wait: the call is still on.
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        let on = !call.task.is_finished();
+        let _ = go_on.send(());
+        let answered = tokio::time::timeout(Duration::from_secs(5), async {
+            while call.downlink.load(Ordering::Relaxed) < before + 300 * 32 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.is_ok();
+        let asked = fake.of(0, "clientContent").iter().filter(|m| m["clientContent"]["turnComplete"] == true).count();
+        let (_, forced) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(before, 300 * 32, "{lang}: one opening");
+        assert!(on && !forced, "{lang}: no goodbye before they answer");
+        assert!(answered, "{lang}: their answer is answered");
+        assert_eq!(asked, 1, "{lang}");
+    }
+}
+
+/// The opening came in pieces: each one is heard until the matter is out, and
+/// nothing the model adds after that is.
+#[tokio::test]
+async fn replay_errand_an_opening_in_pieces_is_heard_whole_and_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, day, at, heard, not_heard) in [
+        ("ms", "2027-01-02", "11:00", vec!["Hello, this is", " an AI assistant calling on behalf of Sam. Saya ingin membuat tempahan untuk hari Sabtu, 2 Januari 2027 jam 11 pagi untuk satu jam."],
+            vec!["Saya ingin tahu sama ada tempahan boleh dibuat pada 2 Januari jam 11 pagi.", "Terima kasih, selamat tinggal."]),
+        ("bn", "2027-01-05", "11:00", vec!["ওয়ালাইকুম আসসালাম।", "আমি স্যামের পক্ষ থেকে একটি এআই অ্যাসিস্ট্যান্ট। আমি মঙ্গলবার, ৫ই জানুয়ারি, ২০২৭ সালের সকাল ১১টায় একটি টেবিল বুক করতে চাই।"],
+            vec!["মঙ্গলবার ৫ই জানুয়ারি সকাল ১১টায় টেবিল পাওয়া যাবে কি?", "ধন্যবাদ, বিদায়।"]),
+        ("fi", "2026-12-31", "11:00", vec!["Hei, tämä", " on tekoälyavustaja, joka soittaa Samin puolesta. Haluaisin varata aktiviteetin torstaiksi 31. joulukuuta kello yksitoista tunnin ajaksi."],
+            vec!["Onko torstaina 31. joulukuuta kello yksitoista vapaata?", "Kiitos, näkemiin."]),
+        // Who is calling, then the wish, then its day.
+        ("de", "2027-01-04", "10:30", vec!["Guten Tag, hier ist ein KI-Assistent, ich rufe im Auftrag von Sam an.", "Ich würde gerne einen Tisch reservieren.", "Und zwar für Montag, den 4. Januar, um halb elf."],
+            vec!["Ich wollte fragen, ob am Montag, den 4. Januar, um halb elf noch etwas frei ist.", "Vielen Dank, auf Wiederhören."]),
+        // The wish without its day is not all of it.
+        ("nb", "2027-01-04", "14:00", vec!["Hei, dette er en AI-assistent som ringer på vegne av Sam. Jeg vil gjerne høre om det er mulig å booke en time, og hva det vil koste.",
+            "Jeg ønsker å booke en time på søndag 4. januar klokken 14:00 av en times varighet."], vec!["Jeg vil gjerne vite om 4. januar klokken 14:00 er ledig.", "Takk for hjelpen, ha det bra."]),
+    ] {
+        let id = format!("pieces-{lang}");
+        let (root, store) = dated_errand(&id, day, at, false);
+        let mut steps = vec![
+            Step::Await("setup", 1), Step::Send(setup_complete()),
+            Step::Send(in_text("Hello!")), Step::Await("clientContent", 1),
+        ];
+        for said in heard.iter().chain(&not_heard) {
+            steps.extend(own_turn(said));
+            steps.push(Step::Pause(100));
+        }
+        steps.extend([Step::Pause(300), Step::Close]);
+        let fake = Fake::start(vec![steps]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, &id) });
+        let audio = call.downlink.clone();
+        let (reason, _) = call.end().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(audio.load(Ordering::Relaxed), heard.len() as u64 * 300 * 32, "{lang}");
+        assert_ne!(reason.unwrap(), SessionEndReason::Goodbye, "{lang}");
+        drop(fake);
+    }
+}
+
+/// A goodbye the model adds before they have answered is not heard and ends
+/// nothing, even when the opening has not said the matter yet.
+#[tokio::test]
+async fn replay_errand_a_goodbye_right_after_a_bare_introduction_ends_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "bare-bye";
+    let (root, store) = dated_errand(id, "2027-01-04", "14:00", false);
+    let mut steps = vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello!")), Step::Await("clientContent", 1),
+    ];
+    steps.extend(own_turn("Hello, this is an AI assistant calling on behalf of Sam."));
+    steps.push(Step::Pause(100));
+    steps.extend(own_turn("Goodbye."));
+    steps.push(Step::Pause(60_000));
+    let fake = Fake::start(vec![steps]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+    tokio::time::sleep(Duration::from_millis(4000)).await;
+    let on = !call.task.is_finished();
+    let bytes = call.downlink.load(Ordering::Relaxed);
+    let (_, forced) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(on && !forced);
+    assert_eq!(bytes, 300 * 32);
+    drop(fake);
+}
+
+/// Real calls: the transcript of how they picked up came in after the opening's
+/// first audio. It was taken for their answer to the opening: the next turn
+/// was no longer looked at, and the model was told to hand over an offer
+/// nobody had made, and opened once more.
+#[tokio::test]
+async fn replay_errand_late_words_of_the_pickup_are_no_answer_to_the_opening() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "late-pickup";
+    let (root, store) = dated_errand(id, "2026-12-30", "10:30", true);
+    let mut steps = vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)), Step::Send(in_text("Guten Tag, Sportpark, womit kann ich Ihnen helfen?")),
+        Step::Send(out_text("Guten Tag, hier ist ein KI-Assistent, ich rufe im Auftrag von Sam an. Ich würde gerne einen Termin für Mittwoch, den 30. Dezember 2026, um zehn Uhr dreißig buchen.")),
+        Step::Send(turn_complete()), Step::Pause(100),
+    ];
+    steps.extend(own_turn("Ich wollte fragen, ob am Mittwoch, den 30. Dezember, um zehn Uhr dreißig etwas frei ist und was es kostet."));
+    steps.push(Step::Pause(60_000));
+    let fake = Fake::start(vec![steps]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    call.say(caller_turn(900));
+    assert!(wait_until(|| fake.sent() >= 8).await, "all of it was sent");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let bytes = call.downlink.load(Ordering::Relaxed);
+    let asked: Vec<String> = client_texts(&fake, 0);
+    let _ = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(bytes, 300 * 32);
+    assert_eq!(asked.len(), 1, "only the cue: {asked:?}");
+}
+
+/// They begin to answer while the opening is being said again: what is left of
+/// that turn does not come out over them, and the answer to them is heard.
+#[tokio::test]
+async fn replay_errand_a_dropped_opening_stays_dropped_when_they_begin_to_talk() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "again-voice";
+    let (root, store) = dated_errand(id, "2027-01-04", "14:00", false);
+    let (go_on, wait) = tokio::sync::oneshot::channel();
+    let fake = Fake::start(vec![vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello!")), Step::Await("clientContent", 1),
+        Step::Send(model_audio(300)), Step::Send(out_text("Hello, this is Sam. I'd like to book a table for Monday, January 4th at two in the afternoon.")),
+        Step::Send(turn_complete()), Step::Pause(100),
+        Step::Send(model_audio(300)), Step::Send(out_text("I wanted to ask whether Monday")),
+        Step::AwaitSignal(wait),
+        Step::Send(model_audio(300)), Step::Send(out_text(" at two is free.")),
+        Step::Send(json!({"serverContent": {"interrupted": true}})), Step::Send(turn_complete()),
+        Step::Send(in_text("Yes, for how many?")),
+        Step::Send(model_audio(300)), Step::Send(out_text("For two.")), Step::Send(turn_complete()),
+        Step::Pause(400), Step::Close,
+    ]]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    let audio = call.downlink.clone();
+    assert!(wait_until(|| fake.sent() >= 7).await);
+    call.say(caller_turn(600));
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let _ = go_on.send(());
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(audio.load(Ordering::Relaxed), 2 * 300 * 32, "the opening and the answer");
+}
+
+/// Nobody answers the opening: what the model adds is not heard, and the line's
+/// own reminder still comes in time and is.
+#[tokio::test]
+async fn replay_errand_the_reminder_on_a_quiet_line_is_heard_after_one_opening() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "quiet-shop";
+    let (root, store) = dated_errand(id, "2027-01-04", "14:00", false);
+    let mut steps = vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello!")), Step::Await("clientContent", 1),
+    ];
+    steps.extend(own_turn("Hello, this is Sam. I'd like to book a table for Monday, January 4th at two in the afternoon."));
+    steps.push(Step::Pause(100));
+    steps.extend(own_turn("I wanted to ask whether January 4th at two is free."));
+    steps.push(Step::Await("clientContent", 2));
+    steps.extend(own_turn("Hello, are you still there?"));
+    steps.push(Step::Pause(60_000));
+    let fake = Fake::start(vec![steps]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, id) });
+    assert!(wait_until(|| fake.sent() >= 8).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let before = call.downlink.load(Ordering::Relaxed);
+    let t0 = tokio::time::Instant::now();
+    let heard = tokio::time::timeout(Duration::from_secs(40), async {
+        while call.downlink.load(Ordering::Relaxed) < before + 300 * 32 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.is_ok();
+    let took = t0.elapsed();
+    let _ = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(before, 300 * 32);
+    assert!(heard, "the reminder is heard");
+    eprintln!("REPLAY quiet_shop reminder after {took:?}");
+}
+/// Real calls: "I'll…" was still queued when the model called ask_owner, and was
+/// not played; after the answer it went on in the same turn and was heard
+/// whole. The record keeps what was heard: it had one word in ten of that
+/// reply (31 of 136 calls), as if the AI had said nothing.
+#[tokio::test]
+async fn replay_errand_what_comes_after_a_function_stays_in_the_record() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let id = "record-whole";
+    let (root, store) = dated_errand(id, "2027-01-04", "14:00", false);
+    let mut steps = vec![
+        Step::Await("setup", 1), Step::Send(setup_complete()),
+        Step::Send(in_text("Hello.")), Step::Await("clientContent", 1),
+    ];
+    steps.extend(own_turn("Hello, this is Sam. I'd like to book a table for Monday, January 4th at two in the afternoon."));
+    steps.extend([
+        Step::Send(in_text("Sure, how many people?")),
+        Step::Send(model_audio(1000)), Step::Send(out_text("Let me")), Step::Send(ask_owner("a1", "How many people?")),
+        Step::Await("toolResponse", 1),
+        Step::Send(model_audio(2000)), Step::Send(out_text(" think about that part again and I will tell you how many we are.")),
+        Step::Send(turn_complete()), Step::Pause(100),
+        Step::Send(in_text("All right.")),
+    ]);
+    steps.extend(own_turn("Thank you."));
+    steps.extend([Step::Pause(300), Step::Close]);
+    let fake = Fake::start(vec![steps]).await;
+    let transcript = Arc::new(StdMutex::new(String::new()));
+    let call = Call::start(Opts { callback: true, server_vad: true, hold_queue: true, transcript: Some(transcript.clone()), ..errand_opts(&store, id) });
+    let _ = call.end().await;
+    let _ = std::fs::remove_dir_all(&root);
+    let text = merge_dialogue_fragments(&transcript.lock().unwrap());
+    assert!(text.contains("I will tell you how many we are"), "{text}");
+    drop(fake);
+}
 #[tokio::test]
 async fn replay_errand_pickup_no_cue_over_pending_audio_or_menu() {
     let _one = ONE_AT_A_TIME.lock().await;
