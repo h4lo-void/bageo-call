@@ -9858,7 +9858,8 @@ fn asked_to_cancel() -> Vec<Step> {
 #[tokio::test]
 async fn replay_change_function_is_declared_with_the_switch() {
     let _one = ONE_AT_A_TIME.lock().await;
-    let start = crate::appointments::calendar_calls::on(2, 10);
+    // Not the day after tomorrow: the prompt gives that date in any case.
+    let start = crate::appointments::calendar_calls::on(3, 10);
     let w = rings_again(&start).await;
     let setup = |s| setup_for(Opts { persona: true, appointments: Some(s), ..Opts::default() });
     let on = setup(w.call_again("direct").await).await;
