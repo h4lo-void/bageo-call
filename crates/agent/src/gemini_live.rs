@@ -8240,6 +8240,9 @@ pub async fn run_session(
     let mut ask_wait_cuts: u32 = 0;
     // The offers whose questions wait for the owner, by the call that asked.
     let mut ask_offers: std::collections::HashMap<String, crate::errands::universal::Proposal> = std::collections::HashMap::new();
+    // The offer the owner answered last in their own words, and what the call was
+    // told: handed over again unchanged, it is not asked about again.
+    let mut offer_answered: Option<(crate::errands::universal::Proposal, Value)> = None;
     // The AI telling them the same thing over and over, and what it owes for it.
     let mut same_line = crate::errands::SameLine::default();
     let mut circling = crate::errands::Circling::No;
@@ -8304,6 +8307,11 @@ pub async fn run_session(
     // Errands: reminders sent after the AI made the other side wait without
     // asking the owner ([`crate::errands::wait_without_asking`]).
     let mut ask_not_sent_notes: u32 = 0;
+    // An errand told to ask what the owner may have said already: the next
+    // ask_owner before they speak again (their turns then) gets the owner's words
+    // so far. And the goodbye that was put off for such a question.
+    let mut told_with_answers: Option<u64> = None;
+    let mut closing_put_off = false;
     // Errands: the AI has said more than greetings in a finished turn (its
     // greeting-goodbyes no longer open the call, [errand_ai_closing]).
     let mut errand_ai_opened = false;
@@ -10961,6 +10969,10 @@ pub async fn run_session(
                                 } else if rest == offer_hold::Rest::NoCall {
                                     // Told to ask the owner, it saw nothing to ask: the line is as it was.
                                     model_turn_pending = false;
+                                    if std::mem::take(&mut closing_put_off) && !activity_open {
+                                        goodbye_pending = true;
+                                        end_reason = SessionEndReason::Goodbye;
+                                    }
                                     info!("Gemini Live errand: told to pass a question on, no function call serial={serial} — dropped, never heard");
                                     continue;
                                 } else if rest == offer_hold::Rest::CutOff {
@@ -11055,6 +11067,7 @@ pub async fn run_session(
                                 // its answer (no audio meanwhile); each runs on its own task.
                                 let tool_calls = crate::appointments::parse_tool_calls(&v);
                                 if !tool_calls.is_empty() {
+                                    closing_put_off = false;
                                     if errand.is_some() {
                                         repeat_guard.let_through();
                                     }
@@ -11183,8 +11196,13 @@ pub async fn run_session(
                                                     .iter()
                                                     .find(|(k, p)| ask_waiting.contains(*k) && p.same_offer(&offer))
                                                     .map(|(k, _)| !ask_not_delivered.contains(k));
-                                                let checked = if with_owner.is_some() { None } else { e.check_proposal(&call.args).await };
+                                                let said = offer_answered.as_ref().filter(|(p, _)| with_owner.is_none() && p.same_offer(&offer)).map(|(_, r)| r.clone());
+                                                let checked = if with_owner.is_some() || said.is_some() { None } else { e.check_proposal(&call.args).await };
                                                 let answer_now = match checked {
+                                                    _ if said.is_some() => {
+                                                        info!("Gemini Live check_proposal serial={serial} id={key} — the owner has answered this offer");
+                                                        said
+                                                    }
                                                     _ if with_owner.is_some() => {
                                                         info!("Gemini Live check_proposal serial={serial} id={key} — the owner already has this offer");
                                                         Some(crate::errands::own_voice(errand_as_owner, crate::errands::universal::same_offer_live_json(with_owner == Some(true))))
@@ -11254,8 +11272,11 @@ pub async fn run_session(
                                             let waiting = ask_questions.iter()
                                                 .filter(|(k, _)| ask_waiting.contains(*k) && !ask_not_delivered.contains(*k))
                                                 .map(|(_, q)| q);
+                                            let so_far = told_with_answers.take_if(|at| *at == local_eou_sent && proposal.is_none()).and_then(|_| e.answer_so_far());
                                             let again = if proposal.is_some() {
                                                 None
+                                            } else if let Some(answer) = so_far {
+                                                Some((answer, "what the owner has said so far"))
                                             } else {
                                                 crate::errands::ask_again(&mut owner_answered, local_eou_sent, waiting, &question)
                                             };
@@ -11833,6 +11854,8 @@ pub async fn run_session(
                                                 mute_model_audio = true;
                                                 play_head.set_generating(false);
                                                 info!("Persona closing ignored serial={serial} — nobody has answered the opening yet, the rest of the turn is not heard text={s}", s = Said(s));
+                                                // Or the first words of a later turn close the call with it.
+                                                out_tx_window.clear();
                                             }
                                             continue;
                                         }
@@ -13463,6 +13486,8 @@ pub async fn run_session(
                                         wait_notes: &mut wait_notes,
                                         ask_not_sent_notes: &mut ask_not_sent_notes,
                                         offer_hold: &mut offer_hold,
+                                        told_with_answers: &mut told_with_answers,
+                                        closing_put_off: &mut closing_put_off,
                                         errand_as_owner,
                                         local_eou_sent,
                                         errand_ai_opened: &mut errand_ai_opened,
@@ -13647,7 +13672,9 @@ pub async fn run_session(
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
                 }
-                ask_offers.remove(&done.key);
+                if let Some(p) = ask_offers.remove(&done.key).filter(|_| done.response["decision"] == "owner_replied" && done.response["answer"].is_string()) {
+                    offer_answered = Some((p, done.response.clone()));
+                }
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 let superseded = done.response.get("superseded").and_then(Value::as_bool) == Some(true);
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
@@ -14727,6 +14754,8 @@ struct TurnCompleteCtx<'a> {
     wait_notes: &'a mut u32,
     ask_not_sent_notes: &'a mut u32,
     offer_hold: &'a mut offer_hold::OfferHold,
+    told_with_answers: &'a mut Option<u64>,
+    closing_put_off: &'a mut bool,
     errand_as_owner: bool,
     local_eou_sent: u64,
     errand_ai_opened: &'a mut bool,
@@ -14812,6 +14841,9 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
         )
     };
     *ctx.model_turn_pending = false;
+    *ctx.closing_put_off = false;
+    // They went on after our goodbye, and this turn answered them.
+    let after_goodbye = *ctx.post_arm_talk;
     // The phone's live screens: the AI's line (and the caller's before it) is done.
     crate::live_feed::turn_done(serial);
     // Heard (or no drop at all): nothing is owed any more.
@@ -15248,8 +15280,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
     // An errand: they asked what only the owner knows, the AI said it does not
     // have it and called nothing (on half of the real calls), and the owner can
     // be asked: it is told to ask now. That turn is heard from the function call
-    // on, for a model told so spoke first; with an answer of the owner's in hand
-    // it may simply give that.
+    // on: a model told so spoke first, and one that had answered said it all again.
     let question_out = crate::errands::question_out_in_turn(ctx.ask_waiting_nonempty, ctx.ask_answer_in, ctx.turn_began_at);
     let tool_in_turn = ctx.last_tool_turn.is_some_and(|t| t + 1 >= ctx.turns_done);
     let line_free = !ctx.activity_open && !*ctx.goodbye_pending && !*ctx.model_turn_pending;
@@ -15274,7 +15305,21 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             Err(e) => warn!("Errand read-back note send failed serial={serial}: {e:#}"),
         }
     }
-    let pass_on = heard.filter(|_| read_back.is_none() && !question_out && !tool_in_turn).and_then(|e| e.to_pass_on());
+    // A question of theirs after our goodbye, answered with "I will pass it on,
+    // goodbye": the goodbye waits for the owner's answer. Theirs never does.
+    let put_off = ctx.errand.filter(|_| {
+        after_goodbye && *ctx.goodbye_pending && !*ctx.bye_from_caller && !*ctx.caller_end_signal
+            && ctx.turn_began_at.is_some() && !ctx.wrap_up_sent && !ctx.ivr_active && !ctx.activity_open && !*ctx.model_turn_pending
+    });
+    let pass_on = heard.or(put_off).filter(|_| read_back.is_none() && !question_out && !tool_in_turn).and_then(|e| e.to_pass_on());
+    if pass_on.is_some() && *ctx.goodbye_pending {
+        *ctx.goodbye_pending = false;
+        *ctx.output_goodbye_at = None;
+        *ctx.end_reason = SessionEndReason::WsClosed;
+        ctx.out_tx_window.clear();
+        *ctx.closing_put_off = true;
+        info!("Errand closing put off serial={serial} — they still ask what the owner knows");
+    }
     if let Some(p) = &pass_on {
         match send_text_before_deadline(
             ctx.sink,
@@ -15288,12 +15333,17 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
                 *ctx.model_turn_pending = true;
                 ctx.reply_clock.disarm();
                 ctx.repeat_guard.clear();
-                if p.answers.is_empty() {
-                    ctx.offer_hold.call_wanted(ctx.local_eou_sent, tokio::time::Instant::now());
-                }
+                ctx.offer_hold.call_wanted(ctx.local_eou_sent, tokio::time::Instant::now());
+                *ctx.told_with_answers = (!p.answers.is_empty()).then_some(ctx.local_eou_sent);
                 info!("errand_pass_on_note turn={} answers={} serial={serial}", ctx.turns_done, p.answers.len());
             }
-            Err(e) => warn!("Errand pass-on note send failed serial={serial}: {e:#}"),
+            Err(e) => {
+                if std::mem::take(ctx.closing_put_off) {
+                    *ctx.goodbye_pending = true;
+                    *ctx.end_reason = SessionEndReason::Goodbye;
+                }
+                warn!("Errand pass-on note send failed serial={serial}: {e:#}");
+            }
         }
     }
     // An errand: the AI made the other side wait (said it was asking,

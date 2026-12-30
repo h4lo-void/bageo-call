@@ -87,6 +87,7 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_PASS_ON_TOLD = "en/errands_pass_on_told";
     EN_ERRANDS_PASS_ON_NAME = "en/errands_pass_on_name";
     EN_ERRANDS_READ_BACK = "en/errands_read_back";
+    EN_ERRANDS_ANSWER_SO_FAR = "en/errands_answer_so_far";
     EN_ERRANDS_LATE_ANSWER = "en/errands_late_answer";
     EN_ERRANDS_LATE_ANSWER_NOTE = "en/errands_late_answer_note";
     EN_ERRANDS_WRAP_UP = "en/errands_wrap_up";
@@ -3279,6 +3280,26 @@ impl ErrandStore {
         }
     }
 
+    /// The AI's lines of errand `id`'s call that follow a question for a phone
+    /// number, but the last thing it said.
+    fn number_lines(&self, id: &str) -> Vec<String> {
+        let all = self.live();
+        let Some(l) = all.get(id) else { return Vec::new() };
+        let said: Vec<(&str, &str)> = l.lines.iter().map(|x| (x.who, x.text.as_str())).filter(|(who, _)| matches!(*who, "ai" | "callee")).collect();
+        let over = said.iter().rposition(|(who, _)| *who == "callee").unwrap_or(0);
+        let mut asked = false;
+        let mut out = Vec::new();
+        for (who, text) in &said[..over] {
+            if *who == "callee" {
+                let low = text.to_lowercase();
+                asked = PHONE_ASKED.iter().any(|w| begins_word(&low, w));
+            } else if asked {
+                out.push(text.to_string());
+            }
+        }
+        out
+    }
+
     /// What the other side said last on errand `id`'s call, and the AI's reply to it.
     fn last_exchange(&self, id: &str) -> Option<(String, String)> {
         let all = self.live();
@@ -3475,17 +3496,34 @@ impl CallHooks {
         self.store.live().get(&self.errand_id).is_some_and(|l| l.pending.is_some())
     }
 
+    /// What the owner has said on this call, as the answer to an `ask_owner` the
+    /// AI was told to make for something they may have said already
+    /// ([`CallHooks::to_pass_on`]). None: nothing that can be given again.
+    pub fn answer_so_far(&self) -> Option<Value> {
+        let e = self.store.get(&self.errand_id)?;
+        // An ID number is kept masked: that answer is asked for again.
+        let said: Vec<&str> = answers_given(&e.questions).filter(|a| !a.contains("**")).collect();
+        let owner = owner_in_ask_instruction();
+        (!said.is_empty()).then(|| json!({
+            "answer": said.join(" / "),
+            "owner_available": true,
+            "instruction": EN_ERRANDS_ANSWER_SO_FAR.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+        }))
+    }
+
     /// The number to call back, when they have just read it back and the AI
     /// answered without saying it: two digits swapped are said right by the
     /// speech-to-text, so nothing here can tell. Once on a call.
     pub fn to_read_back(&self) -> Option<String> {
-        let number = self.brief()?.public_facts.callback_number;
+        let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?;
+        let number = AtHand::of(&e).phone;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
-        let said = reply.chars().filter(|c| c.is_numeric()).count();
-        if said >= 5 || !reads_number(&theirs, &number) || self.read_back.swap(true, Ordering::Relaxed) {
+        if !reads_number(&theirs, &number) || self.read_back.load(Ordering::Relaxed) {
             return None;
         }
-        Some(number)
+        // In digits, in words, or as it gave it before ("zéro six, douze, trente-quatre").
+        let said = reply.chars().filter(|c| c.is_numeric()).count() >= 5 || spells(&reply, &number, true) || self.store.number_lines(&self.errand_id).iter().any(|l| says_over(&reply, l));
+        (!said && !self.read_back.swap(true, Ordering::Relaxed)).then_some(number)
     }
 
     /// The question the other side has just asked, which the AI had no answer to
@@ -3506,12 +3544,12 @@ impl CallHooks {
                 return None;
             }
             let open = l.open.iter().map(|o| (o.who, o.text.as_str()));
-            open_questions(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name(&e).as_deref()).pop()?
+            open_questions(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name(&e).as_deref(), &AtHand::of(&e)).pop()?
         };
         let facts = &e.brief.as_ref()?.public_facts;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
         // "0912345678, right?" is no question for the owner.
-        if reads_number(&theirs, &facts.callback_number) {
+        if reads_number(&theirs, &AtHand::of(&e).phone) {
             return None;
         }
         let answers: Vec<String> = answers_given(&e.questions).map(str::to_string).collect();
@@ -4970,13 +5008,166 @@ pub struct PassOn {
     pub own_name: bool,
 }
 
+/// What the AI has at hand on an errand: asked for only that, nobody has to be asked.
+#[derive(Debug, Clone, Default)]
+struct AtHand {
+    /// The number to call back, set or given by the owner on the call.
+    phone: String,
+    /// The names the booking may go under.
+    names: Vec<String>,
+}
+
+impl AtHand {
+    fn of(e: &Errand) -> AtHand {
+        let facts = e.brief.as_ref().map(|b| b.public_facts.clone()).unwrap_or_default();
+        let own = |c: char| !(c.is_numeric() || phone_gap(c));
+        let given = || answers_given(&e.questions).flat_map(|a| a.split(own)).map(|r| r.chars().filter(|c| c.is_numeric()).collect::<String>()).find(|d| {
+            let n = d.chars().count();
+            (8..=15).contains(&n) && !(n == 8 && (d.starts_with("19") || d.starts_with("20")))
+        });
+        let phone = if facts.callback_number.trim().is_empty() { given().unwrap_or_default() } else { facts.callback_number };
+        // A child is not registered under the owner's name.
+        let names = if crate::preflight::for_someone_unnamed(&e.task) { Vec::new() } else { vec![facts.booking_name, facts.owner_ref] };
+        AtHand { phone, names: names.into_iter().map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()).collect() }
+    }
+
+    /// `reply` says one of the names, bent as the language has it ("pana Nováka").
+    fn named_in(&self, reply: &str) -> bool {
+        let low = reply.to_lowercase();
+        self.names.iter().any(|n| {
+            n.split_whitespace().all(|w| {
+                let len = w.chars().count();
+                let stem: String = w.chars().take(if (w.chars().next().unwrap_or(' ') as u32) < 0x530 { len.saturating_sub(2).max(3) } else { len }).collect();
+                low.contains(&stem)
+            })
+        })
+    }
+
+    /// `sentence` names one of the things such a place asks.
+    fn names_something(&self, sentence: &str) -> bool {
+        let low = sentence.to_lowercase();
+        PHONE_ASKED.iter().chain(NAME_ASKED).chain(ELSE_ASKED).any(|w| begins_word(&low, w)) || DETAILS.iter().any(|w| low.contains(w))
+    }
+
+    /// `sentence` of theirs asks for the number, the name or both and for nothing
+    /// else, and the number is at hand and the name in `reply`.
+    fn covers(&self, sentence: &str, reply: &str) -> bool {
+        let low = sentence.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| begins_word(&low, w));
+        let (phone, name) = (has(PHONE_ASKED), has(NAME_ASKED));
+        let else_asked = has(ELSE_ASKED) || DETAILS.iter().any(|w| low.contains(w) && !PHONE_ASKED.iter().any(|p| w.contains(p)));
+        (phone || name) && !else_asked && (!phone || !self.phone.is_empty()) && (!name || self.named_in(reply))
+    }
+}
+
+/// What a sentence that only takes up the one before it says at most ([`said_weight`]).
+const FOLLOW_UP_MAX: usize = 24;
+
+/// `w` in `low`; in Latin, Cyrillic and Greek letters only where a word begins.
+fn begins_word(low: &str, w: &str) -> bool {
+    let bounded = w.chars().next().is_some_and(|c| (c as u32) < 0x530);
+    low.match_indices(w).any(|(i, _)| !bounded || !low[..i].chars().next_back().is_some_and(char::is_alphabetic))
+}
+
+/// Their words for a phone number, for a name, and for the other things a place
+/// that registers people asks, in lower case, beginnings where words bend. Only to
+/// tell a sentence that asks for nothing else; a language not here is asked about.
+const PHONE_ASKED: &[&str] = &[
+    "電話", "电话", "聯絡方式", "联系方式", "手機", "手机", "連絡先", "전화", "연락처", "휴대폰", "phone", "mobile", "contact number", "telefon", "telefón", "teléf", "téléphone", "portable", "handy", "rückruf", "telemóvel", "celular", "recapito",
+    "телефон", "τηλέφων", "утасны", "טלפון", "هاتف", "الجوال", "جوال", "موبایل", "موبائل", "تلفن", "تماس", "فون", "फोन", "फ़ोन", "मोबाइल", "ফোন", "মোবাইল", "điện thoại", "nomor hp", "เบอร์", "โทร", "ເບີ", "ဖုန်း", "ទូរស័ព្ទ", "simu", "puhelin",
+];
+const NAME_ASKED: &[&str] = &[
+    "姓名", "名字", "全名", "貴姓", "贵姓", "稱呼", "称呼", "大名", "名前", "氏名", "フルネーム", "성함", "이름", "name", "nombre", "apellido", "votre nom", "quel nom", "le nom", "son nom", "nom complet", "prénom", "nome", "sobrenome", "cognome", "имя", "фамили", "зовут",
+    "ім'я", "ім’я", "прізвищ", "звати", "jméno", "jmén", "příjmení", "jmenuje", "meno ", "meno?", "priezvisk", "imię", "imieni", "nazwisk", "vard", "pavard", "nimi", "nimen", "név", "numele", "ime ", "imena", "prezime", "име ", "името", "όνομα", "ονοματεπώνυμο", "tên", "nama", "ชื่อ",
+    "नाम", "নাম", "نام", "اسم", "שם", "isim", "ismi", "adı", "soyad", "jina", "navn", "namn", "naam",
+];
+const ELSE_ASKED: &[&str] = &[
+    "生日", "出生", "初診", "初诊", "複診", "复诊", "第一次", "首次", "年齡", "年龄", "幾歲", "几岁", "過敏", "过敏", "原因", "症狀", "症状", "健保", "身分證", "身份證", "身份证", "信箱", "郵件", "邮件", "幾位", "几位", "生年月日", "初めて", "年齢", "アレルギー", "保険", "メール", "何名",
+    "생일", "처음", "첫 방문", "초진", "나이", "알레르기", "보험", "증상", "이메일", "몇 분", "birth", "born", "first visit", "first time", "how old", "years old", "allerg", "reason", "symptom", "insurance", "id number", "id card", "email", "e-mail", "how many",
+    "naci", "primera vez", "primera visita", "primera cita", "primera consulta", "alergi", "motivo", "síntoma", "seguro", "correo", "cuánt", "naissance", "première fois", "première visite", "première consult", "quel âge", "motif", "symptôme", "assurance", "combien",
+    "geburt", "geboren", "erste mal", "ersten mal", "erste besuch", "erster besuch", "wie alt", "beschwerden", "versicher", "grund", "wie viele", "nasc", "primeira vez", "primeira consulta", "primeira visita", "quantos anos", "convênio", "sintoma", "nascita", "prima volta", "prima visita", "prima dată", "sintom", "assicura",
+    "geboorte", "eerste", "hoe oud", "urodz", "pierwszy raz", "pierwsza wiz", "ile lat", "naroz", "narod", "poprvé", "prvýkrát", "první návšt", "rodné", "рожд", "первый раз", "первичн", "впервые", "сколько лет", "аллерг", "причин", "народж", "вперше", "алерг", "скільки", "gimi", "pirmą kartą", "pirmas viz", "alergij",
+    "ngày sinh", "năm sinh", "lần đầu", "bao nhiêu tuổi", "dị ứng", "lý do", "lahir", "pertama kali", "kali pertama", "umur", "usia", "วันเกิด", "ครั้งแรก", "อายุ", "แพ้", "กี่ท่าน", "الميلاد", "أول مرة", "أول زيارة", "عمر", "حساسية", "تأمين", "जन्म", "पहली बार", "उम्र", "एलर्जी", "জন্ম", "প্রথমবার", "বয়স", "پیدائش", "پہلی بار", "تولد", "اولین بار",
+    "doğum", "ilk kez", "ilk defa", "kaç yaş", "alerji", "γέννησ", "πρώτη φορά", "αλλεργ", "לידה", "פעם ראשונה", "אלרגי", "naște", "szület", "először", "роден", "първи път", "rođen", "prvi put", "född", "første gang", "første besøg", "första gång", "första besök", "fødsel", "syntym", "ensimmäistä kertaa", "ensimmäinen käy",
+];
+
+/// Between the digits of a number read out.
+fn phone_gap(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '-' | '.' | '(' | ')' | '–' | ',' | '、' | '，')
+}
+
+/// `said` says `number` in words, one for each digit ("šest nula jedna…" is
+/// 601…): in any language, a word where a digit is, the same one where the digit
+/// comes again and another where it does not. A number with no digit twice cannot
+/// be told so; `loose`: as many short words in a row are taken for it.
+fn spells(said: &str, number: &str, loose: bool) -> bool {
+    const HAN: &str = "零一二三四五六七八九";
+    let own: Vec<char> = number.chars().filter(char::is_ascii_digit).collect();
+    if own.len() < 7 {
+        return false;
+    }
+    // Chinese and Japanese digits, with no spaces: read as they are.
+    let mut run = 0;
+    for c in said.chars() {
+        run = if HAN.contains(c) || matches!(c, '〇' | '○' | 'Ｏ' | 'O') { run + 1 } else if phone_gap(c) { run } else { 0 };
+        if run >= 7 {
+            return true;
+        }
+    }
+    let low = said.to_lowercase();
+    let words: Vec<Vec<char>> = low.split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | '…' | '-' | '–' | ':' | ';' | '!' | '?' | '、' | '，' | '。' | '।')).filter(|w| !w.is_empty()).map(|w| w.chars().collect()).collect();
+    // Speech-to-text writes "šest" and "šesť".
+    let same = |a: &[char], b: &[char]| a == b || (a.len().abs_diff(b.len()) <= 1 && a.len() >= 3 && b.len() >= 3 && a[..3] == b[..3]);
+    (own.len().saturating_sub(3).max(7)..=own.len()).any(|n| {
+        let digits = &own[own.len() - n..];
+        let twice = (0..n).any(|i| digits[..i].contains(&digits[i]));
+        words.windows(n).any(|w| {
+            let (mut again, mut wrong) = (0, 0);
+            for i in 1..n {
+                let digit = (0..i).rev().find(|&j| digits[j] == digits[i]);
+                let word = (0..i).rev().find(|&j| same(&w[j], &w[i]));
+                match (digit, word) {
+                    (Some(d), Some(_)) if same(&w[d], &w[i]) => again += 1,
+                    (None, None) => {}
+                    _ => wrong += 1,
+                }
+            }
+            if twice {
+                again >= 1 && wrong <= 1
+            } else {
+                loose && n == own.len() && wrong == 0 && w.iter().map(Vec::len).sum::<usize>() <= n * 6
+            }
+        })
+    })
+}
+
+/// `reply` says over again a good part of `before`, a line of the AI's own.
+fn says_over(reply: &str, before: &str) -> bool {
+    let norm = |s: &str| -> Vec<char> { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let (a, b) = (norm(reply), norm(before));
+    let mut last = vec![0usize; b.len() + 1];
+    for x in &a {
+        let mut row = vec![0usize; b.len() + 1];
+        for (j, y) in b.iter().enumerate() {
+            if x == y {
+                row[j + 1] = last[j] + 1;
+                let len = row[j + 1];
+                if len >= 8 && said_weight(&b[j + 1 - len..=j].iter().collect::<String>()) >= 24 {
+                    return true;
+                }
+            }
+        }
+        last = row;
+    }
+    false
+}
+
 /// `theirs` reads `number` out: a run of seven digits or more, its last ones the
 /// same as the number's but for two at most, in any order.
 fn reads_number(theirs: &str, number: &str) -> bool {
     let digits = |s: &str| s.chars().filter_map(|c| c.to_digit(10).or_else(|| universal::numbers_in(&c.to_string()).first().map(|n| (*n / universal::MILLI) as u32))).collect::<Vec<u32>>();
     let own = digits(number);
-    let gap = |c: char| c.is_whitespace() || matches!(c, '-' | '.' | '(' | ')' | '–' | ',' | '、' | '，');
-    theirs.split(|c: char| !(c.is_numeric() || gap(c))).map(digits).any(|run| {
+    theirs.split(|c: char| !(c.is_numeric() || phone_gap(c))).map(digits).any(|run| {
         let n = run.len().min(own.len());
         if n < 7 || run.len() > own.len() + 4 {
             return false;
@@ -5146,9 +5337,11 @@ pub struct SameLine {
 impl SameLine {
     /// The AI's turn `said` is over; `theirs`: what the other side said before
     /// it. A question of either side's, a number of theirs or another thing
-    /// said starts the count again.
+    /// said starts the count again. Nothing said between the two: the model
+    /// spoke twice by itself, which is no circle (it said goodbye to clinics that
+    /// still had something to ask).
     pub fn turn(&mut self, said: &str, theirs: &str) -> Circling {
-        if said_weight(said) < SAME_LINE_MIN {
+        if said_weight(said) < SAME_LINE_MIN || (!self.last.is_empty() && !theirs.chars().any(char::is_alphanumeric)) {
             return Circling::No;
         }
         let new = says_something_new(theirs) || asks_before_bye(said);
@@ -6814,6 +7007,35 @@ fn note_quote_left(outcome: &mut Outcome) {
         outcome.summary = if outcome.summary.is_empty() { line } else { format!("{}\n{line}", outcome.summary) };
     }
 }
+/// `text` with the number to call back as it is set (`number`) where it stands
+/// with a digit or two misheard: the owner is not to read another one.
+fn own_number_kept(text: &str, number: &str) -> String {
+    let own: Vec<char> = number.chars().filter(char::is_ascii_digit).collect();
+    if own.len() < 7 {
+        return text.to_string();
+    }
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if !c[i].is_ascii_digit() {
+            out.push(c[i]);
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < c.len() && (c[end].is_ascii_digit() || (matches!(c[end], ' ' | '-' | '.') && c.get(end + 1).is_some_and(char::is_ascii_digit))) {
+            end += 1;
+        }
+        let run: String = c[i..end].iter().collect();
+        let digits: Vec<char> = run.chars().filter(char::is_ascii_digit).collect();
+        let close = digits.len() == own.len() && digits != own && digits.iter().zip(&own).filter(|(a, b)| a != b).count() <= 4 && reads_number(&run, number);
+        out.push_str(if close { number } else { &run });
+        i = end;
+    }
+    out
+}
+
 /// The errand's call is over and its summary written (`record_id`: its call
 /// record; `dialogue`: its merged dialogue; `answered`: the other side spoke):
 /// what came of it, and the notification. An errand cancelled meanwhile only
@@ -6937,6 +7159,9 @@ pub async fn after_call(
                     r.summary = said;
                 }
             }
+            let phone = brief.public_facts.callback_number.trim();
+            r.summary = own_number_kept(&r.summary, phone);
+            r.details = own_number_kept(&r.details, phone);
             if vm_silent {
                 voicemail_kept(&mut r, dialogue, &effects);
             }
@@ -7174,9 +7399,15 @@ const LEFT_REPLY_LEAST: usize = 16;
 /// the 31st at 10:30?") answers nothing, and a name does not answer for a phone
 /// number or an address asked for with it ([`DETAILS`]).
 /// `lines`: who (`callee`, `ai`, `system`) and what.
+#[cfg(test)]
 fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>) -> Vec<String> {
+    left_unanswered_with(lines, kept, own_name, &AtHand::default())
+}
+
+/// [`left_unanswered`]; what is `at_hand` was answered.
+fn left_unanswered_with<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>, at_hand: &AtHand) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for question in open_questions(lines, kept, own_name) {
+    for question in open_questions(lines, kept, own_name, at_hand) {
         let known = kept.iter().map(|q| q.text.as_str()).chain(out.iter().map(String::as_str)).any(|q| same_question(q, &question));
         if !question.is_empty() && !known && !answered_among_others(&question, kept) {
             out.push(question);
@@ -7215,7 +7446,7 @@ fn answered_among_others(question: &str, kept: &[Question]) -> bool {
 
 /// [`left_unanswered`] by exchange, in order: for each thing they said and the AI's
 /// reply to it, the question still open after it (empty: none).
-fn open_questions<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>) -> Vec<String> {
+fn open_questions<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>, at_hand: &AtHand) -> Vec<String> {
     struct Said {
         theirs: String,
         reply: String,
@@ -7254,13 +7485,14 @@ fn open_questions<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept:
             // Not the one of 「確認一下」.
             || universal::numbers_in(numbers).iter().any(|n| *n > 2 * universal::MILLI)
             // A phone number in groups ("0912 345 678") reads as no one number.
-            || numbers.chars().filter(|c| c.is_numeric()).count() > 5;
+            || numbers.chars().filter(|c| c.is_numeric()).count() > 5
+            || spells(&s.reply, &at_hand.phone, false);
         if s.asked || answered {
             out.push(String::new());
             continue;
         }
         let named = own_name.as_ref().is_some_and(|n| s.reply.to_lowercase().contains(n.as_str()));
-        out.push(one_line(&questions_in(&s.theirs, named, &mut details), QUESTION_MAX_CHARS));
+        out.push(one_line(&questions_in(&s.theirs, &s.reply, named, at_hand, &mut details), QUESTION_MAX_CHARS));
     }
     out
 }
@@ -7310,11 +7542,18 @@ fn sentences(said: &str) -> Vec<&str> {
 /// The sentences of `said` that ask something, but whether they talk to an AI, and those
 /// that ask for a detail not in `details` yet, which are put there. `named`: the AI gave
 /// their name, so only what asks for a detail is still open.
-fn questions_in(said: &str, named: bool, details: &mut Vec<&'static str>) -> String {
+fn questions_in(said: &str, reply: &str, named: bool, at_hand: &AtHand, details: &mut Vec<&'static str>) -> String {
     let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));
     let mut out = String::new();
+    let mut after_covered = false;
     for sentence in sentences(said) {
         let sentence = sentence.trim();
+        // "I need a phone number. Can you dictate it?"
+        let covered = at_hand.covers(sentence, reply) || (after_covered && said_weight(sentence) <= FOLLOW_UP_MAX && !at_hand.names_something(sentence));
+        after_covered = covered;
+        if covered {
+            continue;
+        }
         // Armenian writes its mark inside the word that asks.
         // Thai, Lao, Burmese and Khmer are written without one; anywhere else a
         // sentence without it that has a question word ("when you like") asks nothing.
@@ -7350,7 +7589,7 @@ fn keep_left_questions(store: &ErrandStore, e: &mut Errand) {
         let live = store.live();
         let Some(l) = live.get(&e.id) else { return };
         let open = l.open.iter().map(|o| (o.who, o.text.as_str()));
-        left_unanswered(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name.as_deref())
+        left_unanswered_with(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name.as_deref(), &AtHand::of(e))
     };
     if left.is_empty() {
         return;
@@ -12410,6 +12649,102 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Real calls: the AI had said its number in words, and the owner was asked for
+    /// it. Asked for only the number or the name, both at hand, nobody has to be;
+    /// with something else in the sentence, or for a child's name, the owner is.
+    #[test]
+    fn what_is_at_hand_is_no_question_for_the_owner() {
+        let hand = |phone: &str, name: &str| AtHand { phone: phone.into(), names: vec![name.to_lowercase()].into_iter().filter(|n| !n.is_empty()).collect() };
+        let left = |h: &AtHand, asked: &str, reply: &str| {
+            left_unanswered_with([("ai", "Hello, this is an AI assistant. An appointment for tomorrow, please."), ("callee", asked), ("ai", reply)], &[], None, h)
+        };
+        for (lang, number, name, asked, reply) in [
+            ("cs", "601234567", "Petr Novák", "Rozumím, zítřejší termín zrušíme. Můžete mi prosím diktovat telefonní číslo na pana Nováka?", "Jistě, to číslo je šest nula jedna dva tři čtyři pět šest sedm."),
+            ("ru", "9161234567", "Иван Петров", "Подскажите, пожалуйста, контактный номер телефона для подтверждения записи?", "Контактный номер для подтверждения записи: девять один шесть, один два три, четыре пять, шесть семь."),
+            ("lt", "061234567", "Jonas Kazlauskas", "Supratau. Pirmiausia, kad galėtume registruoti, pasakykite, prašau, paciento telefono numerį.", "Paciento telefono numeris yra nulis šeši vienas du tris keturi penki septyni."),
+            ("fr", "0612345678", "Marie Dupont", "Très bien. Pourriez-vous me donner un numéro de téléphone pour valider le dossier ?", "Le numéro à contacter est le zéro six, douze, trente-quatre, cinquante-six, soixante-dix-huit."),
+            ("sk", "0901234567", "Ján Kováč", "Dobre, na to budem potrebovať telefónne číslo. Môžete mi ho diktovať?", "Samozrejme. Je to nula deväť nula, jedna dva tri, štyri päť"),
+            ("zh", "0912345678", "王小明", "好，那我要先跟您要聯絡電話，方便到時候通知您。", "聯絡電話是零九一二、三四五、六七八。"),
+            ("ms", "0123456789", "Ahmad Ismail", "Baiklah, boleh saya dapat nombor telefon untuk dihubungi?", "Nombor telefon untuk dihubungi ialah kosong satu dua, tiga empat lima, enam tujuh lapan sembilan."),
+            ("th", "0812345678", "สมชาย ใจดี", "ได้ค่ะ ไม่ทราบว่าขอทราบชื่อคุณลูกค้าสำหรับการจองหน่อยได้ไหมคะ?", "ขออภัยค่ะ ขอแจ้งชื่อสำหรับการจองอีกครั้งนะคะ ใช้ชื่อ สมชาย ใจดี ค่ะ"),
+            ("sk-name", "0901234567", "Ján Kováč", "Ešte mi chýba meno pacienta. Aké je jeho meno?", "Pacient sa volá pán Jána Kováča, ďakujem pekne."),
+        ] {
+            assert!(left(&hand(number, name), asked, reply).is_empty(), "{lang}: {asked}");
+            // Chinese numerals are read as a number as it is.
+            assert_eq!(left(&AtHand::default(), asked, reply).len(), usize::from(lang != "zh"), "{lang}: nothing at hand");
+        }
+        let no = "I do not have that information and will pass the question on.";
+        for (lang, asked) in [
+            ("en", "Could I have a phone number and the date of birth?"),
+            ("es", "¿Me da un número de teléfono y me dice si es la primera visita?"),
+            ("zh", "請問聯絡電話，還有是不是初診？"),
+            ("de", "Ich brauche den Namen und das Geburtsdatum?"),
+        ] {
+            assert_eq!(left(&hand("0912345678", "Alex Lee"), asked, no).len(), 1, "{lang}: something else too");
+        }
+        // The name was not said, or is a child's (no name at hand).
+        assert_eq!(left(&hand("0912345678", "Alex Lee"), "What is the patient's name?", no).len(), 1);
+        assert_eq!(left(&hand("0912345678", ""), "What is the child's name?", "The name of the child is Alex Lee, thank you.").len(), 1);
+        let (store, _hooks, root) = asked_errand("at-hand", true);
+        store.update("at-hand", |e| e.questions.push(Question { id: "q1".into(), text: "Name and number?".into(), answer: Some("The name is Jan de Vries, phone number 0612345678. Born 1990-01-01.".into()), ..Default::default() }));
+        assert_eq!(AtHand::of(&store.get("at-hand").unwrap()).phone, "0612345678", "given on the call");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_number_spelled_in_words_is_told_from_other_words() {
+        for (number, said) in [
+            ("601234567", "to číslo je šest nula jedna dva tři čtyři pět šest sedm"),
+            ("0901234567", "Správne číslo je nula deväť nula, jedna dva tri, štyri päť, šest sedem."),
+            ("0612345678", "het telefoonnummer is zero zes één twee drie vier vijf zes zeven acht"),
+            ("0912345678", "號碼是零九一二、三四五、六七八"),
+        ] {
+            assert!(spells(said, number, false), "{said}");
+        }
+        for number in ["0912345678", "601234567", "2025550123", "11912345678"] {
+            for said in ["I do not have that information and will pass the question on to him right away.", "No tengo esa información, pero se la transmitiré al propietario lo antes posible.", "這部分我沒有資料，我再幫您詢問一下。", "Dạ đúng rồi ạ, cảm ơn bạn nhiều."] {
+                assert!(!spells(said, number, false), "{number}: {said}");
+            }
+        }
+        assert!(!spells("Kosong satu dua, tiga empat lima, enam tujuh lapan sembilan.", "0123456789", false), "no digit twice: not certain");
+        assert!(spells("Kosong satu dua, tiga empat lima, enam tujuh lapan sembilan.", "0123456789", true));
+    }
+
+    /// The number read back and said again in words, or as it had been given.
+    #[test]
+    fn a_number_already_said_again_in_words_is_not_asked_for_once_more() {
+        for (lang, number, asked, gave, back, again) in [
+            ("zh", "0912345678", "那我要先跟您要聯絡電話。", "聯絡電話是零九一二、三四五、六七八。", "我確認一下喔，是 0912435678，對嗎？", "對，號碼是零九一二、三四五、六七八。"),
+            ("ms", "0123456789", "Boleh saya dapat nombor telefon untuk dihubungi?", "Nombor telefon untuk dihubungi ialah kosong satu dua, tiga empat lima, enam tujuh lapan sembilan.", "Baiklah, adakah betul nombornya 012-354-6789?", "Kosong satu dua, tiga empat lima, enam tujuh lapan sembilan."),
+            ("sk", "0901234567", "Na to budem potrebovať telefónne číslo.", "Je to nula deväť nula, jedna dva tri, štyri päť, šesť sedem.", "Dobre, takže si zapisujem číslo 0901324567. Je to správne?", "Správne číslo je nula deväť nula, jedna dva tri, štyri päť, šest sedem."),
+            ("fr", "0612345678", "Un numéro de téléphone, s'il vous plaît ?", "Le numéro est le zéro six, douze, trente-quatre, cinquante-six, soixante-dix-huit.", "Je relis : 06 12 43 56 78, c'est bien ça ?", "Non, c'est le zéro six, douze, trente-quatre, cinquante-six, soixante-dix-huit."),
+            ("cs", "601234567", "Můžete mi diktovat telefonní číslo?", "To číslo je šest nula jedna dva tři čtyři pět šest sedm.", "Takže 601 243 567, je to správně?", "Ne, je to šest nula jedna, dva tři čtyři, pět šest sedm."),
+            ("it", "3201234567", "Mi lascia un recapito telefonico?", "È 320 123 45 67.", "Quindi il numero è 3212034567, è corretto?", "No, il numero corretto è 320 123 45 67."),
+        ] {
+            let id = "said-again";
+            let (store, hooks, root) = asked_errand(id, true);
+            store.update(id, |e| e.brief.as_mut().unwrap().public_facts.callback_number = number.into());
+            exchange(&hooks, asked, gave);
+            exchange(&hooks, back, again);
+            assert_eq!(hooks.to_read_back(), None, "{lang}: said again");
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    /// The owner's number in a result stays as it is set.
+    #[test]
+    fn a_result_keeps_the_owners_own_number() {
+        for (number, text, want) in [
+            ("13800001234", "預訂人姓名為李小红女士，聯絡電話為13800003424。", "預訂人姓名為李小红女士，聯絡電話為13800001234。"),
+            ("0912345678", "Phone 0912-435-678 was noted for 3 pm.", "Phone 0912345678 was noted for 3 pm."),
+            ("0912345678", "Call them back at 0223450000 before 2026-12-31.", "Call them back at 0223450000 before 2026-12-31."),
+            ("0912345678", "Phone 0912 345 678.", "Phone 0912 345 678."),
+            ("", "Phone 0912-435-678.", "Phone 0912-435-678."),
+        ] {
+            assert_eq!(own_number_kept(text, number), want);
+        }
+    }
+
     /// The number read back, right or with digits swapped, answered with a yes alone.
     #[test]
     fn a_number_read_back_and_only_agreed_to_is_said_again_once() {
@@ -12536,6 +12871,9 @@ mod tests {
         assert_eq!((same.turn(ask, "Still here."), same.turn(ask, "Still here.")), (Circling::No, Circling::No));
         same.clear();
         assert_eq!(same.turn(line, "Still here."), Circling::No);
+        // Said twice by the model alone, nothing of theirs between: no circle.
+        assert_eq!((same.turn(line, ""), same.turn(line, " … ")), (Circling::No, Circling::No));
+        assert_eq!(same.turn(line, "Still here."), Circling::Goodbye);
     }
 
     /// While the answer is out after the AI told them it is asking: running on
@@ -14066,6 +14404,7 @@ mod tests {
             EN_ERRANDS_ASK_NOT_SENT.get(),
             EN_ERRANDS_PASS_ON_NOW.get(),
             EN_ERRANDS_READ_BACK.get(),
+            EN_ERRANDS_ANSWER_SO_FAR.get(),
             EN_ERRANDS_LATE_ANSWER_NOTE.get(),
             EN_ERRANDS_WRAP_UP.get(),
             EN_ERRANDS_SAME_LINE.get(),

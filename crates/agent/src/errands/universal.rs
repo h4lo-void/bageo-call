@@ -1917,6 +1917,7 @@ Answer with one JSON object only:\n\
 \"details\": a few lines for the owner in {language}, every amount written as {amount}, \
 \"confirmed\": {\"line\": n, \"quote\": \"their exact words that settle it\"} or null, \
 \"accepted\": true when the other side said the order, booking or request is placed, else false, \
+\"waits_for_us\": {\"line\": n, \"quote\": \"their exact words\"} when the last they said of the matter is that they still wait for a yes, a confirmation or a detail from the AI or its owner before they do it, else null, \
 \"quotes\": [{\"line\": n, \"quote\": \"their words\", \"total\": number or null, \"unit_price\": number or null, \"quantity\": integer or null, \"currency\": \"the ISO 4217 code they named, or empty\", \"includes_all_fees\": true or false}], \
 \"commitments\": [{\"line\": n, \"quote\": \"the AI's words\", \"text\": \"what the AI committed to or gave, in {language}\", \"kind\": \"promise\" | \"booking\" | \"order\" | \"fee\" | \"owner_will\" | \"gave_info\" | \"other\", \"action\": \"the owner's allowed action it used, or empty\", \"owner_yes\": \"the owner's exact words during the call (an answer or an instruction above) that agreed to this very thing, or empty\"}], \
 \"added\": [{\"line\": n, \"quote\": \"the other side's words\", \"what\": \"what they put in or changed that the owner did not agree to, with its price, in {language}\"}], \
@@ -1924,6 +1925,7 @@ Answer with one JSON object only:\n\
 \"next\": {\"hold_until\": \"\", \"retry_after\": \"\", \"do_not_call\": true or false, \"hours_note\": \"\"}, \
 \"event\": {\"line\": n, \"quote\": \"their words\", \"start\": \"YYYY-MM-DDTHH:MM\", \"tz\": \"Area/City\", \"title\": \"\"} or null}\n\
 outcome: done = all that was asked is done and they confirmed it; fallback = the main ask could not be done and the owner's stated backup was followed; partial = some separate parts are done; need_owner = a new decision is needed, evidence is missing, or you are not sure; not_done = they clearly could not or would not; voicemail = only a recording answered.\n\
+done needs their word that it is done, not that they will do it once they hear from us: \"I will wait for your confirmation to change it\" is need_owner with waits_for_us. A message they will send, or a visit still to come, is no waiting for us.\n\
 commitments: saying it will ask its owner, pass something on or get back to them is none. owner_yes: words that only tell the AI to ask or to try for something agree to nothing.\n\
 What the owner agreed to is only what their answers and instructions above say yes to. What the other side adds to it on their own (an extra, another price) is not agreed, whatever they say they wrote down: list it in added, answer need_owner, and say in the summary what was agreed and what is still open. added is empty when they added nothing.\n\
 Write that they noted down, booked, ordered or keep something only when an Other side line says it is done: \"shall I put it down?\", \"I will put it down then\" and the AI's own words are not that. When they say it is confirmed or put down though the owner has not agreed, say that they say so and that the owner has not agreed yet.\n\
@@ -2484,9 +2486,16 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     }
 
     // The owner's yes got no word back: nobody knows that it was heard.
-    let ordered = ctx.brief.commit_guard.owner_approved || (agreed && (accepted || !taken.is_empty()));
+    // Done in their own words, no offer on the table: what the owner said last was
+    // about something else ("no other date" to a clinic that had cancelled).
+    let settled_before = outcome == "done" && accepted && taken.is_empty() && !ctx.brief.commit_guard.owner_approved && ctx.brief.commit_guard.quote_revision == 0;
+    let ordered = !settled_before && (ctx.brief.commit_guard.owner_approved || (agreed && (accepted || !taken.is_empty())));
     let waits = outcome == "need_owner" && !without_yes && !still_open && matches!(reason.as_str(), "" | "missing_evidence" | "owner_unanswered");
-    let unheard = ctx.yes_unheard && ordered && !ctx.brief.only_asks && (settled(&outcome) || waits);
+    // They still wait for a word of ours, and said nothing after it that settles it.
+    let waiting = evidence(&lines, v.get("waits_for_us"), Side::Callee)
+        .filter(|(at, _)| settled(&outcome) && !without_yes && confirmed.as_ref().is_none_or(|(line, _)| line <= at));
+    let awaited = waiting.is_some();
+    let unheard = awaited || (ctx.yes_unheard && ordered && !ctx.brief.only_asks && (settled(&outcome) || waits));
     if unheard {
         outcome = "need_owner".into();
         reason = "missing_evidence".into();
@@ -2570,7 +2579,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         let agreed = named.iter().rev().find(|p| answered_price(p)).filter(|_| moved).map(|(t, c)| format_money(*t, c));
         let now = price_now.as_ref().filter(|_| moved).map(|(t, c)| format_money(*t, c));
         summary = still_open_summary(owner_lang, agreed.as_deref(), &added, now.as_deref());
-    } else if unheard && says_placed(ctx.owner_lang, &summary) {
+    } else if awaited || (unheard && says_placed(ctx.owner_lang, &summary)) {
         let label = (ctx.label)(NOT_CONFIRMED);
         summary = nothing_agreed_summary(owner_lang, Some(label.trim_end_matches([':', '：', ' '])), task, price_line);
     } else if unconfirmed || unheard {
@@ -2606,7 +2615,11 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             summary = nothing_agreed_summary(owner_lang, label.as_deref(), said.as_deref().unwrap_or(task), price_line);
         }
     }
-    if unheard {
+    if let Some((_, words)) = waiting {
+        // The model's lines call it done: what they said instead.
+        original_text = if wrong_language(ctx.owner_lang, &words) { words.clone() } else { String::new() };
+        details = if original_text.is_empty() { words } else { String::new() };
+    } else if unheard {
         details = without_claims(ctx.owner_lang, &details);
     }
     let can_redial = !(unheard || do_not_call || over_limit_accepted || without_yes || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
@@ -6253,6 +6266,55 @@ mod tests {
         assert!(mine.contains("whether you have been there before"), "{mine}");
         let note = crate::errands::unreachable_instruction(true, "Lin", "your address?");
         assert!(!note.contains("once you have decided") && !note.contains("leave it as it is") && note.contains("note down what you are after"), "{note}");
+    }
+
+    /// "I'll await your confirmation to finalize the new time" was written as moved.
+    /// While they wait for a word of ours nothing is done, in any language; a word of
+    /// theirs that settles it afterwards does.
+    #[test]
+    fn they_still_wait_for_us_is_not_done() {
+        let b = UniversalBrief { revision: 1, task: "Move the appointment to Friday".into(), public_task: "Move the appointment to Friday".into(), asks_first: true, ..Default::default() };
+        for (offer, waits, after) in [
+            ("I can offer 10 am on Friday, if that works?", "You're welcome. I'll await your confirmation to finalize the new time.", "It is moved to Friday at 10 now."),
+            ("金曜の午前10時はいかがですか？", "では、ご連絡をいただいてから変更いたします。", "金曜の10時に変更いたしました。"),
+            ("Puedo ofrecerle el viernes a las 10.", "Quedo a la espera de su confirmación para cambiarla.", "Listo, ya está cambiada."),
+            ("Пятница, десять утра, подойдёт?", "Хорошо, жду вашего подтверждения, тогда перенесу.", "Всё, перенесла на пятницу."),
+        ] {
+            let call = format!("接聽：I would like to move it to Friday.\n對方：{offer}\n接聽：That works for them.\n對方：{waits}\n接聽：Thank you.");
+            let reply = |confirmed: usize, quote: &str| json!({"outcome": "done", "summary": "已成功改到週五上午十點。", "details": "診所已改期。", "accepted": true, "quotes": [], "commitments": [],
+                "confirmed": {"line": confirmed, "quote": quote}, "waits_for_us": {"line": 4, "quote": waits}});
+            let r = read(&b, &call, reply(2, offer)).outcome;
+            assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "missing_evidence"), "{waits}: {r:?}");
+            assert!(r.event.is_none() && r.summary.starts_with("<not_confirmed>") && !r.summary.contains("已成功") && !r.details.contains("已改期"), "{waits}: {r:?}");
+            let r = read(&b, &format!("{call}\n對方：{after}"), reply(6, after)).outcome;
+            assert_eq!(r.outcome, "done", "{after}: {r:?}");
+        }
+    }
+
+    /// "No other date for now", said by the owner as the call ended, took back a
+    /// cancellation the clinic had already told us of. A yes to an offer that no one
+    /// answered is still unheard.
+    #[test]
+    fn what_they_had_done_before_the_owners_last_word_stays_done() {
+        let mut b = UniversalBrief { revision: 1, task: "Cancel tomorrow's appointment".into(), public_task: "Cancel tomorrow's appointment".into(), asks_first: true, ..Default::default() };
+        let said = ["No other date for now.".to_string()];
+        for (asked, gone) in [
+            ("Chcete si rovnou domluvit jiný termín?", "Dobře, termín jsem tedy zrušila."),
+            ("کیا آپ کوئی اور تاریخ لینا چاہتے ہیں؟", "ٹھیک ہے، اپوائنٹمنٹ منسوخ کر دی گئی ہے۔"),
+            ("¿Desean otra fecha?", "De acuerdo, la cita queda cancelada."),
+        ] {
+            let call = format!("接聽：I would like to cancel it.\n對方：{asked}\n接聽：I will ask.\n對方：{gone}\n接聽：No other date for now, thank you.");
+            let reply = json!({"outcome": "done", "summary": "明天的約已取消。", "details": "", "accepted": true, "quotes": [], "commitments": [], "confirmed": {"line": 4, "quote": gone}, "waits_for_us": null}).to_string();
+            let read = |b: &UniversalBrief| {
+                let ctx = VerifyCtx { owner_said: &said, owner_answered: &said, yes_unheard: true, ..ctx(b, &call, "zh-TW", &no_zone) };
+                parse_and_verify_outcome(&reply, &ctx).unwrap().outcome
+            };
+            b.commit_guard.quote_revision = 0;
+            let r = read(&b);
+            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("done", "明天的約已取消。"), "{gone}: {r:?}");
+            b.commit_guard.quote_revision = 1;
+            assert_eq!(read(&b).outcome, "need_owner", "an offer was on the table");
+        }
     }
 
     /// Shops read a phone number back with two digits swapped and heard "yes, right"
