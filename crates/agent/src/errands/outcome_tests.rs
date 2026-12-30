@@ -647,6 +647,26 @@ fn a_booking_the_shop_says_it_holds_is_told_to_the_owner() {
     }
 }
 
+/// The model's line calls it booked and the shop did not: the owner reads what they said,
+/// not the task they wrote themselves.
+#[test]
+fn a_line_that_calls_it_booked_gives_way_to_what_they_said() {
+    let task = "Call this salon and book Monday at 16:00 under the name Sam.";
+    let b = universal::UniversalBrief { revision: 1, task: task.into(), public_task: task.into(), ..Default::default() };
+    let call = "接聽：Monday at four?\n對方：That time is free. Which treatment would you like?\n接聽：I will let you know.";
+    for (lang, summary, details, first) in [
+        ("en", "The salon has booked you for 16:00.", "They have room at 16:00 but need to know the treatment. They also want a phone number.", "They have room at 16:00 but need to know the treatment"),
+        ("zh-TW", "店家已登記四點。", "四點有空，但要先知道做什麼項目。也要電話。", "四點有空，但要先知道做什麼項目"),
+        ("de", "Der Salon hat 16 Uhr eingetragen.", "16 Uhr ist frei, sie brauchen aber die Behandlung. Auch eine Nummer.", "16 Uhr ist frei, sie brauchen aber die Behandlung"),
+    ] {
+        let r = read_result(&b, lang, &[], call, json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": summary, "details": details, "accepted": false, "quotes": []}));
+        assert!(r.summary.contains(first) && !r.summary.contains(task) && !r.summary.contains(summary), "{lang}: {}", r.summary);
+        // Nothing else to tell: the task stays.
+        let r = read_result(&b, lang, &[], call, json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": summary, "details": "", "accepted": false, "quotes": []}));
+        assert!(!r.summary.contains(summary) && !r.summary.is_empty(), "{lang}: {}", r.summary);
+    }
+}
+
 /// The two Chinese calls that passed a message on and came out as "you decide"
 /// (late_zh): there the AI had put what the restaurant said to the owner, who
 /// did not answer; in the English and Japanese ones it had not. The result's

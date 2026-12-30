@@ -2601,7 +2601,9 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         details = without_claims(ctx.owner_lang, &details);
         if !without_yes && says_placed(ctx.owner_lang, &summary) {
             let label = (outcome == "not_done").then(|| (ctx.label)(outcome.as_str()));
-            summary = nothing_agreed_summary(owner_lang, label.as_deref(), task, price_line);
+            // With no price to go with the task, what they said tells more than what the owner wrote.
+            let said = sentences(&details).into_iter().map(|s| s.trim().to_string()).find(|s| !s.is_empty() && price_line.is_none());
+            summary = nothing_agreed_summary(owner_lang, label.as_deref(), said.as_deref().unwrap_or(task), price_line);
         }
     }
     if unheard {
