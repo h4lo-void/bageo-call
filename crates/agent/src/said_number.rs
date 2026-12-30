@@ -462,10 +462,10 @@ mod tests {
     #[test]
     fn a_digit_wrong_missing_or_too_many_is_told_with_the_right_number() {
         // One is another digit: 么 heard as nine.
-        assert_eq!(told("號碼是0999。755。793。你可以確認一下嗎？", "您留的電話是零九九九、七五五、七九三，對嗎？", "+886919755793", "tw"), differs("0999755793", "0919755793"));
+        assert_eq!(told("號碼是0992。345。678。你可以確認一下嗎？", "您留的電話是零九九二、三四五、六七八，對嗎？", "+886912345678", "tw"), differs("0992345678", "0912345678"));
         // One is missing.
-        assert_eq!(told("زما شمیره 079 ده. 844512.", "ستاسو شمیره صفر، اووه، نهه، اته، څلور، څلور، پنځه، یو، دوه ده، سمه ده؟", "+93799844512", "af"), differs("079844512", "0799844512"));
-        assert_eq!(told("شماره من ۰۷۹۸۴۴۵۱۲ است", "سمه ده؟", "+93799844512", "af"), differs("079844512", "0799844512"));
+        assert_eq!(told("زما شمیره 079 ده. 234567.", "ستاسو شمیره صفر، اووه، نهه، دوه، درې، څلور، پنځه، شپږ، اووه ده، سمه ده؟", "+93791234567", "af"), differs("079234567", "0791234567"));
+        assert_eq!(told("شماره من ۰۷۹۲۳۴۵۶۷ است", "سمه ده؟", "+93791234567", "af"), differs("079234567", "0791234567"));
         // One too many, in the middle and at the beginning.
         assert_eq!(told("Mijn nummer is 997336668.", "Klopt dat?", "+29799733668", "aw"), differs("997336668", "99733668"));
         assert_eq!(told("o contacto é 1 9 2 3 4 5 6 7 8 9", "Certo.", "+244923456789", "ao"), differs("1923456789", "923456789"));
@@ -553,12 +553,12 @@ mod tests {
         // They said it right.
         assert!(!dk.is_what_they_left(&read.unwrap(), &[(true, "Der er 2 99 10 23 89.".to_string())], true));
         assert!(own("+5599217737939", "br").said_wrong("É 99 2177 376939. Certo?", true).is_some());
-        let tw = own("+886919755793", "tw");
-        let read = tw.said_wrong("您留的電話是零九九九、七五五、七九三，對嗎？", true).unwrap();
-        assert_eq!(Some(read.clone()), slipped("0999755793", "0919755793"));
+        let tw = own("+886912345678", "tw");
+        let read = tw.said_wrong("您留的電話是零九九二、三四五、六七八，對嗎？", true).unwrap();
+        assert_eq!(Some(read.clone()), slipped("0992345678", "0912345678"));
         assert!(tw.is_what_they_left(&read, &[(true, "打0988123456".into())], false), "another number");
-        assert!(tw.is_what_they_left(&read, &[(true, "0999755793".into())], true), "told, and it is still read so");
-        assert!(!tw.is_what_they_left(&read, &[(true, "0999755793".into())], false));
+        assert!(tw.is_what_they_left(&read, &[(true, "0992345678".into())], true), "told, and it is still read so");
+        assert!(!tw.is_what_they_left(&read, &[(true, "0992345678".into())], false));
     }
 
     /// A reply is read as it comes: the right number is never taken for a wrong one while
@@ -569,7 +569,7 @@ mod tests {
             ("+12025550143", "us", "Sure, it is two oh two, five five five, oh one four three. Is that right?", "Sure, it is two oh two, five five five, oh one nine three. Is that right?"),
             ("+249199866564", "sd", "الرقم هو صفر واحد تسعة تسعة ثمانية ستة ستة خمسة ستة أربعة. تمام كده؟", "الرقم هو صفر واحد تسعة تسعة ثمانية ستة ستة ستة خمسة ستة أربعة. تمام كده؟"),
             ("+261996212242", "mg", "Je relis : zéro neuf neuf six deux un deux deux quatre deux. C'est bien ça ?", "Je relis : zéro trois neuf neuf six deux un quatre deux. C'est bien ça ?"),
-            ("+886919755793", "tw", "您的電話是零九一九、七五五、七九三，對嗎？謝謝", "您的電話是零九九九、七五五、七九三，對嗎？謝謝"),
+            ("+886912345678", "tw", "您的電話是零九一二、三四五、六七八，對嗎？謝謝", "您的電話是零九九二、三四五、六七八，對嗎？謝謝"),
             ("+4798765432", "no", "Nummeret er ni åtte sju seks fem fire tre to. Stemmer det?", "Nummeret er ni åtte sju seks fem fire tre tre. Stemmer det?"),
             ("+9599624671", "mm", "ဖုန်းနံပါတ်က သုည ကိုး ကိုး ခြောက် နှစ် လေး ခြောက် ခုနစ် တစ် ဖြစ်ပါတယ်ခင်ဗျာ။ ဟုတ်လား။", "ဖုန်းနံပါတ်က သုည ကိုး ကိုး ခြောက် နှစ် ခြောက် ခုနစ် တစ် ဖြစ်ပါတယ်ခင်ဗျာ။ ဟုတ်လား။"),
             ("+919876543210", "in", "नंबर है नौ आठ सात छह पांच चार तीन दो एक शून्य। ठीक है जी?", "नंबर है नौ आठ सात छह पांच चार तीन दो दो शून्य। ठीक है जी?"),
@@ -600,7 +600,7 @@ mod tests {
     fn the_ways_people_say_digits_are_read() {
         let first = |text: &str| -> Vec<String> { WORDS.iter().flat_map(|w| runs(&fold(text), w)).map(|r| r.concat()).filter(|r| r.len() >= 6).collect() };
         for (text, digits) in [
-            ("零九么九七五五七九三", "0919755793"),
+            ("零九么二三四五六七八", "0912345678"),
             ("洞九幺二三四五拐八勾", "0912345789"),
             ("double five five, oh one treble nine", "55501999"),
             ("eight hundred, five five five, ninety nine twelve", "8005559912"),
