@@ -65,6 +65,7 @@ use crate::tasks::{ReplyMethod, TaskIntent, TaskPatch, TaskRecord, TaskStatus, T
 
 mod desk_book;
 mod said_day;
+mod undecided;
 
 pub use desk_book::{calendar_of, keep_calendar_here, tasks_left_by_calls, OwnPut};
 
@@ -398,6 +399,12 @@ crate::prompt_book::prompt_texts! {
     EN_APPOINTMENTS_CAL_CHANGE_SAID_OFF = "en/appointments_cal_change_said_off";
     EN_APPOINTMENTS_CAL_CHANGE_SAID_MOVED = "en/appointments_cal_change_said_moved";
     EN_APPOINTMENTS_CAL_CHANGE_SAY_IT_BACK = "en/appointments_cal_change_say_it_back";
+    /// The caller has not decided after all, and it is not done any more
+    /// ([`ApptSession::take_back_undecided`]).
+    EN_APPOINTMENTS_CAL_UNDECIDED_NOTE = "en/appointments_cal_undecided_note";
+    EN_APPOINTMENTS_CAL_CHANGE_UNDECIDED_NOTE = "en/appointments_cal_change_undecided_note";
+    /// The AI told them that one set on this call is off, and it is not.
+    EN_APPOINTMENTS_CAL_SAID_OFF = "en/appointments_cal_said_off";
     // The same for who answers as the owner, or as one of the people of a shop: nobody
     // else is spoken of who decides ([`SELF_TEXTS`]).
     EN_APPOINTMENTS_SELF_RULE = "en/appointments_self_rule";
@@ -3170,6 +3177,8 @@ struct Changed {
     told: bool,
     /// Done once the call was over ([`CallAppointments::settle_wish`]).
     after: bool,
+    /// How much of the call was written down then.
+    at: usize,
 }
 
 /// A new time that waits for the owner, or for the caller's yes, while the
@@ -3284,6 +3293,8 @@ pub enum OpenMatter {
     Kept(String),
     /// A change of an appointment made before it.
     Change { task: String, start: String, to: Option<String> },
+    /// One set on this call that the AI said is off ([`CallAppointments::said_done`]).
+    Set(String),
 }
 
 /// A proposal sent back for the caller's yes ([`confirm_first`]): kept in
@@ -3326,6 +3337,8 @@ struct Slot {
     taken_back: String,
     /// How much of the call was written down when it was last set.
     written: usize,
+    /// The AI said that it is off, and was told that it is not.
+    corrected: bool,
 }
 
 /// What `answer`, of any of the functions here, has the AI ask the caller or put to them
@@ -3943,6 +3956,7 @@ impl Book {
                         cancel_asked: false,
                         taken_back: String::new(),
                         written: 0,
+                        corrected: false,
                     },
                 );
                 self.made += 1;
@@ -4571,6 +4585,9 @@ impl CallAppointments {
             s.uncertain = uncertain;
             s.waits_yes = waits_yes;
             s.caller_at = talk.caller;
+            if !waits_yes {
+                s.taken_back.clear();
+            }
         }
     }
 
@@ -4613,13 +4630,21 @@ impl CallAppointments {
     /// A change the AI has just told the caller is done, and it is not. Once for each: it is
     /// to put that right ([`ApptSession::said_done_note`]).
     pub fn said_done(&self) -> Option<OpenMatter> {
-        if !self.is_written_down() || self.book().changes.asks.is_empty() {
+        let own = |b: &Book| match &b.slots[..] {
+            // Nothing else that it can be about.
+            [s] if s.appt.status == BOOKED && !s.corrected && b.changes.theirs.is_empty() && b.changes.done.is_empty() && b.withdrawn.is_empty() => Some(s.appt.start.clone()),
+            _ => None,
+        };
+        if !self.is_written_down() || (self.book().changes.asks.is_empty() && own(&self.book()).is_none()) {
             return None;
         }
         let lines = self.lines()[0].clone();
         // Only what they heard last: after that the caller has not spoken, or not of it.
         let last = lines.iter().rposition(|l| !l.caller)?;
         let b = self.book();
+        if let Some(start) = own(&b).filter(|_| !b.discarded && told_changed(&lines[last..=last], Told::Off, b.talk.lang)) {
+            return Some(OpenMatter::Set(start));
+        }
         let wrong = |a: &&Ask| {
             !a.corrected && match &a.to {
                 None => told_changed(&lines[last..=last], Told::Off, b.talk.lang),
@@ -4645,6 +4670,9 @@ impl CallAppointments {
 
     /// The model was told of [`Self::said_done`].
     pub fn put_right(&self, matter: &OpenMatter) {
+        if let OpenMatter::Set(start) = matter {
+            self.book().slots.iter_mut().filter(|s| s.appt.start == *start).for_each(|s| s.corrected = true);
+        }
         if let OpenMatter::Change { task, to, .. } = matter {
             if let Some(a) = self.book().changes.ask_of(task, to.as_deref()) {
                 a.corrected = true;
@@ -4656,6 +4684,7 @@ impl CallAppointments {
     pub fn matter_told(&self, matter: &OpenMatter, what: Reminder) {
         match matter {
             OpenMatter::Kept(start) => self.reminded(start, what),
+            OpenMatter::Set(_) => self.put_right(matter),
             OpenMatter::Change { task, to, .. } => {
                 if let Some(a) = self.book().changes.ask_of(task, to.as_deref()) {
                     a.reminded[what as usize] = true;
@@ -4766,7 +4795,7 @@ impl CallAppointments {
         let first = c.done.iter().find(|d| d.task == prior.task.id).map(|d| (d.start.clone(), d.end.clone()));
         c.done.retain(|d| d.task != prior.task.id);
         let (start, end) = first.unwrap_or((prior.appt.start.clone(), prior.appt.end.clone()));
-        c.done.push(Changed { task: prior.task.id.clone(), start, end, name: prior.appt.caller_name.clone(), to, told: false, after });
+        c.done.push(Changed { task: prior.task.id.clone(), start, end, name: prior.appt.caller_name.clone(), to, told: false, after, at: written });
         if c.done.last().is_some_and(|d| d.to.is_none()) {
             c.found = None;
         } else {
@@ -5240,6 +5269,8 @@ impl CallAppointments {
         }
         let now = local_now();
         let talk = self.book().talk;
+        // "Wait, I have not decided", and they are gone.
+        s.take_back_undecided(&talk).await;
         let number = s.number(&cal);
         let may_book = s.may_book(&cal, number.as_deref(), s.region(&cal.serial).as_deref()).is_ok();
         {
@@ -9067,7 +9098,21 @@ impl ApptSession {
             self.book.cancel_not_done(&a.tag);
             return json!({ "error": "cancelled" });
         }
-        if let Some((written, event)) = Earlier::written(&a).and_then(|w| event_ref(&w).map(|e| (w, e))) {
+        self.delete_event(cal, &a).await;
+        info!("appointment withdrawn by the caller start={}", a.start);
+        let earlier = self.book.start_of(&a.replaces);
+        self.book.withdrawn(&a);
+        let mut answer = json!({ "status": "withdrawn", "tell_caller": EN_APPOINTMENTS_CAL_TELL_WITHDRAWN.get() });
+        name_time(&mut answer, &a.start, self.say_lang(talk));
+        if let Some(earlier) = earlier {
+            answer["still_stands"] = json!(earlier);
+        }
+        answer
+    }
+
+    /// The event of `a`, set on this call, goes.
+    async fn delete_event(&self, cal: &CallCalendar, a: &Appointment) {
+        if let Some((written, event)) = Earlier::written(a).and_then(|w| event_ref(&w).map(|e| (w, e))) {
             match cal.port.cancel(&cal.serial, &event).await {
                 Ok(()) | Err(CalendarError::Gone) => {}
                 // The caller is not coming all the same: tried again after the
@@ -9078,15 +9123,6 @@ impl ApptSession {
                 }
             }
         }
-        info!("appointment withdrawn by the caller start={}", a.start);
-        let earlier = self.book.start_of(&a.replaces);
-        self.book.withdrawn(&a);
-        let mut answer = json!({ "status": "withdrawn", "tell_caller": EN_APPOINTMENTS_CAL_TELL_WITHDRAWN.get() });
-        name_time(&mut answer, &a.start, self.say_lang(talk));
-        if let Some(earlier) = earlier {
-            answer["still_stands"] = json!(earlier);
-        }
-        answer
     }
 
     /// Whether this caller's time is booked at once; else why the owner is asked
@@ -9174,6 +9210,7 @@ impl ApptSession {
         let say = |start: &str| say_stamp(start, self.say_lang(talk));
         match matter {
             OpenMatter::Kept(start) => self.unfinished_note(start, talk),
+            OpenMatter::Set(start) => EN_APPOINTMENTS_CAL_SAID_OFF.fill(&[("when", &say(start)), ("start", start)]),
             OpenMatter::Change { start, to: None, .. } => EN_APPOINTMENTS_CAL_CHANGE_SAID_OFF.fill(&[("when", &say(start))]),
             OpenMatter::Change { start, to: Some(to), .. } => EN_APPOINTMENTS_CAL_CHANGE_SAID_MOVED.fill(&[("when", &say(start)), ("new", &say(to)), ("start", to)]),
         }
@@ -9184,6 +9221,7 @@ impl ApptSession {
         let say = |start: &str| say_stamp(start, self.say_lang(talk));
         match matter {
             OpenMatter::Kept(start) => self.unfinished_note(start, talk),
+            OpenMatter::Set(start) => EN_APPOINTMENTS_CAL_SAID_OFF.fill(&[("when", &say(start)), ("start", start)]),
             OpenMatter::Change { start, to: None, .. } => EN_APPOINTMENTS_CAL_CHANGE_OPEN_CANCEL.fill(&[("when", &say(start))]),
             OpenMatter::Change { start, to: Some(to), .. } => {
                 EN_APPOINTMENTS_CAL_CHANGE_OPEN_MOVE.fill(&[("when", &say(start)), ("new", &say(to)), ("start", to)])

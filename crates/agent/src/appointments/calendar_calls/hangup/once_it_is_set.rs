@@ -133,13 +133,13 @@ async fn m277_i_an_answer_to_something_else_is_no_doubt() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// They may not come after all: the owner asks, and no text says that it is booked.
+/// They may not come after all: the owner asks, and no text says that it is booked. What they
+/// have not decided on is in [`super::not_decided`].
 #[tokio::test]
 async fn m277_i_a_doubt_about_the_booking_is_still_one() {
     let at = next(Weekday::Tue, 10);
     let mut wrong = Vec::new();
     for (code, done, said) in [
-        ("zh-TW", "已經幫您預約好了，{when}。", "我再想想。"),
         ("zh-TW", "已經幫您預約好了，{when}。還有其他需要嗎？", "嗯，那天可能不行。"),
         ("zh-TW", "已經幫您預約好了，{when}。請問怎麼稱呼您？", "等一下，那天可能不行。"),
         ("zh-TW", "已經幫您預約好了，{when}。需要傳簡訊提醒您嗎？", "啊，那天我沒空。"),

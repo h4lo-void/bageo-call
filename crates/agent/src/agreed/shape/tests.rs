@@ -45,9 +45,10 @@ fn off(lines: &[&str], lang: Lang) -> bool {
     [Some(lang), None].iter().any(|l| cancel_agreed(&talk(&all), on(4, 10), &[], *l))
 }
 
-/// A yes, and something that no list would have: not one yet, however it is cut up, also
-/// with the time said back. Asked again, a yes at the beginning is one; to move or to
-/// cancel it takes a plain one.
+/// A yes, and in one breath with it something that no list would have: not one yet. In a
+/// sentence of its own that is another matter, and the word of the model decides
+/// ([`super::super::time_agreed`] is asked only then). Asked again, a yes at the beginning is
+/// one; to move or to cancel it takes a plain one.
 #[test]
 fn a_yes_with_something_unknown_beside_it_is_asked_for_again() {
     let mut wrong = Vec::new();
@@ -66,8 +67,8 @@ fn a_yes_with_something_unknown_beside_it_is_asked_for_again() {
         check(false, set(&[q, said], lang), "sets");
         check(false, moved(&[q, said], lang), "moves");
         check(false, off(&[said], lang), "cancels");
-        check(false, set(&[q, yes, "Mm.", rest], lang), "sets, cut in two");
-        check(false, set(&[q, &format!("{yes} {} {rest}", q.trim_end_matches(['?', '？', '。']).split(',').next().unwrap())], lang), "sets, the time said back");
+        check(true, set(&[q, yes, "Mm.", rest], lang), "sets, and goes on");
+        check(true, set(&[q, &format!("{yes} {rest}")], lang), "sets, and another sentence");
         check(true, set(&[q, said, q, yes], lang), "asked again, sets");
         check(true, set(&[q, said, q, said], lang), "a yes the second time, sets");
         check(false, moved(&[q, said, q, said], lang), "asked again, moves");

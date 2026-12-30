@@ -5370,6 +5370,8 @@ fn next_first(let_go: &mut std::collections::VecDeque<String>, messages: Vec<Str
 enum ToolEvent {
     Done(ToolDone),
     AskDelivered { gen: u32, key: String, id: String },
+    /// Something set on the call is not any more ([`crate::appointments::ApptSession::take_back_undecided`]).
+    NotSet(crate::appointments::LateAnswer),
 }
 
 /// The questions with the owner that reached them and still wait for their
@@ -8001,6 +8003,7 @@ pub async fn run_session(
     let mut appt_unfinished_retry_at: Option<tokio::time::Instant> = None;
     // How much was written down when it was last looked at whether the AI said that a change is done.
     let mut said_done_seen = usize::MAX;
+    let mut undecided_seen = 0;
     let mut line_back_retry_at: Option<tokio::time::Instant> = None;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
@@ -10082,6 +10085,20 @@ pub async fn run_session(
         }
         if let Some(a) = appt.as_ref().filter(|_| !appt_told.is_empty()) {
             note_appt_told(a, &mut appt_told, &delivered_bytes, &play_head, phone_sr);
+        }
+        // They have not decided after all: what was just set is taken back while they are
+        // on the line, and the AI hears of it as of any late answer.
+        if let Some(a) = appt.as_ref().filter(|a| tool_open.is_empty() && a.book.written() != undecided_seen) {
+            undecided_seen = a.book.written();
+            if a.book.is_undecided() {
+                let (a, tx) = (a.clone(), tool_tx.clone());
+                let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
+                crate::call_snap::spawn_in_scope(async move {
+                    if let Some(note) = a.take_back_undecided(&talk).await {
+                        let _ = tx.send(ToolEvent::NotSet(note));
+                    }
+                });
+            }
         }
         // An appointment was set, kept or taken off while the caller spoke over
         // the call's answer: the AI hears of it in the first pause, as it does
@@ -12868,6 +12885,10 @@ pub async fn run_session(
             event = tool_rx.recv() => {
                 let done = match event {
                     Some(ToolEvent::Done(done)) => done,
+                    Some(ToolEvent::NotSet(note)) => {
+                        appt_late.push_back(note);
+                        continue;
+                    }
                     Some(ToolEvent::AskDelivered { gen, key, id }) => {
                         ask_not_delivered.remove(&key);
                         // With the owner now: a turn that starts from here may say so.

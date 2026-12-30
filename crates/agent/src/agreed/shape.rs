@@ -3,9 +3,11 @@
 
 //! What stands beside a yes in the core languages. No list has all the ways to say "not
 //! yet" ("the roster is still at the shop", "my sister has not written back"), so it is
-//! the other way round here too: an answer is a yes, the time, thanks, a goodbye, who
-//! they are and whom they bring, that they will be there, and a small request; with
-//! anything else in it the yes is asked for again. The other languages have the same in
+//! the other way round here too: the sentence with the yes in it has the time, thanks, a
+//! goodbye, who they are and whom they bring, that they will be there, or a small request;
+//! with anything else in one breath with it the yes is asked for again. What they go on to
+//! in another sentence (what it costs, the way, a reason) is another matter, and the model
+//! has to have heard that they agreed. The other languages have the same in
 //! [`super::tongues`].
 //!
 //! The words are listed by what they mean, and only if they cannot be half of a "not
@@ -21,16 +23,16 @@ mod tests;
 const NEUTRAL: &[&str] = &[
     // en
     "also", "too", "there", "here", "am", "are", "you're", "your", "my", "our", "mine", "ours", "sir", "madam", "ma'am", "mr", "mrs", "ms", "dr", "guys", "indeed", "totally", "both", "lot", "lots", "many", "o'clock", "am", "pm", "sharp", "morning", "afternoon", "evening", "noon", "date", "slot", "appointment", "booking", "reservation", "cheers", "ta", "welcome", "yep", "yup", "yea", "aye", "bye", "goodbye",
-    "today", "help", "thing", "awesome", "fantastic", "amazing", "ideal", "super", "marvelous", "splendid",
+    "today", "tomorrow", "tonight", "help", "thing", "let's", "grand", "heaps", "awesome", "fantastic", "amazing", "ideal", "super", "marvelous", "splendid",
     // es
-    "también", "con", "su", "sus", "tu", "mis", "nuestra", "nuestro", "usted", "ustedes", "señorita", "don", "doña", "así", "a", "ya", "mucho", "mil", "mañana", "tarde", "noche", "punto", "cita", "reserva", "turno", "hora", "igualmente", "encantado", "encantada", "muy", "amable", "tan", "sip", "ajá", "adiós", "chao", "chau", "fenomenal", "fantástico", "maravilloso", "ideal", "enero", "hoy", "puede", "podría", "recordatorio", "dirección", "mensaje",
+    "también", "con", "su", "sus", "tu", "mis", "nuestra", "nuestro", "usted", "ustedes", "señorita", "don", "doña", "así", "a", "ya", "mucho", "mil", "mañana", "tarde", "noche", "punto", "cita", "reserva", "turno", "hora", "igualmente", "encantado", "encantada", "muy", "amable", "tan", "sip", "ajá", "adiós", "chao", "chau", "fenomenal", "fantástico", "maravilloso", "ideal", "enero", "hoy", "pasado", "puede", "podría", "recordatorio", "dirección", "mensaje", "horas", "mismo", "misma",
     // fr
-    "aussi", "avec", "votre", "vos", "ton", "ta", "ma", "mon", "mes", "notre", "nos", "madame", "monsieur", "mademoiselle", "mille", "matin", "midi", "soir", "après", "pile", "rendez", "réservation", "créneau", "pareillement", "enchanté", "salut", "ciao", "génial", "super", "formidable", "nickel", "bonjour", "ouaip", "ouais", "gentil", "aimable", "celui", "là", "y", "encore", "aujourd'hui", "pouvez", "pourriez", "adresse",
+    "aussi", "avec", "votre", "vos", "ton", "ta", "ma", "mon", "mes", "notre", "nos", "madame", "monsieur", "mademoiselle", "mille", "matin", "midi", "soir", "après", "pile", "rendez", "réservation", "créneau", "pareillement", "enchanté", "salut", "ciao", "génial", "super", "formidable", "nickel", "bonjour", "ouaip", "ouais", "gentil", "aimable", "celui", "là", "y", "encore", "aujourd'hui", "pouvez", "pourriez", "adresse", "valide", "bien",
     // de
     "mit", "ihre", "ihr", "ihnen", "ihren", "sie", "dir", "dich", "dein", "deine", "mein", "meine", "meinem", "meiner", "meinen", "unser", "unsere", "unserem", "unserer", "herr", "frau", "herzlichen", "besten", "tausend", "lieben", "vormittag", "nachmittag", "mittag", "morgens", "früh", "punkt", "reservierung", "buchung", "ebenfalls", "ebenso", "gleichfalls", "servus", "tschüss", "tschau", "ciao",
     "super", "spitze", "wunderbar", "perfekt", "prima", "hervorragend", "ausgezeichnet", "so", "es", "zu", "zum", "zur", "vom", "beim", "freue", "nett", "lieb", "ihrer", "heute", "können", "könnten", "erinnerung", "nachricht",
     // pt
-    "com", "seu", "sua", "seus", "suas", "teu", "tua", "meu", "minha", "nosso", "nossa", "dona", "moço", "moça", "você", "vocês", "manhã", "tarde", "noite", "ponto", "reserva", "agendamento", "marcação", "igualmente", "prazer", "tchau", "ótimo", "maravilha", "legal", "show", "excelente", "também", "já", "tá", "né", "viu", "hoje", "aí", "pode", "poderia", "lembrete", "endereço", "mensagem", "a", "à", "às", "ao",
+    "com", "seu", "sua", "seus", "suas", "teu", "tua", "meu", "minha", "nosso", "nossa", "dona", "moço", "moça", "você", "vocês", "manhã", "tarde", "noite", "ponto", "reserva", "agendamento", "marcação", "igualmente", "prazer", "tchau", "ótimo", "maravilha", "legal", "show", "excelente", "também", "já", "tá", "né", "viu", "hoje", "aí", "pode", "poderia", "lembrete", "endereço", "mensagem", "horas", "confirma", "confirme", "perfeitamente", "serve", "amanhã", "a", "à", "às", "ao",
 ];
 
 /// Whom they bring, or who it is for. By itself it says nothing against it; "my sister has
@@ -108,7 +110,7 @@ const GLUED: &[&str] = &[
     "我們", "我", "你們", "你", "您", "妳", "他", "先生", "小姐", "女士", "太太", "老婆", "老公", "我媽", "媽媽", "我爸", "爸爸", "姊姊", "姐姐", "妹妹", "哥哥", "弟弟", "女兒", "兒子", "小孩", "孩子", "朋友", "家人", "同事", "一起", "一個人", "兩個人", "跟", "和", "帶著", "帶",
     "會準時到", "準時", "準點", "會到", "會去", "會來", "會過去", "過去", "過來", "到", "去", "來", "提早", "提前", "早一點", "早點", "早", "幾分鐘", "分鐘", "一點點", "一下", "左右", "一定", "會", "一刻鐘", "半小時", "個", "兩", "三", "五", "十", "十五", "二十",
     "請", "幫我", "幫忙", "記得", "傳個", "傳", "發個", "發", "寄", "給我", "給", "一則", "一封", "簡訊", "訊息", "短信", "信息", "微信", "賴", "郵件", "地址", "定位", "提醒我", "提醒", "通知我", "通知", "確認信", "預約", "約", "訂", "定", "登記", "留著", "留給我", "再傳", "再發", "讓他", "盡快", "記下來", "記下", "記一下", "記著", "記住", "寫下來", "安排", "保留", "留", "位子", "位置", "時段", "時間", "名字", "名下", "用我的", "有事", "有問題", "有什麼問題", "有變動", "有變", "如果", "的話", "再打給我", "再打給你", "再打給您", "再打", "打給我", "打給你", "打給您", "打電話", "打", "聯絡我", "聯絡你", "聯絡您", "聯絡", "電話",
-    "這個", "那個", "這", "那個時候", "那時候", "那一天", "咁就", "咁", "朝早", "那天", "當天", "沒別的了", "沒事了", "沒有了", "的", "了", "吧", "啦", "囉", "嘍", "咯", "喲", "唷", "耶", "嘛", "哈", "哈哈", "嘿", "呢", "號", "日", "月", "年", "點", "整", "半", "分", "早上", "上午", "中午", "下午", "晚上", "今天", "明天", "後天", "禮拜", "星期", "週", "在", "以", "選", "要", "想要", "改", "成",
+    "這個", "那個", "這", "那個時候", "那時候", "那一天", "咁就", "咁", "朝早", "那天", "當天", "聽日", "後日", "今日", "上晝", "下晝", "晏晝", "啱啱", "嗰個", "嗰", "喇", "㗎", "嘅", "啲", "咗", "confirm", "得空", "天", "沒別的了", "沒事了", "沒有了", "的", "了", "吧", "啦", "囉", "嘍", "咯", "喲", "唷", "耶", "嘛", "哈", "哈哈", "嘿", "呢", "號", "日", "月", "年", "點", "整", "半", "分", "早上", "上午", "中午", "下午", "晚上", "今天", "明天", "後天", "禮拜", "星期", "週", "在", "以", "選", "要", "想要", "改", "成",
     // ja
     "はい", "ええ", "うん", "はーい", "お願いいたします", "お願い致します", "お願いします", "お願いね", "お願い", "よろしくお願いいたします", "よろしくお願いします", "よろしくお願い", "よろしく", "よろしいです", "ありがとうございました", "ありがとうございます", "ありがとう", "どうもありがとう", "どうも", "助かります", "助かりました", "恐れ入ります", "すみません", "了解です", "了解しました", "了解いたしました", "了解", "承知しました", "承知いたしました", "承知", "かしこまりました", "分かりました", "わかりました", "大丈夫です", "大丈夫", "問題ないです", "問題ありません", "問題ない", "問題なし", "間違いないです", "間違いありません", "間違いない", "合ってます", "合っています", "その通りです", "その通り", "そうです", "そう", "結構です", "けっこうです", "完璧です", "完璧", "最高です", "ばっちりです", "ばっちり", "ちょうどいい", "都合がいい", "都合いい", "いいですね", "いいです", "いいよ", "いい", "もちろんです", "もちろん", "ぜひ", "オッケーです", "オッケー", "オーケー", "決まりです", "決まり",
     "失礼いたします", "失礼します", "失礼しました", "さようなら", "さよなら", "またね", "それでは", "では", "じゃあ", "じゃ", "その時に", "その時", "当日", "楽しみにしています", "楽しみにしております", "楽しみです", "楽しみに", "楽しみ", "お会いしましょう", "お会い", "お待ちしています", "お世話になります", "お疲れ様です", "良い一日を", "よい一日を", "良い週末を",
@@ -200,7 +202,10 @@ pub(super) struct Shape {
     /// They said yes and asked something in the same breath: "perfect, could you email me
     /// the address?"
     pub(super) then_asks: bool,
-    /// Nothing in it that nobody listed, and no question before the answer.
+    /// They say the time.
+    pub(super) timed: bool,
+    /// Up to the sentence with the answer in it there is no more than a word nobody listed
+    /// in a clause, and no question to somebody else.
     pub(super) clean: bool,
     /// They ask for it to be cancelled or moved, in a clause with nothing else in it.
     pub(super) commands: bool,
@@ -214,36 +219,49 @@ pub(super) fn read(before: &str, said: &str, at: NaiveDateTime, to: To, several:
     let mut out = Shape { clean: true, ..Shape::default() };
     let earlier: std::collections::HashSet<String> = fold_spaced(before).split_whitespace().filter(|w| w.chars().count() > 3).map(str::to_string).collect();
     let earlier_glued = fold_compact(before);
-    let mut answered = false;
+    let mut done = false;
     for s in sentences(said, at, lang) {
         let asks_us = || CANCEL_WORDS.requests.is_in(&fold_spaced(s.text), &fold_compact(s.text)) || k.sends.is_in(&fold_spaced(s.text), &fold_compact(s.text));
+        let says_time = |c: &Clause| crate::booking::names_time(&c.text, at) || (c.pieces.is_none() && c.tokens.len() < c.spaced.split_whitespace().count());
         if s.asks {
-            let left = |c: &Clause| rest(c, &earlier, &earlier_glued, at, to, several, true);
-            let more = || s.clauses.iter().skip(1).map(left).sum::<usize>();
-            let first = || left(&s.clauses[0]) == 0;
-            // "Yes, right?" asks for what they were asked.
-            if !answered && s.clauses.len() > 1 && begins_with_yes(&s.clauses[0]) && (asks_us() || more() > 0) {
-                (out.yes, out.then_asks, answered) = (true, true, true);
-                out.clean &= asks_us() && first() && more() == 0;
+            if done {
+                continue;
             }
-            // "Mum, does ten suit you? Fine, then": that was said to somebody else.
-            out.clean &= answered || asks_us();
+            let left = |c: &Clause| rest(c, &earlier, &earlier_glued, at, to, several, true);
+            let more: usize = s.clauses.iter().skip(1).map(left).sum();
+            let first = s.clauses.first().map_or(0, left);
+            // "Yes, right?" asks for what they were asked.
+            if s.clauses.len() > 1 && begins_with_yes(&s.clauses[0]) && (asks_us() || more > 0) {
+                (out.yes, out.then_asks, done) = (true, true, true);
+                out.clean &= first < 2;
+                continue;
+            }
+            // "Thursday at half past eleven? That will do." But "Mum, does ten suit you? Fine,
+            // then" was said to somebody else.
+            let only_time = s.clauses.iter().all(|c| c.is_only_time(false) || c.spaced.split_whitespace().all(|w| WORDS.lead.contains(w)));
+            out.clean &= asks_us() || (only_time && s.clauses.iter().any(says_time));
             continue;
         }
+        let mut answered = false;
         for c in &s.clauses {
             let yes = c.says_yes();
             let comes = k.comes.is_in(&c.spaced, &c.compact);
-            if !answered {
+            if !done && !answered {
                 out.yes |= yes && begins_with_yes(c);
             }
-            out.comes |= comes;
             // The noun alone asks for nothing: "the change waits for school to end".
             let wants = out.yes || yes;
             let left = rest(c, &earlier, &earlier_glued, at, to, several, wants);
-            out.clean &= left == 0;
+            let timed = left < 2 && says_time(c);
+            if !done {
+                out.comes |= comes;
+                out.timed |= timed;
+                out.clean &= left < 2;
+            }
             out.commands |= left == 0 && (c.cancels() || speaks_of_moving(&c.text)) && !c.says_no();
-            answered |= yes || comes || (left == 0 && c.tokens.len() < c.spaced.split_whitespace().count());
+            answered |= yes || comes || timed;
         }
+        done |= answered;
     }
     out
 }
@@ -287,7 +305,7 @@ fn rest(c: &Clause, earlier: &std::collections::HashSet<String>, earlier_glued: 
         let of = |list: &[&str]| list.iter().any(|w| c.compact.contains(&fold_compact(w)));
         let waits = of(PEOPLE_GLUED) && of(SENDS_GLUED) && !of(ASKED_OF_US_GLUED);
         // An ending nobody thought of.
-        return usize::from(waits) + if hangul { left.saturating_sub(1) } else { left };
+        return usize::from(waits) * 2 + if hangul { left.saturating_sub(1) * 2 } else { left };
     }
     let mut text = c.spaced.clone();
     for p in k.names.iter().chain(&k.phrases) {
@@ -299,14 +317,17 @@ fn rest(c: &Clause, earlier: &std::collections::HashSet<String>, earlier_glued: 
     let to_me = c.spaced.split_whitespace().any(|w| k.to_me.contains(w));
     let sends = c.spaced.split_whitespace().any(|w| k.send_words.contains(w));
     let minutes = c.spaced.split_whitespace().any(|w| w.starts_with("min"));
-    text.split_whitespace()
+    let left = text
+        .split_whitespace()
         .filter(|w| {
             let known = k.words.contains(*w) || (to_me && k.send_words.contains(*w)) || (!sends && k.people.contains(*w)) || is_time_word(w, at) || earlier.contains(*w) || named.iter().any(|n| n == w);
             let changes = to != To::Set && (k.changes.contains(*w) || is_day_or_hour(w)) && (wants || !k.nouns.contains(*w));
             let chosen = several && (WORDS.takes.contains(*w));
             !(known || changes || chosen || (minutes && w.chars().all(|c| c.is_ascii_digit())))
         })
-        .count()
+        .count();
+    // "I'll text you": it waits for that.
+    left + usize::from(sends && left > 0)
 }
 
 /// A weekday, a month or a number: with a move the time it was is said as well. Another
