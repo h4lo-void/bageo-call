@@ -46,6 +46,7 @@ const BOOK_IT: &[&str] = &[
 ];
 const BOOK_IT_GLUED: &[&str] = &["幫我約", "幫我訂", "幫我登記", "幫我預約", "幫我留", "予約してください", "入れてください", "予約をお願い", "예약해주세요", "잡아주세요", "예약부탁"];
 
+static HIM: LazyLock<Lists> = LazyLock::new(|| Lists::of(ASKS_HIM, ASKS_HIM_GLUED));
 static TAKES: LazyLock<(Lists, Lists)> = LazyLock::new(|| (Lists::of(TAKES_IT, TAKES_IT_GLUED), Lists::of(BOOK_IT, BOOK_IT_GLUED)));
 
 /// What the digits before an "h", an "Uhr" or a 時 say: "14 horas", "15h30".
@@ -106,15 +107,17 @@ fn asks_about(talk: &[Line], i: usize, at: NaiveDateTime, from: Option<NaiveDate
     let named = |s: &str| names_the_hour(s, at, lang) || on_the_clock(s, at) || tongues::hour_in(talk, s, at, lang);
     let asks = |s: &str| invites(s) || tongues::asks_in(talk, s, lang);
     let cancels = |s: &str| wants_cancel(s) || tongues::cancels_in(talk, s, lang);
+    // "Xác nhận lại", to confirm, folds to the same as "nhắn lại", to pass on.
+    let for_core = |s: &str| tongues::for_core(talk, s, lang).replace("xác nhận lại", "xác nhận");
     let last = lines.iter().rposition(|s| asks(s));
     let at_n = lines.iter().rposition(|s| named(s) && (!off || cancels(s)) && (off || from.is_some() || !cancels(s)));
     let open = |s: &&str| {
-        let s = &tongues::for_core(talk, s, lang);
+        let s = &for_core(s);
         leaves_open(s) && !passes_a_question(s) && !about::only_passes_on(s)
     };
     // "Anything else?" is about nothing of this.
     let aside = |q: &str| {
-        let own = &tongues::for_core(talk, q, lang);
+        let own = &for_core(q);
         has(&ASKED.other, own) || has(&ASKED.aside, own) || (looks_up(own) && !looks_and_asks(q))
     };
     // "I'll check with the boss. Just to be sure, that was ten, right?"
@@ -160,6 +163,15 @@ fn begins(list: &[Sentence]) -> bool {
         }
     }
     false
+}
+
+/// The first clause is a yes with nothing beside it that nobody listed: "das wäre perfekt".
+fn all_yes(list: &[Sentence]) -> bool {
+    let w = &*WORDS;
+    list.first().filter(|s| !s.asks).and_then(|s| s.clauses.first()).is_some_and(|c| {
+        let (left, _) = w.yes.cut(&c.spaced, "");
+        c.says_yes() && c.pieces.is_none() && left.split_whitespace().all(|t| w.light.contains(t) || w.yes_light.contains(t) || w.lead.contains(t))
+    })
 }
 
 /// A time to set, or the new one of an appointment, that the model says they agreed to.
@@ -218,7 +230,7 @@ pub fn time_agreed(talk: &[Line], claim: &Claim) -> bool {
     });
     // "What good news. I'd like to confirm it, please."
     let books_it = list.iter().take(2).any(|s| !s.asks && has(&TAKES.1, s.text));
-    let mut yes = begins(&list) || books_it || shape::read(ai, &text, at, to, several, lang).comes;
+    let mut yes = begins(&list) || (from.is_some() && all_yes(&list)) || books_it || shape::read(ai, &text, at, to, several, lang).comes;
     let mut hour = says_hour(&list, at);
     // Read in full in a language that is not read here.
     let mut against = false;
@@ -233,6 +245,32 @@ pub fn time_agreed(talk: &[Line], claim: &Claim) -> bool {
     against |= tongues::settles_later(&first);
     let stands = if elsewhere.as_ref().is_some_and(|h| !h.core) { tongues::still_stands(talk, &later, at, &known, to, lang) } else { kept(&later, at, lang) };
     !against && stands && (hour || (yes && !several && !more))
+}
+
+/// Which of the times the calendar `offered` they took, in words that name just that one right
+/// after the AI had said it, and took nothing back since: "let me take the five o'clock, thank
+/// you, bye". For a caller who is gone, and for a time to keep, not to book: the model has not
+/// said that they agreed.
+pub fn chosen(talk: &[Line], offered: &[NaiveDateTime], lang: Option<Lang>) -> Option<NaiveDateTime> {
+    let talk = &halves(talk);
+    let names = |text: &str, o: NaiveDateTime| names_the_hour(text, o, lang) || on_the_clock(text, o) || tongues::hour_in(talk, text, o, lang);
+    let picks = |i: usize| -> Option<NaiveDateTime> {
+        let (ai, turn) = (ai_before(talk, i), talk[i].text.as_str());
+        let mut list = offered.iter().copied().filter(|o| names(ai, *o) && names(turn, *o) && !names_beyond(turn, &[*o]) && !tongues::beyond_in(talk, turn, &[*o], lang));
+        list.next().filter(|_| list.next().is_none())
+    };
+    let (i, at) = (1..talk.len()).rev().filter(|i| talk[*i].caller).find_map(|i| picks(i).map(|at| (i, at)))?;
+    let turn = without_early(&talk[i].text);
+    let list = sentences(&turn, at, lang);
+    let heard = tongues::heard(talk, i - 1, &turn, at, &[at], To::Set, lang);
+    let asks = list.iter().any(|s| s.asks && names(s.text, at)) || talk[i].text.trim_end().ends_with(['?', '？', '؟']) && list.len() == 1;
+    let against = asks || about::still_to_see(&turn) || tongues::settles_later(&turn) || match heard.as_ref().filter(|h| !h.core) {
+        Some(h) => h.against.is_some(),
+        None => stands_against(&turn, &list, at, None, lang) || heard.is_some_and(|h| h.against.is_some()),
+    };
+    let later = after(talk, i);
+    let stands = if tongues::is_heard_on(&tongues::text_of(talk), lang) { tongues::still_stands(talk, &later, at, &[at], To::Set, lang) } else { kept(&later, at, lang) };
+    (!against && stands).then_some(at)
 }
 
 /// They say the hour of `at`, and it is no mere mention: there is a yes too, they ask to be
@@ -260,11 +298,135 @@ fn of_something(s: &Sentence, at: NaiveDateTime) -> bool {
 /// Something known in `text`, in the languages read here, is against `at`.
 fn stands_against(text: &str, list: &[Sentence], at: NaiveDateTime, from: Option<NaiveDateTime>, lang: Option<Lang>) -> bool {
     let beside: Vec<NaiveDateTime> = from.into_iter().collect();
-    static HIM: LazyLock<Lists> = LazyLock::new(|| Lists::of(ASKS_HIM, ASKS_HIM_GLUED));
     let (now, another) = stand(list, at, &beside);
     // "Then change it to five", when another did not work.
     let changes = from.is_none() && (wants_cancel(text) || (speaks_of_moving(text) && !says_hour(list, at)));
     now == Stand::No || another || changes || puts_off(&stated(text)) || about::undecided(&stated(text), at, lang) || about::says_undecided(text) || about::needs_the_owner(text) || has(&HIM, text)
+}
+
+/// It is cancelled, as they ask to be told.
+const IS_OFF: &[&str] = &[
+    "cancelled", "canceled", "cancelada", "cancelado", "anulada", "anulado", "annulé", "annulée", "storniert", "abgesagt", "gelöscht", "taken care of", "all sorted", "it's done", "se borra", "borrada", "supprimé",
+];
+const IS_OFF_GLUED: &[&str] = &["取消好", "取消了", "已取消", "取消完", "取消成功", "處理好", "弄好", "キャンセルされ", "キャンセルでき", "取り消され", "취소된", "취소됐", "취소되"];
+/// They ask to be told, or that somebody else is.
+const TELLS: &[&str] = &[
+    "let me know", "let us know", "let him know", "let her know", "let them know", "tell him", "tell her", "tell them", "pass it on", "pass that on", "make sure", "confirm", "confirmation", "avísame", "avíseme", "me avisa", "me avisas", "avísele", "dígale", "confírmame", "confírmeme", "confirma", "confirmas", "confirmar",
+    "confirmación", "asegúrese", "prévenez", "prévenez moi", "dites moi", "dites lui", "confirmez", "confirmer", "confirmation", "assurez vous", "bescheid", "bestätigen", "bestätigung", "bestätigst", "richten sie", "ausrichten", "me avise", "avise", "me confirma", "me confirme", "confirmação", "certifique", "diga a ele", "diga a ela",
+];
+const TELLS_GLUED: &[&str] = &["跟我確認", "再確認", "幫我確認", "確認一下", "告訴我", "跟我說", "通知我", "轉告", "轉達", "跟他說", "跟她說", "傳訊息", "發訊息", "簡訊", "連絡ください", "連絡をください", "教えて", "お伝え", "伝えて", "確認お願い", "確認をお願い", "문자", "알려", "전해", "확인부탁", "확인해주"];
+/// Only once something else is so, what it costs, or somebody to ask: that is no word of it.
+const BEFORE_IT: &[&str] = &[
+    "first", "before", "until", "unless", "whether", "after", "if", "when i", "fee", "fees", "cost", "costs", "charge", "how much", "check with", "confirm with", "primero", "antes", "hasta", "después de", "cuesta", "costo", "cuánto", "d'abord", "avant", "jusqu", "coûte", "frais", "combien",
+    "erst", "zuerst", "bevor", "bis", "kostet", "kosten", "gebühr", "primeiro", "até", "depois de", "custa", "quanto", "taxa", "si", "wenn", "falls", "ob", "se eu", "se o", "se a", "se for", "se posso",
+];
+const BEFORE_IT_GLUED: &[&str] = &["先", "之前", "以前", "之後再", "再取消", "才取消", "如果", "要是", "是否", "能不能", "可不可以", "要錢", "費用", "多少錢", "手續費", "てから", "まで", "前に", "たら", "かどうか", "料金", "いくら", "먼저", "전에", "까지", "으면", "는지", "비용", "수수료", "얼마"];
+/// It is they who will do it: "I'll confirm".
+const THEY_DO: &[&str] = &["i", "we", "yo", "je", "nous", "ich", "wir", "eu"];
+/// A condition that is only polite, or when it is done.
+const POLITE: &[&str] = &[
+    "if you could", "if you can", "if you would", "if you wouldn't mind", "if possible", "si puede", "si puedes", "si pudiera", "si es posible", "si vous pouvez", "si vous pouviez", "si possible", "wenn sie könnten", "wenn sie können", "wenn sie mir", "wenn du könntest", "wenn du kannst", "wenn du mir", "wenn möglich", "se puder", "se pudesse", "se possível",
+    "i'd appreciate", "i would appreciate", "i'd be grateful", "no worries", "no rush", "no hurry", "no hassle", "sin prisa", "keine eile", "sem pressa",
+];
+/// "Confirm my booking" is no word that it is cancelled.
+const BOOKINGS: &[&str] = &["booking", "appointment", "reservation", "cita", "reserva", "turno", "rendez vous", "réservation", "termin", "buchung", "consulta", "agendamento"];
+const BOOKINGS_GLUED: &[&str] = &["預約", "訂位", "予約", "예약"];
+const SORRY: &[&str] = &["sorry", "apologies", "apologize", "perdón", "perdone", "disculpe", "lo siento", "désolé", "désolée", "excusez", "entschuldigung", "tut mir leid", "desculpe", "desculpa"];
+const SORRY_GLUED: &[&str] = &["不好意思", "抱歉", "對不起", "すみません", "すいません", "申し訳", "ごめん", "죄송", "미안"];
+/// 「確認文字」 is left for them, not the appointment.
+const LEAVES_WORD: &[&str] = &["문자하나만남겨", "문자하나남겨", "문자만남겨", "문자로남겨", "문자남겨", "문자좀남겨", "메시지남겨", "메모남겨"];
+
+struct OfIt {
+    is_off: Lists,
+    tells: Lists,
+    before: Lists,
+    they_do: Lists,
+    polite: Lists,
+    sorry: Lists,
+    bookings: Lists,
+    leaves_word: Lists,
+}
+
+static OF_IT: LazyLock<OfIt> = LazyLock::new(|| OfIt {
+    is_off: Lists::of(IS_OFF, IS_OFF_GLUED),
+    tells: Lists::of(TELLS, TELLS_GLUED),
+    before: Lists::of(BEFORE_IT, BEFORE_IT_GLUED),
+    they_do: Lists::of(THEY_DO, &[]),
+    polite: Lists::of(POLITE, &[]),
+    sorry: Lists::of(SORRY, SORRY_GLUED),
+    bookings: Lists::of(BOOKINGS, BOOKINGS_GLUED),
+    leaves_word: Lists::of(&[], LEAVES_WORD),
+});
+
+/// Something known in `text`, a part of their answer after the yes, is against cancelling the
+/// one at `at`: it is to stay or to be moved, it is another one, or they have to see first.
+fn against_off(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    let (spaced, compact) = OF_IT.leaves_word.cut(&fold_spaced(text), &fold_compact(text));
+    let not_off = keeps_it(text) || CANCEL_WORDS.not_off.is_in(&spaced, &compact) || crate::booking::refuses_cancel(text);
+    let first = clauses_of(text).next();
+    let turns = first.is_some_and(bare_no) || first.is_some_and(|c| Clause::new(c, at, lang).is_but());
+    let moves = speaks_of_moving(text) && !has(&OF_IT.sorry, text);
+    not_off || turns || moves || about::still_to_see(text) || puts_off(text) || about::undecided(text, at, lang) || about::needs_the_owner(text) || speaks_of_another(text, at)
+}
+
+/// They want word of something else, or before it is cancelled: "tell me what it costs first",
+/// "please confirm my booking".
+fn is_other_word(text: &str) -> bool {
+    let o = &*OF_IT;
+    let (spaced, compact) = o.polite.cut(&fold_spaced(text), &fold_compact(text));
+    let off = o.is_off.is_in(&spaced, &compact) || wants_cancel(text);
+    o.tells.is_in(&spaced, &compact) && (o.before.is_in(&spaced, &compact) || (!off && has(&o.bookings, text)))
+}
+
+/// They go on to that after their answer.
+pub(super) fn asks_for_other_word(said: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    sentences(said, at, lang).iter().skip(1).any(|s| is_other_word(s.text))
+}
+
+/// All `text` asks for is that they are told once it is cancelled, or that the owner is:
+/// "could you make sure it's cancelled and let me know?", 「取消好了跟我確認一下」.
+fn asks_for_word(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    let o = &*OF_IT;
+    let (spaced, compact) = o.polite.cut(&fold_spaced(text), &fold_compact(text));
+    // "Ask him to confirm that it's cancelled."
+    let asks_him = has(&HIM, text) && !o.is_off.is_in(&spaced, &compact);
+    o.tells.is_in(&spaced, &compact) && !is_other_word(text) && !o.they_do.is_in(&spaced, "") && !asks_him && !against_off(text, at, lang)
+}
+
+/// What they said to `ai`, which asked whether to cancel the one at `at`, without what goes
+/// with a yes and takes nothing from it: why, that they are sorry, that they want to hear
+/// when it is done. `only`: they have no other.
+fn to_the_point(said: &str, at: NaiveDateTime, only: bool, lang: Option<Lang>) -> String {
+    let list = sentences(said, at, lang);
+    // "Something came up that I cannot get out of": a reason, and no "no" to this.
+    let long = |s: &Sentence| if s.clauses.iter().any(|c| c.pieces.is_some()) { s.text.chars().filter(|c| c.is_alphanumeric()).count() > 8 } else { s.text.split_whitespace().count() > 4 };
+    let says_no = |s: &Sentence| {
+        let (spaced, compact) = CANCEL_WORDS.no_no.cut(&fold_spaced(s.text), &fold_compact(s.text));
+        s.clauses.iter().any(|c| c.pieces.is_some()) && CANCEL_WORDS.no.is_in(&spaced, &compact)
+    };
+    let reason = |s: &Sentence| !s.asks && !wants_cancel(s.text) && !has(&OF_IT.tells, s.text) && long(s) && !says_no(s) && !against_off(s.text, at, lang);
+    // "Not ten. Eleven. Please cancel it": they heard another hour than was said.
+    let asks_for_it = list.iter().any(|s| s.clauses.iter().any(Clause::cancels)) && list.iter().any(|s| !s.asks && crate::booking::names_time(s.text, at) && !s.clauses.iter().any(Clause::says_no));
+    let misheard = |s: &Sentence| only && asks_for_it && s.clauses.iter().any(Clause::says_no) && names_beyond(s.text, &[at]) && !crate::booking::names_time(s.text, at) && !wants_cancel(s.text) && !keeps_it(s.text);
+    let mut out = String::new();
+    for (n, s) in list.iter().enumerate() {
+        if n > 0 {
+            if !reason(s) && !asks_for_word(s.text, at, lang) {
+                out.push_str(s.text);
+            }
+            continue;
+        }
+        if misheard(s) {
+            continue;
+        }
+        // "Yes, that one, and let me know when it's done, thanks."
+        for (i, c) in s.text.split_inclusive([',', '，', '、', '،']).enumerate() {
+            if i == 0 || !asks_for_word(c, at, lang) {
+                out.push_str(c);
+            }
+        }
+    }
+    out
 }
 
 /// The same for cancelling the one at `at`. `theirs`: the appointments they have.
@@ -283,19 +445,18 @@ pub fn cancel_agreed(talk: &[Line], at: NaiveDateTime, theirs: &[NaiveDateTime],
     if let Some(heard) = heard.as_ref().filter(|h| !h.core) {
         return heard.yes && heard.against.is_none() && tongues::still_stands(talk, &later, at, &[at], To::Cancel, lang);
     }
-    let list = sentences(&first, at, lang);
-    // "Something came up that I cannot get out of": a reason, and no "no" to this.
-    let reason = |s: &Sentence| {
-        let own = [keeps_it(s.text), CANCEL_WORDS.not_off.is_in(&fold_spaced(s.text), &fold_compact(s.text))];
-        !own.contains(&true) && !s.asks && !wants_cancel(s.text) && !clauses_of(s.text).next().is_some_and(bare_no) && !s.clauses.first().is_some_and(Clause::is_but) && s.text.split_whitespace().count() > 4 && !about::still_to_see(s.text) && !puts_off(s.text)
-    };
-    let said: String = list.iter().enumerate().filter(|(n, s)| *n == 0 || !reason(s)).map(|(_, s)| s.text).collect();
+    if asks_for_other_word(&first, at, lang) {
+        return false;
+    }
+    let said = to_the_point(&first, at, only, lang);
+    let heard = tongues::heard(talk, i, &said, at, &[at], To::Cancel, lang);
+    let list = sentences(&said, at, lang);
     // "Yes, but the cancelling waits": asked for it is, or whether it is done.
     let done = |c: &Clause| WORDS.if_done.is_in(&c.spaced, &c.compact);
     let about_it = |c: &Clause| wants_cancel(&c.text) || CANCEL_WORDS.said_glued.iter().any(|w| c.compact.contains(w.as_str())) || shape::names_change(c);
     let plain = list.first().is_some_and(|s| s.clauses.iter().all(|c| c.cancels() || done(c) || !about_it(c)));
-    let yes = heard.as_ref().is_some_and(|h| h.yes) || shape::begins_plainly(&talk[i].text, &first, at, lang) || list.iter().any(|s| s.clauses.iter().any(Clause::cancels));
-    yes && plain && !leaves_open(&first) && agrees_off(&said, at, lang) == Some(true) && !heard.is_some_and(|h| h.against.is_some()) && !later.iter().any(|(ai, turn)| wants_it_after_all(ai, turn, at, lang))
+    let yes = heard.as_ref().is_some_and(|h| h.yes) || shape::begins_plainly(&talk[i].text, &said, at, lang) || list.iter().any(|s| s.clauses.iter().any(Clause::cancels));
+    yes && plain && !leaves_open(&said) && agrees_off(&said, at, lang) == Some(true) && !heard.is_some_and(|h| h.against.is_some()) && !later.iter().any(|(ai, turn)| wants_it_after_all(ai, turn, at, lang))
 }
 
 /// The AI asks them something in `ai`, and not only whether there is anything else.

@@ -9,6 +9,7 @@ use chrono::Weekday;
 
 mod any_language;
 mod ask_now;
+mod clear;
 mod half_yes;
 mod line_back;
 mod not_decided;

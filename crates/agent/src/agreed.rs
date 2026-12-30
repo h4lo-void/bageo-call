@@ -922,6 +922,7 @@ const REQUESTS: &[&str] = &[
 const REQUESTS_GLUED: &[&str] = &["幫我", "幫忙", "麻煩", "請你", "請您", "もらえ", "いただけ", "頂け", "くれ", "ください", "下さい", "お願いでき", "주시겠", "주실래", "주실수", "줄래"];
 
 /// What has a no in it and is none, beside [`YES_WITH_NO`].
+const CANCEL_NO_NO: &[&str] = &["no worries", "no rush", "no hurry", "no hassle", "if you could", "if you can", "if possible", "si puede", "si es posible", "si vous pouvez", "si possible", "wenn sie könnten", "wenn du könntest", "wenn möglich", "se puder", "se possível"];
 const CANCEL_NO_NO_GLUED: &[&str] = &[
     "不好意思", "對不起", "對不住", "不客氣", "不用客氣", "不用謝", "不要緊", "不錯", "沒關係", "沒什麼問題", "沒啥問題", "無問題", "唔好意思", "唔該", "唔緊要", "すみません", "すいません", "申し訳ありません", "申し訳ございません", "申し訳ない", "構いません", "かまいません", "間違いございません",
     "ごめんなさい", "もらえませんか", "もらえないでしょうか", "いただけませんか", "いただけないでしょうか", "頂けませんか", "頂けないでしょうか", "くれませんか", "문제없",
@@ -984,7 +985,7 @@ static CANCEL_WORDS: LazyLock<CancelWords> = LazyLock::new(|| {
         known: words(&[CANCEL_LIGHT, LIGHT, LEAD, YES_LIGHT, YES_FIRST, YES_SHORT, YES_ALONE]),
         known_glued: glued(&[CANCEL_GLUED, CANCEL_LIGHT_GLUED, FILLERS, PARTICLES, &answers].concat()),
         requests: Lists::of(REQUESTS, REQUESTS_GLUED),
-        no_no: no_no(CANCEL_NO_NO_GLUED),
+        no_no: { let mut l = no_no(CANCEL_NO_NO_GLUED); l.words.extend(CANCEL_NO_NO.iter().map(|w| fold_spaced(w))); l },
         no: Lists::of(&[CANCEL_NO, NOT].concat(), &[CANCEL_NO_GLUED, NOT_GLUED].concat()),
         not_off: Lists::of(NOT_OFF, NOT_OFF_GLUED),
         either_way: glued(EITHER_WAY_GLUED),
@@ -1668,7 +1669,7 @@ fn one_agreed(talk: &[Line], at: NaiveDateTime, others: &[NaiveDateTime], lang: 
 /// cancelling waits until school is out". Asked again, a plain "cancel it" is enough.
 fn takes_it_off(talk: &[Line], i: usize, first: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     let shape = shape_of(talk, i, first, at, To::Cancel, false, lang);
-    shape.clean || (shape.commands && asked_before(talk, i, at, true, lang))
+    (shape.clean || (shape.commands && asked_before(talk, i, at, true, lang))) && !at_once::asks_for_other_word(first, at, lang)
 }
 
 /// "This one or that one": a yes is to neither.
@@ -1966,6 +1967,17 @@ fn of_the_new_one(turn: &str, at: NaiveDateTime, from: NaiveDateTime) -> String 
     };
     let rest: String = turn.split_inclusive(['.', '!', '?', '。', '！', '？', '؟', '।', '\n']).enumerate().filter(|(i, s)| *i == 0 || !of_old(s)).map(|(_, s)| s).collect();
     if rest.chars().any(char::is_alphanumeric) { rest } else { turn.to_string() }
+}
+
+/// What they want cancelled in `turn` is only the one at `from`, once it is at `to`: "Monday at
+/// two, then, and could you cancel the Wednesday one?"
+pub fn cancels_the_old_one(turn: &str, to: NaiveDateTime, from: NaiveDateTime, lang: Option<Lang>) -> bool {
+    let its_day = |s: &str| fold_spaced(s).split_whitespace().any(|w| w.chars().count() > 3 && is_time_word(w, from));
+    let of_old = |s: &str| speaks_of(s, from, &[]) || its_day(s) || WORDS.earlier.is_in(&fold_spaced(s), &fold_compact(s));
+    // "At 14:00. And could you …": unlike in [`lines_of`] that is two.
+    let list: Vec<&str> = turn.split_inclusive(". ").flat_map(|s| s.split_inclusive(['!', '?', '。', '！', '？', '؟', '।', '\n'])).collect();
+    let mut off = list.iter().filter(|s| wants_cancel(s)).peekable();
+    list.iter().any(|s| names_the_hour(s, to, lang)) && off.peek().is_some() && off.all(|s| of_old(s) && !names_the_hour(s, to, lang))
 }
 
 fn kept(later: &[(&str, &str)], at: NaiveDateTime, lang: Option<Lang>) -> bool {

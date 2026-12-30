@@ -805,7 +805,7 @@ pub fn fitting(known: &[Known], said: &Said<'_>) -> Vec<usize> {
 /// Words of a caller who wants something cancelled ([`wishes`]; Arabic by
 /// [`arabic_cancel`]). One not on the list only costs a question more.
 const CANCEL_WORDS: &[&str] = &[
-    "取消", "不去了", "キャンセル", "取り消", "取りやめ", "취소", "cancel", "call off", "calloff", "anul", "annul", "absag", "stornier", "desmarc", "disdi", "отмен", "ยกเลิก",
+    "取消", "不去了", "キャンセル", "取り消", "取りやめ", "취소", "cancel", "call off", "calloff", "anul", "annul", "absag", "stornier", "stornéier", "desmarc", "disdi", "отмен", "ยกเลิก",
     "huy lich", "huylich", "huy hen", "huyhen", "batal", "रद्द", "iptal", "odwol",
 ];
 

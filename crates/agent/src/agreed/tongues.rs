@@ -1255,9 +1255,11 @@ impl Tongue {
         let asks_us = |i: usize| list[i].has(Kind::Wonders) && !list[i].has(Kind::Boss) || i > 0 && !list[i].has(Kind::Boss) && !list[i].has(Kind::Small) && list[i].clauses.iter().flatten().filter(|t| t.is(Kind::Hold)).count() == 1 && (list[i].marked || list.get(i + 1).is_some_and(|s| s.marked));
         // "I'll wait for you to confirm it" leaves a cancellation as it is.
         let waits = |t: &&Tok| to == To::Cancel && t.text.contains("подт");
-        let held = (0..list.len()).any(|i| list[i].clauses.iter().flatten().filter(|t| t.is(Kind::Hold)).any(|t| !waits(&t)) && !asks_us(i));
+        // "And make sure that the old one is cancelled": of a move only the new time is asked.
+        let of_old = |i: usize| to == To::Move && i > 0 && list[i].has(Kind::Cancel) && !self.times(std::slice::from_ref(&list[i])).hour(at);
+        let held = (0..list.len()).any(|i| list[i].clauses.iter().flatten().filter(|t| t.is(Kind::Hold)).any(|t| !waits(&t)) && !asks_us(i) && !of_old(i));
         // "Thanks for now."
-        let maybe = list.iter().flat_map(|s| &s.clauses).any(|c| c.iter().any(|t| t.is(Kind::Maybe)) && !c.iter().any(|t| t.is(Kind::Bye)));
+        let maybe = list.iter().enumerate().filter(|(i, _)| !of_old(*i)).flat_map(|(_, s)| &s.clauses).any(|c| c.iter().any(|t| t.is(Kind::Maybe)) && !c.iter().any(|t| t.is(Kind::Bye)));
         let first_of = |list: &[(bool, &'static str)]| list.iter().find(|(is, _)| *is).map(|(_, why)| *why);
         let found = first_of(&[(wrong, "another change"), (held, "somebody first"), (has(Kind::Open), "undecided"), (maybe, "maybe")]);
         if found.is_some() {
@@ -1266,7 +1268,9 @@ impl Tongue {
         // "I cannot make it" goes with cancelling, and "the old one is off then" with a move.
         let first = |s: &Said, kind: Kind| s.clauses.iter().flatten().next().is_some_and(|t| t.is(kind));
         let reason = |s: &Said| (to != To::Set || s.has(Kind::Small)) && !(to == To::Cancel && s.has(Kind::Cancel)) && !first(s, Kind::No) && s.clauses.iter().flatten().count() > 3;
-        let no = list.iter().enumerate().any(|(i, s)| s.has(Kind::No) && (i == 0 || (!s.marked && !reason(s))));
+        // "I cannot come. Please cancel it."
+        let then_cancels = |i: usize| to == To::Cancel && !first(&list[i], Kind::No) && list[i].clauses.iter().flatten().count() > 2 && list[i + 1..].iter().any(|s| s.has(Kind::Cancel) && !s.has(Kind::No) && !s.asks);
+        let no = list.iter().enumerate().any(|(i, s)| s.has(Kind::No) && (i == 0 || (!s.marked && !reason(s) && !then_cancels(i))));
         // "Or" leaves nothing open where they go on. "But something came up" says why it is to be
         // cancelled.
         const OR: &[&str] = &["of", "vagy", "oppure", "atau", "eller", "или", "або", "lub", "albo", "nebo", "alebo", "ose", "arba", "vai", "veya", "ή", "ან", "կամ", "או", "หรือ", "ຫຼືວ່າ"];

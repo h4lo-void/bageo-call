@@ -295,7 +295,15 @@ pub(super) fn begins_with_yes(c: &Clause) -> bool {
 /// The first clause of `said` is a yes to the cancelling `ai` asked about, and nothing else.
 pub(super) fn begins_plainly(ai: &str, said: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     let earlier = fold_spaced(ai).split_whitespace().filter(|w| w.chars().count() > 3).map(str::to_string).collect();
-    sentences(said, at, lang).first().filter(|s| !s.asks || s.clauses.len() > 1).and_then(|s| s.clauses.first()).is_some_and(|c| c.says_yes() && begins_with_yes(c) && rest(c, &earlier, &fold_compact(ai), at, To::Cancel, false, true) < 2)
+    sentences(said, at, lang).first().filter(|s| !s.asks || s.clauses.len() > 1).and_then(|s| s.clauses.iter().find(|c| !adds_nothing(c))).is_some_and(|c| c.says_yes() && begins_with_yes(c) && rest(c, &earlier, &fold_compact(ai), at, To::Cancel, false, true) < 2)
+}
+
+/// "I", "well": only the way to an answer.
+fn adds_nothing(c: &Clause) -> bool {
+    match &c.pieces {
+        Some(pieces) => pieces.iter().all(|p| all_of(p, &[&WORDS.fillers])),
+        None => !c.says_yes() && c.spaced.split_whitespace().all(|t| WORDS.light.contains(t) || WORDS.lead.contains(t)),
+    }
 }
 
 /// It has the change or the cancellation in it by name.
