@@ -10463,6 +10463,9 @@ pub async fn run_session(
                 None => owner_note_next(serial).map(|(nid, text)| (Some(nid), text)),
             };
             if let Some((nid, text)) = next {
+                if let Some(e) = errand.as_ref().filter(|_| nid.is_some()) {
+                    e.keep_apart(&text);
+                }
                 match send_text_before_deadline(
                     &mut sink,
                     crate::errands::owner_says_client_content(&text, errand_lang),

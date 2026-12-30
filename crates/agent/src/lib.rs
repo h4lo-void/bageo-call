@@ -10719,7 +10719,7 @@ fn ai_talk_tg_summary_with(
         // An address given for an errand's call alone is in no record of it.
         let kept = |text: &str| if errand_call { errands::for_record(&errand_store, callback_task.as_deref(), text) } else { text.to_string() };
         let notes = calls::CallNotes {
-            summary: body.clone(),
+            summary: kept(&body),
             dialogue: kept(&dialogue),
             model_dialogue,
             model_checked,

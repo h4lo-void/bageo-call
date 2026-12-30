@@ -448,8 +448,14 @@ fn over_for_good(e: &Errand) -> bool {
 /// Errand `e` is over: what the owner gave for its call alone goes, wherever it
 /// stands. "Call again" then asks for it again (plan §14.0).
 fn seal(e: &mut Errand) {
-    let private = std::mem::take(&mut e.private);
     crate::log_text::keep_out(&e.id, &[]);
+    strip(e);
+}
+
+/// [`seal`] for a copy of an errand (a backup): the errand itself, and its log, keep
+/// what a call still going on needs.
+fn strip(e: &mut Errand) {
+    let private = std::mem::take(&mut e.private);
     let clean = |s: &mut String| *s = private_facts::mask(&private_facts::cover(s, &private));
     clean(&mut e.task);
     e.answers.remove("address");
@@ -471,8 +477,30 @@ fn cover_outcome(r: &mut Outcome, private: &[private_facts::Fact]) {
     let texts = [&mut r.summary, &mut r.details, &mut r.follow_up, &mut r.original_text].into_iter();
     let lists = r.options.iter_mut().chain(&mut r.unconfirmed).chain(&mut r.unanswered_by_owner).chain(r.said_commitments.iter_mut().map(|c| &mut c.text));
     for s in texts.chain(lists).chain(r.event.iter_mut().map(|e| &mut e.title)) {
-        *s = private_facts::cover(s, private);
+        *s = private_facts::cover_kept(s, private);
     }
+}
+
+/// `e` as it is shown and sent on: what was asked, answered and typed on the call, and
+/// what came of it, without the values it still has for its call. Its task is the
+/// owner's own words, on their own page.
+fn shown(e: &Errand) -> Errand {
+    let mut e = e.clone();
+    let private = std::mem::take(&mut e.private);
+    if private.is_empty() {
+        return e;
+    }
+    let clean = |s: &mut String| *s = private_facts::cover(s, &private);
+    e.owner_instructions.iter_mut().for_each(clean);
+    for q in e.questions.iter_mut().chain(e.history.iter_mut().flat_map(|a| a.questions.iter_mut())) {
+        clean(&mut q.text);
+        clean(&mut q.original);
+        q.options.iter_mut().chain(&mut q.original_options).chain(&mut q.answer).for_each(clean);
+    }
+    for r in e.result.iter_mut().chain(e.history.iter_mut().filter_map(|a| a.result.as_mut())) {
+        cover_outcome(r, &private);
+    }
+    e
 }
 
 fn utc_of(stamp: &str) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -486,6 +514,25 @@ fn stamp_of(t: chrono::DateTime<chrono::Utc>) -> String {
 impl Errand {
     pub fn is_final(&self) -> bool {
         is_final(&self.status)
+    }
+
+    /// `text`, what the owner says on this errand's call (the answer to `question`, or
+    /// their own words), as it is kept: an address, a date of birth or the number of a
+    /// document in it is for the call alone from now on, and a mark stands for it.
+    fn keep_apart(&mut self, text: &str, question: &str, options: &[String]) -> String {
+        let mut masker = private_facts::Masker { facts: std::mem::take(&mut self.private) };
+        let kept = masker.answer(text, question, options);
+        self.private = masker.facts;
+        crate::log_text::keep_out(&self.id, &self.private);
+        kept
+    }
+
+    /// With what the owner answered and typed as they said it: for the AI on its call.
+    fn for_its_call(mut self) -> Errand {
+        for s in self.questions.iter_mut().filter_map(|q| q.answer.as_mut()).chain(&mut self.owner_instructions) {
+            *s = private_facts::opened(s, &self.private);
+        }
+        self
     }
 
     /// The time a scheduled errand dials at.
@@ -2608,7 +2655,7 @@ pub struct CopiedErrands {
 fn copied_from(mut rows: Vec<SavedRow>, keep_unreadable: bool) -> Option<CopiedErrands> {
     // A backup leaves this place: what was given for one call alone is not in it
     // (a restored errand never dials by itself either).
-    rows.iter_mut().filter_map(|r| r.errand.as_mut()).filter(|e| !e.private.is_empty()).for_each(seal);
+    rows.iter_mut().filter_map(|r| r.errand.as_mut()).filter(|e| !e.private.is_empty()).for_each(strip);
     let skipped = rows.iter().filter(|r| r.errand.is_none()).count();
     let bytes = if keep_unreadable && skipped > 0 {
         let mut mixed = Vec::with_capacity(rows.len());
@@ -2792,6 +2839,9 @@ pub struct ErrandStore {
     writable: bool,
     list: Mutex<Vec<Errand>>,
     live: Mutex<HashMap<String, Live>>,
+    /// The values of errands that were removed while their call was not saved yet
+    /// ([`Errand::private`]), since when: its record is still written without them.
+    removed: Mutex<HashMap<String, (Instant, Vec<private_facts::Fact>)>>,
     writing: tokio::sync::Mutex<()>,
     pub sims: Arc<SimBook>,
     /// Where the AI's questions to the owner also go ([ErrandStore::set_question_hook]).
@@ -2865,6 +2915,7 @@ impl ErrandStore {
             writable,
             list: Mutex::new(list),
             live: Mutex::new(HashMap::new()),
+            removed: Mutex::new(HashMap::new()),
             writing: tokio::sync::Mutex::new(()),
             sims,
             question_hook: Mutex::new(None),
@@ -2935,7 +2986,8 @@ impl ErrandStore {
                 warn!("errands not saved: {e:#}");
             }
         }
-        *self.guard() = list;
+        let before = std::mem::replace(&mut *self.guard(), list);
+        before.iter().for_each(|e| self.set_apart(e));
         self.live().clear();
         info!("errands read again: {n}");
         n
@@ -3225,6 +3277,7 @@ impl ErrandStore {
             match list.iter().position(Errand::is_final) {
                 Some(i) => {
                     let gone = list.remove(i);
+                    self.set_apart(&gone);
                     self.live().remove(&gone.id);
                 }
                 None => break,
@@ -3235,9 +3288,36 @@ impl ErrandStore {
     fn remove(&self, id: &str) -> bool {
         let mut list = self.guard();
         let before = list.len();
+        if let Some(e) = list.iter().find(|e| e.id == id) {
+            self.set_apart(e);
+        }
         list.retain(|e| e.id != id);
         self.live().remove(id);
         list.len() != before
+    }
+
+    /// Errand `e` goes from the list: what its call was given is known until that call
+    /// is saved ([`Self::let_go`]).
+    fn set_apart(&self, e: &Errand) {
+        if !e.private.is_empty() {
+            self.removed.lock().unwrap_or_else(|p| p.into_inner()).insert(e.id.clone(), (Instant::now(), e.private.clone()));
+        }
+    }
+
+    /// The call of errand `id`, removed meanwhile, is saved.
+    fn let_go(&self, id: &str) {
+        if self.removed.lock().unwrap_or_else(|p| p.into_inner()).remove(id).is_some() {
+            crate::log_text::keep_out(id, &[]);
+        }
+    }
+
+    /// What was given for errand `id`'s call alone, the errand removed or not.
+    fn given_for(&self, id: &str) -> Vec<private_facts::Fact> {
+        let mut facts = self.get(id).map(|e| e.private).unwrap_or_default();
+        if let Some((_, apart)) = self.removed.lock().unwrap_or_else(|p| p.into_inner()).get(id) {
+            facts.extend(apart.iter().filter(|f| !facts.contains(f)).cloned().collect::<Vec<_>>());
+        }
+        facts
     }
 
     /// Remove the errands that are over (done, no answer, failed, cancelled)
@@ -3252,6 +3332,7 @@ impl ErrandStore {
                 let stamp = if e.updated_at.trim().is_empty() { &e.created_at } else { &e.updated_at };
                 let old = e.is_final() && age(stamp).is_some_and(|a| a > keep);
                 if old {
+                    self.set_apart(e);
                     gone.push(e.id.clone());
                 }
                 !old
@@ -3407,11 +3488,16 @@ impl ErrandStore {
     /// The call is over: captions closed, nothing more to say or answer.
     fn end_live(&self, id: &str) {
         let w = words(locale::notify_lang());
+        let private = self.given_for(id);
         let mut all = self.live();
         let l = all.entry(id.to_string()).or_default();
         l.say = None;
         l.pending = None;
         l.close();
+        if !private.is_empty() {
+            l.lines.iter_mut().filter(|x| x.who != "system").for_each(|x| x.text = private_facts::cover_kept(&x.text, &private));
+            l.lines.iter_mut().filter(|x| x.who == "system").for_each(|x| x.text = private_facts::cover(&x.text, &private));
+        }
         if l.lines.back().map_or(true, |x| x.text != w.ended.as_str()) {
             l.line("system", &w.ended);
         }
@@ -3636,10 +3722,24 @@ pub struct CallHooks {
 
 impl CallHooks {
     /// `text` (the call so far, an instruction of the owner's) as a fresh
-    /// session of this call reads it again after the connection switched:
-    /// with the owner's private values removed.
+    /// session of this call reads it again after the connection switched: without
+    /// the owner's limits and the numbers of documents. What was given for this very
+    /// call stays: the AI on it still has to say it.
     pub fn for_history(&self, text: &str) -> Option<String> {
-        for_models(&self.store, Some(&self.errand_id), "", false, text)
+        let Some(e) = self.store.get(&self.errand_id) else { return Some(text.to_string()) };
+        if e.legacy_private_records.contains(&e.record_id) {
+            return None;
+        }
+        Some(match e.brief {
+            Some(b) => crate::preflight::redact_numbers(&b.scrub(text)),
+            None => text.to_string(),
+        })
+    }
+
+    /// The owner typed `text` to the AI on the phone: an address or a date of birth in
+    /// it is for this call alone.
+    pub fn keep_apart(&self, text: &str) {
+        keep_said(&self.store, &self.errand_id, text, None);
     }
 
     /// What the call's script speaks when it is not the language it is written
@@ -3717,7 +3817,7 @@ impl CallHooks {
     /// AI was told to make for something they may have said already
     /// ([`CallHooks::to_pass_on`]). None: nothing that can be given again.
     pub fn answer_so_far(&self) -> Option<Value> {
-        let e = self.store.get(&self.errand_id)?;
+        let e = self.store.get(&self.errand_id)?.for_its_call();
         // An ID number is kept masked: that answer is asked for again.
         let said: Vec<&str> = answers_given(&e.questions).filter(|a| !a.contains("**")).collect();
         let owner = owner_in_ask_instruction();
@@ -3752,7 +3852,7 @@ impl CallHooks {
         if self.no_answer.load(Relaxed) || self.asked.load(Relaxed) >= ASKS_PER_CALL_MAX {
             return None;
         }
-        let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?;
+        let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?.for_its_call();
         let question = {
             let live = self.store.live();
             let l = live.get(&self.errand_id)?;
@@ -4229,13 +4329,14 @@ impl CallHooks {
         }
         let blocked_reply = answer.as_deref().and_then(|a| reply_blocked(a, &question));
         let saved = self.store.update(&self.errand_id, |e| {
+            // An address, a date of birth or an ID number the owner gave is for this call
+            // only: the record (and the result and notification read from it) has a mark.
+            // A card or a code is not stored at all.
+            let kept = answer.as_deref().map(|a| if blocked_reply.is_some() { "•••".to_string() } else { mask_id_numbers(&e.keep_apart(a, &question, &options)) });
             // Answered after the other side left, in the meantime: that stands.
             let open = |q: &&mut Question| q.id == qid && !(answer.is_none() && q.answered_by.as_deref() == Some("owner"));
             if let Some(q) = e.questions.iter_mut().rfind(open) {
-                // An ID number the owner gave is for this call only: the
-                // record (and the result and notification read from it) keeps it masked.
-                // A card or a code is not stored at all.
-                q.answer = answer.as_deref().map(|a| if blocked_reply.is_some() { "•••".to_string() } else { mask_id_numbers(a) });
+                q.answer = kept;
                 q.answered_by = Some(by.to_string());
                 q.callback_needed = used_notification && matches!(by, "absent" | "timeout") && !leaving;
             }
@@ -7213,6 +7314,10 @@ const LATE_GRACE: Duration = Duration::from_secs(8);
 /// The result's instructions when the owner answered after the other side had left.
 const LATE_ANSWER_RESULT: &str = "\nThe owner answered the last question only after the other side had ended the call: the other side has not heard that answer, and the AI's words that it still had to be confirmed came before it. When the answer is a yes and the other side had said that it is booked, ordered or put down: that stands and the owner agrees to it, so answer done, with their words that say so in confirmed, and leave nothing to confirm. When it is a yes and they had not said so: answer need_owner, and say that the owner agrees and has to tell them. When it is a no: answer need_owner when they had put it down, and say plainly that the owner does not want it and has to call them to cancel it; answer not_done when they had not.";
 
+/// The result's instructions when the owner gave an address or a date of birth for the
+/// call: it may have been said on it in other words than theirs.
+const GIVEN_RESULT: &str = "\nA mark in 〔 〕 stands for an address or a date of birth the owner gave for this call alone. Never write one out in any text of your answer, whole or in part, in any language or spelling, also where the call says it in letters or numbers of its own: write that it was given, or the mark.";
+
 /// The result of a call on a universal brief (plan of 2026-12-21 §4.4,
 /// §10.5): one request with the whole brief and the call, checked by the
 /// program ([universal::parse_and_verify_outcome]); an answer that does not
@@ -7239,6 +7344,9 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
         system.push_str(LATE_ANSWER_RESULT);
     }
     let user = universal::result_input(b, dialogue, &e.owner_instructions, &answers);
+    if private_facts::has_mark(&user) {
+        system.push_str(GIVEN_RESULT);
+    }
     let owner_answered: Vec<String> = answers.iter().filter_map(|(q, a)| a.as_ref().map(|a| format!("{q}\n{a}"))).collect();
     let owner_said: Vec<String> = answers.into_iter().filter_map(|(_, a)| a).chain(e.owner_instructions.iter().cloned()).collect();
     let label = |o: &str| match o {
@@ -7537,6 +7645,9 @@ pub async fn after_call(
     ) else {
         if store.get(id).is_some() {
             info!(errand = id, "errand: the end of an earlier try, nothing more to do");
+        } else {
+            // Removed on its call: its words are saved, masked ([`for_record`]).
+            store.let_go(id);
         }
         return;
     };
@@ -7553,9 +7664,9 @@ pub async fn after_call(
         return;
     }
     // What the models read of the call has only the marks.
-    let dialogue = private_facts::cover(dialogue, &e.private);
+    let dialogue = private_facts::cover_kept(dialogue, &e.private);
     let dialogue = dialogue.as_str();
-    let call_summary = private_facts::cover(call_summary, &e.private);
+    let call_summary = private_facts::cover_kept(call_summary, &e.private);
     let call_summary = call_summary.as_str();
     if answered && store.cause(id).is_none() {
         store.keep_over(id, record_id, dialogue, call_summary);
@@ -7605,12 +7716,20 @@ pub async fn after_call(
         None => {
             read_with = store.late_answer(id);
             let (mut r, mut effects) = read_result(cb, store, &e, dialogue, call_summary, read_with.is_some()).await;
+            keep_effects(store, id, &effects);
             // The owner answered while it was being written.
             let now = store.late_answer(id);
             if now != read_with {
                 read_with = now;
                 e = store.get(id).unwrap_or(e);
-                (r, effects) = read_result(cb, store, &e, dialogue, call_summary, true).await;
+                let (again, fx) = read_result(cb, store, &e, dialogue, call_summary, true).await;
+                if unread(&again) {
+                    // The result there was stands, with what they answered.
+                    r = with_late_answer(if unread(&r) { again } else { r }, &e, now);
+                } else {
+                    (r, effects) = (again, fx);
+                    keep_effects(store, id, &effects);
+                }
             }
             let redial_ok = effects.redial_ok;
             if r.outcome == "voicemail" {
@@ -7702,9 +7821,32 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
         voicemail_kept(&mut r, dialogue, &effects);
     }
     cover_outcome(&mut r, &private);
-    keep_effects(store, id, &effects);
     drop_no_questions(store, id, &effects.no_question);
     (r, effects)
+}
+
+/// No model could read the call.
+fn unread(r: &Outcome) -> bool {
+    r.reason_code == universal::MODEL_UNREADABLE
+}
+
+/// The result `r` with what the owner answered after it was written, where the call
+/// could not be read again with it: nothing it says is lost, and what they were asked
+/// is open no more. `declined`: their answer was a no, so nothing is settled by it.
+fn with_late_answer(mut r: Outcome, e: &Errand, declined: Option<bool>) -> Outcome {
+    let Some(q) = e.questions.iter().rfind(|q| q.answered_by.as_deref() == Some("owner")) else { return r };
+    let answer = q.answer.as_deref().unwrap_or_default();
+    let line = private_facts::cover(&format!("{} → {}", one_line(&q.text, 200), one_line(answer, SAY_MAX_CHARS)), &e.private);
+    if !r.details.contains(&line) {
+        r.details = if r.details.trim().is_empty() { line } else { format!("{}\n{line}", r.details.trim_end()) };
+    }
+    r.unanswered_by_owner.retain(|u| !same_question(u, &q.text));
+    if declined == Some(true) && matches!(r.outcome.as_str(), "done" | "partial" | "fallback") {
+        r.outcome = "need_owner".into();
+        r.reason_code = "missing_evidence".into();
+        r.event = None;
+    }
+    r
 }
 
 /// Find an errand by its id or the record of any attempt.
@@ -7727,7 +7869,7 @@ pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, errand
     if e.legacy_private_records.iter().any(|id| id == record_id) {
         return None;
     }
-    let text = private_facts::cover(text, &e.private);
+    let text = private_facts::cover_kept(text, &e.private);
     Some(match e.brief {
         Some(b) => crate::preflight::redact_for_model(&b.scrub(&text)),
         None => text,
@@ -7737,10 +7879,7 @@ pub fn for_models(store: &ErrandStore, id: Option<&str>, record_id: &str, errand
 /// Errand `id`'s call as its record keeps it: the words, without what the owner
 /// gave for that call alone.
 pub fn for_record(store: &ErrandStore, id: Option<&str>, text: &str) -> String {
-    match id.and_then(|id| store.get(id)) {
-        Some(e) => private_facts::cover(text, &e.private),
-        None => text.to_string(),
-    }
+    private_facts::cover_kept(text, &id.map(|id| store.given_for(id)).unwrap_or_default())
 }
 
 /// Call record `record_id` was an errand's call: the record says so
@@ -8387,6 +8526,7 @@ async fn notify(cb: &CallbackCtx<'_>, e: &Errand) {
     #[cfg(test)]
     tests::NOTICES.lock().unwrap_or_else(|p| p.into_inner()).push(e.id.clone());
     let lang = locale::notify_lang();
+    let e = &shown(e);
     let local_body = local_notice_body(lang, e);
     let body = notice_body(lang, e, cb.settings);
     let ok = crate::notify::notify_ai_errand(
@@ -8409,6 +8549,7 @@ fn notify_in_background(env: &Env<'_>, e: &Errand) {
     #[cfg(test)]
     tests::NOTICES.lock().unwrap_or_else(|p| p.into_inner()).push(e.id.clone());
     let lang = locale::notify_lang();
+    let e = &shown(e);
     let local_body = local_notice_body(lang, e);
     let body = notice_body(lang, e, env.settings);
     let headline = notice_headline(lang, e);
@@ -9373,6 +9514,8 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     if e.status != ON_CALL {
         return Err("not_on_call");
     }
+    // Before the AI hears it: the first record or log line with it has a mark already.
+    let kept = keep_said(store, id, &text, question_id);
     let mut all = store.live();
     let l = all.get_mut(id).filter(|l| !l.cancel).ok_or("not_on_call")?;
     if let Some(qid) = question_id {
@@ -9394,10 +9537,31 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     // The list lock is taken before the live lock elsewhere.
     store.update(id, |e| {
         if e.owner_instructions.len() < 32 {
-            e.owner_instructions.push(text.clone());
+            e.owner_instructions.push(kept);
         }
     });
     Ok(())
+}
+
+/// What the owner says on errand `id`'s call, as it is kept ([`Errand::keep_apart`]):
+/// the answer to question `qid`, or to what is open or was asked last.
+fn keep_said(store: &ErrandStore, id: &str, text: &str, qid: Option<&str>) -> String {
+    let open = |q: &&Question| match qid {
+        Some(qid) => q.id == qid,
+        None => q.answered_by.is_none(),
+    };
+    let asked = store.get(id).and_then(|e| e.questions.into_iter().rfind(|q| open(&q))).unwrap_or_default();
+    // With no question of the AI's: a date of birth or a number they have just asked for.
+    let question = if asked.text.is_empty() { store.last_said(id) } else { asked.text.clone() };
+    let mut kept = None;
+    store.update(id, |e| {
+        if reply_blocked(text, &question).is_some() {
+            return;
+        }
+        // Their own words may be about anything: an address in them is one only by itself.
+        kept = Some(if asked.text.is_empty() { e.keep_apart(text, &private_facts::without_address(&question), &[]) } else { e.keep_apart(text, &question, &asked.options) });
+    });
+    kept.map_or_else(|| "•••".to_string(), |k| mask_id_numbers(&k))
 }
 
 /// The choices of question `qid` of errand `id` when the other side left before
@@ -9413,15 +9577,18 @@ fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'stat
     if e.status == CANCELLED {
         return Err("question_closed");
     }
-    let (asked, offer) = {
+    let (asked, offer, blocked, kept, private) = {
         let mut all = store.live();
         let l = all.get_mut(&e.id).ok_or("question_closed")?;
         let asked = l.late.take().ok_or("question_closed")?;
-        l.line("owner", text);
+        let blocked = reply_blocked(text, &asked.text).is_some();
+        // Its call is over: an address in it has no use any more.
+        let mut masker = private_facts::Masker { facts: e.private.clone() };
+        let kept = if blocked { "•••".to_string() } else { mask_id_numbers(&masker.answer(text, &asked.text, &asked.options)) };
+        l.line("owner", &kept);
         let offer = l.offer.clone().filter(|(qid, _, _)| *qid == asked.id);
-        (asked, offer)
+        (asked, offer, blocked, kept, masker.facts)
     };
-    let blocked = reply_blocked(text, &asked.text).is_some();
     let lang = locale::notify_lang();
     let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
     let reply = offer.as_ref().filter(|_| !blocked).map(|(_, q, p)| universal::owner_reply_at(q, &json!({"answer": text}), p.at(), same));
@@ -9430,11 +9597,15 @@ fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'stat
     let declined = matches!(reply, Some(universal::OwnerReply::Declined | universal::OwnerReply::Refused(_))) || crate::agreed::says_no_outright(text) || universal::declines_offer(text, lang);
     let saved = store.update(&e.id, |e| {
         if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == asked.id) {
-            // Its call is over: an address in it has no use any more.
-            q.answer = Some(if blocked { "•••".to_string() } else { private_facts::mask(&mask_id_numbers(text)) });
+            q.answer = Some(kept);
             q.answered_by = Some("owner".to_string());
             q.still_open = false;
             q.callback_needed = false;
+        }
+        // Until its result is out: then it goes with the rest ([`seal`]).
+        if !e.is_final() {
+            e.private = private;
+            crate::log_text::keep_out(&e.id, &e.private);
         }
         let attempt = e.attempts;
         if let Some((b, (_, _, p))) = e.brief.as_mut().zip(offer.as_ref()).filter(|_| approved) {
@@ -9476,7 +9647,14 @@ async fn late_results(env: &Env<'_>) {
         let Some(over) = env.store.live().get(&id).and_then(|l| l.over.clone()) else { continue };
         let Some(e) = env.store.get(&id).filter(|e| e.status == DONE && e.record_id == over.record_id) else { continue };
         let cb = env.cb();
-        let (r, _) = read_result(&cb, env.store, &e, &over.dialogue, &over.call_summary, true).await;
+        let (mut r, fx) = read_result(&cb, env.store, &e, &over.dialogue, &over.call_summary, true).await;
+        if unread(&r) {
+            // Out of quota, say: what was read before stands, with their answer.
+            let was = e.result.clone().filter(|was| !unread(was)).unwrap_or(r);
+            r = with_late_answer(was, &e, env.store.late_answer(&id));
+        } else {
+            keep_effects(env.store, &id, &fx);
+        }
         let on = |x: &Errand| x.status == DONE && x.record_id == over.record_id;
         let Some(e) = env.store.update_if(&id, on, |x| x.result = Some(r)) else { continue };
         env.store.persist().await;
@@ -9510,6 +9688,8 @@ pub async fn sweep(env: &Env<'_>) {
     if sealed {
         env.store.persist().await;
     }
+    let left: Vec<String> = env.store.removed.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|(_, (since, _))| since.elapsed() >= PRIVATE_LEFT).map(|(id, _)| id.clone()).collect();
+    left.iter().for_each(|id| env.store.let_go(id));
     for e in env.store.all().into_iter().filter(|e| e.status == QUEUED && !e.queued_at.is_empty()) {
         let behind = appointments::errand_call_known(&e.id);
         // A scheduled errand waits for its phone as long as grab mode's window.
@@ -9855,10 +10035,9 @@ fn errand_answer(r: Result<Errand, &'static str>) -> Response {
 }
 
 fn errand_json(e: &Errand) -> Value {
-    let mut value = serde_json::to_value(e).unwrap_or(Value::Null);
+    let mut value = serde_json::to_value(shown(e)).unwrap_or(Value::Null);
     if let Some(fields) = value.as_object_mut() {
         fields.remove("legacy_private_records");
-        fields.remove("private");
     }
     value
 }

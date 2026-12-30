@@ -15,13 +15,18 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::locale::Lang;
-use crate::preflight::{date_body_len, date_head_len, key_hits, skip_connectors};
+use crate::preflight::{id_numbers, key_hits};
+
+mod births;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Address,
     Birth,
+    /// The number of a document. It has no mark: it is given on the call itself
+    /// and never written down.
+    Id,
 }
 
 /// One value for this errand's call alone.
@@ -85,12 +90,19 @@ fn label(kind: Kind, code: &str) -> &'static str {
     match kind {
         Kind::Address => row.1,
         Kind::Birth => row.2,
+        Kind::Id => HIDDEN,
     }
 }
+
+/// What stands where the number of a document was.
+const HIDDEN: &str = "****";
 
 /// The mark of the `n`th (from 0) value of its kind.
 fn mark(kind: Kind, n: usize, code: &str) -> String {
     let label = label(kind, code);
+    if kind == Kind::Id {
+        return label.to_string();
+    }
     if n == 0 { format!("{OPEN}{label}{CLOSE}") } else { format!("{OPEN}{label} {}{CLOSE}", n + 1) }
 }
 
@@ -143,6 +155,39 @@ impl Masker {
         self.mark_for(Kind::Address, value, lang)
     }
 
+    /// `text`, what the owner says on the call: the answer to `question`, or their
+    /// own words where that is empty. `options` are the AI's own words, and one of
+    /// them is no address.
+    pub fn answer(&mut self, text: &str, question: &str, options: &[String]) -> String {
+        for value in id_numbers::given(text, question) {
+            if !self.facts.iter().any(|f| f.kind == Kind::Id && fold(&f.value) == fold(&value)) {
+                self.facts.push(Fact { kind: Kind::Id, value });
+            }
+        }
+        let ids: Vec<Fact> = self.facts.iter().filter(|f| f.kind == Kind::Id).cloned().collect();
+        let text = cover(text, &ids);
+        let picked = options.iter().any(|o| o.trim() == text.trim());
+        let mut found: Vec<(Range<usize>, Kind, &'static str)> = find(&text).into_iter().map(|f| (f.range, f.kind, f.lang)).collect();
+        let lang = writing_of(&text);
+        if births::asked(question) && !found.iter().any(|f| f.1 == Kind::Birth) {
+            let days = births::answered(&text).into_iter().filter(|r| found.iter().all(|f| r.end <= f.0.start || f.0.end <= r.start)).collect::<Vec<_>>();
+            found.extend(days.into_iter().map(|r| (r, Kind::Birth, lang)));
+        }
+        if !picked && asks_address(question) {
+            whole_addresses(&text, &mut found, lang);
+        }
+        found.sort_by_key(|f| f.0.start);
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, kind, lang) in found {
+            out.push_str(&text[at..range.start]);
+            out.push_str(&self.mark_for(kind, &text[range.clone()], lang));
+            at = range.end;
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+
     fn mark_for(&mut self, kind: Kind, value: &str, lang: &str) -> String {
         let value = value.trim();
         let same = |f: &Fact| fold(&f.value) == fold(value);
@@ -160,6 +205,132 @@ impl Masker {
 /// `text` with its addresses and dates of birth marked.
 pub fn mask(text: &str) -> String {
     Masker::default().mask(text)
+}
+
+/// [`cover`], and what the call says in other words than the owner gave it (the
+/// address in Latin letters, "Xingfu Road number 100"): for a text that is kept of
+/// a call that was given such a value.
+pub fn cover_kept(text: &str, facts: &[Fact]) -> String {
+    let has = |kind: Kind| facts.iter().any(|f| f.kind == kind && !f.value.is_empty());
+    let kinds = [Kind::Address, Kind::Birth].map(|k| (k, has(k)));
+    if !has(Kind::Id) && kinds.iter().all(|k| !k.1) {
+        return text.to_string();
+    }
+    let again = |line: &str| {
+        let mut out = String::with_capacity(line.len());
+        let mut at = 0;
+        for f in find(line).into_iter().filter(|f| kinds.contains(&(f.kind, true))) {
+            out.push_str(&line[at..f.range.start]);
+            out.push_str(&mark(f.kind, 0, f.lang));
+            at = f.range.end;
+        }
+        out.push_str(&line[at..]);
+        out
+    };
+    cover(text, facts).split('\n').map(again).collect::<Vec<_>>().join("\n")
+}
+
+/// `text` with the values in the place of their marks: for the AI on the call.
+pub fn opened(text: &str, facts: &[Fact]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (range, kind, n) in marks_in(text) {
+        if let Some(f) = facts.iter().filter(|f| f.kind == kind).nth(n).filter(|f| !f.value.is_empty()) {
+            out.push_str(&text[at..range.start]);
+            out.push_str(&f.value);
+            at = range.end;
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+// ---------------------------------------------------------------- the owner's answer
+
+/// Asks where to, with no word for "address".
+const ASKS_WHERE: &[&str] = &[
+    "送到哪", "送去哪", "寄到哪", "寄去哪", "住哪", "住在哪", "送边", "送邊", "どこに届け", "どこへ届け", "どちらに届け", "お届け先", "届け先", "配達先", "어디로 배달", "어디로 보내", "배송지", "배달지",
+    "where should we deliver", "where do we deliver", "where to deliver", "deliver it to", "deliver to?", "where do you live", "where should it be sent", "where should i send", "dónde lo entreg", "dónde entreg", "a dónde", "dónde vive", "où livrer", "où faut-il livrer", "où habit", "wohin liefern", "wohin soll", "wohin geliefert", "wo wohn",
+    "onde entreg", "onde mora", "dove consegn", "dove abit", "waar moet het", "waar bezorg", "dokąd dostarcz", "gdzie dostarcz", "куда доставить", "куда привезти", "куди доставити", "куди привезти", "nereye", "giao đến đâu", "giao ở đâu", "giao tới đâu", "ส่งที่ไหน", "ส่งไปที่ไหน", "أين نوصل", "إلى أين", "kirim ke mana", "hantar ke mana", "diantar ke mana", "कहाँ भेज", "कहाँ पहुँचा", "לאן",
+];
+/// An address of another sort.
+const NO_PLACE: &[&str] = &["email", "e-mail", "mail", "電子郵件", "电子邮件", "電郵", "电邮", "郵箱", "邮箱", "信箱", "メール", "이메일", "메일", "correo", "courriel", "эл. адрес", "электронн", "website", "網址", "网址", "อีเมล", "بريد", "ईमेल"];
+
+/// `question` where it does not ask for an address, else nothing.
+pub fn without_address(question: &str) -> String {
+    if asks_address(question) { String::new() } else { question.to_string() }
+}
+
+/// A mark stands somewhere in `text`.
+pub fn has_mark(text: &str) -> bool {
+    !marks_in(text).is_empty()
+}
+
+fn asks_address(question: &str) -> bool {
+    let low = lower_same_len(question);
+    let any = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    !any(NO_PLACE) && (any(ASKS_WHERE) || ADDRESS_KEYS.iter().any(|(k, _)| low.contains(k)))
+}
+
+const THANKS: &[&str] = &["謝謝", "谢谢", "感謝", "感谢", "麻煩你", "麻烦你", "拜託", "拜托", "ありがとう", "お願いします", "よろしく", "감사", "고마", "부탁", "thank", "please", "cheers", "gracias", "por favor", "merci", "s'il vous", "danke", "vielen dank", "bitte", "obrigad", "grazie", "per favore", "bedankt", "dank je", "dziękuj", "спасибо", "пожалуйста", "дякую", "teşekkür", "cảm ơn", "terima kasih", "tolong", "ขอบคุณ", "شكرا", "धन्यवाद", "תודה"];
+
+/// A part of the answer that says something else than where: a yes or a no, a
+/// time, a price, a telephone number.
+fn says_else(part: &str) -> bool {
+    use crate::agreed::{reply_to_offer, says_no_outright, OfferReply};
+    let digits = part.chars().filter(|c| c.is_numeric()).count();
+    let agrees = |lang| reply_to_offer(part, None, lang) == OfferReply::Yes;
+    let plain = digits == 0 && (says_no_outright(part) || agrees(None) || agrees(Some(crate::locale::notify_lang())));
+    let low = lower_same_len(part);
+    let thanks = digits == 0 && THANKS.iter().any(|w| low.trim_start().starts_with(w));
+    plain || thanks || digits >= 8 || part.contains(['?', '？', '؟', '*']) || tells_time(part) || !super::universal::money_mentions(part).is_empty()
+}
+
+/// Makes the answer to the question for an address one whole: from the street in
+/// it on, or all of it where none is found.
+fn whole_addresses(text: &str, found: &mut Vec<(Range<usize>, Kind, &'static str)>, lang: &'static str) {
+    let mut parts: Vec<Range<usize>> = Vec::new();
+    let mut from = 0;
+    for (i, c) in text.char_indices().chain([(text.len(), '\n')]) {
+        // "Ring twice. Before 5 pm.", and not the dot of "St. Paul".
+        let stop = c == '.' && text[i + 1..].chars().next().is_none_or(char::is_whitespace) && text[from..i].chars().rev().take_while(|c| c.is_alphabetic()).count() >= 4;
+        if stop || matches!(c, ',' | '，' | '、' | '。' | ';' | '；' | '\n' | '！' | '!') {
+            let part = &text[from..i];
+            if part.chars().any(char::is_alphanumeric) {
+                parts.push(from + part.len() - part.trim_start().len()..from + part.trim_end().len());
+            }
+            from = (i + c.len_utf8()).min(text.len());
+        }
+    }
+    let taken: Vec<Range<usize>> = found.iter().filter(|f| f.1 != Kind::Address).map(|f| f.0.clone()).collect();
+    let free = |r: &Range<usize>| taken.iter().all(|t| r.end <= t.start || t.end <= r.start) && !says_else(&text[r.clone()]);
+    let mut streets: Vec<usize> = (0..found.len()).filter(|i| found[*i].1 == Kind::Address).collect();
+    streets.sort_by_key(|i| found[*i].0.start);
+    for (n, s) in streets.iter().enumerate() {
+        let mut end = found[*s].0.end;
+        let until = streets.get(n + 1).map_or(text.len(), |next| found[*next].0.start);
+        let street = end;
+        for p in parts.iter().filter(|p| p.end > street && p.start < until) {
+            let rest = p.start.max(end)..p.end.min(until);
+            if !free(&rest) {
+                break;
+            }
+            if text[rest.clone()].chars().any(char::is_alphanumeric) {
+                end = rest.end;
+            }
+        }
+        found[*s].0.end = end;
+    }
+    if streets.is_empty() {
+        let mut run: Option<Range<usize>> = None;
+        for p in parts.iter().cloned().chain([text.len()..text.len()]) {
+            if p.start < p.end && free(&p) {
+                run = Some(run.map_or(p.clone(), |r| r.start..p.end));
+            } else if let Some(r) = run.take().filter(|r| text[r.clone()].chars().count() >= 2) {
+                found.push((r, Kind::Address, lang));
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- for the call
@@ -262,7 +433,7 @@ fn wrong_in(theirs: &str, reply: &str, before: &str, own: &str) -> bool {
     }
     t.iter().enumerate().any(|(i, x)| match street_word(&x.low) {
         Some((Place::NameAfter, _)) => t.get(i + 1).is_some_and(|n| n.cap),
-        Some((Place::NameBefore | Place::NameThenNumber, _)) => i > 0 && t[i - 1].cap,
+        Some((Place::NameBefore | Place::NameThenNumber, _)) => i > 0 && t[i - 1].cap && !EVERYDAY.contains(&x.low.as_str()),
         None => x.cap && has_suffix(&x.low).is_some(),
     })
 }
@@ -329,12 +500,14 @@ fn cover_line(line: &str, facts: &[Fact]) -> String {
     let chars: Vec<char> = line.chars().collect();
     let said = folded(&chars);
     let mut hits: Vec<(usize, usize, Kind, usize)> = Vec::new();
-    for kind in [Kind::Address, Kind::Birth] {
+    for kind in [Kind::Address, Kind::Birth, Kind::Id] {
         for (n, f) in facts.iter().filter(|f| f.kind == kind).enumerate() {
             let own: Vec<char> = folded(&f.value.chars().collect::<Vec<_>>()).into_iter().map(|(c, _, _)| c).collect();
             let found = match kind {
-                Kind::Address => address_said(&chars, &said, &own),
-                Kind::Birth => birth_said(&chars, &said, &own),
+                // An answer with no street or number in it is told by more than one word of it.
+                Kind::Address => address_said(&chars, &said, &own, !f.value.chars().any(char::is_numeric) && find(&f.value).is_empty()),
+                Kind::Birth => births::said(line, &f.value).into_iter().map(|r| (line[..r.start].chars().count(), line[..r.end].chars().count())).collect(),
+                Kind::Id => said_exactly(&said, &own),
             };
             hits.extend(found.into_iter().map(|(a, b)| (a, b, kind, n)));
         }
@@ -365,7 +538,7 @@ fn cover_line(line: &str, facts: &[Fact]) -> String {
 type Folded = Vec<(char, usize, usize)>;
 
 /// Where `said` has a stretch of the address `own`.
-fn address_said(chars: &[char], said: &Folded, own: &[char]) -> Vec<(usize, usize)> {
+fn address_said(chars: &[char], said: &Folded, own: &[char], loose: bool) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < said.len() {
@@ -379,8 +552,8 @@ fn address_said(chars: &[char], said: &Folded, own: &[char]) -> Vec<(usize, usiz
         while len > 0 && hit.is_none() {
             let part = &said[i..i + len];
             let (a, b) = (part[0].1, part[len - 1].2);
-            if tells_address(chars, part, a, b) {
-                hit = Some((a, b));
+            if tells_address(chars, part, a, b, loose) {
+                hit = Some((a, with_the_rest(chars, a, b)));
             } else {
                 len -= 1;
             }
@@ -389,6 +562,9 @@ fn address_said(chars: &[char], said: &Folded, own: &[char]) -> Vec<(usize, usiz
             Some(h) => {
                 out.push(h);
                 i += len;
+                while said.get(i).is_some_and(|x| x.1 < h.1) {
+                    i += 1;
+                }
             }
             None => i += 1,
         }
@@ -396,9 +572,41 @@ fn address_said(chars: &[char], said: &Folded, own: &[char]) -> Vec<(usize, usiz
     out
 }
 
+/// Where what follows a stretch of the address at `a..b` ends, when it goes on in
+/// other words than the owner's: "12 Elm" + "Street, apartment 3".
+fn with_the_rest(chars: &[char], a: usize, b: usize) -> usize {
+    if chars[a..b].iter().any(|c| is_han(*c) || is_kana(*c) || is_hangul(*c)) {
+        return b;
+    }
+    let (mut end, mut unit) = (b, false);
+    loop {
+        let mut i = end;
+        while chars.get(i).is_some_and(|c| matches!(c, ' ' | ',' | '.')) {
+            i += 1;
+        }
+        let word: String = chars[i.min(chars.len())..].iter().take_while(|c| c.is_alphanumeric()).collect();
+        let (low, len) = (word.to_lowercase(), word.chars().count());
+        let number = unit && len <= 5 && word.starts_with(|c: char| c.is_numeric());
+        let named = len > 1 && (street_word(&low).is_some() && !EVERYDAY.contains(&low.as_str()) || UNITS.contains(&low.as_str()));
+        if i == end || !(number || named) {
+            return end;
+        }
+        unit = named;
+        end = i + len;
+    }
+}
+
+/// Where `said` has the number `own`, spaces and marks aside.
+fn said_exactly(said: &Folded, own: &[char]) -> Vec<(usize, usize)> {
+    if own.len() < 5 {
+        return Vec::new();
+    }
+    said.windows(own.len()).filter(|w| w.iter().map(|x| x.0).eq(own.iter().copied())).map(|w| (w[0].1, w[w.len() - 1].2)).collect()
+}
+
 /// A stretch that says where: enough of the characters, or whole words with one
 /// that is no plain "street" or "floor" among them.
-fn tells_address(chars: &[char], part: &[(char, usize, usize)], a: usize, b: usize) -> bool {
+fn tells_address(chars: &[char], part: &[(char, usize, usize)], a: usize, b: usize, loose: bool) -> bool {
     let no_spaces = |c: char| is_han(c) || is_kana(c) || is_hangul(c) || ('\u{0E00}'..='\u{0EFF}').contains(&c);
     if part.iter().any(|(c, _, _)| no_spaces(*c)) {
         let last = part[part.len() - 1].0;
@@ -410,33 +618,7 @@ fn tells_address(chars: &[char], part: &[(char, usize, usize)], a: usize, b: usi
     }
     let words: Vec<String> = chars[a..b].iter().collect::<String>().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
     let telling = words.iter().filter(|w| w.chars().any(char::is_alphabetic) && street_word(w).is_none() && !UNITS.contains(&w.as_str()) && !PARTICLES.contains(&w.as_str())).map(|w| w.chars().count()).max().unwrap_or(0);
-    telling >= 5 || (telling >= 3 && words.len() >= 2)
-}
-
-/// Where `said` has the year of birth `own` gives, with the day beside it.
-fn birth_said(chars: &[char], said: &Folded, own: &[char]) -> Vec<(usize, usize)> {
-    let digits: String = own.iter().collect();
-    let year = (0..digits.len().saturating_sub(3)).filter_map(|i| digits.get(i..i + 4)).find(|y| y.parse::<u32>().is_ok_and(|y| (1900..2100).contains(&y)));
-    let Some(year) = year.map(|y| y.chars().collect::<Vec<_>>()) else { return Vec::new() };
-    let dated = |c: char| c.is_numeric() || matches!(c, '年' | '月' | '日' | '號' | '号' | '년' | '월' | '일' | '-' | '/' | '.' | ' ' | '一'..='十') && !(is_han(c) && !"年月日號号一二三四五六七八九十".contains(c));
-    let mut out = Vec::new();
-    for w in said.windows(4).filter(|w| w.iter().map(|x| x.0).eq(year.iter().copied())) {
-        let (mut a, mut b) = (w[0].1, w[3].2);
-        while a > 0 && dated(chars[a - 1]) {
-            a -= 1;
-        }
-        while b < chars.len() && dated(chars[b]) {
-            b += 1;
-        }
-        while a < b && matches!(chars[a], ' ' | '.' | '-' | '/') {
-            a += 1;
-        }
-        while b > a && matches!(chars[b - 1], ' ' | '.' | '-' | '/') {
-            b -= 1;
-        }
-        out.push((a, b));
-    }
-    out
+    (telling >= 5 && !(loose && words.len() < 2)) || (telling >= 3 && words.len() >= 2)
 }
 
 /// The letters and digits of `chars` as they compare, each with the characters it
@@ -528,7 +710,7 @@ fn find(text: &str) -> Vec<Found> {
             }
         }
     };
-    add(Kind::Birth, births(text), &mut out);
+    add(Kind::Birth, births::births(text), &mut out);
     let words = toks(text);
     add(Kind::Address, han_addresses(text), &mut out);
     add(Kind::Address, korean_addresses(text, &words), &mut out);
@@ -536,44 +718,6 @@ fn find(text: &str) -> Vec<Found> {
     let streets: Vec<Range<usize>> = out.iter().filter(|f| f.kind == Kind::Address).map(|f| f.range.clone()).collect();
     add(Kind::Address, keyed_addresses(text, &words, &streets), &mut out);
     out.sort_by_key(|f| f.range.start);
-    out
-}
-
-const BIRTH_KEYS: &[&str] = &[
-    "生日", "出生日期", "出生", "生年月日", "誕生日", "생일", "생년월일", "출생", "birthday", "date of birth", "birth date", "dob", "born on", "born",
-    "fecha de nacimiento", "nacido el", "nacida el", "date de naissance", "né le", "née le", "geburtstag", "geburtsdatum", "geboren am", "geboren", "data de nascimento", "nascido em", "nascida em",
-    "data di nascita", "nato il", "nata il", "geboortedatum", "data urodzenia", "urodzony", "urodzona", "дата рождения", "дату рождения", "родился", "родилась", "дата народження", "doğum tarihi", "doğum tarihim",
-    "ngày sinh", "sinh ngày", "tanggal lahir", "tarikh lahir", "วันเกิด", "تاريخ الميلاد", "تاريخ ميلاد", "تاریخ تولد", "תאריך לידה", "जन्मतिथि", "जन्म तिथि", "जन्म तारीख", "জন্ম তারিখ", "födelsedatum", "fødselsdato", "syntymäaika",
-];
-
-/// A date beside a word for birth; a birthday dinner's date is none.
-fn births(text: &str) -> Vec<(Range<usize>, &'static str)> {
-    let lang = writing_of(text);
-    let mut out = Vec::new();
-    for (at, end) in key_hits(text, BIRTH_KEYS) {
-        let from = end + skip_connectors(&text[end..]);
-        let len = date_body_len(&text[from..]);
-        if len > 0 {
-            out.push((from..from + text[from..from + len].trim_end().len(), lang));
-            continue;
-        }
-        let head = date_head_len(&text[..at]);
-        if head > 0 {
-            out.push((at - head..text[..at].trim_end().len(), lang));
-            continue;
-        }
-        // "1. Mai 1990", "15 de marzo de 1990": up to the year, in any language.
-        let rest: String = text[from..].chars().take(40).take_while(|c| !matches!(c, ',' | '，' | '。' | '\n' | ';')).collect();
-        let near = rest.chars().take(8).any(|c| c.is_ascii_digit());
-        let year = rest.char_indices().filter(|(i, c)| c.is_ascii_digit() && !rest[..*i].ends_with(|p: char| p.is_ascii_digit())).find_map(|(i, _)| {
-            let run: String = rest[i..].chars().take_while(char::is_ascii_digit).collect();
-            let this_year = chrono::Datelike::year(&chrono::Local::now());
-            (run.len() == 4 && run.parse::<i32>().is_ok_and(|y| (1900..this_year).contains(&y))).then_some(i + 4)
-        });
-        if let Some(to) = year.filter(|_| near) {
-            out.push((from..from + to, lang));
-        }
-    }
     out
 }
 
@@ -613,7 +757,7 @@ enum Gap {
 
 /// What stands between word `i` and the next.
 fn gap(text: &str, t: &[Tok<'_>], i: usize) -> Gap {
-    const SHORT: &[&str] = &["ul", "jl", "jln", "str", "st", "no", "nr", "n", "av", "avda", "ave", "rd", "bd", "bul", "blvd", "cad", "sk", "sok", "кв", "д", "ул", "вул", "буд", "пр", "пер", "бул", "apt", "apto", "app", "int", "m", "lok"];
+    const SHORT: &[&str] = &["ul", "jl", "jln", "str", "st", "no", "nr", "n", "av", "avda", "ave", "rd", "bd", "bul", "blvd", "cad", "sk", "sok", "кв", "д", "ул", "вул", "буд", "пр", "пер", "бул", "apt", "apto", "app", "int", "m", "lok", "ln", "dr", "ct", "hwy", "sq", "pkwy"];
     let Some(next) = t.get(i + 1) else { return Gap::Stop };
     let between = text[t[i].range.end..next.range.start].trim();
     match between {
@@ -689,7 +833,7 @@ enum Place {
 fn street_word(low: &str) -> Option<(Place, &'static str)> {
     use Place::*;
     const WORDS: &[(Place, &str, &[&str])] = &[
-        (NameBefore, "en", &["street", "road", "avenue", "ave", "rd", "lane", "boulevard", "blvd", "drive", "court", "terrace", "crescent", "highway"]),
+        (NameBefore, "en", &["street", "road", "avenue", "ave", "rd", "lane", "boulevard", "blvd", "drive", "court", "terrace", "crescent", "highway", "st", "dr", "ln", "ct", "way", "close", "parkway", "pkwy", "hwy", "square", "sq", "grove", "gardens", "mews", "circle", "trail"]),
         (NameAfter, "fr", &["rue", "chemin", "allée", "impasse", "quai", "route", "place"]),
         (NameAfter, "es", &["calle", "avenida", "avda", "carrera", "paseo", "plaza", "carretera", "colonia", "carrer"]),
         (NameAfter, "pt", &["rua", "travessa", "praça", "largo", "estrada", "alameda", "rúa"]),
@@ -717,7 +861,7 @@ fn street_word(low: &str) -> Option<(Place, &'static str)> {
 }
 
 /// Street words that are everyday words too: only with a name in capitals after them.
-const EVERYDAY: &[&str] = &["via", "place", "plaza", "route", "largo", "gang", "corso", "plac", "phố", "drive", "court", "طريق"];
+const EVERYDAY: &[&str] = &["via", "place", "plaza", "route", "largo", "gang", "corso", "plac", "phố", "drive", "court", "way", "close", "square", "sq", "grove", "gardens", "circle", "trail", "طريق"];
 
 /// "Lindenweg", "Kerkstraat", "Storgatan": the language of a street written as one word.
 fn has_suffix(low: &str) -> Option<&'static str> {
@@ -738,7 +882,7 @@ fn has_suffix(low: &str) -> Option<&'static str> {
 
 /// What an address goes on with: a flat, a floor, a door, the name on the bell.
 const UNITS: &[&str] = &[
-    "apartment", "apt", "flat", "floor", "unit", "suite", "room", "building", "bldg", "piso", "puerta", "depto", "departamento", "apartamento", "apto", "andar", "bloco", "bloque", "escalera", "interno", "int", "citofono", "scala", "piano", "palazzina",
+    "apartment", "apt", "ste", "flat", "floor", "unit", "suite", "room", "building", "bldg", "piso", "puerta", "depto", "departamento", "apartamento", "apto", "andar", "bloco", "bloque", "escalera", "interno", "int", "citofono", "scala", "piano", "palazzina",
     "étage", "appartement", "appt", "bâtiment", "bât", "interphone", "escalier", "etage", "stock", "stiege", "tür", "wohnung", "hinterhaus", "klingel", "verdieping", "bel", "дом", "дома", "д", "квартира", "квартиру", "кв", "этаж", "подъезд", "корпус", "корп", "офис", "домофон",
     "будинок", "буд", "під'їзд", "поверх", "mieszkanie", "mieszkania", "m", "lok", "piętro", "klatka", "domofon", "byt", "patro", "daire", "kat", "blok", "apartman", "hộ", "căn", "tầng", "phòng", "lantai", "kamar", "blok", "rt", "rw", "unit", "شقة", "الطابق", "طابق", "مبنى", "عمارة", "واحد", "طبقه",
     "मकान", "फ्लैट", "मंजिल", "घर", "ชั้น", "ห้อง", "อาคาร", "דירה", "קומה", "våning", "lägenhet", "sal", "etasje", "kerros", "asunto", "emelet", "ajtó",
@@ -752,7 +896,9 @@ fn with_units(text: &str, t: &[Tok<'_>], end: usize, to: usize) -> usize {
         let (mut unit, mut told, mut i, mut last) = (false, false, end, None);
         while i < t.len() && (i == end || gap(text, t, i - 1) == Gap::Space) {
             let w = &t[i];
-            let small = w.text.chars().next().is_some_and(char::is_numeric) && w.text.chars().count() <= 5;
+            let small = w.text.trim_start_matches('#').chars().next().is_some_and(char::is_numeric) && w.text.chars().count() <= 5;
+            // "123 Main St #4".
+            unit |= w.text.starts_with('#');
             let korean = small && w.text.ends_with(['동', '호', '층']);
             if UNITS.contains(&w.low.as_str()) || korean {
                 unit = true;
@@ -807,10 +953,19 @@ fn street_addresses(text: &str, t: &[Tok<'_>]) -> Vec<(Range<usize>, &'static st
         };
         match place {
             Place::NameBefore => {
-                let from = (1..=4usize).take_while(|k| *k <= i && gap(text, t, i - k) == Gap::Space && !NOT_A_NAME.contains(&t[i - k].low.as_str())).find(|k| number_in(&t[i - k]).is_some_and(|n| n == t[i - k].text.len()));
+                // "2 visits St. Mary's", "5 pm Dr. Lee": a title before a name.
+                let title = matches!(w.low.as_str(), "st" | "dr") && i > 0 && !t[i - 1].cap && w.cap && i + 1 < t.len() && gap(text, t, i) == Gap::Space && t[i + 1].cap && !UNITS.contains(&t[i + 1].low.as_str());
+                let from = (1..=4usize).take_while(|k| *k <= i && gap(text, t, i - k) == Gap::Space && !NOT_A_NAME.contains(&t[i - k].low.as_str())).find(|k| number_in(&t[i - k]).is_some_and(|n| n == t[i - k].text.len()) && !counts(text, t, i - k)).filter(|k| !title && (!EVERYDAY.contains(&w.low.as_str()) || (1..*k).all(|n| t[i - n].cap)));
                 let plain = EVERYDAY.contains(&w.low.as_str()) && !w.cap;
                 if let Some(k) = from.filter(|k| *k >= 2 && !plain) {
                     out.push((t[i - k].range.start..with_units(text, t, i + 1, w.range.end), lang));
+                } else if from.is_none() && !title && i + 1 < t.len() && !EVERYDAY.contains(&w.low.as_str()) {
+                    // "Xingfu Road number 100", as another language's address is said in English.
+                    let names = (1..=3usize).take_while(|k| *k <= i && gap(text, t, i - k) == Gap::Space && name(i - k)).count();
+                    let numbered = NUMBER_WORDS.contains(&t[i + 1].low.as_str());
+                    if let Some((next, to)) = number(i + 1).filter(|(next, _)| names > 0 && (numbered || gap(text, t, i) == Gap::Space && stands_alone(*next))) {
+                        out.push((t[i - names].range.start..with_units(text, t, next, to), lang));
+                    }
                 }
             }
             Place::NameThenNumber => {
@@ -1115,7 +1270,7 @@ fn keyed_addresses(text: &str, t: &[Tok<'_>], streets: &[Range<usize>]) -> Vec<(
 }
 
 /// `text` in lower case where that keeps every letter where it was.
-fn lower_same_len(text: &str) -> String {
+pub(crate) fn lower_same_len(text: &str) -> String {
     text.chars().map(|c| {
         let mut low = c.to_lowercase();
         match (low.next(), low.next()) {
@@ -1167,7 +1322,7 @@ fn said_whole(body: &str) -> &str {
 /// The number in it is an hour.
 fn tells_time(body: &str) -> bool {
     let c: Vec<char> = body.to_lowercase().chars().collect();
-    (0..c.len()).any(|i| c[i].is_numeric() && (c.get(i + 1).is_some_and(|x| "點点時时시분:月日".contains(*x)) || [" uhr", " am", " pm", "pm", "am", "h "].iter().any(|w| starts(&c, i + 1, w))))
+    (0..c.len()).any(|i| (c[i].is_numeric() || c[i] == '十' || han_digit(c[i]).is_some()) && (c.get(i + 1).is_some_and(|x| "點点時时시분:月日".contains(*x)) || [" uhr", " am", " pm", "pm", "am", "h "].iter().any(|w| starts(&c, i + 1, w))))
 }
 
 /// The language whose mark a text gets when nothing in the address tells.
@@ -1290,6 +1445,122 @@ mod tests {
             assert!(!out.contains("1990") && out.contains(OPEN), "{out}");
             assert_eq!(out.matches([',', '，']).count(), task.matches([',', '，']).count(), "{out}");
         }
+    }
+
+    #[test]
+    fn a_date_of_birth_is_found_as_people_write_it() {
+        for (task, value) in [
+            ("幫我掛號，生日民國79年5月4日，初診", "民國79年5月4日"),
+            ("幫我掛號，79年5月4日生，初診", "79年5月4日"),
+            ("幫我掛號，生日79/5/4，初診", "79/5/4"),
+            ("帮我挂号，出生日期是一九九〇年五月四日，初诊", "一九九〇年五月四日"),
+            ("Book me in, birthday 04/05/90, first visit", "04/05/90"),
+            ("Book me in, born May 4, 90", "May 4, 90"),
+            ("Book me in, DOB: 4 May 1990, first visit", "4 May 1990"),
+            ("Book me in, 1990-05-04 is my birthday, first visit", "1990-05-04"),
+            ("予約して、昭和55年5月4日生まれ、初診", "昭和55年5月4日"),
+            ("병원 예약해 줘, 90년 5월 4일생, 초진", "90년 5월 4일"),
+            ("Pide cita, nació el 4 de mayo de 1990, primera visita", "4 de mayo de 1990"),
+            ("Prends rendez-vous, née le 4 mai 90, première visite", "4 mai 90"),
+            ("Termin machen, geb. 4.5.90, Neupatient", "4.5.90"),
+            ("Marca consulta, nascida em 04/05/1990, primeira vez", "04/05/1990"),
+            ("Запиши, родилась 4 мая 1990, первый раз", "4 мая 1990"),
+            ("จองคิว เกิดวันที่ 4 พฤษภาคม 2533", "4 พฤษภาคม 2533"),
+            ("Đặt lịch, sinh ngày 4 tháng 5 năm 1990, lần đầu", "4 tháng 5 năm 1990"),
+            ("احجز موعدا، تاريخ الميلاد 4 مايو 1990", "4 مايو 1990"),
+        ] {
+            let mut m = Masker::default();
+            let out = m.mask(task);
+            assert_eq!(m.facts, [Fact { kind: Kind::Birth, value: value.into() }], "{task}: {out}");
+        }
+        let soon = (chrono::Local::now() + chrono::Duration::days(20)).format("%Y-%m-%d").to_string();
+        for task in [
+            format!("生日聚餐{soon}，8位"),
+            format!("Birthday {soon}, a table for 8"),
+            "5月4日生日聚餐，8位".into(),
+            "生日蛋糕一個，5月4日下午3點取".into(),
+            "Birthday party on May 4 for 20 people".into(),
+            "Tisch zum Geburtstag am 24.12. um 19 Uhr, 4 Personen".into(),
+            "2杯生啤酒，5月4日7點，4位".into(),
+            "Reserva para el cumpleaños de Ana, 4 personas a las 9".into(),
+            "Book 04/05 at 7:30 for 90 minutes".into(),
+        ] {
+            assert_eq!(mask(&task), task);
+        }
+    }
+
+    /// However it is said on the call: without the year, in the other order, in words.
+    #[test]
+    fn a_date_of_birth_is_covered_however_it_is_said() {
+        let far = chrono::Local::now().date_naive() + chrono::Duration::days(150);
+        let (m, d) = (chrono::Datelike::month(&far), chrono::Datelike::day(&far));
+        let own = |v: String| [Fact { kind: Kind::Birth, value: v }];
+        let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        let name = months[m as usize - 1];
+        for (value, said) in [
+            (format!("民國79年{m}月{d}日"), format!("他是{m}月{d}日")),
+            (format!("79年{m}月{d}日"), format!("1990年{m}月{d}號")),
+            (format!("1990-{m:02}-{d:02}"), format!("It is {name} {d}, thank you")),
+            (format!("1990-{m:02}-{d:02}"), format!("It is {name} {d}th, 1990")),
+            (format!("{d:02}/{m:02}/90"), format!("{d} {name} 1990")),
+            (format!("{name} {d}, 90"), format!("{m}/{d}/1990")),
+            (format!("昭和55年{m}月{d}日"), format!("1980年{m}月{d}日です")),
+            (format!("90년 {m}월 {d}일"), format!("{m}월 {d}일입니다")),
+            (format!("{d}.{m}.1990"), format!("{d}.{m}.90")),
+            (format!("{d}/{m}/1990"), format!("ngày {d} tháng {m}")),
+        ] {
+            let out = cover(&said, &own(value.clone()));
+            assert!(out.contains(OPEN) && !out.contains(&d.to_string()) && !out.contains("19"), "{value}: {said}: {out}");
+        }
+        let near = chrono::Local::now().date_naive() + chrono::Duration::days(10);
+        let (m, d) = (chrono::Datelike::month(&near), chrono::Datelike::day(&near));
+        for plain in [format!("約{m}月{d}日下午三點"), "一共1990元".into(), "3點半，4位".into(), "Room 1990".replace("1990", "19")] {
+            assert_eq!(cover(&plain, &own(format!("1990年{m}月{d}日"))), plain);
+        }
+    }
+
+    #[test]
+    fn a_street_written_short_is_an_address_and_a_saint_or_a_doctor_is_none() {
+        for (task, value) in [
+            ("Two pizzas, deliver to 123 Main St, Apt 4", "123 Main St, Apt 4"),
+            ("Two pizzas to 45 Oak Dr. by noon", "45 Oak Dr"),
+            ("Two pizzas to 7 Maple Ln, unit 3, please", "7 Maple Ln, unit 3"),
+            ("Two pizzas to 9 Kings Way at noon", "9 Kings Way"),
+            ("Two pizzas to 3 Orchard Close at noon", "3 Orchard Close"),
+            ("Two pizzas to 1200 Sunset Blvd #14, cash", "1200 Sunset Blvd #14"),
+            ("two pizzas to 123 main st, no onions", "123 main st"),
+            ("Bring it to Xingfu Road number 100, please", "Xingfu Road number 100"),
+        ] {
+            assert_eq!(address(task).1, [value], "{task}: {}", address(task).0);
+        }
+        for task in [
+            "Ask St. Mary's Hospital if Dr. Lee is in on 4 May",
+            "Book 2 visits with Dr. Lee at 5 pm",
+            "Table for 4 people at St. James Tavern",
+            "At 7 pm Dr. Smith calls",
+            "They are 5 minutes from Main St",
+            "Ask 3 shops on the way to close early",
+            "Room for 2 nights near Times Square",
+        ] {
+            assert_eq!(mask(task), task);
+        }
+    }
+
+    #[test]
+    fn an_answer_that_is_no_address_is_not_made_one() {
+        let kept = |question: &str, text: &str| Masker::default().answer(text, question, &["公司".into(), "家裡".into()]);
+        for (question, answer) in [
+            ("地址是幸福路附近，對嗎？", "對"),
+            ("Is the address right?", "Yes, that's fine"),
+            ("要送到公司還是家裡的地址？", "公司"),
+            ("What is the email address?", "alex at example dot com"),
+            ("¿La dirección es correcta?", "No, gracias"),
+            ("What time should they come?", "At 7:30, 4 people"),
+            ("住所はこれでいいですか？", "はい"),
+        ] {
+            assert_eq!(kept(question, answer), answer, "{question}");
+        }
+        assert_eq!(kept("送到哪裡？", "幸福路100號，總共830元可以"), "〔地址〕，總共830元可以");
     }
 
     /// The call hears the values, in its own language's marks; one the owner

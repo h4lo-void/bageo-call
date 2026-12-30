@@ -7,6 +7,8 @@ use std::sync::Mutex as StdMutex;
 
 use super::*;
 
+mod private_tests;
+
 struct Rig {
     root: PathBuf,
     store: Arc<ErrandStore>,

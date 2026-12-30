@@ -343,7 +343,7 @@ impl CallHooks {
     /// Their question and the AI's answer to it that nobody gave it ([`unsourced`]), with
     /// the owner there to ask.
     pub fn answered_unsourced(&self) -> Option<(String, String)> {
-        let e = self.store.get(&self.errand_id)?;
+        let e = self.store.get(&self.errand_id)?.for_its_call();
         if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || !self.store.owner_in_reach(&self.errand_id) {
             return None;
         }

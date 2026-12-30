@@ -68,6 +68,13 @@ fn covered(text: &str) -> String {
     kept.iter().fold(text.to_string(), |t, (_, facts)| cover(&t, facts))
 }
 
+/// `text` of errand `id`'s call as the log has it with the switch on.
+#[cfg(test)]
+pub(crate) fn logged(id: &str, text: &str) -> String {
+    let kept = kept_out().read().unwrap_or_else(|e| e.into_inner());
+    kept.iter().filter(|(i, _)| i == id).fold(text.to_string(), |t, (_, facts)| cover(&t, facts))
+}
+
 fn flag_on(value: Option<&str>) -> bool {
     value.is_some_and(|v| {
         let v = v.trim();

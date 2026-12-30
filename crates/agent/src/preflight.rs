@@ -20,8 +20,10 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::{json, Value};
 
-use crate::errands::private_facts::Masker;
+use crate::errands::private_facts::{lower_same_len, Masker};
 use crate::locale::Lang;
+
+pub(crate) mod id_numbers;
 
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
@@ -1581,15 +1583,19 @@ pub(crate) fn redact_for_model(task: &str) -> String {
 /// [redact_for_model] for one of the texts of an errand: `private` has the
 /// addresses and the dates of birth taken out of them.
 fn redact_with(private: &mut Masker, task: &str) -> String {
-    let task = mask_phones(task);
-    let task = mask_ids(&task);
-    let task = private.mask(&task);
-    mask_keyed(&task, ID_KEYS, id_span)
+    let task = private.mask(&mask_numbers(task));
+    mask_keyed(&task, id_numbers::ID_KEYS, id_numbers::span)
 }
 
-const ID_KEYS: &[&str] = &[
-    "證件號", "证件号", "證件", "证件", "身分證", "身份证", "護照", "护照", "護照號碼", "护照号码", "駕照", "驾照", "駕駛執照", "驾驶证", "passport", "driver license", "driving licence", "driving license", "id number", "マイナンバー", "주민등록",
-];
+/// `text` without an id number or a phone, its addresses and dates as they are:
+/// for the AI on the call they were given for.
+pub(crate) fn redact_numbers(text: &str) -> String {
+    mask_keyed(&mask_numbers(text), id_numbers::ID_KEYS, id_numbers::span)
+}
+
+fn mask_numbers(text: &str) -> String {
+    id_numbers::mask_shapes(&mask_phones(text))
+}
 
 fn mask_phones(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -1616,7 +1622,18 @@ fn mask_phones(s: &str) -> String {
         if cur > 0 {
             groups.push(cur);
         }
-        if looks_like_phone(&chars, start, j, &groups) {
+        let called = id_numbers::named(&chars, start, j);
+        let id = if called == Some(id_numbers::Named::Parcel) { 0 } else { id_numbers::id_groups(&groups) };
+        if id > 0 {
+            // What stands after its last group is no part of it: "1234 5678 9012 2 kg".
+            let mut left: usize = groups[..id].iter().sum();
+            j = start;
+            while left > 0 {
+                left -= usize::from(phone_digit(chars[j]));
+                j += 1;
+            }
+        }
+        if id > 0 || looks_like_phone(&chars, start, j, &groups, called) {
             blank[start..j].fill(true);
         }
         i = j.max(start + 1);
@@ -1627,7 +1644,7 @@ fn mask_phones(s: &str) -> String {
 /// A phone, not a date or a clock. A leading `+` or `0`, or parentheses, is
 /// enough. A spaced number needs phone-shaped groups: a space must not join
 /// `2026-12-25` to `19:00`, or `Dec 25 2026` to `7 30`.
-fn looks_like_phone(chars: &[char], start: usize, end: usize, groups: &[usize]) -> bool {
+fn looks_like_phone(chars: &[char], start: usize, end: usize, groups: &[usize], called: Option<id_numbers::Named>) -> bool {
     let digits: usize = groups.iter().sum();
     if !(8..=15).contains(&digits) || groups.is_empty() {
         return false;
@@ -1639,8 +1656,10 @@ fn looks_like_phone(chars: &[char], start: usize, end: usize, groups: &[usize]) 
         return false;
     }
     // A parcel's number: SF0012345678, 1234-5678-9012.
-    let letters: String = chars[..start].iter().rev().take_while(|c| c.is_ascii_alphabetic()).collect();
-    if groups == [4, 4, 4] || ((1..=3).contains(&letters.len()) && letters.chars().all(|c| c.is_ascii_uppercase()) && letters != "LET") {
+    let mut letters: Vec<char> = chars[..start].iter().rev().take_while(|c| c.is_ascii_alphabetic()).copied().collect();
+    letters.reverse();
+    let parcel = called == Some(id_numbers::Named::Parcel) && id_numbers::id_groups(groups) > 0;
+    if parcel || id_numbers::carrier_letters(&letters.into_iter().collect::<String>(), called) {
         return false;
     }
     let starts_plus = chars[start] == '+';
@@ -1690,31 +1709,11 @@ fn phone_sep(c: char) -> bool {
     matches!(c, ' ' | '-' | '(' | ')' | '.' | '+' | '－' | '．' | '（' | '）')
 }
 
-fn mask_ids(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let mut blank = vec![false; chars.len()];
-    let mut i = 0;
-    while i + 10 <= chars.len() {
-        let letter = chars[i].is_ascii_alphabetic();
-        let marker = chars[i + 1] == '1' || chars[i + 1] == '2';
-        let rest = (2..10).all(|k| chars[i + k].is_ascii_digit());
-        let before = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
-        let after = i + 10 == chars.len() || !chars[i + 10].is_ascii_alphanumeric();
-        if letter && marker && rest && before && after {
-            blank[i..i + 10].fill(true);
-            i += 10;
-            continue;
-        }
-        i += 1;
-    }
-    chars.into_iter().enumerate().map(|(n, c)| if blank[n] { '…' } else { c }).collect()
-}
-
 fn mask_keyed(s: &str, keys: &[&str], span: fn(&str, usize, usize) -> Option<(usize, usize)>) -> String {
     let mut out = s.to_string();
     for _ in 0..16 {
         let mut found = None;
-        for (at, end) in key_hits(&out, keys) {
+        for (at, end) in key_hits(&lower_same_len(&out), keys) {
             if let Some(hit) = span(&out, at, end) {
                 found = Some(hit);
                 break;
@@ -1781,35 +1780,6 @@ fn word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '\'' || c == '\u{2019}'
 }
 
-fn id_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
-    let skipped = skip_connectors(&s[end..]);
-    let token = id_token_len(&s[end + skipped..]);
-    if token == 0 {
-        return None;
-    }
-    Some((at, end + skipped + token))
-}
-
-fn id_token_len(body: &str) -> usize {
-    let mut n = 0;
-    let mut chars = 0;
-    let mut digits = 0;
-    for c in body.chars() {
-        if !c.is_ascii_alphanumeric() {
-            break;
-        }
-        if c.is_ascii_digit() {
-            digits += 1;
-        }
-        chars += 1;
-        n += c.len_utf8();
-        if chars > 24 {
-            break;
-        }
-    }
-    if chars >= 5 && digits >= 3 { n } else { 0 }
-}
-
 /// Connectors between a keyword and the value it names: 是／為／：／number／號碼／no.
 pub(crate) fn skip_connectors(s: &str) -> usize {
     let mut n = 0;
@@ -1846,32 +1816,6 @@ fn starts_word(lower: &str, raw: &str, w: &str) -> bool {
         // CJK writes the connector against the value: 號碼TK1234567.
         raw.starts_with(w)
     }
-}
-
-/// A date sitting immediately before the birth word (`1990年1月15日出生`).
-pub(crate) fn date_head_len(before: &str) -> usize {
-    let trimmed = before.trim_end();
-    let ws = before.len() - trimmed.len();
-    let floor = floor_char(trimmed, trimmed.len().saturating_sub(48));
-    let window = &trimmed[floor..];
-    for (i, _) in window.char_indices() {
-        let take = date_body_len(&window[i..]);
-        if take > 0 && take == window.len() - i {
-            return window.len() - i + ws;
-        }
-    }
-    0
-}
-
-fn floor_char(s: &str, i: usize) -> usize {
-    if i >= s.len() || s.is_char_boundary(i) {
-        return i.min(s.len());
-    }
-    let mut j = i;
-    while j > 0 && !s.is_char_boundary(j) {
-        j -= 1;
-    }
-    j
 }
 
 const MONTHS: &[&str] = &[
@@ -2357,7 +2301,7 @@ pub fn universal_brief_apart(
             key => given(key),
         };
         if let Some(v) = v {
-            let v = if key == "address" { private.address(&mask_ids(&mask_phones(v))) } else { redact_with(&mut private, v) };
+            let v = if key == "address" { private.address(&mask_numbers(v)) } else { redact_with(&mut private, v) };
             if !b.public_facts.extra.iter().any(|(k, _)| k == label) {
                 b.public_facts.extra.push((label.to_string(), v));
             }
