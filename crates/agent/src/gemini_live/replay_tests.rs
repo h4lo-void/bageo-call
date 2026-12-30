@@ -9902,7 +9902,7 @@ async fn replay_change_a_yes_before_the_first_call_cancels() {
             Step::Send(in_text("Yes, just cancel it. Bye.")),
         ]);
         if called {
-            s.extend([cancel_call("m1", false), Step::Await("toolResponse", 1)]);
+            s.extend([cancel_call("m1", true), Step::Await("toolResponse", 1)]);
         }
         let fake = Fake::start(vec![s]).await;
         let (call, book) = change_call(&w).await;
