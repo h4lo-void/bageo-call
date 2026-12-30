@@ -718,6 +718,26 @@ pub fn read_other(said: &str) -> Option<OtherReading> {
     None
 }
 
+/// [OTHER_LATIN_CODES] has a word list for `lang`.
+pub(crate) fn has_latin_words(lang: Lang) -> bool {
+    OTHER_LATIN_CODES.contains(&lang.code())
+}
+
+/// The language of [OTHER_LATIN_CODES] that Latin words `said` are told to be
+/// in by its common words: three of them, a third of all, ahead of the next;
+/// or two words with letters only it writes. Doubled vowels alone ("praat ik
+/// vandaag", "aa vivaralu") are no Finnish.
+pub(crate) fn latin_told(said: &str) -> Option<Lang> {
+    let o = other_latin_stats(said);
+    let words = said.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count() as i32;
+    if o.unique_tokens >= 2 && o.best_words >= 1 {
+        return Lang::parse_any(OTHER_LATIN_CODES[o.best_idx]);
+    }
+    let (i, top) = o.word_hits.iter().copied().enumerate().max_by_key(|(_, n)| *n)?;
+    let next = o.word_hits.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, n)| *n).max().unwrap_or(0);
+    (top >= 3 && top * 3 >= words && top > next).then(|| Lang::parse_any(OTHER_LATIN_CODES[i])).flatten()
+}
+
 /// Another translated language than `now` that `said`, written in the same
 /// script, is told to be in by its own words: Latin words by the word lists of
 /// [other_latin_stats] when `now` has one too to weigh against, Russian and
@@ -2628,6 +2648,7 @@ mod tests {
             "szia", "jó", "napot", "köszönöm", "kérem", "vagyok", "nem", "van", "nincs", "csomag", "futár",
             "kézbesítés", "otthon", "itthon", "hívom", "visszahívom", "ma", "holnap", "azonnal", "sürgős",
             "kórház", "mentő", "baleset", "rendőrség", "ajtónál", "elnézést",
+            "és", "hogy", "csak", "tudok", "szeretnék", "szeretnénk", "beszélni", "kérni", "számon", "lehet", "nevében",
         ];
         const OLD_OTHER_LATIN_FIL_WORDS: &[&str] = &[
             "kumusta", "salamat", "po", "opo", "hindi", "ako", "ikaw", "siya", "kami", "namin", "natin",

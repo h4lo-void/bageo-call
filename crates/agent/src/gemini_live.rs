@@ -814,6 +814,7 @@ pub(crate) mod tools;
 mod lang_plan;
 mod hour;
 mod reply_redo;
+mod recording;
 mod carrier;
 mod scam_ask;
 mod stall;
@@ -1925,6 +1926,16 @@ fn errand_recording_may_end(replies: u32) -> bool {
 /// still under way: set to the count at that turn's end (the AI speaking
 /// after it, not the rest of that turn, is what counts).
 const AFTER_THIS_TURN: u64 = u64::MAX;
+
+/// An errand: new words came after a recording the AI had answered
+/// ([`recording::Watch`]). A turn: it asks for the reply to them.
+const ERRAND_AFTER_RECORDING_NOTE: &str = "[What answered until now was a recording, and nothing you said to it was heard. What was said last may be a person: greet them, say who is calling and what for, and answer what they said, all in one short turn in the language of the call. If it was the recording again or its goodbye, say nothing.]";
+
+/// Added to [`crate::prompts::language_redo_note`] when an errand's opening was stopped.
+const ERRAND_OPENING_AGAIN: &str = " It was your opening: say who is calling and what you call for, with its day and time, in that language from the first word.";
+
+/// An errand: the reply was in a language nobody speaks on the call ([`reply_redo::strays`]).
+const ERRAND_STRAY_NOTE: &str = "[Your reply was stopped: it was in a language nobody speaks on this call, and it may not have been about this call at all. Say what this call needs now, in the language of the call, from what has been said and the task alone. If you wait for an answer, say in a few words that you still do. Do not mention the stop.]";
 
 /// An errand put through to a queue after the other side had talked with
 /// the AI: context only (`turnComplete` false), once, while the queue plays.
@@ -5497,6 +5508,13 @@ impl SaidAgain {
         self.held.is_some()
     }
 
+    /// The turn under way was stopped and is asked for again.
+    fn stopped(&mut self) {
+        self.forget();
+        self.last.clear();
+        self.earlier.clear();
+    }
+
     /// A new connection: nothing of the old one is held or looked for.
     fn forget(&mut self) {
         self.held = None;
@@ -8066,6 +8084,13 @@ pub async fn run_session(
     // A reply begun in the old language, to hold a caller who is leaving, or with
     // the caller's number wrong.
     let mut reply_redo = reply_redo::ReplyRedo::default();
+    // An errand's reply in a language nobody speaks is being stopped. Looked for
+    // only once the AI has talked in the call's language: until then the plan of
+    // the call may be the one that is wrong.
+    let mut stray_told = false;
+    let mut ai_in_call_lang = false;
+    // The AI's words of the turn under way as they came, a script the call does not use included.
+    let mut raw_out_text = String::new();
     let mut hour_looked_at = tokio::time::Instant::now();
     // The call has changed its language before.
     let mut lang_moved = false;
@@ -8169,6 +8194,11 @@ pub async fn run_session(
     let mut errand_restate_retry_at: Option<tokio::time::Instant> = None;
     let mut errand_menu_since: Option<tokio::time::Instant> = None;
     let mut errand_menu_chunks: u64 = 0;
+    // A menu or a message playing again answered (recording): what the AI says
+    // to it stays off the line, and whoever comes on then is told it anew.
+    let mut errand_rec = recording::Watch::default();
+    let mut errand_words_at: Option<tokio::time::Instant> = None;
+    let mut errand_person_due = false;
     let mut errand_carrier: Option<String> = None;
     // "Redial until answered": voicemail picked up (hung up, no message).
     let mut errand_voicemail = false;
@@ -8555,7 +8585,9 @@ pub async fn run_session(
                 };
             }
             if let Some(t0) = errand_menu_since {
-                if audio_chunks_out > errand_menu_chunks {
+                // Of a menu their own words tell (recording::Watch): the AI's voice is
+                // no sign of a person.
+                if errand_queue && audio_chunks_out > errand_menu_chunks {
                     errand_menu_since = None;
                     errand_queue = false;
                     let back = errand_queue_time.end(session_start.elapsed().as_secs());
@@ -8563,7 +8595,7 @@ pub async fn run_session(
                     wrap_force_secs = wrap_force_secs.saturating_sub(back);
                     max_secs = max_secs.saturating_sub(back);
                     e.note_menu(false);
-                    info!("Errand call: the AI talks after the voice menu (a person came on) serial={serial} cap_s={max_secs}");
+                    info!("Errand call: the AI talks after the queue (a person came on) serial={serial} cap_s={max_secs}");
                 } else if errand_queue {
                     if t0.elapsed() >= errand_queue_wait {
                         e.note_queue();
@@ -10652,6 +10684,23 @@ pub async fn run_session(
                 }
             }
         }
+        // Someone talks after a recording: what the AI had said to that never went
+        // out, and the model takes it for said.
+        if std::mem::take(&mut errand_person_due) {
+            model_turn_pending = true;
+            reply_clock.disarm();
+            repeat_guard.clear();
+            let sent = send_text_before_deadline(
+                &mut sink,
+                crate::prompts::client_turn(ERRAND_AFTER_RECORDING_NOTE),
+                tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+                "gemini errand after recording note send",
+            )
+            .await
+            .is_ok();
+            last_activity_at = tokio::time::Instant::now();
+            info!("Errand call: the AI is told that nobody has heard it yet serial={serial} sent={sent}");
+        }
         // An errand put through to a queue after the other side had talked
         // with the AI: the person who comes on gets the matter again, not the
         // opening (ERRAND_QUEUE_RESTATE_NOTE). Context only, between the AI's turns.
@@ -10837,6 +10886,10 @@ pub async fn run_session(
             model_turn_pending = true;
             reply_clock.disarm();
             repeat_guard.clear();
+            if errand.is_some() {
+                // Said again, it is no repeat: nobody heard it.
+                said_again.stopped();
+            }
             let (what, payload) = match redo {
                 reply_redo::Redo::Language(to) => {
                     let to = match to {
@@ -10844,6 +10897,9 @@ pub async fn run_session(
                         crate::lang_lock::Spoken::Other => None,
                     };
                     let mut text = crate::prompts::language_redo_note(switch_note_lang, to, cantonese, call_region);
+                    if errand.is_some() {
+                        text.push_str(ERRAND_OPENING_AGAIN);
+                    }
                     if let Some(fix) = reply_redo.fix() {
                         text = format!("{text}\n{fix}");
                     }
@@ -10852,6 +10908,10 @@ pub async fn run_session(
                 reply_redo::Redo::Number => {
                     let text = reply_redo.fix().unwrap_or_default();
                     ("number", in_spoken_language(crate::prompts::client_turn(text), Some(call_language.spoken())))
+                }
+                reply_redo::Redo::Stray => {
+                    stray_told = false;
+                    ("stray", in_spoken_language(crate::prompts::client_turn(ERRAND_STRAY_NOTE), Some(call_language.spoken())))
                 }
                 reply_redo::Redo::LetGo => {
                     let text = crate::prompts::let_go_note(prompt_lang);
@@ -11766,6 +11826,7 @@ pub async fn run_session(
                                             // Their words after our goodbye: the reply to them plays once.
                                             g.on_their_words_after_closing();
                                         }
+                                        g.set_to_recording(!errand_queue && errand_vm_at.is_none() && errand_rec.to_recording());
                                         let drop = if has_audio { !g.admit_audio(model_audio_bytes(&v)) } else { !g.allows_audio() };
                                         if drop && has_audio {
                                             tracing::debug!("Gemini Live errand gate serial={serial} state={:?} — model audio kept off the line", g.state());
@@ -12247,17 +12308,43 @@ pub async fn run_session(
                                     // An errand: a voice menu waits for a person (MENU_WAIT);
                                     // the carrier's recording before the AI said anything ends it.
                                     if let Some(e) = &errand {
-                                        // The long caption window still includes the menu
-                                        // after a person has answered. Only the words since
-                                        // our last reply can now signal a new menu or queue.
-                                        if errand_menu_since.is_none() && crate::stall_review::ivr_cue(&caller_turn_text) {
-                                            errand_menu_since = Some(tokio::time::Instant::now());
-                                            errand_menu_chunks = audio_chunks_out;
-                                            e.note_menu(true);
-                                            info!(
-                                                "Errand call: voice menu serial={serial} — the AI waits up to {}s for a person",
-                                                crate::errands::MENU_WAIT.as_secs()
-                                            );
+                                        // Only the words since our last reply can signal a new
+                                        // menu, and only new words of theirs a person after it.
+                                        if errand_queue || errand_vm_at.is_some() || errand_voicemail {
+                                            errand_rec.not_a_menu();
+                                        } else {
+                                            let since = errand_words_at.replace(tokio::time::Instant::now());
+                                            if since.is_some_and(|t| t.elapsed() >= recording::GAP) {
+                                                errand_rec.gap();
+                                            }
+                                            match errand_rec.words(s_raw, ai_turn_open && !activity_open) {
+                                                recording::Heard::Nothing => {}
+                                                recording::Heard::Recording => {
+                                                    errand_menu_since.get_or_insert_with(tokio::time::Instant::now);
+                                                    e.note_recording(true, errand_rec.is_menu());
+                                                    info!(
+                                                        "Errand call: voice menu or recording serial={serial} menu={} — the AI waits up to {}s for a person",
+                                                        errand_rec.is_menu(),
+                                                        crate::errands::MENU_WAIT.as_secs()
+                                                    );
+                                                }
+                                                recording::Heard::MaybePerson => {
+                                                    errand_menu_since = None;
+                                                    errand_person_due = errand_rec.take_refused();
+                                                    // They have only now picked up: the waits for
+                                                    // the AI's first words start here.
+                                                    let now = tokio::time::Instant::now();
+                                                    errand_heard_at = errand_heard_at.map(|_| now);
+                                                    first_delivery_window_start = now;
+                                                    first_delivery_deadline = now + FIRST_DELIVERY_TIMEOUT;
+                                                    fd_grace = Duration::ZERO;
+                                                    info!("Errand call: new words after the recording serial={serial} — the AI answers them (asked={errand_person_due})");
+                                                }
+                                                recording::Heard::Person => {
+                                                    e.note_recording(false, true);
+                                                    info!("Errand call: a person came on after the recording serial={serial}");
+                                                }
+                                            }
                                         }
                                         // The AI's turn under way when a recording is heard is
                                         // not its answer to it: the recording's state waits past it.
@@ -12764,6 +12851,7 @@ pub async fn run_session(
                                         ai_spoke_since_caller = true;
                                         ai_had_their_words = !caller_words_this_turn.trim().is_empty();
                                         caller_turn_text.clear();
+                                        errand_rec.model_turn();
                                         errand_soft_question = None;
                                         soft_gap_sent = false;
                                     }
@@ -12807,6 +12895,9 @@ pub async fn run_session(
                                 // Reply latency: the first audio of the turn that is heard
                                 // (gemini-4-live's first part of a turn is one empty sample).
                                 let first_heard = turn_audio.first_heard(new_turn_audio, n);
+                                if has_audio && (n > 0 || gate_drop) {
+                                    errand_rec.model_audio(n > 0);
+                                }
                                 if n > 0 {
                                     reply_redo.begun();
                                     // A reply is heard: the next farewell may be cut again.
@@ -12931,12 +13022,13 @@ pub async fn run_session(
                                         if tells_language && !defer_opening_followup
                                             && lang_notes.record_caller_turn(&mut call_language, &caller_turn, serial)
                                         {
-                                            // Not on an errand, whose replies are held and gated
-                                            // of their own, nor at a goodbye on a call that has
+                                            // On an errand, whose replies are held and gated of
+                                            // their own, only the opening, begun in the language
+                                            // of its script; not at a goodbye on a call that has
                                             // changed its language before.
+                                            let opening = errand.is_some() && !errand_ai_opened && !offer_hold.holding();
                                             if persona
-                                                && errand.is_none()
-                                                && !callback
+                                                && ((errand.is_none() && !callback) || opening)
                                                 && tool_open.is_empty()
                                                 && !(lang_moved && closing_sm.caller_closing())
                                             {
@@ -13169,9 +13261,36 @@ pub async fn run_session(
                                 if model_generating {
                                     reply_redo.reply_goes(&turn_out_text);
                                 }
+                                // An errand's call: a reply in a language nobody speaks on it.
+                                if new_turn_audio {
+                                    raw_out_text.clear();
+                                }
+                                let said_now = output_transcription_text(&v).filter(|_| !(out_leak_turn || repeat_drop || gate_drop));
+                                if let Some(s) = said_now {
+                                    push_tx_window(&mut raw_out_text, s, 400);
+                                }
+                                if errand.is_some()
+                                    && ai_in_call_lang
+                                    && said_now.is_some()
+                                    && !stray_told
+                                    && tool_open.is_empty()
+                                    && !reply_redo.awaited()
+                                    && (model_generating || ai_turn_open)
+                                    && reply_redo::strays(&raw_out_text, &call_language)
+                                    && reply_redo.strayed()
+                                {
+                                    stray_told = true;
+                                    warn!("Errand call: a reply in a language nobody speaks on this call serial={serial} — stopped");
+                                }
                                 // Another reply is asked for in place of this one: its end is no
                                 // end of a turn, and that one is still to come.
                                 let redo_awaited = reply_redo.awaited();
+                                if turn_done && errand.is_some() {
+                                    ai_in_call_lang |= !redo_awaited && reply_redo::in_call_language(&raw_out_text, &call_language);
+                                    if !ai_turn_open {
+                                        errand_rec.model_turn();
+                                    }
+                                }
                                 if turn_done {
                                     reply_redo.turn_over();
                                     stall_played |= stall_on
@@ -13291,14 +13410,16 @@ pub async fn run_session(
                                             }
                                         }
                                     }
-                                    if !dropped_turn {
+                                    if redo_awaited && errand.is_some() {
+                                        said_again.stopped();
+                                    } else if !dropped_turn {
                                         said_again.turn_over();
                                     }
                                     // A cue and an autonomous answer can cross in flight.
                                     // Guard every turn until they answer. A new voice,
                                     // transcript, tool request or owner note releases it.
                                     // Whether that turn is heard, SaidAgain says.
-                                    if unanswered && turn_had_audio
+                                    if unanswered && turn_had_audio && !redo_awaited
                                         && !tool_quiet && !activity_open && !errand_asking && !goodbye_pending
                                         && last_tool_turn.is_none()
                                     {
@@ -16301,7 +16422,7 @@ where
 }
 
 #[cfg(test)]
-mod replay_tests;
+pub(crate) mod replay_tests;
 
 /// Locks the opening text for an answer, a call-back and an errand.
 /// Expected strings are written here, not read back from the prompt book.

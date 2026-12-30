@@ -185,7 +185,8 @@ async fn ended_universal_at(brief: universal::UniversalBrief, base: String, dial
     let env = rig.env();
     after_call(&env.cb(), &rig.store, "ue", "rec-ue", dialogue, "", true).await;
     let e = rig.store.get("ue").expect("the errand");
-    let r = e.result.clone().expect("a result");
+    // Dialed again: the result is that of the try before.
+    let r = e.result.clone().or_else(|| e.history.last().and_then(|h| h.result.clone())).expect("a result");
     (r, e)
 }
 
@@ -248,6 +249,34 @@ async fn universal_errand_waits_for_a_busy_service() {
     let base = format!("{}/v1", super::terms_tests::busy_then(2, payload).await);
     let (r, _) = ended_universal_at(brief, base, call, false).await;
     assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("done", ""), "{r:?}");
+}
+
+/// voicemail-ko-01: the errand asked for a message, the AI said nothing, and
+/// the read of the call took the one for the other ("I left a voice message").
+/// The program's own words stand, in the result and in its label.
+#[tokio::test]
+async fn a_message_nobody_left_is_never_said_to_be_left() {
+    let silent = redial_words(locale::notify_lang()).voicemail;
+    for (recording, claimed) in [
+        ("지금은 전화를 받을 수 없습니다. 삐 소리가 난 후 메시지를 남겨 주세요.", "음성사서함으로 연결되어 음성 메시지를 남겼습니다."),
+        ("Lämna ett meddelande efter tonen.", "Ett meddelande lämnades."),
+        ("Laissez un message après le bip.", "Un message a été laissé."),
+        ("Please leave a message after the tone.", "A message was left on the voicemail."),
+        ("發信音後請留言。", "已留言。"),
+    ] {
+        // Seen and kept silent, or allowed to talk and nothing said.
+        for vm_silent in [true, false] {
+            let reply = json!({"outcome": "voicemail", "summary": claimed, "details": claimed});
+            let (r, _, _) = ended_universal_on(gift_brief(), reply, &format!("對方：{recording}"), vm_silent).await;
+            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("voicemail", silent.as_str()), "{claimed}: {r:?}");
+            assert!(!r.details.contains(claimed) && r.details.contains(recording), "{claimed}: {r:?}");
+            assert_eq!(result_label(locale::notify_lang(), &r), silent, "{claimed}");
+        }
+    }
+    // One the AI did leave stays as it is.
+    let reply = json!({"outcome": "voicemail", "summary": "已留言，請對方回電"});
+    let (r, _, _) = ended_universal_on(gift_brief(), reply, "對方：Please leave a message after the tone.\n接聽：Hello, a message for Sunny Bakery: please call back.", false).await;
+    assert_ne!(r.summary, silent, "{r:?}");
 }
 
 /// A recording answered and no message was left, but the result could not

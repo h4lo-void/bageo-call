@@ -13413,6 +13413,57 @@ pub fn note_call_task(record_id: &str, task_id: &str) {
     m.drain(..over);
 }
 
+/// The scripts handed to the calls under way, by call record: a call whose
+/// first Live session never got through starts another one, which is the same
+/// call to the same person and follows the same script.
+static CALL_SCRIPTS: std::sync::Mutex<Vec<(String, CallbackCall)>> = std::sync::Mutex::new(Vec::new());
+
+/// An errand's call the phone has just reported dialing, for the call-flow tests.
+#[cfg(test)]
+pub(crate) fn test_errand_ready(id: &str, number: &str, serial: &str, script: &str) {
+    assert!(callbacks_add(PendingCallback::errand(id, number, serial, None, script.into())));
+    assert!(callback_ready(id, serial, number));
+}
+
+/// The call with record `record_id` follows `call`'s script to its end.
+pub(crate) fn keep_call_script(record_id: &str, call: &CallbackCall) {
+    if record_id.is_empty() {
+        return;
+    }
+    let mut m = CALL_SCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
+    m.retain(|(r, _)| r != record_id);
+    m.push((record_id.to_string(), call.clone()));
+    let over = m.len().saturating_sub(CALL_TASKS_MAX);
+    m.drain(..over);
+}
+
+/// The script of a call that already had it: the call with record `record_id`,
+/// or, on a phone whose hello names the dial, the call-back now on that very
+/// call (its media connection came back on another record).
+pub(crate) fn callback_again(serial: &str, record_id: &str) -> Option<CallbackCall> {
+    let kept = CALL_SCRIPTS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(r, _)| !record_id.is_empty() && r == record_id).map(|(_, c)| c.clone());
+    if kept.is_some() {
+        return kept;
+    }
+    let claim = hello_claim(serial).filter(|c| c.has_fields && c.outbound)?;
+    callbacks()
+        .iter()
+        .find(|c| c.stage == CallbackStage::OnCall && !c.dropped && c.call_id == claim.call_id && c.serial.eq_ignore_ascii_case(serial.trim()))
+        .map(|c| CallbackCall { task_id: c.task_id.clone(), script: c.script.clone(), lang: c.lang, errand: c.kind == CallbackKind::Errand })
+}
+
+/// The call starting on `serial` is one we placed, whatever became of its
+/// script: the AI never answers it as a call coming in.
+pub(crate) fn is_our_own_call(serial: &str, caller_id: &str, record_id: &str) -> bool {
+    if !record_id.is_empty() && CALL_TASKS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(r, _, _)| r == record_id) {
+        return true;
+    }
+    match hello_claim(serial).filter(|c| c.has_fields) {
+        Some(claim) => claim.outbound,
+        None => !caller_has_no_digits(caller_id) && !phone_incoming_open(serial) && outgoing_call_on(serial, caller_id).is_some(),
+    }
+}
+
 /// The call-back the call with record `record_id` was (for its summary; once).
 pub fn take_call_task(record_id: &str) -> Option<String> {
     take_call_round(record_id).map(|(task_id, _)| task_id)
@@ -19288,6 +19339,29 @@ mod tests {
         cb.call_id = call_id.into();
         assert!(callbacks_add(cb), "{task_id}");
         assert!(callback_ready(task_id, serial, number), "{task_id}");
+    }
+
+    /// The phone's media connection drops mid-call and comes back on another
+    /// record: the hello that names the dial gets that call's script again, and
+    /// one of a call coming in never does.
+    #[test]
+    fn a_call_whose_media_comes_back_keeps_its_script() {
+        let serial = "phone-again";
+        ready_on("t-again", "0912000641", serial, "cid-again", "SCRIPT-AGAIN");
+        let hello = |direction: &str, id: &str| note_hello_gate(serial, &json!({"type": "hello", "direction": direction, "call_id": id}));
+        hello("outbound", "cid-again");
+        assert!(callback_again(serial, "rec-again-1").is_none(), "not handed out yet");
+        let first = take_ready_callback(serial, "").expect("its script");
+        keep_call_script("rec-again-1", &first);
+        assert_eq!(callback_again(serial, "rec-again-1"), Some(first.clone()));
+        assert!(take_ready_callback(serial, "").is_none());
+        assert_eq!(callback_again(serial, "rec-again-2"), Some(first), "the same dial on another record");
+        assert!(is_our_own_call(serial, "", "rec-again-2"));
+        hello("outbound", "cid-other");
+        assert!(callback_again(serial, "rec-again-3").is_none() && is_our_own_call(serial, "", "rec-again-3"), "ours, and hung up");
+        hello("incoming", "");
+        assert!(callback_again(serial, "rec-again-4").is_none() && !is_our_own_call(serial, "0912000641", "rec-again-4"), "they call back: answered");
+        callbacks_remove("t-again");
     }
 
     #[tokio::test]

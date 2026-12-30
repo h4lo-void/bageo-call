@@ -685,7 +685,8 @@ pub(crate) fn enter_gemini_or_voicemail(
             );
             *gemini_prewarmed = false;
             stop_hold_loop(hold_cancel);
-            // The cold start below reads the fallback model itself (call_live_model).
+            // The cold start below reads the fallback model itself (call_live_model),
+            // and a call we placed its script (appointments::callback_again).
             let _ = take_prewarm_cold_cfg(serial);
         } else {
             info!("IVR UnmuteAfterGreet serial={serial} (prewarmed Gemini)");

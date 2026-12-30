@@ -1975,12 +1975,12 @@ pub fn owner_status(e: &Errand) -> String {
     let w = words(lang);
     if let Some(r) = e.result.as_ref() {
         let label = if r.outcome == "fallback" {
-            crate::notify::errand_fallback_label(lang)
+            crate::notify::errand_fallback_label(lang).to_string()
         } else {
-            outcome_label(&w, &r.outcome)
+            result_label(lang, r)
         };
         let summary = one_line(&r.summary, 160);
-        return if summary.is_empty() { label.to_string() } else { format!("{label}{}{summary}", locale::notify_kv_sep()) };
+        return if summary.is_empty() || summary == label { label } else { format!("{label}{}{summary}", locale::notify_kv_sep()) };
     }
     if e.redial_waits() && e.redial_try() > 1 {
         return redial_wait_line(locale::notify_lang(), e);
@@ -1997,6 +1997,12 @@ pub fn owner_status(e: &Errand) -> String {
         CANCELLED => w.cancelled.to_string(),
         _ => locale::fill(&code_reason(&w, &e.call_code), "").trim_end_matches(['：', ':', ' ']).to_string(),
     }
+}
+
+/// The label of result `r`: one of voicemail with no message says so ([voicemail_kept]).
+fn result_label(lang: Lang, r: &Outcome) -> String {
+    let silent = redial_words(lang).voicemail;
+    if r.outcome == "voicemail" && r.summary.trim() == silent { silent } else { outcome_label(&words(lang), &r.outcome).to_string() }
 }
 
 fn outcome_label<'a>(w: &'a Words, outcome: &str) -> &'a str {
@@ -3554,6 +3560,11 @@ impl ErrandStore {
         }
     }
 
+    /// The AI said something on errand `id`'s call.
+    fn ai_spoke(&self, id: &str) -> bool {
+        self.live().get(id).is_some_and(|l| l.lines.iter().any(|x| x.who == "ai") || l.open.as_ref().is_some_and(|o| o.who == "ai"))
+    }
+
     fn callee_spoke(&self, id: &str) -> bool {
         self.live().get(id).is_some_and(|l| l.callee_spoke)
     }
@@ -3785,6 +3796,18 @@ impl CallHooks {
             l.cause.get_or_insert(EndCause::Menu);
         } else if l.cause == Some(EndCause::Menu) {
             l.cause = None;
+        }
+    }
+
+    /// A recording answered (`on`): a voice menu, or a message playing again
+    /// that asks for no keys (closed, the mailbox is full); or a person came on
+    /// after it (`false`).
+    pub fn note_recording(&self, on: bool, menu: bool) {
+        if menu {
+            self.note_menu(on);
+        }
+        if !on || !menu {
+            self.store.live().entry(self.errand_id.clone()).or_default().vm_silent = on;
         }
     }
 
@@ -6007,7 +6030,10 @@ pub(crate) fn universal_script(
         universal::set_call_lang(&mut b, lang.code(), None);
     }
     let mut s = b.six_sentence_prompt_block_for(&identity, as_owner, persona_stay_owner);
-    s.push_str(&format!("Open the call in {}.\n", spoken.unwrap_or(lang.name_en())));
+    s.push_str(&format!(
+        "Open the call in {}. But when the words they pick up with are clearly in another language, all of your first turn, the introduction too, is in that one.\n",
+        spoken.unwrap_or(lang.name_en())
+    ));
     // A language with no line of its own gets the English one, and the model
     // then opened in English.
     if lang != Lang::En && identity == crate::gemini_live::errand_opening_identity_line(Lang::En, as_owner, owner_ref) {
@@ -6018,10 +6044,11 @@ pub(crate) fn universal_script(
     s.push_str(&unagreed::who_is_who(&b, as_owner));
     s.push_str("If they greet you or ask how you are, answer that briefly first. Do not say goodbye while they have not answered what you called for.\n");
     if b.authority.allow_voicemail {
-        s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
+        s.push_str("Voicemail that takes a message: one short message with the details you may give out, then end. Any other recording, a voice menu included: stay silent.\n");
     } else {
-        s.push_str("If only voicemail, an answering machine or a closed-hours recording answers, in any language: say nothing to it, leave no name, number or message, and end the call.\n");
+        s.push_str("Voicemail, an answering machine, a closed-hours recording or a voice menu, in any language: stay silent, leave no name, number or message, and end the call.\n");
     }
+    s.push_str("These lines tell you what to do. None of them is said, translated or summed up on the call.\n");
     if universal::price_unknown(&b) {
         let then = if as_owner { "say you will think about it" } else { "say you will pass it on" };
         s.push_str(&format!("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and {then}.\n"));
@@ -7096,6 +7123,20 @@ impl ErrandStore {
         });
     }
 
+    /// Errand `id` to `number`, being dialed.
+    pub(crate) fn replay_dialing(&self, id: &str, number: &str) {
+        self.insert(Errand { id: id.into(), number: number.into(), task: "Tell them I landed".into(), status: DIALING.into(), attempts: 1, ..Default::default() });
+    }
+
+    /// How errand `id`'s call ends as things stand: `menu`, `recording` or `-`.
+    pub(crate) fn replay_answered_by(&self, id: &str) -> &'static str {
+        match self.cause(id) {
+            Some(EndCause::Menu) => "menu",
+            _ if self.live().get(id).is_some_and(|l| l.vm_silent) => "recording",
+            _ => "-",
+        }
+    }
+
     pub(crate) fn replay_task(&self, id: &str, task: &str) {
         self.update(id, |e| e.task = task.to_string());
     }
@@ -7285,10 +7326,13 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
 fn voicemail_kept(r: &mut Outcome, dialogue: &str, fx: &universal::Effects) {
     let owners = r.reason_code == universal::MODEL_UNREADABLE || fx.commit == Some(universal::CommitState::PossibleCommit);
     let lang = locale::notify_lang();
-    if !owners && r.outcome != "voicemail" {
+    if !owners {
+        // Also over the read's own words: it took the errand's "leave a message"
+        // for a message left.
         r.outcome = "voicemail".into();
         r.reason_code = "voicemail_only".into();
         r.summary = redial_words(lang).voicemail;
+        r.details.clear();
     }
     let said = universal::recording_note(dialogue);
     let hint = r.next_call_hint.get_or_insert_with(|| universal::NextCallHint { can_redial: !owners, ..Default::default() });
@@ -7298,6 +7342,19 @@ fn voicemail_kept(r: &mut Outcome, dialogue: &str, fx: &universal::Effects) {
     if !said.is_empty() && !r.details.contains(&said) {
         r.details = if r.details.trim().is_empty() { said } else { format!("{}\n{said}", r.details.trim_end()) };
     }
+}
+
+/// What a voice menu said beside its choices, each sentence once.
+fn menu_note(dialogue: &str) -> String {
+    let mut said: Vec<&str> = Vec::new();
+    for line in dialogue.lines().filter_map(|l| l.strip_prefix("對方：")) {
+        for s in line.split_inclusive(['.', '!', '?', '。', '！', '？', '।', '؟']).map(str::trim) {
+            if s.chars().filter(|c| c.is_alphanumeric()).count() > 2 && !crate::stall_review::ivr_cue(s) && !said.contains(&s) {
+                said.push(s);
+            }
+        }
+    }
+    universal::recording_note(&format!("對方：{}", said.join(" ")))
 }
 
 /// What the result of a universal errand leaves on it: no more tries unless
@@ -7487,7 +7544,7 @@ pub async fn after_call(
     if answered && !e.is_final() && store.cause(id).is_none() && !store.live().get(id).is_some_and(|l| l.vm_silent) {
         keep_left_questions(store, &mut e);
     }
-    let ai_missed = store.live().get(id).is_some_and(|l| l.ai_missed);
+    let ai_missed = store.live().get(id).is_some_and(|l| l.ai_missed) && (!answered || !store.ai_spoke(id));
     store.end_live(id);
     if e.is_final() {
         // Its words are saved, masked: nothing needs the values any more.
@@ -7514,11 +7571,12 @@ pub async fn after_call(
     let w = words(locale::notify_lang());
     let mut read_with = None;
     let (result, code, case) = match store.cause(id) {
-        Some(EndCause::Menu) => (
-            Outcome { outcome: "failed".into(), summary: w.keypad.clone(), details: w.keypad.clone(), ..Default::default() },
-            "keypad_menu",
-            plan::GrabCase::KeypadMenu,
-        ),
+        Some(EndCause::Menu) => {
+            // Opening hours, the first bus: what it said beside its choices.
+            let said = menu_note(dialogue);
+            let details = if said.is_empty() { w.keypad.clone() } else { format!("{}\n{said}", w.keypad) };
+            (Outcome { outcome: "failed".into(), summary: w.keypad.clone(), details, ..Default::default() }, "keypad_menu", plan::GrabCase::KeypadMenu)
+        }
         Some(EndCause::Carrier(said)) => {
             let line = locale::fill(&w.carrier, &said);
             let case = if busy_message(&said) {
@@ -7538,7 +7596,8 @@ pub async fn after_call(
             let said = plan::words(locale::notify_lang()).queue_long.to_string();
             (Outcome { outcome: "no_answer".into(), summary: said, ..Default::default() }, "queue_wait", plan::GrabCase::QueueTooLong)
         }
-        None if !answered && ai_missed => {
+        // Also when they picked up: nobody told them anything.
+        None if ai_missed => {
             let said = locale::words(locale::notify_lang()).s_ai_failed.clone();
             (Outcome { outcome: "failed".into(), summary: said, ..Default::default() }, "failed", plan::GrabCase::NoAnswer)
         }
@@ -7637,7 +7696,9 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
     let phone = brief.public_facts.callback_number.trim();
     r.summary = own_number_kept(&r.summary, phone);
     r.details = own_number_kept(&r.details, phone);
-    if vm_silent {
+    // Allowed to leave a message, the AI may still have said nothing.
+    let nothing_left = r.outcome == "voicemail" && !store.ai_spoke(id) && !dialogue.lines().any(|l| l.starts_with("接聽："));
+    if vm_silent || nothing_left {
         voicemail_kept(&mut r, dialogue, &effects);
     }
     cover_outcome(&mut r, &private);
@@ -8258,9 +8319,9 @@ fn local_notice_body(lang: Lang, e: &Errand) -> String {
     let sep = sep_held.sep.as_str();
     let r = e.result.clone().unwrap_or_default();
     let label = if r.outcome == "fallback" {
-        crate::notify::errand_fallback_label(lang)
+        crate::notify::errand_fallback_label(lang).to_string()
     } else {
-        outcome_label(&w, &r.outcome)
+        result_label(lang, &r)
     };
     let mut lines: Vec<String> = Vec::new();
     let summary = r.summary.trim();
@@ -10692,6 +10753,70 @@ mod tests {
         // Kept on disk.
         let back = ErrandStore::open(rig.root.join("errands.json"), SimBook::in_memory());
         assert_eq!(back.get(&e.id).map(|e| e.status), Some(DONE.to_string()));
+    }
+
+    /// Every connection failed on a call they had picked up: nothing was passed
+    /// on, whatever a model would read into the task.
+    #[tokio::test]
+    async fn a_call_the_ai_never_got_on_is_never_passed_on() {
+        for (i, heard) in ["Hello? Who is this?", "Hallå? Vem är det?", "Alo? Kimsiniz?", "もしもし？どなたですか？", "Allô ? C'est qui ?"].into_iter().enumerate() {
+            let rig = Rig::new();
+            let env = rig.env(vec![]);
+            let id = format!("e-missed-{i}");
+            let hooks = rig.on_call(&id);
+            hooks.caption(true, heard);
+            rig.store.note_ai_missed(&id, true);
+            after_call(&env.cb(), &rig.store, &id, "rec-1", &format!("對方：{heard}"), "", true).await;
+            let e = rig.store.get(&id).unwrap();
+            assert_eq!((e.status.as_str(), e.call_code.as_str()), (FAILED, "failed"), "{heard}");
+            assert_eq!(e.result.unwrap().summary, locale::words(locale::notify_lang()).s_ai_failed, "{heard}");
+        }
+    }
+
+    /// menu-zh-TW-02: the menu said when the first bus goes; the owner reads it.
+    #[tokio::test]
+    async fn a_menu_that_said_more_than_its_choices_is_passed_on() {
+        for (i, (said, more)) in [
+            ("您好，這裡是測試客運。國道路線請按一，市區公車請按二。每日首班車為早上六點。之後每30分鐘一班。", "每日首班車為早上六點。"),
+            ("Welcome. For billing, press 1. For support, press 2. Our office opens at nine.", "Our office opens at nine."),
+            ("お電話ありがとうございます。再配達は1を、集荷は2を押してください。受付は午前九時からです。", "受付は午前九時からです。"),
+            ("Bienvenue. Tapez 1 pour une carte, tapez 2 pour un remboursement. Nous ouvrons à neuf heures.", "Nous ouvrons à neuf heures."),
+            ("Willkommen. Für Rechnungen drücken Sie die 1, für Störungen drücken Sie die 2. Wir öffnen um neun Uhr.", "Wir öffnen um neun Uhr."),
+        ].into_iter().enumerate() {
+            let rig = Rig::new();
+            let env = rig.env(vec![]);
+            let id = format!("e-menu-{i}");
+            rig.on_call(&id).note_recording(true, true);
+            after_call(&env.cb(), &rig.store, &id, "rec-1", &format!("對方：{said}\n接聽：x\n對方：{said}"), "", true).await;
+            let e = rig.store.get(&id).unwrap();
+            assert_eq!(e.call_code, "keypad_menu", "{said}");
+            let details = e.result.unwrap().details;
+            assert_eq!(details.matches(more).count(), 1, "{said}: {details}");
+        }
+    }
+
+    /// The recordings of voicemail-lt-01, voicemail-el-01 and others of the kind.
+    #[test]
+    fn voicemail_is_heard_in_the_other_call_languages() {
+        for said in [
+            "Sveiki, šiuo metu negalime atsiliepti. Palikite žinutę po signalo.",
+            "Ο τηλεφωνητής είναι γεμάτος. Παρακαλώ καλέστε αργότερα.",
+            "Vi kan inte svara just nu. Lämna ett meddelande efter tonen.",
+            "Læg en besked efter klartonen.",
+            "Nie możemy teraz odebrać. Zostaw wiadomość po sygnale.",
+            "Zanechte prosím vzkaz po zaznění tónu.",
+            "Kérjük, hagyjon üzenetet a sípszó után.",
+            "Залиште повідомлення після сигналу.",
+            "השאירו הודעה לאחר הצליל.",
+            "لطفاً پس از شنیدن بوق پیغام بگذارید.",
+            "குரல் அஞ்சல். செய்தியை விடுங்கள்.",
+        ] {
+            assert!(voicemail_message(said), "{said}");
+        }
+        for said in ["Jūsų laukiame rytoj devintą valandą.", "Vi har öppet till sex.", "Proszę przyjść jutro.", "Holnap kilenckor nyitunk."] {
+            assert!(!voicemail_message(said), "{said}");
+        }
+        assert!(carrier_message("Birani korisnik trenutačno nije dostupan. Molimo nazovite kasnije."));
     }
 
     #[tokio::test]
@@ -16769,6 +16894,41 @@ mod moved_words {
         "sesli mesaj kutusu", "sesli mesaj bırak", "sesli posta", "telesekreter", "mesajınızı bırakın", "mesajınızı bırakınız", "mesajinizi birakin",
         "mesaj bırakın", "mesaj bırakınız", "mesaj birakin", "sinyal sesinden sonra", "sinyal sesinin ardından", "bip sesinden sonra",
         "bip sesinin ardından", "ton sesinden sonra",
+        // the other call languages
+        "τηλεφωνητής", "τηλεφωνητή", "αφήστε το μήνυμά σας", "αφήστε μήνυμα", "μετά τον χαρακτηριστικό ήχο", "μετά το σήμα",
+        "po signalo", "palikite žinutę", "balso paštas", "pēc signāla", "atstājiet ziņu", "balss pastkast",
+        "pärast signaali", "pärast helisignaali", "jätke teade", "kõnepost", "äänimerkin jälkeen", "jätä viesti",
+        "jättäkää viesti", "vastaajaan", "efter tonen", "efter signalen", "efter pipet", "lämna ett meddelande",
+        "röstbrevlåda", "telefonsvarare", "efter klartonen", "læg en besked", "indtal din besked", "telefonsvarer",
+        "telefonsvareren", "etter tonen", "etter pipetonen", "legg igjen en beskjed", "legg igjen beskjed", "eftir hljóðmerkið",
+        "skildu eftir skilaboð", "talhólf", "na de toon", "na de piep", "na de pieptoon", "spreek een bericht in",
+        "laat een bericht achter", "voicemailbox", "na die toon", "los 'n boodskap", "laat 'n boodskap", "stemboodskap",
+        "po sygnale", "po usłyszeniu sygnału", "zostaw wiadomość", "proszę zostawić wiadomość", "poczta głosowa", "po zaznění tónu",
+        "po zaznění signálu", "po pípnutí", "zanechte vzkaz", "zanechte zprávu", "hlasová schránka", "po zaznení tónu",
+        "po zaznení signálu", "zanechajte odkaz", "nechajte odkaz", "odkazová schránka", "po zvočnem signalu", "po pisku",
+        "pustite sporočilo", "glasovna pošta", "telefonski predal", "nakon zvučnog signala", "nakon signala", "poslije signala",
+        "posle signala", "posle zvučnog signala", "ostavite poruku", "govorna pošta", "после звучног сигнала", "оставите поруку",
+        "говорна пошта", "по сигналот", "оставете порака", "след сигнала", "оставете съобщение", "гласова поща",
+        "після сигналу", "після звукового сигналу", "залиште повідомлення", "голосова пошта", "автовідповідач", "după semnalul sonor",
+        "dupa semnalul sonor", "după ton", "lăsați un mesaj", "lasati un mesaj", "mesageria vocală", "căsuța vocală",
+        "a sípszó után", "sípszó után", "hagyjon üzenetet", "hangposta", "üzenetrögzítő", "pas sinjalit",
+        "pas tonit", "lini një mesazh", "posta zanore", "siqnaldan sonra", "siqnal səsindən sonra", "mesajınızı qoyun",
+        "səsli poçt", "сигналдан кейін", "дауыстық пошта", "дохионы дараа", "дуут шуудан", "зурвасаа үлдээ",
+        "სიგნალის შემდეგ", "დატოვეთ შეტყობინება", "ხმოვანი ფოსტა", "ազդանշանից հետո", "թողեք հաղորդագրություն", "ձայնային փոստ",
+        "לאחר הצליל", "אחרי הצליל", "לאחר הצפצוף", "השאירו הודעה", "השאר הודעה", "תא קולי",
+        "پس از شنیدن بوق", "بعد از شنیدن صدای بوق", "بعد از بوق", "پیغام بگذارید", "پیام بگذارید", "صندوق صوتی",
+        "بیپ کے بعد", "ٹون کے بعد", "پیغام چھوڑیں", "وائس میل", "بیپ وروسته", "پیغام پرېږدئ",
+        "बीप नंतर", "संदेश ठेवा", "निरोप ठेवा", "व्हॉइसमेल", "बीप पछि", "सन्देश छोड्नुहोस्",
+        "भ्वाइसमेल", "বিপের পর", "বিপ শব্দের পর", "বার্তা রাখুন", "মেসেজ রাখুন", "ভয়েসমেল",
+        "ভয়েস মেইল", "બીપ પછી", "સંદેશ મૂકો", "સંદેશો મૂકો", "વૉઇસમેઇલ", "ਬੀਪ ਤੋਂ ਬਾਅਦ",
+        "ਸੁਨੇਹਾ ਛੱਡੋ", "ਵੌਇਸਮੇਲ", "பீப் ஒலிக்குப் பிறகு", "பீப் ஒலிக்கு பிறகு", "செய்தியை விடுங்கள்", "குரல் அஞ்சல்",
+        "బీప్ తర్వాత", "బీప్ శబ్దం తర్వాత", "సందేశాన్ని వదలండి", "వాయిస్ మెయిల్", "ಬೀಪ್ ನಂತರ", "ಸಂದೇಶ ಬಿಡಿ",
+        "ಸಂದೇಶವನ್ನು ಬಿಡಿ", "ವಾಯ್ಸ್ ಮೇಲ್", "ബീപ്പിന് ശേഷം", "ബീപ് ശബ്ദത്തിന് ശേഷം", "സന്ദേശം രേഖപ്പെടുത്തുക", "വോയ്സ് മെയിൽ",
+        "නාදයෙන් පසු", "පණිවිඩයක් තබන්න", "හඬ තැපෑල", "baada ya mlio", "acha ujumbe", "ujumbe wa sauti",
+        "pagkatapos ng beep", "pagkatapos ng tono", "mag-iwan ng mensahe", "selepas bunyi bip", "selepas nada", "tinggalkan mesej",
+        "mel suara", "အသံမြည်ပြီး", "မက်ဆေ့ချ်ချန်ထား", "အသံစာတိုက်", "បន្ទាប់ពីសំឡេង", "ទុកសារ",
+        "ຫຼັງຈາກສຽງສັນຍານ", "ຝາກຂໍ້ຄວາມ", "ከድምፁ በኋላ", "መልእክት ይተዉ", "seinalearen ondoren", "utzi zure mezua",
+        "despois do sinal", "deixe a súa mensaxe", "després del senyal", "deixi el seu missatge", "deixeu un missatge", "bústia de veu",
     ];
         const CARRIER: &[&str] = &[
             // zh-TW / zh-CN
@@ -16818,6 +16978,11 @@ mod moved_words {
             // tr
             "kullanılmamaktadır", "kullanilmamaktadir", "kullanılmıyor", "numara mevcut değil", "böyle bir numara yok", "hizmet dışı",
             "kapsama alanı dışında", "kapsama alani disinda", "kapalı veya kapsama", "kapali veya kapsama",
+            // the other call languages
+            "birani korisnik trenutno nije dostupan", "birani korisnik trenutačno nije dostupan", "birani korisnik nije dostupan", "pozvani korisnik trenutno nije dostupan", "klicani uporabnik trenutno ni dosegljiv", "klicani naročnik trenutno ni dosegljiv",
+            "volaný účastník je dočasně nedostupný", "volaný účastník není dostupný", "volaný účastník je dočasne nedostupný", "volaný účastník nie je dostupný", "abonent jest czasowo niedostępny", "abonent czasowo niedostępny",
+            "abonent ma wyłączony telefon", "a hívott szám jelenleg nem kapcsolható", "abonatul apelat nu poate fi contactat", "abonatul nu poate fi contactat", "абонент тимчасово недоступний", "абонент поза зоною",
+            "abonnenten kan inte nås", "ο συνδρομητής που καλέσατε", "ο συνδρομητής που καλείτε",
         ];
         const CARRIER_IF_NAMED: &[&str] = &[
             // zh-TW / zh-CN

@@ -511,7 +511,8 @@ pub(crate) async fn run_gemini_session_to_end(
                     "Gemini Live ended without delivered audio serial={serial} reason={} frames={} turns={} -> auto voicemail",
                     reason.as_str(), stats.frames, stats.turns
                 );
-                if let Some(cfg) = retry_cfg.clone() {
+                let ours = outbound_skips_fail_announcement(&active_call).await;
+                if let Some(cfg) = retry_cfg.clone().filter(|_| !ours) {
                     if spawn_gemini_fresh_retry(
                         &sink,
                         &state,
@@ -622,8 +623,14 @@ pub(crate) async fn run_gemini_session_to_end(
                     Some(c) => c.model.clone(),
                     None => state.settings_store.snapshot().gemini_live_model.clone(),
                 };
-                if let (Some(to), Some(cfg)) = (note_prewarm_fallback(&serial, &configured, &format!("{e:#}")), retry_cfg.clone()) {
-                    keep_prewarm_cold_cfg(&serial, GeminiRetryCfg { model: to.to_string(), ..cfg });
+                let to = note_prewarm_fallback(&serial, &configured, &format!("{e:#}"));
+                if let Some(cfg) = retry_cfg.clone() {
+                    match to {
+                        Some(to) => keep_prewarm_cold_cfg(&serial, GeminiRetryCfg { model: to.to_string(), ..cfg }),
+                        // A call we placed is tried again on the model it has, whatever broke.
+                        None if outbound_skips_fail_announcement(&active_call).await => keep_prewarm_cold_cfg(&serial, cfg),
+                        None => {}
+                    }
                 }
                 connect_failed.store(true, Ordering::Relaxed);
             } else if !cancel.load(Ordering::Relaxed) {

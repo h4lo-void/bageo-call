@@ -3505,6 +3505,43 @@ const VOICEMAIL_ASKS: &[&str] = &[
     "deja un mensaje", "deje un mensaje", "dejar un mensaje", "laisser un message", "laissez un message", "messagerie vocale",
     "nachricht hinterlassen", "hinterlasse eine nachricht", "hinterlassen sie eine nachricht", "mailbox", "anrufbeantworter", "deixar recado", "deixe recado", "deixar uma mensagem",
     "caixa postal", "correio de voz", "رسالة صوتية", "اترك رسالة", "اترك له رسالة", "البريد الصوتي", "ฝากข้อความ", "ข้อความเสียง",
+    "音聲留", "語音留", "语音留", "留低口訊", "留口訊", "留訊息", "留讯息", "メッセージを入れ", "음성 남", "음성을 남", "메세지 남", "메시지 남겨", "녹음 남",
+    "laisse un message", "laisse-leur un message", "laisse lui un message", "laisse-lui un message", "message vocal", "sur le répondeur",
+    "eine nachricht dalassen", "deja mensaje", "deja recado", "dejar recado", "déjale un mensaje", "déjales un mensaje", "mensaje en el contestador",
+    "deixa uma mensagem", "deixe uma mensagem", "deixa recado", "deixar um recado", "deixa um recado", "mensagem de voz",
+    // it, nl, sv, da, nb, fi, is
+    "segreteria telefonica", "in segreteria", "lascia un messaggio", "lasci un messaggio", "lasciare un messaggio", "lasciate un messaggio", "messaggio vocale",
+    "voicemailbericht", "laat een bericht", "bericht achter", "spreek een bericht in", "laat 'n boodskap", "laat 'n stemboodskap", "stempos",
+    "lämna ett meddelande", "lämna meddelande", "röstmeddelande", "röstbrevlåda", "telefonsvarare", "tala in ett",
+    "læg en besked", "læg besked", "indtal en besked", "telefonsvarer", "legg igjen en beskjed", "legg igjen beskjed", "talebeskjed", "talepost",
+    "jätä viesti", "ääniviesti", "vastaajaan", "skildu eftir skilaboð", "talhólf",
+    // pl, cs, sk, sl, hr/sr/bs, mk, bg, ru, uk
+    "zostaw wiadomość", "zostawić wiadomość", "nagraj wiadomość", "nagraj się", "poczta głosowa", "poczcie głosowej", "pocztę głosową", "na sekretarce",
+    "nech vzkaz", "nechte vzkaz", "nechat vzkaz", "nech zprávu", "hlasovou zprávu", "hlasové schránky", "zanech vzkaz",
+    "nechaj odkaz", "zanechaj odkaz", "nechajte odkaz", "hlasovú správu", "odkazovej schránke",
+    "pusti sporočilo", "pustite sporočilo", "glasovno sporočilo", "telefonsko tajnico", "ostavi poruku", "ostavite poruku", "glasovnu poruku", "govornu poruku", "govornoj pošti", "sekretaricu",
+    "остави поруку", "говорну поруку", "остави порака", "говорна порака", "остави съобщение", "оставете съобщение", "гласова поща", "гласово съобщение",
+    "оставь сообщение", "оставьте сообщение", "оставить сообщение", "голосовое сообщение", "голосовую почту", "автоответчик",
+    "залиш повідомлення", "залиште повідомлення", "голосове повідомлення", "голосову пошту", "автовідповідач",
+    // ro, hu, el, sq, tr, az, lt, lv, et
+    "lasă un mesaj", "lasa un mesaj", "lasă mesaj", "mesaj vocal", "mesagerie vocală", "căsuța vocală",
+    "hagyj üzenetet", "hagyjon üzenetet", "üzenetet hagy", "hangposta", "üzenetrögzítő",
+    "άφησε μήνυμα", "αφήστε μήνυμα", "άφησε ένα μήνυμα", "αφήστε ένα μήνυμα", "φωνητικό μήνυμα", "τηλεφωνητή",
+    "lër një mesazh", "lini një mesazh", "lër mesazh", "mesazh zanor", "mesaj bırak", "sesli mesaj", "telesekretere",
+    "mesaj qoy", "mesaj burax", "səsli mesaj", "palik žinutę", "palikite žinutę", "palik balso", "balso žinut", "balso pašt",
+    "atstāj ziņu", "atstājiet ziņu", "balss ziņ", "balss past", "jäta teade", "jätke teade", "jäta sõnum", "häälsõnum", "kõnepost",
+    // vi, id/ms, fil, sw, eu, gl, ca
+    "để lại lời nhắn", "để lại tin nhắn", "hộp thư thoại", "tinggalkan pesan", "tinggalkan mesej", "pesan suara", "mel suara", "kotak suara",
+    "mag-iwan ng mensahe", "iwan ng mensahe", "mag-iwan ng voicemail", "acha ujumbe", "ujumbe wa sauti", "utzi mezua", "ahots-mezu", "deixa unha mensaxe", "deixa un missatge", "deixeu un missatge", "missatge de veu", "bústia de veu",
+    // hi, mr, ne, bn, gu, pa, ta, te, kn, ml, si, ur, fa, ps, he
+    "संदेश छोड़", "मैसेज छोड़", "वॉइसमेल", "वॉयसमेल", "वॉइस मैसेज", "संदेश ठेव", "निरोप ठेव", "मेसेज ठेव", "सन्देश छोड", "सन्देश राख", "म्यासेज छोड",
+    "মেসেজ রেখে", "বার্তা রেখে", "মেসেজ রাখ", "ভয়েসমেল", "ভয়েস মেসেজ", "મેસેજ મૂક", "સંદેશ મૂક", "સંદેશો મૂક", "વોઇસમેલ", "ਸੁਨੇਹਾ ਛੱਡ", "ਮੈਸੇਜ ਛੱਡ", "ਵੌਇਸਮੇਲ",
+    "செய்தி விட", "மெசேஜ் விட", "குரல் அஞ்சல்", "குரல் செய்தி", "సందేశం వదల", "మెసేజ్ పెట్ట", "మెసేజ్ వదల", "వాయిస్ మెయిల్", "వాయిస్ మెసేజ్",
+    "ಸಂದೇಶ ಬಿಡ", "ಮೆಸೇಜ್ ಬಿಡ", "ವಾಯ್ಸ್ ಮೇಲ್", "ಧ್ವನಿ ಸಂದೇಶ", "സന്ദേശം ഇട", "മെസേജ് ഇട", "മെസ്സേജ് ഇട", "വോയ്‌സ് മെയിൽ", "വോയ്സ് മെയിൽ", "පණිවිඩයක් තබ", "පණිවුඩයක් තබ", "හඬ පණිවිඩ",
+    "پیغام چھوڑ", "میسج چھوڑ", "وائس میل", "صوتی پیغام", "پیام بگذار", "پیغام بگذار", "پیام صوتی", "صندوق صوتی", "پیغام پرېږد", "غږیز پیغام", "השאר הודעה", "השאירו הודעה", "תשאיר הודעה", "להשאיר הודעה", "הודעה קולית", "תא קולי",
+    // ka, hy, mn, kk, my, km, lo, am
+    "დატოვე შეტყობინება", "შეტყობინება დატოვე", "ხმოვანი შეტყობინება", "ხმოვანი ფოსტა", "հաղորդագրություն թող", "թող հաղորդագրություն", "ձայնային հաղորդագրություն", "ձայնային փոստ",
+    "мессеж үлдээ", "зурвас үлдээ", "дуут шуудан", "хабарлама қалдыр", "дауыстық хабар", "စာချန်", "မက်ဆေ့ချ်ချန်", "မက်ဆေ့ချန်", "အသံမက်ဆေ့", "ទុកសារ", "សារជាសំឡេង", "ຝາກຂໍ້ຄວາມ", "ຂໍ້ຄວາມສຽງ", "መልእክት ተው", "መልዕክት ተው", "የድምፅ መልእክት",
 ];
 
 /// The same words said the other way round: no message.
@@ -3513,14 +3550,25 @@ const VOICEMAIL_NOT: &[&str] = &[
     "no voicemail", "no message", "don't leave a voicemail", "do not leave a voicemail", "留守電に入れない", "伝言は不要",
     "メッセージは残さない", "메시지 남기지", "메시지는 남기지", "no deje mensaje", "no dejes mensaje", "sin mensaje",
     "ne laissez pas de message", "pas de message", "keine nachricht", "não deixe recado", "sem recado", "لا تترك رسالة",
-    "ไม่ต้องฝากข้อความ",
+    "ไม่ต้องฝากข้อความ", "唔好留", "唔使留", "メッセージは不要", "음성 남기지", "음성은 남기지", "não deixe mensagem", "não deixes mensagem", "sem mensagem",
+    "non lasciare", "non lasciate", "nessun messaggio", "geen bericht", "geen voicemail", "geen boodskap", "inget meddelande", "lämna inte", "ingen besked", "læg ikke", "ikke legg igjen", "ingen beskjed",
+    "älä jätä", "ekki skilja", "nie zostawiaj", "bez wiadomości", "nenechávej", "nenechávejte", "nenechávaj", "ne puščaj", "ne puščajte", "ne ostavljaj", "ne ostavljajte", "не остављај", "не оставај", "не оставяй", "не оставляй", "не оставляйте", "не залишай", "не залишайте",
+    "nu lăsa", "nu lasa", "ne hagyj", "μην αφήσεις", "μην αφήσετε", "mos lër", "mesaj bırakma", "mesaj qoyma", "nepalik", "neatstāj", "ära jäta",
+    "đừng để lại", "không để lại", "không cần để lại", "jangan tinggalkan", "huwag mag-iwan", "usiache ujumbe", "ez utzi", "no deixis",
+    "संदेश मत छोड़", "मैसेज मत छोड़", "संदेश न छोड़", "निरोप ठेवू नको", "मेसेज ठेवू नको", "মেসেজ রেখো না", "মেসেজ রাখবেন না", "મેસેજ ન મૂક", "ਸੁਨੇਹਾ ਨਾ ਛੱਡ", "செய்தி விட வேண்டாம்", "మెసేజ్ పెట్టొద్దు", "సందేశం వదలవద్దు", "ಸಂದೇಶ ಬಿಡಬೇಡ", "സന്ദേശം ഇടരുത്", "മെസേജ് ഇടരുത്",
+    "پیغام نہ چھوڑ", "پیغام مت چھوڑ", "پیام نگذار", "پیغام نگذار", "אל תשאיר", "בלי הודעה", "არ დატოვო", "մի թող",
 ];
 
 /// The owner's words ask for a message to be left on voicemail or a
 /// recording (plan §10.7 #3): only then may the AI leave one.
 pub fn asks_voicemail(task: &str) -> bool {
     let low = task.to_lowercase();
-    !VOICEMAIL_NOT.iter().any(|w| low.contains(w)) && VOICEMAIL_ASKS.iter().any(|w| low.contains(w))
+    !refuses_voicemail(task) && VOICEMAIL_ASKS.iter().any(|w| low.contains(w))
+}
+
+fn refuses_voicemail(task: &str) -> bool {
+    let low = task.to_lowercase();
+    VOICEMAIL_NOT.iter().any(|w| low.contains(w))
 }
 
 /// A brief made ready for a new errand (plan §4.1, §4.2, §10.5, §10.7).
@@ -3576,9 +3624,10 @@ actions: what the person lets the assistant agree to on its own (book, order, ca
 leave: the exact words of the errand that let the assistant decide, choose or agree by itself, in any wording, as short as they can be; else empty. Asking what is free is none.\n\
 hidden: the exact words of the errand the other side must not hear: what the person would pay at most (a money limit or a budget, in digits or in words), and a most or a least of how many they would take. Nothing else is hidden: an exact number, a size, a kind, how it is picked up or delivered, a date or a time is what the call is for.\n\
 public_task: the errand as the call may say it, in the errand's language and the person's own words, with only the hidden and the leave words taken out. Everything else stays, even when it is listed in limits: exactly how many, what size and kind, how it is picked up or delivered, when. Add nothing.\n\
+message: the exact words of the errand that ask to leave a message (a voicemail, a word on the answering machine) when nobody picks up; else empty. A message to be passed on to the person who answers is none, and neither is being told to leave no message.\n\
 agreed: where the errand says the person has already agreed to these terms with the other side (an order, a booking or a price agreed before this call, only to be confirmed), the exact words of the errand that say so; else empty. Leave to agree is not that.\n\
 only_asks: true when the call only asks for information or passes a message on, a request that belongs to the message included (they will be late, please keep the table they have; please call back); false when anything new is to be ordered, bought, booked, reserved, changed or cancelled, now or once the person says yes, and when you are not sure.\n\
-Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\", \"only_asks\": false, \"agreed\": \"\"}";
+Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\", \"only_asks\": false, \"message\": \"\", \"agreed\": \"\"}";
 
 /// The instructions of the read of the owner's terms.
 pub fn terms_system() -> &'static str {
@@ -3642,6 +3691,8 @@ pub struct Terms {
     pub only_asks: bool,
     /// [UniversalBrief::agreed_words].
     pub agreed_words: String,
+    /// The words ask for a message on voicemail ([Authority::allow_voicemail]).
+    pub message_on_voicemail: bool,
 }
 
 /// The amounts the program sees by itself in words no model read: kept from
@@ -3762,6 +3813,8 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
     unread_amounts(&mut t, &masked, &refused, &exact);
     t.leave_words = words_of("leave");
     t.agreed_words = Some(str_of(v.get("agreed"), ITEM_MAX)).filter(|w| grounded(w)).unwrap_or_default();
+    // Any wording in any language; the program's own list only where nothing was read.
+    t.message_on_voicemail = grounded(&str_of(v.get("message"), ITEM_MAX)) && !refuses_voicemail(&masked);
     let check = UniversalBrief {
         limits: t.limits.clone(),
         private_refs: t.hidden_words.iter().chain(&t.leave_words).cloned().collect(),
@@ -3823,6 +3876,7 @@ fn explicitly_only_asks(task: &str) -> bool {
 pub fn apply_terms(b: &mut UniversalBrief, t: &Terms, reviewed: bool, public_given: bool) {
     b.take_leave_words(t);
     b.agreed_words = t.agreed_words.clone();
+    b.authority.allow_voicemail |= t.message_on_voicemail && !reviewed;
     for words in &t.hidden_words {
         b.keep_private(words);
     }
@@ -6991,6 +7045,52 @@ mod wiring_tests {
         ] {
             assert!(!asks_voicemail(not), "{not}");
         }
+    }
+
+    /// The tasks of voicemail-ko-01, sv-01 and fr-01, and the same in the other call languages.
+    #[test]
+    fn a_message_is_asked_for_in_every_call_language() {
+        for asks in [
+            "이삿짐센터에 전화해서 모레 이사 견적 받고 싶다고 해. 안 받으면 음성 남겨 줘.", "Ring sotaren. Lämna ett meddelande om ingen svarar.", "Appelle le garage, et s'il n'y a personne laisse un message.",
+            "Se non rispondono lascia un messaggio.", "Laat een bericht achter als niemand opneemt.", "Læg en besked, hvis ingen svarer.", "Legg igjen en beskjed hvis ingen svarer.", "Jätä viesti, jos kukaan ei vastaa.",
+            "Jak nie odbiorą, zostaw wiadomość.", "Když to nevezmou, nech vzkaz.", "Ak nezdvihnú, nechaj odkaz.", "Če se ne oglasijo, pusti sporočilo.", "Ako se ne jave, ostavi poruku.", "Ако не вдигнат, остави съобщение.",
+            "Если не ответят, оставь сообщение.", "Якщо не відповідять, залиш повідомлення.", "Dacă nu răspund, lasă un mesaj.", "Ha nem veszik fel, hagyj üzenetet.", "Αν δεν απαντήσουν, άφησε μήνυμα.",
+            "Açmazlarsa mesaj bırak.", "Jei neatsilieps, palik žinutę.", "Ja neatbild, atstāj ziņu.", "Kui vastu ei võeta, jäta teade.", "Nếu không ai nghe thì để lại lời nhắn.", "Kalau tidak diangkat, tinggalkan pesan.",
+            "Kung walang sumagot, mag-iwan ng mensahe.", "Wasipopokea, acha ujumbe.", "अगर कोई न उठाए तो मैसेज छोड़ देना।", "कोणी उचलले नाही तर निरोप ठेवा.", "কেউ না ধরলে মেসেজ রেখে দিও।", "எடுக்கலைன்னா செய்தி விடுங்க.",
+            "ఎత్తకపోతే మెసేజ్ పెట్టండి.", "ಯಾರೂ ಎತ್ತದಿದ್ದರೆ ಸಂದೇಶ ಬಿಡಿ.", "എടുത്തില്ലെങ്കിൽ സന്ദേശം ഇടൂ.", "اگر جواب ندادند پیغام بگذار.", "اگر کوئی نہ اٹھائے تو پیغام چھوڑ دیں۔", "אם לא עונים תשאיר הודעה.", "თუ არ უპასუხეს, დატოვე შეტყობინება.",
+        ] {
+            assert!(asks_voicemail(asks), "{asks}");
+        }
+        for not in [
+            "Lämna inte något meddelande.", "Non lasciare un messaggio.", "Laat geen bericht achter.", "Nie zostawiaj wiadomości, zostaw wiadomość tylko mnie.", "Не оставляй сообщение.", "Mesaj bırakma.",
+            "음성 남기지 마.", "Paklausk kirpyklos, ar poryt yra laisvų vietų.", "Fråga när sotaren kommer i övermorgon.", "Chiedi alla segreteria della scuola a che ora apre.",
+        ] {
+            assert!(!asks_voicemail(not), "{not}");
+        }
+    }
+
+    /// Whatever the wording, the model that reads the errand says so by its own
+    /// words; words that are not the owner's, or a no, allow nothing.
+    #[test]
+    fn the_read_of_the_errand_allows_a_message_by_the_owners_words() {
+        let read = |task: &str, words: &str| {
+            let reply = json!({"limits": [], "actions": [], "leave": [], "hidden": [], "public_task": "", "only_asks": true, "message": words, "agreed": ""}).to_string();
+            let mut b = prepare(None, task, task, "", "", "");
+            apply_terms(&mut b, &parse_terms(&reply, task, "us").expect("terms"), false, false);
+            b.authority.allow_voicemail
+        };
+        for (task, words) in [
+            ("Ask when they open; no luck, then talk to the machine", "talk to the machine"),
+            ("Fråga när de öppnar, annars prata in något", "prata in något"),
+            ("Demande l'heure, sinon tu leur dis au répondeur", "tu leur dis au répondeur"),
+            ("언제 여는지 물어보고 안 되면 기계에 말해 놔", "기계에 말해 놔"),
+            ("何時に開くか聞いて、出なければ録音しておいて", "録音しておいて"),
+        ] {
+            assert!(read(task, words), "{task}");
+            assert!(!read(task, ""), "{task}: nothing asked for");
+            assert!(!read(task, "leave them a note"), "{task}: not the owner's words");
+        }
+        assert!(!read("Ask when they open. Do not leave a message", "leave a message"));
     }
 
     #[test]
