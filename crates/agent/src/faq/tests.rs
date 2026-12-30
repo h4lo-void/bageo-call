@@ -344,6 +344,27 @@ fn field_names_come_from_the_pack_and_other_languages_use_english() {
     }
 }
 
+/// The owner's hours, in the book, the booking rules or the notes, come with the words for
+/// them where "09:30" was read out an hour or six off, and only there.
+#[test]
+fn hours_come_with_their_words_where_they_were_read_out_wrong() {
+    use crate::prompts::knowledge_block_for;
+    let mut faq = Faq::empty();
+    faq.hours.week = (1..=7).map(|day| DayHours { day, closed: false, periods: vec![("09:30".into(), "19:30".into())] }).collect();
+    let hours = |lang| prompt_block(&faq, &[], &SpokenSettings::empty(), today(), lang, false).text;
+    for (code, opens, closes) in [("ka", "ათის ნახევარი", "რვის ნახევარი"), ("lt", "pusė dešimtos", "pusė aštuntos"), ("he", "תשע וחצי בבוקר", "שבע וחצי בערב"), ("ms", "pukul sembilan setengah pagi", "pukul tujuh setengah malam")] {
+        let lang = Lang::parse_any(code).unwrap();
+        for text in [hours(lang), knowledge_block_for(lang, "Alex", "Every day: 09:30-19:30")] {
+            assert!(text.contains(&format!("09:30 = {opens}; 19:30 = {closes}")), "{code}: {text}");
+        }
+    }
+    for code in ["en", "zh-TW", "zh-CN", "de", "ja"] {
+        let lang = Lang::parse_any(code).unwrap();
+        for text in [hours(lang), knowledge_block_for(lang, "Alex", "Every day: 09:30-19:30")] {
+            assert!(text.contains("09:30-19:30") && !text.contains("09:30 ="), "{code}: {text}");
+        }
+    }
+}
 fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2027, 1, 15).unwrap()
 }

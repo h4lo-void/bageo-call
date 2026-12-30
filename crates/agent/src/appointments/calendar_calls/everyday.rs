@@ -571,7 +571,7 @@ async fn an_everyday_call_has_words_of_its_own() {
                     assert!(text.contains("is busy") && text.contains("Never ask them to wait") && text.contains("check_availability") && text.contains("propose_appointment"), "{text}");
                     assert!(!text.contains('{'), "{text}");
                 }
-                assert!(stub.contains("not customers") && stub.contains("take it as a message"), "{stub}");
+                assert!(stub.contains("not customers") && stub.contains("take it as a message: ask for no time"), "{stub}");
                 assert_eq!(note.contains("call manage_booking first"), changes, "{note}");
                 assert!(note != shop.prompt_note(now) && stub != shop.prompt_stub() && later != shop.session_note(now));
             }

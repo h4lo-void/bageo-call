@@ -7007,6 +7007,7 @@ pub async fn run_session(
     // With appointments their part has the date ([`crate::appointments::ApptSession::opening`]).
     if persona && outbound == Outbound::Incoming && appt.is_none() {
         base_prompt.push_str(&crate::appointments::date_line(prompt_made.naive_local()));
+        base_prompt.push_str(&crate::spoken_clock::note(prompt_lang));
     }
     let system_prompt = call_system_prompt(&base_prompt, appt.as_ref(), prompt_made, false);
     let thinking = live_thinking_level(model, thinking_level);
@@ -8002,6 +8003,10 @@ pub async fn run_session(
     // How much was written down when it was last looked at whether the AI said that a change is done.
     let mut said_done_seen = usize::MAX;
     let mut line_back_retry_at: Option<tokio::time::Instant> = None;
+    // The number the caller left, checked against the one they call from
+    // (crate::said_number): how much of the call was read, and what the AI was told of.
+    let mut number_read = 0usize;
+    let mut numbers_told: Vec<String> = Vec::new();
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
     let mut appt_told: Vec<(String, u64)> = Vec::new();
@@ -9963,6 +9968,43 @@ pub async fn run_session(
                         info!("Gemini Live told of what an earlier call came to since serial={serial}");
                     }
                     Err(e) => warn!("Gemini Live earlier calls note failed serial={serial}: {e:#}"),
+                }
+            }
+        }
+        // The number the caller left was heard a digit or two off the one they call from,
+        // or is that one: context only, in the pause after the AI's answer to it, once its
+        // late words are in. Read again only when more was said; told once for each number.
+        if persona
+            && outbound == Outbound::Incoming
+            && !stall_on
+            && !stall_detected
+            && stall_engage_now.is_none()
+            && numbers_told.len() < NUMBER_NOTES_MAX
+            && !model_generating
+            && !ai_turn_open
+            && !model_turn_pending
+            && !activity_open
+            && !goodbye_pending
+            && tool_open.is_empty()
+            && ivr_since.is_none()
+            && last_turn_complete_at.is_some_and(|t| t.elapsed() >= LATE_TRANSCRIPT_TAIL)
+        {
+            let written = transcript_out.as_ref().and_then(|b| b.lock().ok().filter(|g| g.len() != number_read).map(|g| g.clone()));
+            if let Some(text) = written {
+                number_read = text.len();
+                let talk: Vec<(bool, String)> =
+                    dialogue_runs(&text).into_iter().map(|r| (r.caller, r.line.split_once('：').map(|(_, t)| t.to_string()).unwrap_or_default())).collect();
+                let caller = review_ctx().number;
+                let found = crate::contacts::number_note(&talk, &caller, crate::call_sim_country(serial).as_deref(), prompt_lang);
+                if let Some((note, key)) = found.filter(|(_, key)| !numbers_told.contains(key)) {
+                    let payload = in_spoken_language(crate::stall_script::client_note(&note), Some(call_language.spoken()));
+                    match send_text_before_deadline(&mut sink, payload, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini number check note send").await {
+                        Ok(()) => {
+                            numbers_told.push(key);
+                            info!("Gemini Live told how the number they left compares with the one they call from serial={serial} n={}", numbers_told.len());
+                        }
+                        Err(e) => warn!("Gemini Live number check note failed serial={serial}: {e:#}"),
+                    }
                 }
             }
         }
@@ -13862,6 +13904,9 @@ impl TurnWords {
         &self.text
     }
 }
+
+/// The most numbers of a call the AI is told of ([`crate::contacts::number_note`]).
+const NUMBER_NOTES_MAX: usize = 3;
 
 /// How often a call looks whether an earlier one of its number has come to more.
 const EARLIER_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
