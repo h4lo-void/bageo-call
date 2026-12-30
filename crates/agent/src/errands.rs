@@ -9424,9 +9424,10 @@ fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'stat
     let blocked = reply_blocked(text, &asked.text).is_some();
     let lang = locale::notify_lang();
     let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
-    let reply = offer.as_ref().filter(|_| !blocked).map(|(_, q, _)| universal::owner_reply(q, &json!({"answer": text}), same));
-    let approved = reply == Some(universal::OwnerReply::Approved);
-    let declined = reply == Some(universal::OwnerReply::Declined) || crate::agreed::says_no_outright(text) || universal::declines_offer(text, lang);
+    let reply = offer.as_ref().filter(|_| !blocked).map(|(_, q, p)| universal::owner_reply_at(q, &json!({"answer": text}), p.at(), same));
+    let picked = reply == Some(universal::OwnerReply::Approved);
+    let approved = picked || matches!(reply, Some(universal::OwnerReply::Agreed(_)));
+    let declined = matches!(reply, Some(universal::OwnerReply::Declined | universal::OwnerReply::Refused(_))) || crate::agreed::says_no_outright(text) || universal::declines_offer(text, lang);
     let saved = store.update(&e.id, |e| {
         if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == asked.id) {
             // Its call is over: an address in it has no use any more.
@@ -9439,10 +9440,13 @@ fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'stat
         if let Some((b, (_, _, p))) = e.brief.as_mut().zip(offer.as_ref()).filter(|_| approved) {
             let g = &mut b.commit_guard;
             if p.quote_revision == g.quote_revision && p.brief_revision == b.revision {
-                g.state = universal::CommitState::PossibleCommit;
-                g.proposal_id = p.proposal_id.clone();
-                g.revision = b.revision;
-                g.attempt = attempt;
+                // In their own words: as on the call ([`CallHooks::proposal_answer`]).
+                if picked {
+                    g.state = universal::CommitState::PossibleCommit;
+                    g.proposal_id = p.proposal_id.clone();
+                    g.revision = b.revision;
+                    g.attempt = attempt;
+                }
                 g.owner_approved = true;
             }
         }

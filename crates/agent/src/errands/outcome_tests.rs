@@ -369,17 +369,17 @@ async fn universal_errand_owner_reply_for_an_older_offer_is_not_a_yes() {
 
 /// The other side quoted, put it down and hung up in one breath while the offer was
 /// with the owner. Their yes a moment later makes it a done order; their no, one to
-/// call off; before the result is written or after it.
+/// call off; before the result is written or after it, picked on the card or typed.
 #[tokio::test]
 async fn an_answer_after_they_left_still_counts_for_the_result() {
-    for (i, (said, quote, yes, after)) in [
-        ("總共830元，已經幫您訂好了，再見！", "已經幫您訂好了", true, false),
-        ("That's 51 dollars, I've put the order in for you. Goodbye.", "I've put the order in", true, false),
-        ("Das macht 24 Euro, die Bestellung ist notiert. Auf Wiederhören.", "die Bestellung ist notiert", true, false),
-        ("Son 45 euros, el pedido ya está hecho. Adiós.", "el pedido ya está hecho", true, true),
-        ("全部で4500円、ご注文を承りました。失礼します。", "ご注文を承りました", false, false),
-        ("Fanno 30 euro, ordine confermato. Arrivederci.", "ordine confermato", false, true),
-    ].into_iter().enumerate() {
+    for (i, ((said, quote, yes, after, own), typed)) in [
+        ("總共830元，已經幫您訂好了，再見！", "已經幫您訂好了", true, false, "好，可以"),
+        ("That's 51 dollars, I've put the order in for you. Goodbye.", "I've put the order in", true, false, "Yes, that's fine"),
+        ("Das macht 24 Euro, die Bestellung ist notiert. Auf Wiederhören.", "die Bestellung ist notiert", true, false, "Ja, passt"),
+        ("Son 45 euros, el pedido ya está hecho. Adiós.", "el pedido ya está hecho", true, true, "Sí, de acuerdo"),
+        ("全部で4500円、ご注文を承りました。失礼します。", "ご注文を承りました", false, false, "いいえ、やめてください"),
+        ("Fanno 30 euro, ordine confermato. Arrivederci.", "ordine confermato", false, true, "No, grazie"),
+    ].into_iter().flat_map(|c| [(c, false), (c, true)]).enumerate() {
         let seen = Arc::new(StdMutex::new(Vec::new()));
         let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": quote}, "accepted": true});
         let base = stand_in(Replies { summary: reply, review: "{}".into(), review_after: Duration::ZERO, review_finish: "stop" }, seen.clone()).await;
@@ -407,7 +407,7 @@ async fn an_answer_after_they_left_still_counts_for_the_result() {
         let open = rig.store.get(&id).unwrap().questions[0].clone();
         assert!(open.still_open && open.answered_by.as_deref() != Some("owner"), "{open:?}");
         assert_eq!(rig.store.live_view(&id, 0).unwrap()["question"]["id"], json!(open.id), "the page still has it");
-        let answer = if yes { &open.options[0] } else { &open.options[1] };
+        let answer: &str = if typed { own } else if yes { &open.options[0] } else { &open.options[1] };
         let dialogue = format!("接聽：您好，想訂一份。\n對方：{said}");
         let env = rig.env();
         let record = format!("rec-{i}");
