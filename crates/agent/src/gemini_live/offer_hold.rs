@@ -203,6 +203,9 @@ pub struct OfferHold {
     ai_said: String,
     /// Another time is theirs, or was handed over, or was looked at once.
     other_time: bool,
+    /// A reply went out with no function call though the model had been told to make one:
+    /// whether money of theirs is still handed to nobody.
+    unheeded: Option<bool>,
 }
 
 impl OfferHold {
@@ -377,6 +380,7 @@ impl OfferHold {
         // asked for again rather than let go.
         if !(h.priced || h.unsure) || self.again >= AGAIN_MAX {
             if h.told {
+                self.unheeded = Some(!self.open_money.is_empty());
                 // Asked again and no offer handed over: these numbers were none.
                 // An amount of money stays theirs to hand over when it is said again.
                 self.open.clear();
@@ -392,6 +396,12 @@ impl OfferHold {
             Some(true) => None,
         };
         Late::Again
+    }
+
+    /// The turn just over went out though the model had been told to call a function first
+    /// and called none ([`Self::unheeded`]). Once.
+    pub fn take_unheeded(&mut self) -> Option<bool> {
+        self.unheeded.take()
     }
 
     fn ask_again(&mut self, at: Instant) {
@@ -475,6 +485,7 @@ impl OfferHold {
             self.open_money.retain(|n| !handed.contains(n));
         }
         self.first_due = false;
+        self.unheeded = None;
         self.their_turns = their_turns;
         self.looked = false;
         self.passed = false;

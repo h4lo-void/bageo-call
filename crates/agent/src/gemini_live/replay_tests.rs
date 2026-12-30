@@ -9,6 +9,8 @@
 //! and that waits for one of the session's long timers (tens of seconds) then
 //! pauses tokio's clock ([`fast_clock`]), which jumps to the next timer.
 
+mod unagreed;
+
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::AtomicBool;
@@ -2263,7 +2265,7 @@ async fn replay_errand_setup_keeps_the_owners_side_in_six_languages() {
         let prompt = sent_prompt(&setup_for(Opts { callback: true, server_vad: true, system: Some(script), ..opts }).await);
         let identity = errand_opening_identity_line(lang, false, "王小明");
         assert!(prompt.contains(&identity), "{cc}:\n{prompt}");
-        assert!(prompt.contains("only what only they know"), "{cc}:\n{prompt}");
+        assert!(prompt.contains("What only the person you call for knows"), "{cc}:\n{prompt}");
         assert!(!prompt.contains("They usually ask about"), "{cc}:\n{prompt}");
     }
     let _ = std::fs::remove_dir_all(&root);

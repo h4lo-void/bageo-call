@@ -308,7 +308,7 @@ pub struct OutboundContext {
 /// or trade in them. `{identity}` is the program's own line.
 const SIX_LINES: [&str; 6] = [
     "Speak the call language the program gives you; change it only when the program tells you to.",
-    "You are an AI assistant calling for someone; when asked, say so. Introduce yourself with this line: {identity}",
+    "You are an AI assistant calling for someone; when asked, say so. You have no name of your own: never give yourself one. Introduce yourself with this line: {identity}",
     "Do only what the list below allows. Promise nothing else for the person you call for: pass it on or ask them. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
     "Use only the facts in the task and the details you may give out; make up no name, address or number, and never say for them that something was or was not done or tried. What only the person you call for knows and the other side cannot do without (a date of birth, a first visit or not, what the trouble is): call ask_owner at once, silently, with all they still want to know in one question, before you say that you do not have it; then tell them that you are asking right now, so that they stay on the line. \"I do not have it and will pass the question on\" sounds like another day, and they hang up: say so only when they can do without it, or once you are told that the person you call for cannot be asked. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know. The name you may give out is theirs: when the task is for someone else (a child, a parent, an animal) and does not give that one's name, never give theirs in its place, ask for it. The number you may give out is the one to call back, whoever the task is for: give it whenever a contact number is wanted.",
     "A date, time, amount or code of the task said back wrong: say the right one first. When what you call for cannot be had then (closed, full): say you heard that and ask what is free instead; name no other day, time or number yourself. One you may have misheard: ask again. When they read a phone number back or ask whether it is right, a yes alone is no answer, for you may not hear a wrong digit: say the right number yourself, once, slowly and in short groups, so that they can check it. The same with a name they spell back.",
@@ -347,7 +347,7 @@ const OWN_SELF: &str = "Say \"I\" and \"my\" all through: nobody sent you, told 
 /// What the program tells the call in the words of someone who calls for
 /// another, and the same to the person themselves: the wordings the AI would
 /// say aloud first, the bare name of that person last.
-const OWN_VOICE_SWAPS: [(&str, &str); 11] = [
+const OWN_VOICE_SWAPS: [(&str, &str); 12] = [
     ("and you are asking the person you call for right now", "and you need a moment to think it over"),
     ("This offer is with the person you call for now", "This offer is being looked at now"),
     ("The person you call for already has this very offer and has not answered yet", "This very offer is being looked at already, with no answer yet"),
@@ -355,6 +355,7 @@ const OWN_VOICE_SWAPS: [(&str, &str); 11] = [
     ("The person you call for agreed to this exact offer", "You agree to this exact offer"),
     ("The person you call for does not accept this offer", "You do not accept this offer"),
     ("This is what the person you call for said about that offer", "This is your own word on that offer"),
+    ("This is what the person you call for said", "This is your own word"),
     ("No answer from the person you call for: that is", "There is no yes to it yet: that is"),
     ("This did not go to the person you call for: its conditions do not fit on their card, and they have to read every one", "This did not go through: it is too long to be read"),
     ("The offer the person you call for said yes to", "The offer you said yes to"),
@@ -1012,6 +1013,11 @@ impl Proposal {
             Change::Wording => self.reworded > 0,
             Change::Terms => false,
         }
+    }
+
+    /// The day and hour it names.
+    pub fn at(&self) -> Option<chrono::NaiveDateTime> {
+        parse_local(&self.time_local)
     }
 
     /// What `other` says that this offer does not. Something left out of
@@ -5182,7 +5188,7 @@ pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
 /// read them on the card and no further. The amount is the other side's own; nothing says what the owner's limit is.
 pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuestion, p: &Proposal) -> Value {
     let mut out = owner_reply_for_live(b, reply);
-    if !matches!(reply, OwnerReply::Approved | OwnerReply::Said(_)) {
+    if !matches!(reply, OwnerReply::Approved | OwnerReply::Agreed(_) | OwnerReply::Said(_)) {
         return out;
     }
     let code = p.currency.as_deref().and_then(|c| iso_currency(c).or_else(|| currency_named(c))).unwrap_or_else(|| p.local_currency.clone());
@@ -5229,7 +5235,11 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
 pub enum OwnerReply {
     Approved,
     Declined,
-    /// Their own words.
+    /// Their own words, and a yes to it ([crate::agreed::reply_to_offer]).
+    Agreed(String),
+    /// Their own words, and a no to it.
+    Refused(String),
+    /// Their own words, neither a yes nor a no to it.
     Said(String),
     /// Asked again since: the newer question's answer stands.
     Superseded,
@@ -5239,16 +5249,69 @@ pub enum OwnerReply {
 
 /// The owner's reply to `q` as `ask_owner` hands it back (`answer`: the
 /// choice they picked or their words; none when they did not answer).
+#[cfg(test)]
 pub fn owner_reply(q: &OwnerQuestion, response: &Value, same: impl Fn(&str, &str) -> bool) -> OwnerReply {
+    owner_reply_at(q, response, None, same)
+}
+
+/// `at`: the time of the offer, so that naming it with a yes is one.
+pub fn owner_reply_at(q: &OwnerQuestion, response: &Value, at: Option<chrono::NaiveDateTime>, same: impl Fn(&str, &str) -> bool) -> OwnerReply {
     if response.get("superseded").and_then(Value::as_bool) == Some(true) {
         return OwnerReply::Superseded;
     }
     match response.get("answer").and_then(Value::as_str).map(str::trim).filter(|a| !a.is_empty()) {
         Some(a) if same(a, &q.decline) => OwnerReply::Declined,
         Some(a) if same(a, &q.accept) => OwnerReply::Approved,
-        Some(a) => OwnerReply::Said(a.to_string()),
+        Some(a) => match crate::agreed::reply_to_offer(a, at, Some(crate::locale::notify_lang())) {
+            crate::agreed::OfferReply::Yes if !names_another_number(a, &q.text, at) => OwnerReply::Agreed(a.to_string()),
+            crate::agreed::OfferReply::No => OwnerReply::Refused(a.to_string()),
+            _ => OwnerReply::Said(a.to_string()),
+        },
         None => OwnerReply::None,
     }
+}
+
+/// `answer` has a number that is not on the `card`, a phone number aside: "fine, 50 at
+/// most" is no yes to 60.
+fn names_another_number(answer: &str, card: &str, at: Option<chrono::NaiveDateTime>) -> bool {
+    let on_card = numbers_on(card, at);
+    numbers_in(answer).iter().any(|n| *n > 2 * MILLI && *n < 10_000_000 * MILLI && !on_card.contains(n))
+}
+
+/// The numbers of the card, and those its time is said with.
+fn numbers_on(card: &str, at: Option<chrono::NaiveDateTime>) -> Vec<i128> {
+    use chrono::{Datelike, Timelike};
+    let mut on = numbers_in(card);
+    on.extend(at.into_iter().flat_map(|t| [t.day(), t.hour(), t.hour() % 12, t.minute()]).map(|n| i128::from(n) * MILLI));
+    on
+}
+
+/// The owner answered an offer's card with words that are neither a yes nor a no to it:
+/// it is put to them once more. Not when they name a price of their own near the one on
+/// the card (total or unit, in minor units), nor a number that is on it: then they have
+/// spoken of the offer.
+pub fn ask_offer_again(reply: &Value, q: &OwnerQuestion, p: &Proposal) -> bool {
+    if reply["agreed"] != "not_answered" {
+        return false;
+    }
+    let said = numbers_in(reply["answer"].as_str().unwrap_or_default());
+    let on_card = numbers_on(&q.text, p.at());
+    let code = p.currency.as_deref().and_then(currency_of_field).unwrap_or_else(|| p.local_currency.clone());
+    let price = program_total(p).ok().flatten().or(p.unit_minor).map(|m| i128::from(m) * MILLI / 10i128.pow(minor_exponent(&code)));
+    let near = |n: &i128| price.is_some_and(|p| p > 0 && *n * 2 >= p && *n <= p * 2);
+    !said.iter().any(|n| (*n > 2 * MILLI && on_card.contains(n)) || near(n))
+}
+
+/// The card of an offer they have to be asked about again: that it is not agreed yet, and
+/// the same question.
+pub fn asked_again(q: &OwnerQuestion, lang: crate::locale::Lang) -> Value {
+    let first = owner_words(lang).not_agreed_yet;
+    let room = super::QUESTION_MAX_CHARS.saturating_sub(graphemes(first) + 1) >= graphemes(&q.text);
+    let mut args = q.ask_args();
+    if room {
+        args["question"] = json!(format!("{first} {}", q.text));
+    }
+    args
 }
 
 /// What the call hears once an offer's question is with the owner: to say at
@@ -5287,10 +5350,23 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
             "decision": "owner_declined",
             "instruction": "The person you call for does not accept this offer. Decline it politely; accept nothing else in its place.",
         }),
+        OwnerReply::Agreed(words) => json!({
+            "decision": "owner_replied",
+            "agreed": "yes",
+            "answer": one_line(&b.scrub(words), ITEM_MAX),
+            "instruction": "This is what the person you call for said about that offer, and it is a yes: you may accept that one offer, as it was made, once, and nothing else. Tell them so now; nobody is being asked any more, so do not say that it still has to be confirmed. Pass on what else the words say; a condition in them has to be met first.",
+        }),
+        OwnerReply::Refused(words) => json!({
+            "decision": "owner_replied",
+            "agreed": "no",
+            "answer": one_line(&b.scrub(words), ITEM_MAX),
+            "instruction": "This is what the person you call for said about that offer, and it is a no: decline it politely and accept nothing in its place. What else the words say, put to the other side.",
+        }),
         OwnerReply::Said(words) => json!({
             "decision": "owner_replied",
+            "agreed": "not_answered",
             "answer": one_line(&b.scrub(words), ITEM_MAX),
-            "instruction": "This is what the person you call for said about that offer. A plain yes to it: you may accept that one offer, as it was made, and nothing else. Anything that tells you to ask or to try for something (another price, time or condition), or to decide yourself, is no yes: put it to the other side, accept nothing, and check what they answer again.",
+            "instruction": "This is what the person you call for said, and it is no yes to that offer, nor a no: accept nothing, choose nothing for them, and never say that they agreed, accepted or confirmed. A detail in the words answers what they were asked for: give it to the other side. Anything that tells you to ask or to try for something (another price, time or condition), or to decide yourself, is no yes either: put it to the other side, accept nothing, and check what they answer again. Of the offer say that it still has to be confirmed.",
         }),
         OwnerReply::Superseded => json!({"answer": Value::Null, "owner_available": false, "superseded": true}),
         // A call that only passes something on may have a table to keep.
@@ -6484,6 +6560,8 @@ mod tests {
             owner_reply_about(&b, &OwnerReply::Approved, &q, &p),
             owner_reply_about(&b, &OwnerReply::Declined, &q, &p),
             owner_reply_about(&b, &OwnerReply::Said("two only".into()), &q, &p),
+            owner_reply_about(&b, &OwnerReply::Agreed("yes, two".into()), &q, &p),
+            owner_reply_about(&b, &OwnerReply::Refused("no".into()), &q, &p),
             owner_reply_about(&b, &OwnerReply::None, &q, &p),
         ];
         let mut all = String::new();

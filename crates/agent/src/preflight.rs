@@ -2501,7 +2501,7 @@ async fn ask_terms(http: &Client, base: &str, model: &str, key: &str, masked: &s
 /// appointment or a change needs a number to call back and a name, unless
 /// the brief (the settings, the owner's answers) or the words give them; a
 /// message on voicemail needs a number to call back. A call that only asks
-/// something needs neither.
+/// something or passes it on needs the name alone.
 pub fn universal_gaps(task: &str, b: &crate::errands::universal::UniversalBrief) -> Vec<&'static str> {
     let low = fold(task);
     let c: Vec<char> = low.chars().collect();
@@ -2519,7 +2519,8 @@ fn gaps_when(books: bool, task: &str, b: &crate::errands::universal::UniversalBr
     if (books || b.authority.allow_voicemail) && !phone {
         miss.push("phone");
     }
-    if books && !name {
+    // Whoever is called asks who it is: a message from nobody was not taken.
+    if !name {
         miss.push("name");
     }
     miss
@@ -3804,7 +3805,7 @@ mod tests {
             assert_eq!(asked(task, &[], "", "", ""), ["name", "phone"], "{task}");
             assert!(asked(task, &[], "Jan de Vries", "0612345678", "").is_empty(), "{task}");
         }
-        assert!(asked("Скажи маме, что я приду поздно", &[], "", "", "").is_empty(), "a personal call");
+        assert!(asked("Скажи маме, что я приду поздно", &[], "", "", "") == ["name"], "a personal call: no number, but who is calling");
         // For somebody else, the owner's own name does not stand for theirs.
         let son = "Ruf beim Kinderarzt an und mach für meinen Sohn morgen um 15 Uhr einen Termin.";
         assert_eq!(asked(son, &[], "Max Mustermann", "01701234567", "clinic"), ["for_whom"]);
@@ -4615,7 +4616,9 @@ mod universal_tests {
             let b = universal_brief(task, None, &contact("", ""), "", &BTreeMap::new());
             assert_eq!(b.public_task, redact_for_model(task.trim()), "{task}");
             assert!(!b.public_task.is_empty() && b.revision == 1 && !b.authority.allow_voicemail, "{task}");
-            assert!(universal_gaps(task, &b).is_empty(), "{task}: only asking needs no contact");
+            assert_eq!(universal_gaps(task, &b), vec!["name"], "{task}: only asking needs no number, but who is asking");
+            let b = universal_brief(task, None, &contact("", ""), "Alex Lee", &BTreeMap::new());
+            assert!(universal_gaps(task, &b).is_empty(), "{task}: the name is set");
         }
     }
 

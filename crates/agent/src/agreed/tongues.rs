@@ -570,7 +570,7 @@ impl Tongue {
     }
 }
 
-const CLAUSE_ENDS: [char; 19] = [',', '،', '、', '，', '፣', '፤', '၊', '՝', '—', '–', '(', ')', '"', '«', '»', '“', '”', '؛', '|'];
+pub(super) const CLAUSE_ENDS: [char; 19] = [',', '،', '、', '，', '፣', '፤', '၊', '՝', '—', '–', '(', ')', '"', '«', '»', '“', '”', '؛', '|'];
 
 /// The sentences of `text`, each with whether a question mark says that it asks.
 fn split_sentences(text: &str) -> Vec<(&str, bool)> {
@@ -1070,6 +1070,29 @@ pub(super) fn is_yes(text: &str, lang: Option<Lang>) -> bool {
     let found: Vec<bool> = list().filter_map(|t| read(&t)).collect();
     !found.is_empty() && found.iter().all(|yes| *yes)
 }
+
+/// `text`, all they say, is a word for no in the language given, or in one of the others and
+/// in none a yes.
+pub(super) fn is_no(text: &str, lang: Option<Lang>) -> bool {
+    if text.split_whitespace().count() > 3 {
+        return false;
+    }
+    let script = text.chars().find_map(script_of);
+    let read = |t: &Tongue| -> Option<bool> {
+        let said = t.sentences(text);
+        let toks = all(&said);
+        let own = !toks.is_empty() && toks.iter().all(|k| k.own) && !said.iter().any(|s| s.asks);
+        let has = |kind: Kind| toks.iter().any(|k| k.is(kind));
+        (own && (has(Kind::No) || has(Kind::Yes))).then(|| has(Kind::No))
+    };
+    let list = || TONGUES.iter().filter(|t| Some(t.script) == script);
+    if let Some(t) = lang.and_then(|l| list().find(|t| t.code == l.code())) {
+        return read(t) == Some(true);
+    }
+    let found: Vec<bool> = list().filter_map(read).collect();
+    !found.is_empty() && found.iter().all(|no| *no)
+}
+
 /// The AI said last that it is cancelled, or (`moved`) at its new time.
 pub(super) fn told_done(talk: &[Line], moved: bool, lang: Option<Lang>) -> bool {
     let list = tongues_of(&text_of(talk), lang);

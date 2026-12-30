@@ -25,6 +25,7 @@
 mod call_days;
 pub(crate) mod private_facts;
 mod they_booked;
+pub(crate) mod unagreed;
 pub(crate) mod universal;
 
 
@@ -183,6 +184,8 @@ const UNCLEAR_AMOUNT: &str = "This question did not go out: the digits of an amo
 /// Characters of a question about payment terms: their words go whole
 /// Longest choice kept, in letters as written ([clip_words]).
 const OPTION_MAX_CHARS: usize = 80;
+/// How many separate things one question lists at most.
+const THINGS_MAX: usize = 8;
 const OPTIONS_MAX: usize = 4;
 const RESULT_OPTIONS_MAX: usize = 8;
 /// Most key details of a result kept as not confirmed by the other side.
@@ -3387,6 +3390,7 @@ impl ErrandStore {
             told_to_ask: Mutex::new(Vec::new()),
             read_back: AtomicBool::new(false),
             address_fixes: std::sync::atomic::AtomicU32::new(0),
+            unagreed: Mutex::new(unagreed::Told::default()),
             last_offer: Mutex::new(None),
             script_plan,
             spoken,
@@ -3451,6 +3455,30 @@ impl ErrandStore {
         let reply = take("ai");
         let theirs = take("callee");
         (!reply.is_empty() && !theirs.is_empty()).then_some((theirs, reply))
+    }
+
+    /// All that was said on errand `id`'s call before the last exchange ([`Self::last_exchange`]).
+    fn lines_before_last(&self, id: &str) -> Vec<(&'static str, String)> {
+        let all = self.live();
+        let Some(l) = all.get(id) else { return Vec::new() };
+        let mut said: Vec<(&'static str, String)> = l.lines.iter().map(|x| (x.who, x.text.clone())).chain(l.open.iter().map(|o| (o.who, o.text.clone()))).filter(|(who, _)| matches!(*who, "ai" | "callee")).collect();
+        for who in ["ai", "callee"] {
+            while said.last().is_some_and(|(w, _)| *w == who) {
+                said.pop();
+            }
+        }
+        said
+    }
+
+    /// What the other side said since the AI last spoke on errand `id`'s call, or before
+    /// that when they have said nothing since.
+    fn last_said(&self, id: &str) -> String {
+        let all = self.live();
+        let Some(l) = all.get(id) else { return String::new() };
+        let said: Vec<(&str, &str)> = l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(l.open.iter().map(|o| (o.who, o.text.as_str()))).filter(|(who, _)| matches!(*who, "ai" | "callee")).collect();
+        let Some(end) = said.iter().rposition(|(who, _)| *who == "callee") else { return String::new() };
+        let from = said[..end].iter().rposition(|(who, _)| *who == "ai").map_or(0, |i| i + 1);
+        said[from..=end].iter().map(|(_, t)| *t).collect::<Vec<_>>().join(" ")
     }
 
     /// The other side's last `n` caption lines of errand `id`'s call (never the AI's).
@@ -3583,6 +3611,8 @@ pub struct CallHooks {
     read_back: AtomicBool,
     /// How often it was told to say the address again ([`CallHooks::to_say_address`]).
     address_fixes: std::sync::atomic::AtomicU32,
+    /// What the AI was told of a yes nobody gave, or of what nobody told it.
+    unagreed: Mutex<unagreed::Told>,
     /// The offer `check_proposal` had last ([`universal::Proposal::reworded`]).
     last_offer: Mutex<Option<universal::Proposal>>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
@@ -3720,7 +3750,9 @@ impl CallHooks {
                 return None;
             }
             let open = l.open.iter().map(|o| (o.who, o.text.as_str()));
-            open_questions(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name(&e).as_deref(), &AtHand::of(&e)).pop()?
+            let lines = || l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open.clone());
+            let found = open_questions(lines(), &e.questions, own_name(&e).as_deref(), &AtHand::of(&e)).pop()?;
+            if found.is_empty() { unagreed::left_beside_a_number(&lines().collect::<Vec<_>>(), &e.questions, &AtHand::of(&e)) } else { found }
         };
         let facts = &e.brief.as_ref()?.public_facts;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
@@ -3741,7 +3773,8 @@ impl CallHooks {
             return None;
         }
         told.push(question.clone());
-        Some(PassOn { question, answers, own_name })
+        drop(told);
+        Some(PassOn { question, answers, own_name, made_up: self.unsourced_reply(&e) })
     }
 
     /// A voice menu came on (`true`), or a person after it (`false`).
@@ -3941,6 +3974,14 @@ impl CallHooks {
             self.dismiss_undelivered();
             return Err(json!({"error": "unavailable"}));
         }
+        let things: Vec<String> = args.get("things").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|t| one_line(t, OPTION_MAX_CHARS)).filter(|t| !t.is_empty()).take(THINGS_MAX).collect();
+        // Its days as they were said, when it counted them from another day than theirs.
+        let shifts = self.call_said().map(|(place, theirs, ours)| place.shifts(&refs(&theirs), &refs(&ours))).unwrap_or_default();
+        let question = call_days::right_days(&question, &shifts);
+        let options: Vec<String> = options.iter().map(|o| call_days::right_days(o, &shifts)).collect();
+        // The other side's conditions go with it when the AI left them out.
+        let as_asked = question.clone();
+        let question = unagreed::with_their_terms(&question, &options, &self.store.last_said(&self.errand_id));
         // The AI asks in the language of the call (a question in the owner's
         // language came out aloud on the call): it goes out as asked. An
         // errand sends nothing to a translation service (plan §14.0, scope cut
@@ -3949,10 +3990,12 @@ impl CallHooks {
         let owner_lang = locale::notify_lang();
         let translate = crate::summary::needs_translation(&question, owner_lang);
         let no_translator = translate;
-        let (question, options) = if translate {
-            (question, options)
+        // The record keeps the question as the AI asked it: a price that is only theirs is
+        // none the owner was asked about.
+        let (question, as_asked, options) = if translate {
+            (question, as_asked, options)
         } else {
-            (locale::for_owner_in(owner_lang, &question), options.iter().map(|o| locale::for_owner_in(owner_lang, o)).collect())
+            (locale::for_owner_in(owner_lang, &question), locale::for_owner_in(owner_lang, &as_asked), options.iter().map(|o| locale::for_owner_in(owner_lang, o)).collect())
         };
         let w = words(owner_lang);
         let asked_at = now_stamp();
@@ -4051,7 +4094,7 @@ impl CallHooks {
         self.store.update(&self.errand_id, |e| {
             e.questions.push(Question {
                 id: qid.clone(),
-                text: question.clone(),
+                text: as_asked.clone(),
                 options: options.clone(),
                 answer: None,
                 answered_by: None,
@@ -4096,7 +4139,7 @@ impl CallHooks {
             (None, Some(shown)) => Some(shown),
             (sent, None) => sent,
         };
-        Ok(AskTicket { qid, question, rx, wait, delivery, notified })
+        Ok(AskTicket { qid, question: as_asked, things, options, rx, wait, delivery, notified })
     }
 
     #[cfg(test)]
@@ -4107,7 +4150,7 @@ impl CallHooks {
     /// Wait for the answer. Report background delivery to the call as soon as
     /// a notification channel took the question.
     pub async fn ask_wait_with_delivery(&self, ticket: AskTicket, on_delivery: impl FnOnce()) -> Value {
-        let AskTicket { qid, question, rx, wait, delivery, notified } = ticket;
+        let AskTicket { qid, question, things, options, rx, wait, delivery, notified } = ticket;
         let owner = owner_in_ask_instruction();
         let used_notification = notified;
         // Reached at once only with no proof to wait for (a chat took it);
@@ -4191,9 +4234,13 @@ impl CallHooks {
         let asked = question.replace(['«', '»'], "\"");
         match answer {
             Some(a) => json!({
-                "answer": a,
                 "owner_available": true,
-                "instruction": EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+                "instruction": format!(
+                    "{} {}",
+                    EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+                    unagreed::answer_covers(&unagreed::Asked { question: &asked, things: &things, options: &options, again: saved.as_ref().is_some_and(|e| unagreed::asked_before(&e.questions, &qid)) }, &a, self.as_owner()),
+                ),
+                "answer": a,
             }),
             // Asked again (the model dropped this call and made a new one): the
             // owner still has the newer question, so nothing here says they
@@ -4288,14 +4335,22 @@ impl CallHooks {
     /// `args` of an offer with its day and its money as the other side said them
     /// ([call_days::CallPlace::offer]).
     fn offer_as_said(&self, args: &Value) -> Value {
-        let Some(e) = self.store.get(&self.errand_id) else { return args.clone() };
+        match self.call_said() {
+            Some((place, theirs, ours)) => place.offer(args, &refs(&theirs), &refs(&ours)),
+            None => args.clone(),
+        }
+    }
+
+    /// Where and when this call is, and what the other side and the AI have said on it.
+    fn call_said(&self) -> Option<(call_days::CallPlace, Vec<String>, Vec<String>)> {
+        let e = self.store.get(&self.errand_id)?;
         let said: Vec<(&'static str, String)> = {
             let live = self.store.live();
-            let Some(l) = live.get(&self.errand_id) else { return args.clone() };
+            let l = live.get(&self.errand_id)?;
             l.lines.iter().map(|x| (x.who, x.text.clone())).chain(l.open.iter().map(|o| (o.who, o.text.clone()))).collect()
         };
-        let of = |who: &str| said.iter().filter(|(w, _)| *w == who).map(|(_, t)| t.as_str()).collect::<Vec<_>>();
-        place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset()).offer(args, &of("callee"), &of("ai"))
+        let of = |who: &str| said.iter().filter(|(w, _)| *w == who).map(|(_, t)| t.clone()).collect();
+        Some((place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset()), of("callee"), of("ai")))
     }
 
     /// The owner's reply to an offer's question, for the call (plan §4.3):
@@ -4307,8 +4362,9 @@ impl CallHooks {
     pub fn proposal_answer(&self, q: &universal::OwnerQuestion, p: &universal::Proposal, response: &Value) -> Value {
         let lang = locale::notify_lang();
         let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
-        let reply = universal::owner_reply(q, response, same);
-        let decided = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Declined);
+        let reply = universal::owner_reply_at(q, response, p.at(), same);
+        let yes = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Agreed(_));
+        let decided = yes || matches!(reply, universal::OwnerReply::Declined | universal::OwnerReply::Refused(_));
         let mut brief = None;
         let mut not_now: Option<universal::ProposalVerdict> = None;
         let mut approved = false;
@@ -4320,11 +4376,15 @@ impl CallHooks {
                     not_now = Some(universal::ProposalVerdict::QueryExistingOnly);
                 } else if decided && (p.brief_revision != b.revision || p.quote_revision != g.quote_revision) {
                     not_now = Some(universal::ProposalVerdict::StaleRevision);
-                } else if reply == universal::OwnerReply::Approved {
-                    b.commit_guard.state = universal::CommitState::PossibleCommit;
-                    b.commit_guard.proposal_id = p.proposal_id.clone();
-                    b.commit_guard.revision = b.revision;
-                    b.commit_guard.attempt = attempt;
+                } else if yes {
+                    // A yes in their own words may go with a wish that changes the offer: it
+                    // may be handed over again.
+                    if reply == universal::OwnerReply::Approved {
+                        b.commit_guard.state = universal::CommitState::PossibleCommit;
+                        b.commit_guard.proposal_id = p.proposal_id.clone();
+                        b.commit_guard.revision = b.revision;
+                        b.commit_guard.attempt = attempt;
+                    }
                     b.commit_guard.owner_approved = true;
                     approved = true;
                 }
@@ -4333,7 +4393,11 @@ impl CallHooks {
         });
         if let Some(v) = not_now {
             info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), decision = v.code(), "errand offer: the owner's reply came for an older offer");
-            return own_voice(self.as_owner(), v.to_live_json());
+            let mut now = own_voice(self.as_owner(), v.to_live_json());
+            if let universal::OwnerReply::Agreed(words) | universal::OwnerReply::Refused(words) = &reply {
+                now["answer"] = json!(one_line(&brief.unwrap_or_default().scrub(words), SAY_MAX_CHARS));
+            }
+            return now;
         }
         if approved {
             if let Some(l) = self.store.live().get_mut(&self.errand_id) {
@@ -4345,7 +4409,9 @@ impl CallHooks {
         let label = match reply {
             universal::OwnerReply::Approved => "approved",
             universal::OwnerReply::Declined => "declined",
-            universal::OwnerReply::Said(_) => "own words",
+            universal::OwnerReply::Agreed(_) => "own words: yes",
+            universal::OwnerReply::Refused(_) => "own words: no",
+            universal::OwnerReply::Said(_) => "own words: neither",
             universal::OwnerReply::Superseded => "asked again",
             universal::OwnerReply::None => "no answer",
         };
@@ -4616,6 +4682,9 @@ fn by_identity(as_owner: bool, owner: &str, assistant: &crate::prompt_book::Text
 pub struct AskTicket {
     qid: String,
     question: String,
+    /// Each thing the question asks, and its choices, as the AI wrote them.
+    things: Vec<String>,
+    options: Vec<String>,
     rx: Option<oneshot::Receiver<Reply>>,
     wait: Duration,
     delivery: Option<oneshot::Receiver<()>>,
@@ -4953,7 +5022,8 @@ fn ask_owner_declaration(explicit_blocking: bool, as_owner: bool) -> Value {
                 "type": "OBJECT",
                 "properties": {
                     "question": { "type": "STRING", "description": EN_ERRANDS_TOOL_DECLARATIONS_2.get() },
-                    "options": { "type": "ARRAY", "items": { "type": "STRING" }, "description": EN_ERRANDS_TOOL_DECLARATIONS_3.get() }
+                    "options": { "type": "ARRAY", "items": { "type": "STRING" }, "description": EN_ERRANDS_TOOL_DECLARATIONS_3.get() },
+                    "things": { "type": "ARRAY", "items": { "type": "STRING" }, "description": unagreed::THINGS_ARG }
                 },
                 "required": ["question"]
             }
@@ -5252,6 +5322,8 @@ pub struct PassOn {
     pub answers: Vec<String>,
     /// The AI gave the owner's name on an errand for someone else who is not named.
     pub own_name: bool,
+    /// What it answered them that nobody told it ([`unagreed::unsourced`]).
+    pub made_up: Option<String>,
 }
 
 /// What the AI has at hand on an errand: asked for only that, nobody has to be asked.
@@ -5488,6 +5560,10 @@ pub fn pass_on_client_content(as_owner: bool, lang: Lang, p: &PassOn) -> String 
         String::new()
     } else {
         EN_ERRANDS_PASS_ON_TOLD.fill(&[("owner", &owner), ("answers", &quoted(&p.answers.join(" / ")))])
+    };
+    let told = match &p.made_up {
+        Some(said) => format!("{told}{}", unagreed::made_up_note(as_owner, &quoted(said))),
+        None => told,
     };
     crate::prompts::client_turn(&EN_ERRANDS_PASS_ON_NOW.fill(&[
         ("question", &quoted(&p.question)),
@@ -5939,6 +6015,7 @@ pub(crate) fn universal_script(
     }
     s.push_str("In your first turn, right after introducing yourself, say what you call for, with its day and time if the task has them, without stopping for them in between. If they cut in before you have said it, say the rest first in your next reply. A day or time the task gives is known: never say there is none or that you were not told it.\n");
     s.push_str("Say everything in the everyday words of a local on the phone, never an English sentence translated word for word, and a time of day the way people there say it aloud, not as it is written.\n");
+    s.push_str(&unagreed::who_is_who(&b, as_owner));
     s.push_str("If they greet you or ask how you are, answer that briefly first. Do not say goodbye while they have not answered what you called for.\n");
     if b.authority.allow_voicemail {
         s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
@@ -7047,6 +7124,10 @@ fn owner_answers(e: &Errand) -> Vec<(String, Option<String>)> {
         .filter(|q| q.answered_by.as_deref() != Some(SUPERSEDED))
         .map(|q| (q.text.clone(), q.answer.clone().filter(|_| q.answered_by.as_deref() == Some("owner"))))
         .collect()
+}
+
+fn refs(texts: &[String]) -> Vec<&str> {
+    texts.iter().map(String::as_str).collect()
 }
 
 /// Where and when errand `e`'s call is at `now` (Bageo's clock), its number read as `home`
@@ -15002,7 +15083,7 @@ mod tests {
                 still_asking_context(false, lang, &[]),
                 still_asking_context(true, lang, &[]),
                 ask_not_sent_context(lang),
-                pass_on_client_content(false, lang, &PassOn { question: "First visit?".into(), answers: vec!["7:30".into()], own_name: false }),
+                pass_on_client_content(false, lang, &PassOn { question: "First visit?".into(), answers: vec!["7:30".into()], own_name: false, made_up: None }),
                 owner_says_client_content("7:30 is fine", lang),
             ]
         };
@@ -15334,7 +15415,7 @@ mod tests {
             if books {
                 assert!(keys.iter().any(|k| k == "phone" || k == "contact"), "{task}: a booking with no number set asks once: {keys:?}");
             } else {
-                assert!(!keys.iter().any(|k| k == "phone" || k == "name"), "{task}: a question needs no contact: {keys:?}");
+                assert!(!keys.iter().any(|k| k == "phone") && keys.iter().any(|k| k == "name"), "{task}: a question needs no number, but who is asking: {keys:?}");
             }
         }
         // A message on voicemail with no number set: asked once before the dial.
@@ -17052,9 +17133,9 @@ mod locked_texts {
         out.push(still_asking_context(false, crate::locale::current(), &[]));
         out.push(still_asking_context(true, crate::locale::current(), &[]));
         for as_owner in [false, true] {
-            out.push(pass_on_client_content(as_owner, crate::locale::current(), &PassOn { question: "First visit?".into(), answers: vec!["7:30".into()], own_name: false }));
+            out.push(pass_on_client_content(as_owner, crate::locale::current(), &PassOn { question: "First visit?".into(), answers: vec!["7:30".into()], own_name: false, made_up: None }));
         }
-        out.push(pass_on_client_content(false, crate::locale::current(), &PassOn { question: "What is the child's name?".into(), answers: Vec::new(), own_name: true }));
+        out.push(pass_on_client_content(false, crate::locale::current(), &PassOn { question: "What is the child's name?".into(), answers: Vec::new(), own_name: true, made_up: None }));
         out.push(read_back_client_content("0912345678"));
         out.push(wrap_up_client_content());
         out.push(owner_says_client_content("7:30 is fine", crate::locale::current()));

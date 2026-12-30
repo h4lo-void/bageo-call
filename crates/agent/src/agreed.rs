@@ -839,6 +839,49 @@ pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only:
     false
 }
 
+/// What the owner typed to one offer put to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfferReply {
+    Yes,
+    No,
+    /// Neither: a detail, something to ask or to try, a doubt.
+    Neither,
+}
+
+/// Whether `text` says yes or no to an offer. Only what begins with a yes is one, for
+/// "two days, he is 32" is an answer to something else; "yes, but" and "yes?" are none. A
+/// no has to be all they say first: "no onions, please" turns no order down.
+/// `at`: the time of the offer, when it has one.
+pub fn reply_to_offer(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> OfferReply {
+    let at = at.unwrap_or_default();
+    let text = text.trim();
+    let said = sentences(text, at, lang);
+    if said.iter().any(|s| s.asks) || puts_off(&stated(text)) || about::undecided(text, at, lang) || tongues::asks(text) {
+        return OfferReply::Neither;
+    }
+    let ends = |c: char| tongues::CLAUSE_ENDS.contains(&c) || matches!(c, '.' | '!' | '。' | '！' | '।' | '۔' | '…' | '\n' | ';' | '；' | '/' | '+');
+    let parts: Vec<&str> = text.split(ends).map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
+    let Some(first) = parts.first() else { return OfferReply::Neither };
+    let known = |read: fn(&str, Option<Lang>) -> bool, p: &str| read(p, lang) || (lang.is_some() && read(p, None));
+    let short = |p: &str| {
+        let letters = p.chars().filter(|c| c.is_alphabetic()).count();
+        let spaced = p.split_whitespace().count();
+        spaced <= 2 && (letters <= 3 || !p.chars().any(|c| matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x9FFF)))
+    };
+    let no = |p: &str| known(tongues::is_no, p) || (short(p) && refuses(&[p], at, &[], lang));
+    if no(first) {
+        return OfferReply::No;
+    }
+    let but = &WORDS.but;
+    let turned = said.iter().flat_map(|s| &s.clauses).any(|c| c.is_but() || but.is_in(&c.spaced, "") || (c.pieces.is_some() && but.glued.iter().any(|b| c.compact.contains(b.as_str()))));
+    let yes = known(tongues::is_yes, first) || agrees(&[*first], at, &[], true, lang);
+    if yes && !turned && !parts[1..].iter().any(|p| no(p)) {
+        OfferReply::Yes
+    } else {
+        OfferReply::Neither
+    }
+}
+
 /// The last they said of `at` in `turns` is that they do not want it.
 pub fn refuses(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
     let last = turns.iter().rev().map(|turn| stand(&sentences(turn, at, lang), at, others).0).find(|now| *now != Stand::Open);
