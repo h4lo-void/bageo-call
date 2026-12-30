@@ -257,13 +257,13 @@ async fn the_day_of_the_one_they_have_is_not_the_new_one() {
 /// The time they want is Friday the 27th at ten.
 const YES_AND_A_DAY: [(&str, &str, &str); 30] = [
     ("我想約12月27號禮拜五早上十點。", "請問是要約12月27號（週五）上午10點嗎？", "對，沒錯，今天謝謝你。"),
-    ("我想約12月27號禮拜五早上十點。", "請問是要約12月27號（週五）上午10點嗎？", "對，沒錯，那我明天再打來跟你說人數。"),
+    ("我想約12月27號禮拜五早上十點。", "請問是要約12月27號（週五）上午10點嗎？", "對，沒錯。那我明天再打給你。"),
     ("我想約12月27號禮拜五早上十點。", "請問是要約12月27號（週五）上午10點嗎？", "對。請問你們今天開到幾點？"),
     ("我想约12月27号礼拜五早上十点。", "请问是要约12月27号（周五）上午10点吗？", "对，没错，今天谢谢你。"),
     ("12月27日金曜日の午前10時に予約したいのですが。", "12月27日金曜日の午前10時でよろしいでしょうか。", "はい、それでお願いします。今日はありがとうございました。"),
     ("12月27日金曜日の午前10時に予約したいのですが。", "12月27日金曜日の午前10時でよろしいでしょうか。", "はい、それでお願いします。今日は何時まで営業していますか。"),
     ("I'd like to book Friday, December 27 at 10 a.m.", "So that's Friday, December 27 at 10:00 a.m., correct?", "Yes, that's right. Thanks for your help today."),
-    ("I'd like to book Friday, December 27 at 10 a.m.", "So that's Friday, December 27 at 10:00 a.m., correct?", "Yes, that's right. I'll call again tomorrow with the headcount."),
+    ("I'd like to book Friday, December 27 at 10 a.m.", "So that's Friday, December 27 at 10:00 a.m., correct?", "Yes, that's right. I'll call again tomorrow."),
     ("I'd like to book Friday, December 27 at 10 a.m.", "So that's Friday, December 27 at 10:00 a.m., correct?", "Yes, that's right. How late are you open today?"),
     ("12월 27일 금요일 오전 10시에 예약하고 싶어요.", "12월 27일 금요일 오전 10시 맞으실까요?", "네, 맞아요. 오늘 감사합니다."),
     ("12월 27일 금요일 오전 10시에 예약하고 싶어요.", "12월 27일 금요일 오전 10시 맞으실까요?", "네, 맞아요. 내일 다시 전화드릴게요."),

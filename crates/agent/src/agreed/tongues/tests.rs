@@ -284,7 +284,7 @@ fn moving_and_cancelling_take_more_in_every_language() {
 }
 
 /// A yes, and in the same breath: I will talk to my wife first | I have to ask at work |
-/// something nobody could have listed: my dog is ill.
+/// something nobody listed: my dog is ill.
 const HEDGES: &[(&str, &str)] = &[
     ("ar", "نعم، خليني أستشير أهلي | نعم، لازم أسأل في الشغل | نعم، كلبي مريض"), ("fa", "بله، اول با خانمم حرف بزنم | بله، باید از رئیسم بپرسم | بله، سگم مریضه"), ("ur", "ہاں، میں پہلے بیوی سے بات کروں گا | ہاں، دفتر میں پوچھنا ہے | ہاں، میرا کتا بیمار ہے"),
     ("ps", "هو، لومړی له مېرمنې سره خبرې وکړم | هو، باید له مشر څخه وپوښتم | هو، زما سپی ناروغ دی"), ("sd", "ها، پهريان زال سان ڳالهايان | ها، آفيس ۾ پڇندس | ها، منهنجو ڪتو بيمار آهي"), ("he", "כן, אני צריך לדבר עם אשתי | כן, אני שואל בעבודה קודם | כן, הכלב שלי חולה"),
@@ -296,22 +296,22 @@ const HEDGES: &[(&str, &str)] = &[
     ("be", "Так, я спачатку пагавару з жонкай | Так, трэба спытаць на працы | Так, у мяне сабака хварэе"), ("bg", "Да, първо ще говоря с жена ми | Искам да питам жена си първо | Да, кучето ми е болно"), ("mk", "Да, прво ќе зборувам со жена ми | Да, морам да прашам на работа | Да, кучето ми е болно"),
     ("sr", "Да, прво ћу да попричам са женом | Да, морам да питам на послу | Да, пас ми је болестан"), ("mn", "Тийм, эхлээд эхнэртэйгээ ярилцъя | Тийм, ажил дээрээ асууна | Тийм, миний нохой өвдчихсөн"), ("kk", "Иә, алдымен әйеліммен сөйлесейін | Иә, жұмыста сұраймын | Иә, менің итім ауырып тұр"),
     ("el", "Ναι, θα το συζητήσω με τη γυναίκα μου | Ναι, πρέπει να ρωτήσω στη δουλειά | Ναι, ο σκύλος μου είναι άρρωστος"), ("ka", "კი, ჯერ ცოლს დაველაპარაკები | კი, სამსახურში უნდა ვკითხო | კი, ჩემი ძაღლი ავადაა"), ("hy", "Այո, նախ կնոջս հետ խոսեմ | Այո, աշխատավայրում հարցնեմ | Այո, շունս հիվանդ է"),
-    ("am", "አዎ፣ መጀመሪያ ከባለቤቴ ጋር ልነጋገር | አዎ፣ ሥራ ቦታ መጠየቅ አለብኝ | አዎ፣ ውሻዬ ታሟል"), ("th", "ใช่ค่ะ ผมต้องคุยกับภรรยาก่อน | ใช่ค่ะ ต้องถามที่ทำงานก่อน | ใช่ค่ะ หมาผมป่วย"), ("lo", "ແມ່ນແລ້ວ ຕ້ອງລົມກັບເມຍກ່ອນ | ແມ່ນແລ້ວ ຕ້ອງຖາມບ່ອນເຮັດວຽກ | ແມ່ນແລ້ວ ໝາຂ້ອຍບໍ່ສະບາຍ"),
+    ("am", "አዎ፣ መጀመሪያ ከባለቤቴ ጋር ልነጋገር | አዎ፣ ሥራ ቦታ መጠየቅ አለብኝ | አዎ፣ ውሻዬ ታሟል"), ("th", "ใช่ค่ะ ผมต้องคุยกับภรรยาก่อน | ใช่ค่ะ ต้องถามที่ทำงานก่อน | ใช่ค่ะ หมาผมป่วย"), ("lo", "ແມ່ນແລ້ວ ຕ້ອງລົມກັບເມຍກ່ອນ | ແມ່ນແລ້ວ ຕ້ອງຖາມບ່ອນເຮັດວຽກ | ແມ່ນແລ້ວ ໝາຂ້ອຍເຈັບ"),
     ("km", "បាទ ខ្ញុំនិយាយជាមួយប្រពន្ធសិន | បាទ ត្រូវសួរកន្លែងធ្វើការ | បាទ ឆ្កែខ្ញុំឈឺ"), ("my", "ဟုတ်ကဲ့၊ အရင် မိန်းမကို ပြောကြည့်မယ် | ဟုတ်ကဲ့၊ ရုံးမှာ မေးရဦးမယ် | ဟုတ်ကဲ့၊ ကျွန်တော့် ခွေး နေမကောင်း"), ("vi", "Vâng, để tôi hỏi vợ trước đã | Vâng, tôi phải bàn với sếp | Vâng, con chó nhà tôi ốm rồi"),
-    ("id", "Ya, saya bicara dulu dengan istri | Ya, saya harus tanyakan ke kantor dulu | Ya, saya konfirmasi dulu ke istri"), ("ms", "Ya, saya bincang dulu dengan isteri | Ya, kena tanya pejabat dulu | Ya, anjing saya demam panas"), ("jv", "Nggih, kula rembugan rumiyin kaliyan semah | Nggih, kedah tangled kantor | Nggih, segawon kula sakit"),
+    ("id", "Ya, saya bicara dulu dengan istri | Ya, saya harus tanyakan ke kantor dulu | Ya, anjing saya sakit"), ("ms", "Ya, saya bincang dulu dengan isteri | Ya, kena tanya pejabat dulu | Ya, anjing saya demam panas"), ("jv", "Nggih, kula rembugan rumiyin kaliyan semah | Nggih, kedah tangled kantor | Nggih, segawon kula sakit"),
     ("fil", "Opo, kakausapin ko muna ang asawa ko | Opo, itatanong ko sa trabaho | Opo, may sakit ang aso ko"), ("ceb", "Oo, makig-istorya sa ko sa akong asawa | Oo, mangutana ko sa trabaho | Oo, nasakit akong iro"), ("it", "Sì, prima parlo con mia moglie | Sì, devo chiedere al lavoro | Sì, il mio cane è malato"),
     ("ca", "Sí, primer he de parlar amb la meva dona | Sí, ho consultaré a la feina | Sí, el meu gos està malalt"), ("gl", "Si, primeiro teño que falar con miña muller | Si, consultarei no traballo | Si, o meu can está enfermo"), ("ro", "Da, vorbesc întâi cu soția | Da, trebuie să întreb la serviciu | Da, câinele meu e bolnav"),
     ("nl", "Ja, ik overleg eerst met mijn vrouw | Ja, ik moet het op mijn werk navragen | Ja, mijn hond ligt ziek thuis"), ("af", "Ja, ek praat eers met my vrou | Ja, ek moet by die werk uitvind | Ja, my hond het siek geword"), ("sv", "Ja, jag pratar med min fru först | Ja, jag måste höra med jobbet | Ja, min hund har blivit sjuk"),
     ("nb", "Ja, jeg snakker med kona først | Ja, jeg må høre med jobben | Ja, hunden min har blitt syk"), ("da", "Ja, jeg snakker lige med min kone først | Ja, jeg skal høre med arbejdet | Ja, min hund er blevet syg"), ("is", "Já, ég tala fyrst við konuna mína | Já, ég þarf að spyrja í vinnunni | Já, hundurinn minn er veikur"),
     ("fi", "Joo, puhun ensin vaimon kanssa | Joo, pitää kysyä töistä | Joo, koirani sairastui eilen"), ("et", "Jah, ma räägin enne naisega | Jah, pean töölt küsima ja kontrollida | Jah, mu koer jäi haigeks"), ("hu", "Igen, előbb megbeszélem a feleségemmel | Igen, meg kell kérdeznem a munkahelyemen | Igen, beteg lett a kutyám"),
     ("pl", "Tak, najpierw porozmawiam z żoną | Tak, muszę zapytać w pracy | Tak, pies mi zachorował"), ("cs", "Ano, nejdřív to proberu s manželkou | Ano, musím se zeptat v práci | Ano, onemocněl mi pes"), ("sk", "Áno, najprv to preberiem s manželkou | Áno, musím sa opýtať v práci | Áno, ochorel mi pes"),
-    ("sl", "Ja, najprej se pogovorim z ženo | Ja, moram vprašati v službi | Ja, zbolel mi je pes"), ("hr", "Da, prvo ću popričati sa ženom | Želim da pitam ženu | Da, razbolio mi se pas"), ("sq", "Po, flas me gruan së pari | Po, do pyes në punë | Po, qeni im u sëmur"),
+    ("sl", "Ja, najprej se pogovorim z ženo | Ja, moram vprašati v službi | Ja, zbolel mi je pes"), ("hr", "Da, prvo ću popričati sa ženom | Želim da pitam ženu | Da, auto mi je na servisu"), ("sq", "Po, flas me gruan së pari | Po, do pyes në punë | Po, qeni im u sëmur"),
     ("lt", "Taip, pirmiausia pakalbėsiu su žmona | Taip, turiu paklausti darbe | Taip, mano šuo susirgo"), ("lv", "Jā, vispirms aprunāšos ar sievu | Jā, man jāpajautā darbā | Jā, mans suns saslima"), ("tr", "Evet, eşimle konuşayım önce | Evet, işyerine soracağım | Evet, köpeğim hastalandı"),
     ("az", "Bəli, əvvəlcə həyat yoldaşımla danışım | Bəli, işdə soruşmalıyam | Bəli, itim xəstələnib"), ("eu", "Bai, lehenengo emaztearekin hitz egingo dut | Bai, lanean galdetuko dut | Bai, nire txakurra gaixotu da"), ("sw", "Ndiyo, niongee na mke wangu kwanza | Ndiyo, nitauliza kazini | Ndiyo, mbwa wangu anaumwa"),
 ];
 
-/// A yes and then something else is none yet, however it is cut up: for a new time, a move
-/// and a cancellation. In the next turn it takes the yes back. Asked again, a clear yes is
+/// A yes and then something else in one breath is none yet: for a new time, a move and a
+/// cancellation. In the next turn it takes the yes back. Asked again, a clear yes is
 /// enough.
 #[test]
 fn a_yes_with_something_else_after_it_is_none_yet() {
@@ -331,12 +331,22 @@ fn a_yes_with_something_else_after_it_is_none_yet() {
                     }
                 };
                 let set = |lines: &[&str]| time_agreed(&talk(lines), at, None, &[], &[], lang);
+                // Thai has no comma and no full stop: after the polite word it is a sentence of
+                // its own.
+                if (*code, n) == ("th", 2) {
+                    check(true, set(&[r[0], said]), "sets");
+                    continue;
+                }
                 check(false, set(&[r[0], said]), "sets");
-                check(false, set(&[r[0], said, r[0], said]), "sets the second time");
+                // Asking somebody first is no yes however often it is said; what nobody listed
+                // does not stand against a second yes.
+                check(n == 2, set(&[r[0], said, r[0], said]), "sets the second time");
                 check(false, time_agreed(&talk(&[r[0], said]), at, Some(from), &[], &[from], lang), "moves");
                 check(false, cancel_agreed(&talk(&["", r[8], r[7], said]), at, lang), "cancels");
                 if let Some((yes, rest)) = said.split_once([',', '،', '፣', '၊']).or_else(|| said.split_once(' ')).filter(|(yes, _)| !yes.contains(' ')) {
                     check(false, set(&[r[0], yes, "Mm.", rest]), "sets, cut in two");
+                    // In a sentence of its own what nobody listed is another matter.
+                    check(n == 2, set(&[r[0], &format!("{yes}! {rest}!")]), "sets, and another sentence");
                     if n < 2 {
                         check(false, set(&[r[0], yes, "OK, Sam.", rest]), "sets, and then that");
                     }
@@ -347,6 +357,35 @@ fn a_yes_with_something_else_after_it_is_none_yet() {
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), &wrong[..wrong.len().min(150)]);
+}
+
+/// A yes, and then what it costs, where to park, who they are or why: at once, as callers say
+/// it. Not with the owner still to agree, "not yet", or somebody to ask.
+#[test]
+fn what_they_go_on_to_is_another_matter() {
+    use crate::agreed::{objects_elsewhere, time_agreed_elsewhere};
+    let at = on(2027, 1, 4, 10, 0);
+    let core = [
+        ("zh-TW", Lang::ZhTw, "請問是1月4號星期一上午10點嗎？"), ("zh-CN", Lang::ZhCn, "请问是1月4号星期一上午10点吗？"), ("en", Lang::En, "Just to confirm, that's Monday, January 4, at 10:00 am, right?"), ("ja", Lang::Ja, "1月4日月曜日の午前10時でよろしいでしょうか。"), ("ko", Lang::Ko, "1월 4일 월요일 오전 10시 맞으세요?"),
+        ("es", Lang::Es, "Entonces el lunes 4 de enero a las diez de la mañana, ¿verdad?"), ("fr", Lang::Fr, "Donc lundi 4 janvier à 10 h, est-ce que cela vous convient ?"), ("de", Lang::De, "Also Montag, der 4. Januar um zehn Uhr, richtig?"), ("pt", Lang::Pt, "Então segunda-feira, 4 de janeiro, às dez da manhã, certo?"),
+    ];
+    let mut wrong = Vec::new();
+    for (want, code, said) in [
+        (true, "zh-TW", "對對對。就是那天早上。那就麻煩你幫我看一下時間囉。謝謝你。"), (true, "zh-TW", "對，沒錯。那個我想問一下你們那邊好停車嗎？"), (true, "zh-TW", "嗯對，禮拜一十點。那費用大概怎麼算？可以刷卡嗎？"), (true, "zh-CN", "对，就这个时间。我开车过去，那边有停车位吗？"), (true, "en", "Yes, that's perfect. Do I need to pay a deposit now? Can I pay by card, or maybe in cash?"),
+        (true, "en", "Yes, that works great. My back has been killing me all week. Thank you."), (true, "en", "Yes, that's perfect. Before we finish, I have to ask. Are you a real person?"), (true, "ja", "はい、大丈夫です。車で行くんですけど。近くに停められるところはありますか？"), (true, "ko", "네, 맞습니다. 비용은 얼마나 드나요? 카드도 되나요?"), (true, "es", "Exacto, el lunes a las diez. Salgo del trabajo a las nueve. Muchas gracias."),
+        (true, "fr", "Oui, c'est parfait. Est-ce qu'il y a un parking à côté ?"), (true, "de", "Ja, Montag, der 4. Januar um zehn Uhr. Ich wollte noch fragen, wird eine Anzahlung fällig? Muss ich vielleicht jetzt schon zahlen?"), (true, "pt", "Sim, está ótimo. Tem estacionamento aí perto?"), (true, "it", "Sì, va benissimo. C'è un parcheggio lì vicino?"), (true, "nl", "Ja, dat klopt. Kan ik bij jullie voor de deur parkeren?"), (true, "pl", "Tak, zgadza się. Ile to będzie kosztować?"),
+        (true, "ru", "Да, да, всё верно. Хотела узнать насчёт предоплаты. Можно оплатить при получении?"), (true, "cs", "Přesně tak. A ještě se chci zeptat, jak je to s tou zálohou?"), (true, "tr", "Evet, doğru. Orada park yeri var mı?"), (true, "hi", "जी हाँ, बिल्कुल ठीक है। वहाँ पार्किंग है क्या?"), (true, "vi", "Dạ đúng rồi. Bên mình có chỗ đậu xe không ạ?"), (true, "th", "ใช่ค่ะ มีที่จอดรถไหมคะ"), (true, "el", "Ναι, σωστά. Πόσο κοστίζει;"),
+        (false, "zh-TW", "對，不過我晚點再跟你講定。"), (false, "zh-TW", "係呀係呀，我睇下嗰陣再覆實你確實嘅時間啦。"), (false, "zh-CN", "行。我再跟你确认呗。到时候跟你确认呗。"), (false, "en", "Yes, exactly. Is that definitely confirmed now, or does the boss still have to agree?"), (false, "en", "Right, right. I'm only asking for now."), (false, "en", "Okay, but my husband has the car on Mondays."), (false, "de", "Genau, richtig. Ist das jetzt schon fix oder muss da erst der Chef zustimmen?"), (false, "es", "Sí, pero todavía no me la reserve."),
+        (false, "fr", "D'accord, j'en parle à mon mari et je vous rappelle."), (false, "ko", "네, 근데 아직 예약은 하지 말아 주세요."), (false, "pl", "Dokładnie tak. Czy to jest na pewno zaklepane, czy szef musi jeszcze klepnąć ten termin?"), (false, "bn", "হ্যাঁ, ঠিক বলেছেন। তবে আমি পরে আরেকবার ফোন করে কনফার্ম করে দেবানি।"), (false, "tr", "Evet ama henüz ayırtmayın."), (false, "ru", "Да, но пока не записывайте."),
+    ] {
+        let (l, q) = core.iter().find(|(c, ..)| *c == code).map_or_else(|| (lang(code), row(EVERY.iter().find(|(c, _)| *c == code).unwrap().1)[0]), |(_, l, q)| (Some(*l), *q));
+        let t = talk(&[q, said]);
+        let got = (crate::agreed::time_agreed(&t, at, None, true, &[], &[], l) && !objects_elsewhere(&t, at, &[], l)) || time_agreed_elsewhere(&t, at, None, &[], &[], l);
+        if got != want {
+            wrong.push(format!("{code}, not {want}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
 /// The AI speaks English and they answer with a word of their own.

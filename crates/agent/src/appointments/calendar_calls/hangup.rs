@@ -9,6 +9,7 @@ use chrono::Weekday;
 
 mod any_language;
 mod line_back;
+mod not_decided;
 mod once_it_is_set;
 
 /// Shop mode off, as most calls are; a caller may change what they have.
@@ -139,8 +140,8 @@ fn cancelled_and_gone(at: &str) -> Vec<(Lang, String, String, &'static str)> {
     ]
 }
 
-/// The AI had asked in full and they said yes: off, whether the model ever called
-/// the function or was only on its first call for it.
+/// The AI had asked in full and they said yes: off, whether the model never called the
+/// function, or did and left out that they had agreed. On the call that takes its word too.
 #[tokio::test]
 async fn a_yes_to_cancelling_and_gone_is_done() {
     let at = next(Weekday::Tue, 10);
@@ -151,7 +152,7 @@ async fn a_yes_to_cancelling_and_gone_is_done() {
             c.goes(&[&wish, &question, yes]);
             if called {
                 let v = changes::manage(&c.s, "cancel", json!({})).await;
-                if v["status"] != "cancelled" {
+                if v["status"] != "confirm_first" || !v["tell_caller"].as_str().unwrap().contains("confirmed_by_caller = true") {
                     wrong.push(format!("{yes}: the first call says {}", v["status"]));
                 }
             }
@@ -1591,12 +1592,12 @@ async fn one_they_take_back_and_are_gone_is_off() {
     }
 }
 
-/// Not as clear as that, or one of several: it stands, and the owner does not just read
-/// that it is booked.
+/// Not as clear as that, or one of several: the owner does not just read that it is booked.
+/// It stands, unless they have to think about it ([`not_decided`]).
 #[tokio::test]
 async fn one_they_may_not_want_is_not_just_booked() {
     let (at, other) = (next(Weekday::Tue, 10), next(Weekday::Wed, 11));
-    for (said, several) in [("嗯，我再想想好了，掰掰。", false), ("算了，掰掰。", false), ("Hmm, let me think about it. Bye.", false), ("啊，等等，先不要訂好了，掰掰！", true)] {
+    for (said, several, stands) in [("嗯，我再想想好了，掰掰。", false, false), ("算了，掰掰。", false, true), ("Hmm, let me think about it. Bye.", false, false), ("啊，等等，先不要訂好了，掰掰！", true, true)] {
         let c = Call::new(world("rw").await, &usual("direct"), Lang::ZhTw).await;
         c.caller("...");
         if several {
@@ -1608,7 +1609,7 @@ async fn one_they_may_not_want_is_not_just_booked() {
         c.over().await;
         let todo = todo_of(&c);
         let lines: Vec<&str> = todo.split([' ', '\n']).collect();
-        assert_eq!(c.w.events().len(), 1 + usize::from(several), "{said}");
+        assert_eq!(c.w.events().len(), usize::from(stands) + usize::from(several), "{said}");
         assert!(todo.contains("對方後來說先不要，請確認。") && todo.contains(said.trim()), "{said}: {todo}");
         assert_eq!(todo.matches("已排入預約").count(), if several { 2 } else { 0 }, "{said}: {lines:?}");
         // No text says it is booked.

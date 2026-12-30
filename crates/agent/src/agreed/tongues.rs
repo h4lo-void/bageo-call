@@ -11,17 +11,21 @@
 //! question before the yes; and there is a yes, or they say the time back. That last
 //! one needs no word for yes at all: whatever language it is, they said what they were
 //! asked. Words nobody listed settle nothing by themselves, so a name, thanks or a
-//! mumble is asked about again. So is a yes with something unknown after it: "yes, I will
-//! talk to my wife". Asked once more, a clear yes is enough, whatever else they go on to
-//! ([`Tongue::agreed_before`]). To cancel or to move takes more than to set.
+//! mumble is asked about again. So is a yes with something unknown after it, also when
+//! they say the time back: "yes, I will talk to my wife". Asked about the same time once
+//! more, a yes at the beginning is enough, whatever else they go on to
+//! ([`super::asked_before`]). To cancel or to move takes more than to set.
 
 use unicode_normalization::UnicodeNormalization;
 
+use super::shape::{Shape, To};
 use super::*;
 
 #[cfg(test)]
 mod tests;
+mod asides;
 mod holds;
+mod opens;
 mod words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,8 +38,13 @@ enum Kind {
     Unsure,
     /// They ask or talk to somebody first ([`holds`]).
     Hold,
+    /// They have not decided yet ([`opens`]).
+    Open,
     /// Thanks or a goodbye.
     Bye,
+    /// A small request, or whom they bring; they will be there ([`asides`]).
+    Small,
+    Come,
     Cancel,
     Move,
     Ask,
@@ -307,6 +316,8 @@ impl Tongue {
         t.script = sample.chars().find_map(script_of).unwrap_or_default();
         t.add_all(text, true);
         t.add_all(holds::HOLDS.iter().find(|(c, _)| *c == code).map_or("", |(_, more)| more), true);
+        t.add_all(opens::OPENS.iter().find(|(c, _)| *c == code).map_or("", |(_, more)| more), true);
+        t.add_all(asides::ASIDES.iter().find(|(c, _)| *c == code).map_or("", |(_, more)| more), true);
         t.add_all(words::ENGLISH, false);
         t
     }
@@ -356,7 +367,10 @@ impl Tongue {
                 "no" => each(Kind::No, list),
                 "unsure" => each(Kind::Unsure, list),
                 "hold" => each(Kind::Hold, list),
+                "open" => each(Kind::Open, list),
                 "bye" => each(Kind::Bye, list),
+                "small" => each(Kind::Small, list),
+                "come" => each(Kind::Come, list),
                 "cancel" => each(Kind::Cancel, list),
                 "move" => each(Kind::Move, list),
                 "ask" => each(Kind::Ask, list),
@@ -432,7 +446,7 @@ impl Tongue {
         let first = said.first()?.text.as_str();
         let mut found = find(first);
         if found.is_empty() {
-            let of_time = |k: Kind| !matches!(k, Kind::No | Kind::Yes | Kind::Unsure | Kind::Hold | Kind::Ask);
+            let of_time = |k: Kind| !matches!(k, Kind::No | Kind::Yes | Kind::Unsure | Kind::Hold | Kind::Open | Kind::Ask);
             found = self.bare(first).into_iter().map(|rest| find(rest).into_iter().filter(|e| of_time(e.kind)).collect::<Vec<_>>()).find(|l| !l.is_empty()).unwrap_or_default();
         }
         let n = found.first()?.tokens.len();
@@ -509,13 +523,15 @@ impl Tongue {
     }
 
     fn sentences(&self, text: &str) -> Vec<Said> {
-        split_sentences(text)
+        // Thai has no full stop: the polite word at the end of a sentence is one.
+        let ended = (self.script == Script::Thai).then(|| ["ครับ", "ค่ะ", "คะ"].iter().fold(text.to_string(), |text, w| text.replace(&format!("{w} "), &format!("{w}. "))));
+        split_sentences(ended.as_deref().unwrap_or(text))
             .into_iter()
             .filter_map(|(text, marked)| {
                 let clauses: Vec<Vec<Tok>> = text.split(CLAUSE_ENDS).map(|c| self.tag(c)).filter(|c| !c.is_empty()).collect();
                 let all: Vec<&Tok> = clauses.iter().flatten().collect();
-                let particle = all.iter().rev().take(2).chain(all.first()).any(|t| t.is(Kind::Ask) && !t.is(Kind::Light));
-                (!all.is_empty()).then(|| Said { asks: marked || particle, clauses })
+                let particle = all.iter().rev().take(if self.unspaced() { 4 } else { 2 }).chain(all.first()).any(|t| t.is(Kind::Ask) && !t.is(Kind::Light));
+                (!all.is_empty()).then(|| Said { asks: marked || particle, marked, clauses })
             })
             .collect()
     }
@@ -524,8 +540,10 @@ impl Tongue {
         split_sentences(text).into_iter().filter(|(_, asks)| !asks).any(|(s, _)| {
             let said = words_of(s, self.vietnamese());
             let toks = self.tag(s);
-            // "It is not cancelled yet."
-            if toks.iter().any(|t| t.is(Kind::No)) {
+            // "It is not cancelled yet." In Greek the "not" stands before the verb: what comes
+            // after it is of something else ("so that nothing binds you").
+            let before = |t: &&Tok| self.script != Script::Greek || !toks.iter().take_while(|o| !std::ptr::eq(*o, *t)).any(|o| self.done.iter().any(|e| e.kind == what && e.tokens.contains(&o.text)));
+            if toks.iter().filter(before).any(|t| t.is(Kind::No)) {
                 return false;
             }
             let glued: String = said.iter().map(|w| w.text.as_str()).collect();
@@ -607,7 +625,7 @@ impl Tok {
 
     /// Nothing but politeness.
     fn is_light(&self) -> bool {
-        (self.is(Kind::Light) || self.is(Kind::Bye)) && !self.is(Kind::Yes) && !self.is(Kind::Ok)
+        (self.is(Kind::Light) || self.is(Kind::Bye) || self.is(Kind::Small)) && !self.is(Kind::Yes) && !self.is(Kind::Ok)
     }
 }
 
@@ -620,15 +638,20 @@ struct Answer {
     weak: bool,
     /// They say the hour back.
     echo: bool,
+    /// They say that they come.
+    comes: bool,
+    /// They said yes and asked something in the same breath.
+    then_asks: bool,
+    /// They ask for it to be cancelled or moved, in a clause with nothing else in it.
+    commands: bool,
     asks_off: bool,
     /// Something unknown came first.
     stray: bool,
-    /// Something nobody listed, in the sentence of the yes, and in another.
+    /// Something nobody listed in the sentence of the yes; as much as a word of it.
     with_it: bool,
-    apart: bool,
-    /// A question before any answer; or, to be cancelled, whether it is.
+    a_word: bool,
+    /// A question before any answer.
     asks_first: bool,
-    asked_first: bool,
     /// Something else is on at a time they name.
     busy: bool,
     own: bool,
@@ -636,17 +659,15 @@ struct Answer {
 
 impl Answer {
     fn begun(&self) -> bool {
-        self.strong || self.weak || self.echo || self.asks_off
-    }
-
-    fn beside(&self) -> bool {
-        self.with_it || self.apart
+        self.strong || self.weak || self.echo || self.comes || self.asks_off
     }
 }
 
 #[derive(Debug)]
 struct Said {
     asks: bool,
+    /// By a question mark.
+    marked: bool,
     clauses: Vec<Vec<Tok>>,
 }
 
@@ -690,8 +711,20 @@ impl Times {
     fn of(t: &Tongue, toks: &[&Tok]) -> Self {
         let mut out = Times { toward: t.toward, shift: t.shift, ..Self::default() };
         let is = |i: Option<usize>, kind: Kind| i.and_then(|i| toks.get(i)).is_some_and(|t| t.is(kind));
+        let mut quarters = 0..0;
         for (i, tok) in toks.iter().enumerate() {
             let (before, after) = (i.checked_sub(1), Some(i + 1));
+            // Catalan counts them towards the next hour: "dos quarts d'onze", half past ten.
+            if let (Some(n @ 1..=3), true) = (tok.value(), is(after, Kind::Quarter)) {
+                let of = toks.get(i + 2).is_some_and(|t| matches!(t.text.as_str(), "d" | "de"));
+                if let Some(h) = toks.get(i + 3).filter(|_| of).and_then(|t| t.value()).filter(|h| (1..=12).contains(h)) {
+                    out.at.push((if h == 1 { 12 } else { h - 1 }, n * 15));
+                    quarters = i..i + 4;
+                }
+            }
+            if quarters.contains(&i) {
+                continue;
+            }
             out.am |= tok.is(Kind::Am);
             out.pm |= tok.is(Kind::Pm);
             for k in &tok.kinds {
@@ -706,7 +739,11 @@ impl Times {
             // "Ten o'clock thirty", "ora dy e gjysmë".
             let between = is(after, Kind::Clock) || is(after, Kind::Light) || is(after, Kind::Odd);
             let further = |kind: Kind| is(after, kind) || (between && is(Some(i + 2), kind));
-            let minutes = [i + 1, i + 2].into_iter().take(if is(after, Kind::Clock) { 2 } else { 1 }).find_map(|i| toks.get(i).and_then(|t| t.value())).filter(|m| *m < 60 && m.is_multiple_of(5) && *m > 0);
+            // "Ten and thirty", "at three o'clock and thirty minutes".
+            const AND: &[&str] = &["i", "и", "і", "si", "e", "et", "ja", "es", "ir", "un", "og", "och", "and", "en", "dhe", "ve", "და", "և", "και"];
+            let and = |i: usize| usize::from(toks.get(i).is_some_and(|t| AND.contains(&t.text.as_str())));
+            let clock_after = usize::from(is(after, Kind::Clock));
+            let minutes = (i + 1..=i + 1 + clock_after + and(i + 1 + clock_after)).find_map(|i| toks.get(i).and_then(|t| t.value())).filter(|m| *m < 60 && m.is_multiple_of(5) && *m > 0);
             let clock = |i: Option<usize>| i.and_then(|i| toks.get(i)).is_some_and(|t| t.of_clock());
             out.nums.push(Num {
                 n,
@@ -773,7 +810,8 @@ impl Times {
             }
         }
         self.nums.iter().any(|num| {
-            if !num.clock && (!num.digits || !(2..=31).contains(&num.n)) {
+            // "Five minutes early" is no hour either.
+            if !num.clock && (num.odd || !num.digits || !(2..=31).contains(&num.n)) {
                 return false;
             }
             let (half, quarter) = (num.half.0 || num.half.1, num.quarter);
@@ -784,6 +822,11 @@ impl Times {
             };
             !known.iter().any(|k| fits(k) || (!half && !quarter && of_date(k)))
         })
+    }
+
+    /// No weekday and no number that may be a date.
+    fn no_day(&self, at: NaiveDateTime) -> bool {
+        self.days.is_empty() && self.nums.iter().all(|n| n.clock || n.common || !n.digits || self.is_hour(n, at))
     }
 
     fn names(&self, at: NaiveDateTime, known: &[NaiveDateTime]) -> bool {
@@ -803,21 +846,19 @@ fn all(list: &[Said]) -> Vec<&Tok> {
     list.iter().flat_map(|s| s.clauses.iter().flatten()).collect()
 }
 
-/// What a yes is to.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum To {
-    Set,
-    Move,
-    Cancel,
+/// The same without what they go on to ask: a "not" in that is no no ("I need not pay now,
+/// do I?").
+fn firm(list: &[Said]) -> Vec<&Tok> {
+    list.iter().enumerate().filter(|(i, s)| *i == 0 || !s.marked).flat_map(|(_, s)| s.clauses.iter().flatten()).collect()
 }
 
 /// Everyday English that is a word in one of the others as well: "ten" is "this" in
 /// Polish, "come" "how" in Italian, "hi" "only" in Hindi. And the Spanish days and hours
 /// that Filipino has.
-const ENGLISH_TOO: &str = "about also am an any are as ask away back bad be been before best bit but bye call calls came can care come comes day days did die done down even ever fine for from get give go goes going gone got had has have he hello her here hi high him his hope hour hours how if \
+const ENGLISH_TOO: &str = "past half about also am an any are as ask away back bad be been before best bit but bye call calls came can care come comes day days did die done down even ever fine for from get give go goes going gone got had has have he hello her here hi high him his hope hour hours how if \
     in into is it its job just kind know last late left let like line little long look looks lot made main make man many may me men mind more most much must name near need never next no none not now of off old on once one only open or other our out over own part pay per place plan ran rest \
     round run said sale same sat saw say see seen she shop side sit so some son soon spa start stay still stop such sun sure take tell ten than that the their them then there they thing think this time times to today told too top two under until up upon us use used very via visit wait want war was \
-    way we week well went were west what when where which who why will wish with word work would yet you your hair cut haircut pass message phone moment person problem super yes yeah okay ok perfect great thank thanks sir madam mister mr mrs ms dr sam alex \
+    way we week well went were west what when where which who why will wish with word work would yet you your hair cut haircut pass message phone moment person problem super yes yeah okay ok perfect great thank thanks sir madam mister mr mrs ms dr sam alex message text sms send reminder remind address note whatsapp early minute minutes email \
     lunes martes miercoles jueves viernes sabado domingo enero para una uno dos tres cuatro cinco seis siete ocho nueve diez once doce media cuarto menos hora";
 
 /// Words of the core languages, which say nothing of which of the others it is.
@@ -864,7 +905,7 @@ fn tongues_of(text: &str, lang: Option<Lang>) -> Vec<&'static Tongue> {
 }
 
 /// The words of the talk, for [`tongues_of`].
-fn text_of(talk: &[Line]) -> String {
+pub(super) fn text_of(talk: &[Line]) -> String {
     talk.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")
 }
 
@@ -877,13 +918,25 @@ pub(super) fn time_agreed(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDa
     }
     let mut known: Vec<NaiveDateTime> = std::iter::once(at).chain(from).chain(others.iter().copied()).collect();
     known.dedup();
-    list.iter().any(|t| t.set_agreed(talk, at, from, &known, theirs, lang))
+    // Two of them may fit as well, and only one of the two know the doubt in it.
+    list.iter().any(|t| t.set_agreed(talk, at, from, &known, theirs, lang) || (from.is_none() && t.restated(talk, at, &known, lang))) && (list.len() < 2 || !objects(talk, at, &known, lang))
 }
 
 /// [`super::cancel_agreed`] in other languages.
 pub(super) fn cancel_agreed(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> bool {
     let list = tongues_of(&text_of(talk), lang);
     list.iter().any(|t| t.off_agreed(talk, at, lang))
+}
+
+/// How the answer `first` to `talk[i]` is made up, when it has a word of one of these
+/// languages in it that fits the call.
+pub(super) fn shape(talk: &[Line], i: usize, first: &str, at: NaiveDateTime, lang: Option<Lang>) -> Option<Shape> {
+    let of = |t: &Tongue| {
+        let a = t.reads(&talk[i].text, first, at);
+        a.own.then(|| Shape { yes: a.strong || a.weak, comes: a.comes, then_asks: a.then_asks, timed: a.echo, clean: !(a.with_it || a.asks_first || a.busy), commands: a.commands })
+    };
+    let list: Vec<Shape> = tongues_of(&text_of(talk), lang).into_iter().filter_map(of).collect();
+    list.iter().find(|s| s.clean).or(list.first()).copied()
 }
 
 /// See [`super::objects_elsewhere`].
@@ -901,15 +954,17 @@ pub(super) fn objects(talk: &[Line], at: NaiveDateTime, known: &[NaiveDateTime],
         }
         let said = t.sentences(&first);
         let toks = all(&said);
-        if toks.iter().any(|k| k.is(Kind::Hold)) {
+        if toks.iter().any(|k| k.is(Kind::Hold) || k.is(Kind::Open)) {
             return true;
         }
         if t.is_read_by_core() {
             return false;
         }
         let times = t.times(&said);
-        let odd = toks.iter().any(|k| k.own) && t.reads(&talk[i].text, &first, at).beside() && !(times.hour(at) || t.agreed_before(talk, i, at, &known, lang));
-        toks.iter().any(|k| k.own && (k.is(Kind::No) || k.is(Kind::Unsure))) || times.beyond(&known) || odd
+        // To move or to cancel is more than a word, and read in full there ([`Tongue::answers`]).
+        let change = wants_cancel(&talk[i].text) || t.sentences(&talk[i].text).iter().any(|s| s.has(Kind::Cancel) || s.has(Kind::Move));
+        let against = |k: &&Tok| k.own && (k.is(Kind::No) || k.is(Kind::Unsure));
+        (if change { said.first().is_some_and(|s| s.clauses.iter().flatten().any(|k| against(&k))) } else { firm(&said).iter().any(against) }) || times.beyond(&known)
     })
 }
 
@@ -918,6 +973,13 @@ pub(super) fn objects(talk: &[Line], at: NaiveDateTime, known: &[NaiveDateTime],
 pub(super) fn unsettles(talk: &[Line], i: usize, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     let (ai, turn) = (ai_before(talk, i), talk[i].text.as_str());
     tongues_of(&text_of(talk), lang).iter().any(|t| t.unsettles(ai, turn, at))
+}
+
+/// `turn` says that they have not decided, and nothing more in that breath: "I am not sure
+/// where that is" is about something else.
+/// `call`: all that was said on it.
+pub(super) fn undecided(call: &str, turn: &str, lang: Option<Lang>) -> bool {
+    tongues_of(call, lang).into_iter().chain(TONGUES.iter().filter(|t| lang.is_some_and(|l| l.code() == t.code))).any(|t| t.sentences(turn).iter().filter(|s| !s.marked).flat_map(|s| &s.clauses).any(|c| c.iter().any(|k| k.is(Kind::Open)) && t.unknown_in(&[], c) <= 2))
 }
 
 /// What the caller said in `since`, the end of `call`, after the one at `at` was set and
@@ -1014,6 +1076,11 @@ pub(super) fn day_without_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>
     })
 }
 
+/// `text` asks, in one of these languages.
+pub(super) fn asks(text: &str) -> bool {
+    tongues_of(text, None).iter().any(|t| t.asks(text))
+}
+
 /// The hour of `at` is in `text`.
 pub(super) fn names_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     tongues_of(text, lang).iter().any(|t| t.times(&t.sentences(text)).hour(at))
@@ -1047,15 +1114,42 @@ impl Tongue {
         self.sentences(ai).last().is_some_and(|s| s.asks) || lines_of(ai).last().is_some_and(|s| invites(s))
     }
 
+    /// The same, or it asks about `at` and goes on to something that leaves nothing open.
+    fn puts(&self, ai: &str, at: NaiveDateTime) -> bool {
+        let said = self.sentences(ai);
+        let asked = said.iter().rposition(|s| s.asks && self.times(std::slice::from_ref(s)).hour(at));
+        self.asks(ai) || asked.is_some_and(|n| !said[n + 1..].iter().any(|s| s.has(Kind::Hold) || s.has(Kind::Open)))
+    }
+
+    /// Asked about `at` before, or offered it just now, they say the day and the hour of it
+    /// themselves, and nothing against it.
+    fn restated(&self, talk: &[Line], at: NaiveDateTime, known: &[NaiveDateTime], lang: Option<Lang>) -> bool {
+        let Some(i) = talk.iter().rposition(|l| l.caller && self.times(&self.sentences(&l.text)).names(at, known)) else {
+            return false;
+        };
+        let (ai, turn) = (ai_before(talk, i), talk[i].text.as_str());
+        let offered = || self.times(&self.sentences(ai)).hour(at);
+        let said = self.sentences(turn);
+        let has = |kind: Kind| said.iter().any(|s| s.has(kind));
+        // Asked back, or put off when they were asked before.
+        let asks = said.iter().any(|s| s.asks && self.times(std::slice::from_ref(s)).hour(at));
+        let put_off = || talk[..i].iter().enumerate().any(|(n, l)| l.caller && names_the_hour(ai_before(talk, n), at, lang) && (self.holds("", &l.text, at) || leaves_open(&self.beside(&l.text))));
+        let against = asks || put_off() || [Kind::Hold, Kind::Open, Kind::Cancel, Kind::Move].into_iter().any(has) || firm(&said).iter().any(|k| k.is(Kind::No) || k.is(Kind::Unsure));
+        let a = self.reads(ai, turn, at);
+        (asked_before(talk, i, at, false, lang) || offered()) && !against && !a.stray && !a.with_it && !a.busy && !a.asks_first && !puts_off(turn) && !about::still_to_see(turn) && !leaves_open(&self.beside(turn)) && self.stands(&after(talk, i), at, known, To::Set)
+    }
+
     fn set_agreed(&self, talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>, known: &[NaiveDateTime], theirs: &[NaiveDateTime], lang: Option<Lang>) -> bool {
         // The last question with an hour in it is the one that counts.
-        let Some((i, question)) = talk.iter().enumerate().rev().filter(|(_, l)| !l.caller && self.asks(&l.text)).map(|(i, l)| (i, self.sentences(&l.text))).find(|(_, said)| self.times(said).any_hour() || known.iter().any(|k| self.times(said).hour(*k))) else {
+        let Some((i, question)) = talk.iter().enumerate().rev().filter(|(_, l)| !l.caller && self.puts(&l.text, at)).map(|(i, l)| (i, self.sentences(&l.text))).find(|(_, said)| self.times(said).any_hour() || known.iter().any(|k| self.times(said).hour(*k))) else {
             return false;
         };
         let Some((first, later)) = replies(talk, i) else {
             return false;
         };
-        let times = self.times(&question);
+        // The question itself, where it has the hour: "eleven does not work, would twelve do?"
+        let times = question.iter().rfind(|s| s.asks && self.times(std::slice::from_ref(s)).hour(at)).map_or_else(|| self.times(&question), |s| self.times(std::slice::from_ref(s)));
+        let whole = self.times(&question);
         if times.beyond(known) || !times.hour(at) || self.of_another_matter(&talk[i].text) {
             return false;
         }
@@ -1067,7 +1161,8 @@ impl Tongue {
         let other = |k: &NaiveDateTime| *k != at && Some(*k) != from && times.hour(*k) && (times.day(*k) || !times.day(at)) && (k.time() != at.time() || times.day(*k));
         let several = known.iter().any(other);
         // Of several the caller may give the day that the question leaves to them.
-        if !several && !times.day(at) {
+        // "Tomorrow at half past ten?" names no day by its name or date.
+        if !several && !whole.day(at) && !whole.no_day(at) {
             return false;
         }
         // Which of theirs is to move has to be in the question.
@@ -1075,28 +1170,22 @@ impl Tongue {
             return false;
         }
         let to = if from.is_some() { To::Move } else { To::Set };
-        let again = self.agreed_before(talk, i, at, known, lang);
+        let again = asked_before(talk, i, at, false, lang);
         self.answers(&talk[i].text, &first, at, known, to, several, again, lang) && self.stands(&later, at, known, to)
-    }
-
-    /// Asked about `at` before `talk[i]` too, they had said yes, and something else after it.
-    fn agreed_before(&self, talk: &[Line], i: usize, at: NaiveDateTime, known: &[NaiveDateTime], lang: Option<Lang>) -> bool {
-        talk[..i].iter().enumerate().filter(|(_, l)| !l.caller && self.asks(&l.text)).any(|(n, l)| {
-            let times = self.times(&self.sentences(&l.text));
-            times.hour(at) && !times.beyond(known) && replies(talk, n).is_some_and(|(first, _)| self.answers(&l.text, &first, at, known, To::Set, false, true, lang))
-        })
     }
 
     /// `turn`, said after `ai`: they ask or look at something first. Not when it answers
     /// a question about something else.
     fn holds(&self, ai: &str, turn: &str, at: NaiveDateTime) -> bool {
         let of_else = self.asks(ai) && !self.times(&self.sentences(ai)).hour(at);
-        !of_else && (about::still_to_see(turn) || self.sentences(turn).iter().any(|s| s.has(Kind::Hold)))
+        let said = self.sentences(turn);
+        said.iter().any(|s| s.has(Kind::Open)) || (!of_else && (about::still_to_see(turn) || said.iter().any(|s| s.has(Kind::Hold))))
     }
 
     fn unsettles(&self, ai: &str, turn: &str, at: NaiveDateTime) -> bool {
         let of_else = self.asks(ai) && !self.times(&self.sentences(ai)).hour(at);
-        !of_else && self.sentences(turn).iter().any(|s| s.has(Kind::Hold) || (!self.is_read_by_core() && s.has(Kind::Cancel) && !s.has(Kind::No)))
+        let said = self.sentences(turn);
+        said.iter().any(|s| s.has(Kind::Open)) || !of_else && said.iter().any(|s| s.has(Kind::Hold) || (!self.is_read_by_core() && s.has(Kind::Cancel) && !s.has(Kind::No)))
     }
 
     /// Which words of `said`, the answer to `ai`, nobody listed. A long one of the question
@@ -1109,7 +1198,9 @@ impl Tongue {
         };
         let mixes = self.listed() && (self.script != Script::Latin || matches!(self.code, "hi-latn" | "fil" | "ceb" | "ms"));
         let english = |t: &Tok| mixes && t.text.is_ascii() && KNOWN.contains(&t.text);
-        clause.iter().filter(|t| !(t.known() || echoes(t) || english(t))).count()
+        // Without spaces what nobody listed is in one piece.
+        let words = |t: &Tok| if self.unspaced() { t.text.chars().count().div_ceil(8) } else { 1 };
+        clause.iter().filter(|t| !(t.known() || echoes(t) || english(t))).map(words).sum()
     }
 
     /// How the answer `said` to `ai`, which asked about `at`, is made up.
@@ -1117,42 +1208,66 @@ impl Tongue {
         let asked: Vec<String> = all(&self.sentences(ai)).iter().map(|t| t.text.clone()).collect();
         let mut out = Answer::default();
         for s in &self.sentences(said) {
+            let before = out.begun();
             if s.asks {
-                out.asked_first |= !out.begun() || (s.has(Kind::Cancel) && !out.asks_off);
-                out.asks_first |= !out.begun();
+                if before {
+                    // «ใช่ค่ะ ตกลง?»: Thai has no comma, that asks back.
+                    out.asks_first |= self.script == Script::Thai && all(std::slice::from_ref(s)).iter().all(|t| t.is(Kind::Yes) || t.is(Kind::Ok));
+                    continue;
+                }
+                // "Yes, could you send me the address?": a yes, and something to go with it.
+                let unknown = |c: &Vec<Tok>| self.unknown_in(&asked, c);
+                let yes = |c: &Vec<Tok>| c.iter().find(|t| !t.is_light()).is_some_and(|t| t.is(Kind::Yes) || t.is(Kind::Ok)) && unknown(c) == 0;
+                let [first, more @ ..] = &s.clauses[..] else { continue };
+                let small = more.iter().any(|c| c.iter().any(|t| t.is(Kind::Small)));
+                let left: usize = more.iter().map(unknown).sum();
+                if !out.stray && yes(first) && (small || left > 0) {
+                    (out.strong, out.clean, out.then_asks) = (true, true, true);
+                    out.own |= first.iter().any(|t| t.own);
+                    continue;
+                }
+                // "Thursday at half past eleven? That will do": the time, no question of theirs.
+                out.asks_first |= left + unknown(first) > 0 || !self.times(std::slice::from_ref(s)).hour(at);
                 continue;
             }
             let (mut answers, mut odd) = (false, false);
             for c in &s.clauses {
                 let unknown = self.unknown_in(&asked, c);
+                // One word nobody listed says little: "ten is grand". In a language nobody
+                // listed it may be the "not".
+                let heavy = unknown > usize::from(self.listed());
+                out.a_word |= !before && unknown > 0;
                 // "Thank you for your help."
-                let polite = unknown <= 2 && c.iter().any(|t| t.is(Kind::Bye));
+                let has = |kind: Kind| c.iter().any(|t| t.is(kind));
+                let polite = (unknown <= 2 && has(Kind::Bye)) || (unknown <= 1 && has(Kind::Small));
                 // "Yes, cancel it then", and a word or two nobody listed.
-                let takes_off = unknown <= 2 && c.iter().any(|t| t.is(Kind::Cancel));
+                let takes_off = !heavy && has(Kind::Cancel);
                 // "Thursday at two I have…": something else is on then.
-                out.busy |= unknown > 1 && !polite && c.iter().any(|t| t.of_time());
+                out.busy |= !before && heavy && !polite && c.iter().any(|t| t.of_time());
                 let first = c.iter().find(|t| !t.is_light());
                 let here = Times::of(self, &c.iter().collect::<Vec<_>>());
                 let own = c.iter().any(|t| t.own);
                 if first.is_some_and(|t| t.is(Kind::Yes)) && !out.stray {
-                    (out.strong, out.clean, answers) = (true, out.clean || unknown == 0, true);
-                    odd |= unknown > 0 && !polite && !takes_off;
-                } else if unknown == 0 && c.iter().any(|t| t.is(Kind::Ok) || t.is(Kind::Yes) || t.is(Kind::Idiom)) && !out.stray {
+                    (out.strong, out.clean, answers) = (true, out.clean || !heavy, true);
+                    odd |= heavy && !polite && !takes_off;
+                } else if !heavy && c.iter().any(|t| t.is(Kind::Ok) || t.is(Kind::Yes) || t.is(Kind::Idiom)) && !out.stray {
                     (out.weak, answers) = (true, true);
-                } else if unknown == 0 && here.hour(at) && !out.stray {
+                } else if !heavy && here.hour(at) && !out.stray {
                     (out.echo, answers) = (true, true);
-                } else if unknown > 0 && !polite {
+                } else if !heavy && has(Kind::Come) && !out.stray {
+                    (out.comes, answers) = (true, true);
+                } else if heavy && !polite {
                     odd |= !(takes_off && out.begun());
-                    out.stray |= !(out.strong || out.weak || out.echo);
+                    out.stray |= !out.begun();
                 }
+                out.comes |= !heavy && has(Kind::Come) && !out.stray;
+                out.commands |= unknown == 0 && (has(Kind::Cancel) || has(Kind::Move));
                 out.own |= own;
                 out.asks_off |= c.iter().any(|t| t.is(Kind::Cancel)) && (unknown == 0 || out.strong);
             }
-            if answers {
-                out.with_it |= odd;
-            } else {
-                out.apart |= odd;
-            }
+            // What they go on to in another sentence is another matter: the model has to
+            // have heard that they agreed.
+            out.with_it |= answers && odd && !before;
         }
         out
     }
@@ -1165,14 +1280,16 @@ impl Tongue {
         let Some((first, later)) = replies(talk, i) else {
             return false;
         };
-        let last = question.last().is_some_and(|s| cancels(s, &talk[i].text) && !s.has(Kind::No) && !s.has(Kind::Move));
+        // The question itself; what comes after it leaves nothing open.
+        let n = question.iter().rposition(|s| s.asks && cancels(s, &talk[i].text)).unwrap_or_default();
+        let last = !question[n].has(Kind::No) && !question[n].has(Kind::Move) && !question[n + 1..].iter().any(|s| s.has(Kind::Hold) || s.has(Kind::Move));
         let raised = talk[..=i + 1].iter().any(|l| l.caller && (wants_cancel(&l.text) || self.sentences(&l.text).iter().any(|s| s.has(Kind::Cancel) && !s.has(Kind::No))));
-        last && raised && !self.of_another_matter(&talk[i].text) && self.asks(&talk[i].text) && self.times(&question).names(at, &[at]) && self.answers(&talk[i].text, &first, at, &[at], To::Cancel, false, false, lang) && self.stands(&later, at, &[at], To::Cancel)
+        last && raised && !self.of_another_matter(&talk[i].text) && self.times(&question).names(at, &[at]) && self.answers(&talk[i].text, &first, at, &[at], To::Cancel, false, asked_before(talk, i, at, true, lang), lang) && self.stands(&later, at, &[at], To::Cancel)
     }
 
     /// `said`, right after `ai` had asked about `at`, is a yes to that. `several`: other
-    /// times were in the question, so they have to say which. `again`: it is not their first
-    /// yes to it.
+    /// times were in the question, so they have to say which. `again`: they were asked about
+    /// it before.
     #[allow(clippy::too_many_arguments)]
     fn answers(&self, ai: &str, said: &str, at: NaiveDateTime, known: &[NaiveDateTime], to: To, several: bool, again: bool, lang: Option<Lang>) -> bool {
         let list = self.sentences(said);
@@ -1184,37 +1301,44 @@ impl Tongue {
             To::Cancel => has(Kind::Move),
         };
         let times = Times::of(self, &toks);
+        // "Yes. I cannot make it" goes with cancelling, and "send me a message so that I do not
+        // forget" with anything.
+        let reason = |s: &Said| (to == To::Cancel || s.has(Kind::Small)) && !s.has(Kind::Cancel) && s.clauses.iter().flatten().next().is_some_and(|t| !t.is(Kind::No)) && s.clauses.iter().flatten().count() > 3;
+        let no = list.iter().enumerate().any(|(i, s)| s.has(Kind::No) && !(i > 0 && reason(s))) && firm(&list).iter().any(|t| t.is(Kind::No));
         let keeps = to == To::Cancel && CANCEL_WORDS.not_off.is_in(&fold_spaced(said), &fold_compact(said));
-        if has(Kind::No) || has(Kind::Unsure) || has(Kind::Hold) || wrong || keeps || times.beyond(known) || puts_off(said) || about::still_to_see(said) || leaves_open(&self.beside(said)) {
+        let firm = firm(&list);
+        let against = |kind: Kind| firm.iter().any(|t| t.is(kind));
+        // "Yes. I would be grateful if you could confirm that it is cancelled."
+        let unsure = if to == To::Set { against(Kind::Unsure) } else { list.iter().enumerate().any(|(i, s)| if i == 0 { s.has(Kind::Unsure) } else { !s.marked && s.clauses.iter().flatten().next().is_some_and(|t| t.is(Kind::Unsure)) }) };
+        if no || unsure || has(Kind::Hold) || has(Kind::Open) || wrong || keeps || times.beyond(known) || puts_off(&stated(said)) || about::still_to_see(said) || leaves_open(&self.beside(said)) {
             return false;
         }
-        let unknown = toks.iter().filter(|t| !t.known()).map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+        let unknown = firm.iter().filter(|t| !t.known()).map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
         if WORDS.no.is_in(&fold_spaced(&unknown), &fold_compact(&unknown)) {
             return false;
         }
         let says_time = if several { times.names(at, known) || (times.days.is_empty() && times.hour(at) && known.iter().all(|k| *k == at || !times.hour(*k))) } else { times.hour(at) };
         let a = self.reads(ai, said, at);
-        if a.asks_first || (to == To::Cancel && a.asked_first) || a.busy || (several && !says_time) {
+        if a.asks_first || a.busy || (several && !says_time) {
             return false;
         }
-        // What was asked, in their own words.
-        let restated = match to {
-            To::Set => says_time && (a.strong || a.weak),
-            To::Move => says_time || has(Kind::Move),
-            To::Cancel => a.asks_off,
+        let restated = says_time || has(Kind::Move);
+        // With something nobody listed in one breath with it a yes is none yet: "yes, I will
+        // talk to my wife". The second time it is, for a new time; to move or to cancel they have to
+        // ask for just that.
+        let enough = match to {
+            To::Set => a.strong || a.weak,
+            To::Move | To::Cancel => a.commands,
         };
-        // With something nobody listed after it a yes is none yet: "yes, I will talk to my
-        // wife". Not when that is a sentence of its own and they say what they agree to, or
-        // say yes for the second time.
-        if a.beside() && !((!a.with_it && (restated || again)) || (again && to == To::Set && says_time)) {
+        if a.with_it && !(again && enough) {
             return false;
         }
         match to {
-            To::Set => (a.own && (a.strong || a.weak)) || a.echo || (self.listed() && !a.stray && agrees(&[said], at, &[], true, lang)),
+            To::Set => (a.own && (a.strong || a.weak || a.comes)) || a.echo || (self.listed() && !a.stray && !a.a_word && agrees(&[said], at, &[], true, lang)),
             // "And cancel the old one": with the new time said again that is what is meant.
-            To::Move if has(Kind::Cancel) && !says_time => false,
-            To::Move => (a.strong && (a.clean || restated)) || (a.weak && restated) || (a.echo && has(Kind::Move)) || (self.listed() && agrees(&[said], at, &[], true, lang)),
-            To::Cancel => (a.strong && (a.clean || a.asks_off)) || (a.asks_off && !a.stray) || agrees_off(said, at, lang) == Some(true),
+            To::Move if has(Kind::Cancel) && !says_time && !(a.strong && a.clean) => false,
+            To::Move => (a.strong && (a.clean || restated)) || a.weak || (a.echo && has(Kind::Move)) || (self.listed() && agrees(&[said], at, &[], true, lang)),
+            To::Cancel => (a.strong && (a.clean || a.asks_off)) || a.weak || (a.asks_off && !a.stray) || agrees_off(said, at, lang) == Some(true),
         }
     }
     /// Nothing they said after that takes it back.

@@ -657,6 +657,61 @@ const STILL_TO_SEE_GLUED: &[&str] = &[
     "看天氣", "看情況", "看狀況", "看那天", "看我能不能", "天気次第", "都合次第", "状況次第", "물어봐야", "확인해야", "봐야알", "我再確認", "我確認一下", "我先確認", "我要先確認", "我還要確認", "我得確認", "我得先確認", "我需要先確認", "讓我確認", "再確認一下行", "再確認看看", "確定了再", "確定後再", "確定之後再", "確定的話再", "確認了再", "確認後再", "確認完再", "確認好再", "問了再", "問過再", "問完再", "我查一下", "我對一下", "我看看", "我問問", "等我確",
     "確認してから", "もう一度確認し", "予定を確認", "予定を見て", "スケジュールを", "手帳を見", "決まったら", "決まり次第", "はっきりしたら", "聞いてみ", "聞いてから", "확인하고", "확인후", "확인되면", "정해지면", "확실해지면", "물어보고", "일정보고", "ขอเช็ก", "ขอเช็ค", "ขอดูตาราง", "ขอถาม", "ถ้าแน่ใจแล้ว",
 ];
+/// They have not decided, only listened, want it left open or say when they will know; and
+/// a yes with that is hope. The other languages: [`super::tongues`].
+const UNDECIDED: &[&str] = &[
+    "undecided", "haven't made up my mind", "not made up my mind", "was listening", "keep it open", "leave it open", "leave that open", "keep my options open", "don't want to commit", "not ready to commit", "without committing", "don't book it yet", "don't book yet", "not sure yet", "not certain yet", "decide later", "still deciding", "still thinking", "think about it", "think it over",
+    "sleep on it", "confirm later", "confirm it later", "confirm with you later", "confirm nearer", "confirm closer", "let you know for sure", "let you know later", "let you know if i can", "let you know whether", "call back to confirm", "call you to confirm", "call again to confirm", "ring back to confirm", "scratch that", "i take that back", "hold off on",
+    "aún no decido", "todavía no decido", "sin decidir", "solo estaba escuchando", "solo estoy escuchando", "déjelo abierto", "déjalo abierto", "dejarlo abierto", "sin compromiso", "sin comprometerme", "no quiero comprometerme", "no es definitivo", "aún no es seguro", "todavía no es seguro", "confirmo después", "confirmo luego", "confirmo más tarde", "confirmo mañana", "luego te confirmo",
+    "luego le confirmo", "después te confirmo", "después le confirmo", "ya te confirmo", "ya le confirmo", "te confirmaré", "le confirmaré", "se lo confirmaré", "llamo para confirmar", "llamaré para confirmar",
+    "j'écoutais", "laisser ouvert", "laissez ouvert", "laisser en suspens", "sans m'engager", "sans engagement", "pas encore sûr", "pas encore sûre", "je vous confirmerai", "je te confirmerai", "je confirmerai", "je vous confirme demain", "pour confirmer plus tard", "je rappellerai pour confirmer", "je vous rappelle pour confirmer",
+    "höre nur zu", "offen lassen", "offenlassen", "lassen sie es offen", "noch offen", "unverbindlich", "nicht festlegen", "noch nicht fest", "noch nicht sicher", "bestätige es später", "bestätige später", "bestätige ich später", "sage noch bescheid", "gebe noch bescheid", "sage ihnen noch bescheid", "gebe ihnen noch bescheid", "melde mich zur bestätigung",
+    "só a ouvir", "só estava a ouvir", "só estava ouvindo", "estava só ouvindo", "deixar em aberto", "deixa em aberto", "deixe em aberto", "sem compromisso", "não quero me comprometer", "sem me comprometer", "ainda não é certo", "ainda não está certo", "não está decidido", "depois confirmo", "depois te confirmo", "depois lhe confirmo", "mais tarde confirmo", "ligo para confirmar", "ligo pra confirmar",
+];
+/// "Not" and, a few words on, "decided": in whatever words they put it. What stands right after
+/// that may be what they have not decided on: "what colour I want", 「要剪多短」.
+const NOT_YET_DONE: &[&str] = &["not", "never", "nothing", "haven't", "hasn't", "isn't", "didn't", "wasn't", "don't", "no", "nada", "tampoco", "pas", "rien", "nicht", "nichts", "kein", "keine", "não", "nem"];
+const DECIDED: &[&str] = &[
+    "decided", "decide", "decision", "agreed", "agree", "settled", "firm", "definite", "final", "decidido", "decidida", "decido", "decidí", "decisión", "acordado", "definitivo", "definitiva", "décidé", "décidée", "décidés", "décision", "tranché", "définitif", "entschieden", "entscheidung", "entscheiden", "zugesagt", "ausgemacht", "vereinbart", "fest", "decidi", "decidida", "decisão", "definido", "combinei",
+];
+const DECIDED_ON: &[&str] = &[
+    "what", "which", "how", "who", "where", "about", "on", "between", "whether", "if", "qué", "que", "cuál", "cómo", "entre", "sobre", "el", "la", "quel", "quelle", "quoi", "comment", "le", "sur", "was", "welche", "welchen", "welches", "wie", "wer", "über", "qual", "quais", "como", "o", "a",
+];
+/// They were only asking, or only listened.
+const ONLY: &[&str] = &["only", "just", "merely", "solo", "sólo", "solamente", "nomás", "juste", "seulement", "nur", "bloß", "só", "apenas", "somente"];
+const ASKING: &[&str] = &[
+    "asking", "enquiring", "inquiring", "listening", "preguntaba", "preguntando", "consultaba", "consultando", "escuchaba", "escuchando", "averiguando", "demandais", "écoutais", "renseignais", "erkundigen", "erkundigt", "informieren", "gefragt", "zugehört", "perguntando", "perguntar", "ouvindo", "ouvir", "consultando",
+];
+const NOT_YET_GLUED: &[&str] = &["還沒有", "還沒", "還未", "沒有", "沒", "仲未", "未", "尚未", "まだ", "아직", "안", "못"];
+const DECIDED_GLUED: &[&str] = &["決定", "確定", "說好", "講好", "談好", "想好", "答應", "敲定", "定案", "諗好", "定", "決め", "決ま", "確定", "정해", "정한", "정하", "결정", "확정", "약속"];
+/// After those: that is what it is about. 「要不要」 and the time are the appointment.
+const DECIDED_ON_GLUED: &[&str] = &["要剪", "要做", "要染", "要點", "要吃", "要用", "要選", "要帶", "要幾", "要哪", "要什麼", "哪", "什麼", "顏色", "幾位", "幾個人", "人數"];
+const ONLY_ASKED_GLUED: &[&str] = &["先問問看", "問問看而已", "問問而已", "問一下而已", "只是問", "只是想問", "只是先問", "先了解一下", "聞いただけ", "聞いてみただけ", "確認しただけ", "聞きたかっただけ", "물어본거", "여쭤본거", "물어만", "듣기만"];
+const CONSIDERS_GLUED: &[&str] = &["還在考慮", "正在考慮", "在考慮", "仲考慮緊", "考慮中", "검토중", "고민중", "고민하고"];
+
+/// It is only hoped, or not known: no yes, and nothing against one that is set.
+const HOPED: &[&str] = &[
+    "hopefully", "presumably", "in theory", "with any luck", "fingers crossed", "all being well", "touch wood", "no estoy seguro", "no estoy segura", "ojalá", "en teoría", "si todo va bien", "pas certain", "pas certaine", "en théorie", "j'espère", "si tout va bien", "hoffentlich", "theoretisch", "wenn alles gut geht", "tomara", "em teoria", "se tudo der certo",
+];
+const HOPED_GLUED: &[&str] = &["應該都得", "應該差不多", "應該得", "沒問題的話", "順利的話", "理論上", "落實", "おそらく"];
+/// To a word on the appointment itself this puts it off.
+const SOME_OTHER_TIME_GLUED: &[&str] = &["之後再說", "以後再說", "到時候再說", "到時再說", "晚點再說"];
+const UNDECIDED_GLUED: &[&str] = &[
+    "還沒想好", "還不確定", "未諗好", "諗下先", "諗吓先", "諗多陣", "我諗下", "只是在聽", "只是聽聽", "聽聽而已", "隨便問問", "只是問問", "先保留彈性", "先開著", "先空著", "先別定", "先不定", "不急著定", "不用特意留", "不用特別留", "不用先留", "唔使特別留", "唔使留", "先不麻煩你", "再跟你確認", "再跟您確認", "再和你確認", "再和您確認", "再向你確認", "再同你確認", "到時候確認", "到時再確認", "到時候再確認", "到時確認",
+    "再打電話確認", "再打來確認", "再來確認", "確認行程", "覆實", "再覆你", "再覆返", "覆返你", "再回覆", "到時候看", "到時候再看", "到時再睇", "再睇下", "睇下先", "睇下嗰陣", "我睇下", "睇情況", "睇返", "看情況", "等我睇", "要睇下", "遲啲再", "遲些再", "過後再", "再想想", "再想一下", "想一想再", "再考慮",
+    "まだ決め", "まだ決ま", "決めてな", "決めかね", "決まってな", "聞いていただけ", "聞いてただけ", "聞いているだけ", "保留にし", "保留で", "まだ迷って", "はっきり決め", "まだはっきり", "未定", "改めて確認", "後で確認", "あとで確認", "後日確認", "改めてご連絡", "改めて連絡", "分かり次第", "わかり次第",
+    "아직결정", "결정을못", "결정못", "못정했", "안정했", "정하지못", "정하지않", "확정된건아니", "확정된게아니", "확정은아니", "확실하지않", "확실하게결정", "듣고만있", "그냥듣고", "열어두", "보류해", "보류할", "나중에확인", "더생각", "생각해보고", "생각좀", "없었던걸로",
+];
+/// Whether the owner is all right with it: whose yes it takes, and what they are to say.
+const OWNERS: &[&str] = &[
+    "the boss", "your boss", "boss", "the owner", "the manager", "your manager", "der chef", "die chefin", "dem chef", "ihr chef", "le patron", "le responsable", "la responsable", "la patronne", "el jefe", "la jefa", "el encargado", "el dueño", "su jefe", "o chefe", "o patrão", "o responsável", "o dono",
+];
+const OWNERS_GLUED: &[&str] = &["老闆", "店長", "負責人", "主管", "責任者", "オーナー", "上の方", "관리자", "담당자"];
+const SAYS_YES: &[&str] = &[
+    "agree", "agrees", "approve", "approves", "confirm", "check", "decide", "sign off", "okay with", "ok with", "zustimmen", "bestätigen", "freigeben", "absegnen", "nachfragen", "okay geben", "valider", "valide", "son accord", "confirmer", "vérifier", "aprobar", "aprobarla", "autorizar", "visto bueno", "dar el ok", "confirmar", "consultar", "verificar", "aprovar", "autorizar", "dar o ok",
+];
+const SAYS_YES_GLUED: &[&str] = &["同意", "確認", "決定", "答應", "批准", "點頭", "承認", "許可", "동의", "확인", "허락", "승인"];
+
 /// They ask somebody, talk to them or look something up before it is a yes: one of these
 /// and, a few words on, one of those ("I'll" … "ask").
 const INTENDS: &[&str] = &[
@@ -682,6 +737,13 @@ const ASKS_FIRST_ITSELF_GLUED: &[&str] = &[
 const NOT_NEEDED_KO: &[&str] = &["필요없", "됐습니다괜찮"];
 const NOT_NEEDED_ELSE_KO: &[&str] = &["다른건필요없", "다른거는필요없", "다른거필요없", "더필요없", "더는필요없", "따로필요없", "그외필요없", "확인필요없", "확인은필요없", "문자필요없", "문자는필요없", "더이상필요없"];
 
+/// It is this side that they ask.
+const ASKS_US: &[&str] = &[
+    "i wanted to ask", "i want to ask you", "let me ask you", "can i ask you", "may i ask", "i have to ask you", "i must ask you", "just wanted to ask", "quería preguntar", "quería preguntarle", "quería preguntarte", "quisiera preguntar", "le quería preguntar", "me gustaría preguntar", "je voulais demander", "je voulais vous demander", "je voulais te demander", "je peux vous demander", "ich wollte noch fragen", "ich wollte fragen", "ich wollte nur fragen", "wollte ich noch fragen", "darf ich fragen", "darf ich noch fragen", "ich möchte noch fragen", "queria perguntar", "gostava de perguntar", "gostaria de perguntar", "posso perguntar",
+];
+/// The same with nobody named after it.
+const ASKS_US_LAST: &[&str] = &["i have to ask", "i need to ask", "i must ask", "let me ask", "i'll ask", "i want to ask", "tengo que preguntar", "je dois demander", "muss ich fragen", "tenho que perguntar", "preciso perguntar"];
+
 /// They will ring or tell, and nothing of what.
 const RINGS_BACK: &[&str] = &[
     "i'll call you", "i'll call again", "i'll get back", "i'll let you know", "le llamo", "te llamo", "les llamo", "vuelvo a llamar", "le aviso", "te aviso", "je vous rappelle", "je rappelle", "je vous tiens au courant", "ich rufe", "rufe ich", "rufe", "ich melde mich", "melde ich mich", "gebe ihnen bescheid", "te ligo", "eu ligo", "ligo de volta", "volto a ligar",
@@ -693,7 +755,7 @@ const RINGS_BACK_GLUED: &[&str] = &[
 /// Done before they tell ([`asks_first`]).
 const FIRST_THEN: &[&str] = &["問了", "問過", "問完", "問一下", "看了", "看過", "查了", "確認", "確定", "商量", "討論", "決定"];
 /// Asked of the AI, not said of themselves.
-const FOR_ME_GLUED: &[&str] = &["幫我確認", "替我確認", "給我確認", "跟我確認", "和我確認", "向我確認", "幫我查", "幫我看"];
+const FOR_ME_GLUED: &[&str] = &["幫我確認", "替我確認", "給我確認", "跟我確認", "和我確認", "向我確認", "幫我查", "幫我看一下時間", "幫我看一下", "幫我看", "幫我留意"];
 /// When they will, which is nothing of what about.
 const SOON: &[&str] = &[
     "later", "tomorrow", "soon", "tonight", "back", "luego", "mañana", "más", "tarde", "después", "plus", "tard", "demain", "bientôt", "später", "morgen", "noch", "nochmal", "mal", "wieder", "depois", "amanhã", "mais", "demà", "sau", "mai", "ngày", "nanti", "besok", "lagi", "بعدين", "بكرة", "تاني",
@@ -718,6 +780,11 @@ const ON_CONDITION: &[&str] = &["if", "s'il", "unless", "provided", "providing",
 
 struct NotYet {
     still_to_see: Lists,
+    undecided: Lists,
+    hoped: Lists,
+    another_time: Lists,
+    owners: Lists,
+    says_yes: Lists,
     intends: Vec<String>,
     asks_about: Vec<String>,
     not_needed: (Lists, Lists),
@@ -732,6 +799,11 @@ struct NotYet {
 
 static NOT_SURE_YET: LazyLock<NotYet> = LazyLock::new(|| NotYet {
     still_to_see: Lists::of(&[STILL_TO_SEE, ASKS_FIRST_ITSELF].concat(), &[STILL_TO_SEE_GLUED, ASKS_FIRST_ITSELF_GLUED].concat()),
+    undecided: Lists::of(UNDECIDED, UNDECIDED_GLUED),
+    hoped: Lists::of(HOPED, HOPED_GLUED),
+    another_time: Lists::of(&[], SOME_OTHER_TIME_GLUED),
+    owners: Lists::of(OWNERS, OWNERS_GLUED),
+    says_yes: Lists::of(SAYS_YES, SAYS_YES_GLUED),
     intends: INTENDS.iter().map(|w| fold_spaced(w)).collect(),
     asks_about: ASKS_ABOUT.iter().map(|w| fold_spaced(w)).collect(),
     not_needed: (Lists::of(&[], NOT_NEEDED_KO), Lists::of(&[], NOT_NEEDED_ELSE_KO)),
@@ -744,18 +816,76 @@ static NOT_SURE_YET: LazyLock<NotYet> = LazyLock::new(|| NotYet {
     on_condition: ON_CONDITION.iter().map(|w| fold_spaced(w)).chain([" condition ".to_string()]).collect(),
 });
 
+/// `clause` folded, without what says that they ask this side: "I have to ask: are you a real
+/// person?" "I wanted to ask whether …"
+fn but_asking_us(clause: &str) -> String {
+    let spaced = ASKS_US.iter().fold(fold_spaced(clause), |text, w| text.replace(&fold_spaced(w), " "));
+    ASKS_US_LAST.iter().map(|w| fold_spaced(w)).find_map(|w| spaced.strip_suffix(w.as_str()).map(|rest| format!("{rest} "))).unwrap_or(spaced)
+}
+
+/// Without what is asked of the AI: "have a look for me".
+pub(super) fn without_requests(spaced: &str, compact: &str) -> (String, String) {
+    NOT_SURE_YET.for_me.cut(spaced, compact)
+}
+
 /// "I'll check my calendar", "I'll ring once I know": it is not settled with that.
 pub(super) fn still_to_see(turn: &str) -> bool {
     // "Please check it for me" asks the AI to.
-    let (spaced, compact) = NOT_SURE_YET.for_me.cut(&fold_spaced(turn), &fold_compact(turn));
-    NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || split(turn).iter().any(|c| asks_first(c) || intends_to_ask(c))
+    let spaced: String = split(turn).into_iter().map(but_asking_us).collect();
+    let (spaced, compact) = without_requests(&spaced, &fold_compact(turn));
+    NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || has(&NOT_SURE_YET.undecided, turn) || has(&NOT_SURE_YET.hoped, turn) || not_decided(turn) || split(turn).iter().any(|c| asks_first(c) || intends_to_ask(c))
+}
+
+/// "Not", and at most four words on "decided"; or "only", and "asking" soon after it. Without
+/// what it is that they have not decided on, when that is something else.
+fn not_decided(turn: &str) -> bool {
+    let one_of = |list: &[&str], w: &str| list.iter().any(|x| fold_spaced(x).trim() == w);
+    let in_words = |clause: &str| {
+        let spaced = fold_spaced(clause);
+        let list: Vec<&str> = spaced.split_whitespace().collect();
+        let near = |first: &[&str], then: &[&str], within: usize| {
+            (0..list.len()).filter(|i| one_of(first, list[*i])).any(|i| (i + 1..list.len().min(i + 1 + within)).filter(|n| one_of(then, list[*n])).any(|n| !list.get(n + 1).is_some_and(|w| one_of(DECIDED_ON, w))))
+        };
+        near(NOT_YET_DONE, DECIDED, 5) || near(ONLY, ASKING, 3)
+    };
+    let glued = |clause: &str| {
+        let compact = fold_compact(clause);
+        let fold = |list: &[&str]| -> Vec<String> { list.iter().map(|w| fold_compact(w)).collect() };
+        if fold(ONLY_ASKED_GLUED).iter().chain(&fold(CONSIDERS_GLUED)).any(|w| compact.contains(w.as_str())) {
+            return true;
+        }
+        let (then, on) = (fold(DECIDED_GLUED), fold(DECIDED_ON_GLUED));
+        fold(NOT_YET_GLUED).iter().any(|w| {
+            compact.match_indices(w.as_str()).any(|(i, _)| {
+                let rest = &compact[i + w.len()..];
+                then.iter().any(|d| rest.find(d.as_str()).is_some_and(|n| rest[..n].chars().count() <= 3 && !on.iter().any(|o| rest[n + d.len()..].starts_with(o.as_str()))))
+            })
+        })
+    };
+    split(turn).iter().any(|c| if is_glued(c) { glued(c) } else { in_words(c) })
+}
+
+/// `turn`, said after `ai` once the one at `at` was set, says in so many words that they have
+/// not made up their mind on it. Not what answers a question of its own, nor "the rest
+/// another time" to "anything else?".
+pub(super) fn is_left_open(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
+    let put = before(ai, at).put;
+    if matches!(put, Put::Thing | Put::Extra) || (put == Put::More && has(&ASKED.other, turn)) {
+        return false;
+    }
+    has(&NOT_SURE_YET.undecided, turn) || not_decided(turn) || (put != Put::More && has(&NOT_SURE_YET.another_time, turn))
+}
+
+/// "Does the boss still have to agree?": it waits for the owner.
+pub(super) fn needs_the_owner(turn: &str) -> bool {
+    turn.split(['.', '!', '?', '。', '！', '？', '؟', '।', '\n']).any(|s| has(&NOT_SURE_YET.owners, s) && has(&NOT_SURE_YET.says_yes, s))
 }
 
 /// "I'll quickly ask my wife": at most five words between the two. "I'd like to ask what
 /// it costs" asks the AI.
 fn intends_to_ask(clause: &str) -> bool {
     let n = &*NOT_SURE_YET;
-    let spaced = fold_spaced(clause);
+    let spaced = but_asking_us(clause);
     let near = |rest: &str| n.asks_about.iter().filter_map(|w| rest.find(w.as_str())).any(|i| rest[..i].split_whitespace().count() <= 5);
     // The space between them is part of both.
     n.intends.iter().any(|w| spaced.match_indices(w.as_str()).any(|(i, _)| near(&spaced[i + w.len() - 1..])))

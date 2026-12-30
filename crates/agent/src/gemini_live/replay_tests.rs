@@ -3153,7 +3153,7 @@ async fn replay_errand_callee_goodbye_does_not_stack_two_waits() {
 #[tokio::test]
 async fn replay_errand_a_goodbye_answered_with_one_ends_the_call() {
     let _one = ONE_AT_A_TIME.lock().await;
-    for (theirs, ends) in [("ค่ะ ขอบคุณเช่นกันค่ะ สวัสดีค่ะ", true), ("เดี๋ยวก่อนค่ะ พักที่โรงแรมไหนคะ", false), ("เราต้องเปลี่ยนเวลาค่ะ สวัสดีค่ะ", false)] {
+    for (theirs, ends) in [("ค่ะ ขอบคุณเช่นกันค่ะ สวัสดีค่ะ", true), ("เดี๋ยวก่อนค่ะ พักที่โรงแรมไหนคะ", false), ("เราต้องเปลี่ยนเวลาค่ะ สวัสดีค่ะ", false), ("ใบเสร็จชื่อผิดค่ะ สวัสดีค่ะ", false)] {
         reset_refused_flags();
         let (root, store) = redial_errand("thai-bye");
         let mut steps = vec![
@@ -9903,7 +9903,7 @@ async fn replay_change_a_yes_before_the_first_call_cancels() {
             Step::Send(in_text("Yes, just cancel it. Bye.")),
         ]);
         if called {
-            s.extend([cancel_call("m1", false), Step::Await("toolResponse", 1)]);
+            s.extend([cancel_call("m1", true), Step::Await("toolResponse", 1)]);
         }
         let fake = Fake::start(vec![s]).await;
         let (call, book) = change_call(&w).await;
