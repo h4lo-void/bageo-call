@@ -5886,7 +5886,7 @@ mod tests {
         let q = OwnerQuestion { text: "50?".into(), accept: "Accept".into(), decline: "Decline".into() };
         for as_owner in [false, true] {
             let order = gift(false).six_sentence_prompt_block_for("Hi", as_owner, true);
-            assert!(order.contains("before it counts") && order.contains("Never tell them to cancel it"), "{order}");
+            assert!(order.contains("before it counts") && order.contains("Never tell them to cancel a booking"), "{order}");
             assert!(order.contains("answer from it at once"), "{order}");
             assert!(order.contains("a name, day, time or purpose"), "{order}");
             for block in [&order, &only_asks.six_sentence_prompt_block_for("Hi", as_owner, true)] {
