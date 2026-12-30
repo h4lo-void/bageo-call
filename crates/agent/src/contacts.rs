@@ -4207,6 +4207,9 @@ mod tests {
         // Asked to read it, "I have your number" is no answer.
         assert!(en.contains("say all of it: that you have it is no answer") && !en.contains("say you have the number"), "{en}");
         assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("一定整組唸出來"));
+        // "What number is this?" got the caller's own number read out as the owner's.
+        assert!(en.contains("not the number they reached"), "{en}");
+        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("不是他打到的"));
     }
 
     #[test]

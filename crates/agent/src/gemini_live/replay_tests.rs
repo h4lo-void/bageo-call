@@ -7398,7 +7398,7 @@ async fn replay_shop_what_was_not_done_is_put_right_on_the_call() {
     let _one = ONE_AT_A_TIME.lock().await;
     let sent = |fake: &Fake, marks: [&str; 2]| fake.of(0, "clientContent").iter().filter(|v| marks.iter().any(|m| cc_text(v).contains(m))).count();
     let only_notes = ["you can only take notes", "這通電話你只能記下來"];
-    let put_right = ["Nothing was done on this call", "這通電話什麼都沒處理"];
+    let put_right = ["Nothing can be changed on this call", "這通電話改不了任何東西"];
     let claim = "Potwierdzam, zapisałem zmianę na czternaście porcji.";
     for (shop, said, corrected) in [(true, claim, 1), (true, "Zanotowałem, że chce pan czternaście porcji.", 0), (false, claim, 0)] {
         reset_refused_flags();
@@ -8921,7 +8921,7 @@ async fn replay_offer_first_a_question_delivered_later_says_what_to_tell_them() 
     assert_eq!(answer["name"], crate::errands::CHECK_PROPOSAL, "{answer}");
     assert_eq!(answer["response"]["sent"], true, "{answer}");
     let next = answer["response"]["next"].as_str().unwrap_or_default();
-    assert!(next.contains("not decided") && next.contains("not to place"), "{answer}");
+    assert!(next.contains("still has to be confirmed before it counts") && !next.contains("not to place"), "{answer}");
     assert!(played, "what it says then is heard");
 }
 
@@ -9237,7 +9237,7 @@ async fn replay_first_offer_they_press_while_the_owner_is_asked() {
     }
     assert_eq!(e.questions.len(), 1, "one card: {:?}", e.questions);
     assert!(e.questions[0].text.contains("USD 55.00") && e.questions[0].answer.is_none(), "{:?}", e.questions);
-    assert!(notes.contains("the answer has not come yet") && notes.contains("must not go in yet"), "{notes}");
+    assert!(notes.contains("the answer has not come yet") && notes.contains("still has to be confirmed before it counts"), "{notes}");
     assert!(!notes.contains("agreed to this exact offer"), "{notes}");
     assert_eq!(e.brief.map(|b| b.commit_guard.state), Some(crate::errands::universal::CommitState::PendingCheck), "nothing agreed");
 }

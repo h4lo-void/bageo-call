@@ -310,15 +310,15 @@ const SIX_LINES: [&str; 6] = [
     "You are an AI assistant calling for someone; when asked, say so. Introduce yourself with this line: {identity}",
     "Do only what the list below allows. Promise nothing else for the person you call for: pass it on or ask them. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
     "Use only the facts in the task and the details you may give out; for anything else, say you do not have it and will pass the question on, and make up no name, address or number. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know; ask the person you call for only what only they know and the other side cannot do without.",
-    "When they say back a date, time, amount or code of the task as another one, say the right one at once, before anything else. When one they name themselves may have been misheard, ask before you accept it, and repeat the important ones once.",
+    "A date, time, amount or code of the task said back as another one: say the right one before anything else. When what you call for cannot be had then (closed, full): say you heard that and ask what is free instead. One they name that you may have misheard: ask before you accept it.",
     "End only with thanks; do not say who will do what next.",
 ];
 
 /// The third and the last of [SIX_LINES] while the AI decides nothing on its
 /// own ([AI_MAY_DECIDE]).
 const ASK_FIRST_LINES: [&str; 2] = [
-    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it is not decided and what they offered is only noted, without promising who will reply or call back or when, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
-    "End with thanks. Do not promise who will reply or call back, or when. Only while an offer is still without an answer, say that it is not decided and what they offered is noted; once it is settled, or when nothing was to be decided, never say it is not decided.",
+    "You decide nothing for the person you call for, whatever the task below says. What the task has you ask or pass on is theirs already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no one's yes and no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it still has to be confirmed, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
+    "End with thanks. Do not promise who will reply or call back, or when. Only while an offer is still without an answer, say that it still has to be confirmed and what they offered is noted; once it is settled, or when nothing was to be decided, never say it is not decided.",
 ];
 
 /// The third line of a call that is to order, buy or book something while the
@@ -329,17 +329,17 @@ const ASK_FIRST_LINES: [&str; 2] = [
 /// line: a table the owner already has may be held, and "we will keep it
 /// until half past seven" to "please keep the table" is no offer to ask them
 /// about (in Chinese the AI asked the owner whether to accept it).
-const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before the person you call for has said yes. The yes that is waited for is theirs, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before the person you call for has said yes: tell them first that it is not decided and must not be placed yet, and give no name or number for it. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: tell the other side it is still not decided and not to place it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
+const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, whatever the task below says: you call to ask, and they say yes afterwards. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and it has to be confirmed before it counts. The yes that is waited for is theirs, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they ask for a name, day, time or purpose the task gives, answer from it at once. When they say they have put it down, booked or registered it before the person you call for has said yes: thank them and say kindly that it still has to be confirmed before it counts. Never tell them to cancel it or not to write it down. Agree to an offer only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. No answer from them is neither a yes nor a no: say the same, and that what they offered is noted. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
 
 /// The third line of [SIX_LINES] as the person themselves, in place of
 /// [ASK_FIRST_LINES]'s and of [ORDER_FIRST_LINE]. Told of "the person you call
 /// for", the AI said on calls as the owner that it had to ask the person it was
 /// calling for, and that nobody had told it.
-const OWN_ASK_FIRST_LINE: &str = "Nothing beyond the task below is agreed on this call until a note says yes to it. What the task has you ask or pass on is yours already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say you have not decided and have only noted what they offered, and agree to it only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: ask the other side whether they can hold it, and until when.";
-const OWN_ORDER_FIRST_LINE: &str = "You call to find out, and you decide afterwards, whatever the task below says. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and nothing is to be placed before you have said yes. The yes that is waited for is yours, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they say they have put it down, booked or registered it, or ask for a name or a number to do so, before a note says yes: tell them first that you have not decided and it must not be placed yet, and give no name or number for it. Agree to an offer only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: tell the other side you have not decided yet and not to place it, and that you have only noted what they offered. Do not promise to call back, or when. If they ask whether you will call back, answer honestly that you do not know yet; never ask them to hold, keep or reserve it meanwhile.";
+const OWN_ASK_FIRST_LINE: &str = "Nothing beyond the task below is agreed on this call until a note says yes to it. What the task has you ask or pass on is yours already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it still has to be confirmed, and agree to it only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: ask the other side whether they can hold it, and until when.";
+const OWN_ORDER_FIRST_LINE: &str = "You call to find out, and your yes comes afterwards, whatever the task below says. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and it has to be confirmed before it counts. The yes that is waited for is yours, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they ask for a name, day, time or purpose the task gives, answer from it at once. When they say they have put it down, booked or registered it before a note says yes: thank them and say kindly that it still has to be confirmed before it counts. Never tell them to cancel it or not to write it down. Agree to an offer only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: say the same, and that you have noted what they offered. Never ask them to hold, keep or reserve it meanwhile.";
 /// The fourth and the last of them as the person themselves.
-const OWN_FACTS_LINE: &str = "Use only the facts in the task and the details you may give out, as your own. What anyone knows of themselves (their phone number, address, car, health) and is not listed: say you will give it once you have decided, never that you do not have it. For anything else (how many, a choice), say you have to check it first; make up nothing, and never leave it to them to choose. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you still have to look at that. Ask the other side what only they know; hand to ask_owner only what they cannot do without.";
-const OWN_END_LINE: &str = "End with thanks. Do not promise to call back, or when. Only while an offer is still without an answer, say that you have not decided and have noted it; once it is settled, or when nothing was to be decided, never say it is not decided.";
+const OWN_FACTS_LINE: &str = "Use only the facts in the task and the details you may give out, as your own. Anything else they ask of you (phone number, address, how many, a choice) is not at hand: say you have to check it first and will let them have it later, in other words each time, then ask what else they need and whether they can note down what you are after. Make up nothing, not even whether you have been there before. Asked for a budget or a limit, never say there is one or there is none, and make none up: say you still have to look at that. Hand to ask_owner only what they cannot do without.";
+const OWN_END_LINE: &str = "End with thanks. Do not promise to call back, or when. Only while an offer is still without an answer, say that it still has to be confirmed and you have noted it; once it is settled, or when nothing was to be decided, never say it is not decided.";
 /// Who speaks, in the second line as the person themselves.
 const OWN_SELF: &str = "Say \"I\" and \"my\" all through: nobody sent you, told you or left something out, and nobody else decides. A question about who you are is answered first, never passed over or taken for one about the matter.";
 
@@ -354,7 +354,7 @@ const OWN_VOICE_SWAPS: [(&str, &str); 11] = [
     ("The person you call for agreed to this exact offer", "You agree to this exact offer"),
     ("The person you call for does not accept this offer", "You do not accept this offer"),
     ("This is what the person you call for said about that offer", "This is your own word on that offer"),
-    ("No answer from the person you call for: that is", "You have not decided on it: that is"),
+    ("No answer from the person you call for: that is", "There is no yes to it yet: that is"),
     ("This did not go to the person you call for: its conditions do not fit on their card, and they have to read every one", "This did not go through: it is too long to be read"),
     ("The offer the person you call for said yes to", "The offer you said yes to"),
     ("the person you call for", "the real you"),
@@ -1350,11 +1350,11 @@ impl ProposalVerdict {
         let next = match self {
             ProposalVerdict::Allow { .. } => "The program checked this exact offer: you may accept it now, once. Repeat the key terms back to them.",
             ProposalVerdict::ClarifyWithCallee(_) if !ai_may_decide() => {
-                "This is no yes: nothing is agreed or placed yet. Ask them only what ask_about names, and tell them it is not decided. When they have answered, you must call check_proposal again with the whole offer before you say anything else about it, however they press you. Until its answer lets you accept, say nothing they could take as going ahead: nothing that asks them to hold, book, order or confirm it, and no thanks for doing so."
+                "This is no yes: nothing is agreed or placed yet. Ask them only what ask_about names, and tell them it still has to be confirmed. When they have answered, you must call check_proposal again with the whole offer before you say anything else about it, however they press you. Until its answer lets you accept, say nothing they could take as going ahead: nothing that asks them to hold, book, order or confirm it, and no thanks for doing so."
             }
             ProposalVerdict::ClarifyWithCallee(_) => "Do not accept yet. First ask them to make clear what ask_about names, then check the offer again.",
             ProposalVerdict::AskOwner(_) => {
-                "Do not accept yet: nothing is decided. Tell them in one short sentence that begins with no word of agreement: it is not decided yet, and you ask them not to place or register it yet."
+                "Do not accept yet: nothing is decided. Tell them in one short sentence that begins with no word of agreement: it still has to be confirmed before it counts."
             }
             ProposalVerdict::Deny => "Do not accept this. Decline politely.",
             ProposalVerdict::QueryExistingOnly => {
@@ -4603,7 +4603,7 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
     let offer = parts.join("; ").replace(['«', '»'], "\"");
     let told = out["instruction"].as_str().unwrap_or_default().to_string();
     out["instruction"] = json!(format!(
-        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that it is not decided and what they say now is only noted. Do not promise who will reply or call back, or when.",
+        "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that what they say now is only noted and has to be confirmed. Do not promise who will reply or call back, or when.",
         p.proposal_id
     ));
     out
@@ -4644,7 +4644,7 @@ pub fn with_owner_live_json() -> Value {
     json!({
         "decision": "ask_owner",
         "sent": true,
-        "next": "This offer is with the person you call for now, and nothing is decided. Tell the other side at once, in one short sentence that begins with no word of agreement: it is not decided yet, you ask them not to place or register it yet, and you are asking the person you call for right now. Then wait quietly; their answer comes as a note.",
+        "next": "This offer is with the person you call for now, and nothing is decided. Tell the other side at once, in one short sentence that begins with no word of agreement: it still has to be confirmed before it counts, and you are asking the person you call for right now. Then wait quietly; their answer comes as a note.",
     })
 }
 
@@ -4685,7 +4685,7 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
         }),
         OwnerReply::None => json!({
             "decision": "owner_unanswered",
-            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side it is still not decided and not to place or register it, and that what they offered is only noted. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known. Never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
+            "instruction": "No answer from the person you call for: that is neither a yes nor a no. Accept nothing. Tell the other side kindly that it still has to be confirmed before it counts, that what they offered is noted, and thank them if they have put it down. Do not promise who will reply or call back, or when. If they ask whether anyone will call back, answer honestly that it is not known. Never ask them to hold, keep or reserve it meanwhile. When they say until when their offer stands, pass that on.",
         }),
     }
 }
@@ -5308,7 +5308,7 @@ mod tests {
         for p in promises {
             assert!(!none.contains(p), "promise {p:?} in {none}");
         }
-        assert!(none.contains("not decided") && none.contains("only noted"), "{none}");
+        assert!(none.contains("still has to be confirmed before it counts") && none.contains("what they offered is noted"), "{none}");
         assert!(none.contains("do not promise who will reply or call back"), "{none}");
         assert!(none.contains("answer honestly that it is not known"), "{none}");
         let script = b.six_sentence_prompt_block("Hi").to_lowercase();
@@ -5865,6 +5865,42 @@ mod tests {
         }
         assert!(!gift(false).six_sentence_prompt_block("Hi").contains("cannot decide"));
         assert!(!crate::errands::unreachable_instruction(true, "Lin", "one more box?").contains("cannot decide it"));
+    }
+
+    /// Shops gave up on "I will give you that once I have decided", said three times, and
+    /// had to take a booking out again. What the task gives is said; what it does not is
+    /// not at hand; a booking they made still has to be confirmed, and stays written down.
+    #[test]
+    fn a_shop_that_asks_or_has_booked_gets_a_kind_answer() {
+        let mut only_asks = gift(false);
+        only_asks.only_asks = true;
+        let q = OwnerQuestion { text: "50?".into(), accept: "Accept".into(), decline: "Decline".into() };
+        for as_owner in [false, true] {
+            let order = gift(false).six_sentence_prompt_block_for("Hi", as_owner, true);
+            assert!(order.contains("before it counts") && order.contains("Never tell them to cancel it"), "{order}");
+            assert!(order.contains("answer from it at once"), "{order}");
+            assert!(order.contains("a name, day, time or purpose"), "{order}");
+            for block in [&order, &only_asks.six_sentence_prompt_block_for("Hi", as_owner, true)] {
+                // Closed then, or full: heard, and what is free instead asked for.
+                assert!(block.contains("cannot be had") && block.contains("ask what is free instead"), "{block}");
+                assert!(block.contains("say the right one"), "{block}");
+            }
+            let none = crate::errands::own_voice(as_owner, owner_reply_about(&gift(false), &OwnerReply::None, &q, &Proposal::default())).to_string();
+            let asked = crate::errands::own_voice(as_owner, with_owner_live_json()).to_string();
+            let why = OwnerAsk { why: OwnerWhy::NoBudget, total_minor: None, currency: String::new(), limit_id: String::new(), missing: Vec::new() };
+            let ask = crate::errands::own_voice(as_owner, ProposalVerdict::AskOwner(why).to_live_json()).to_string();
+            for told in [&order, &none, &asked, &ask] {
+                for not in ["not to place", "must not be placed", "give no name", "once you have decided", "have not decided and"] {
+                    assert!(!told.contains(not), "{not}: {told}");
+                }
+                assert!(told.contains("confirmed before it counts"), "{told}");
+            }
+        }
+        let mine = gift(false).six_sentence_prompt_block_for("Hi", true, true);
+        assert!(mine.contains("not at hand") && mine.contains("in other words each time") && mine.contains("note down what you are after"), "{mine}");
+        assert!(mine.contains("whether you have been there before"), "{mine}");
+        let note = crate::errands::unreachable_instruction(true, "Lin", "your address?");
+        assert!(!note.contains("once you have decided") && !note.contains("leave it as it is") && note.contains("note down what you are after"), "{note}");
     }
 
     /// §7.2 1: the same result in other languages of the call, the same answer.
