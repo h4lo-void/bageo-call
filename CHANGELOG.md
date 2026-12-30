@@ -1,34 +1,118 @@
-# Unreleased
-
-## Texts — 簡訊 — 短信
-
-- **The standalone phone app can forward received texts.** *Forward received texts* under *Permissions and advanced* sends each text the phone receives, verification codes included, to your notification channels. It is off by default. See [Settings](docs/en/SETTINGS.md).
-- **手機獨立版可以轉發收到的簡訊。** 「權限與進階」的「轉發收到的簡訊」把手機收到的簡訊（含驗證碼）送到通知管道。預設關閉。見[設定參考](docs/zh-TW/SETTINGS.md)。
-- **手机独立版可以转发收到的短信。** 「权限与进阶」的「转发收到的短信」把手机收到的短信（含验证码）发到通知渠道。默认关闭。见[设置参考](docs/zh-CN/SETTINGS.md)。
-
-## AI errands · AI 代打 · AI 代打
-
-- **A shop's price is no longer written a hundred times too high.** On an errand call the model was asked to turn the price into the smallest unit, and it multiplied what the shop said (yen, yuan) by a hundred. The amount is now the number they said; Bageo converts it.
-- **店家講的金額不再被放大一百倍。** 代打時，以前要模型自己把價錢換成最小單位，日圓和元會被乘上一百。現在照店家講的數字記，由程式換算。
-- **店家讲的金额不再被放大一百倍。** 代打时，以前要模型自己把价钱换成最小单位，日元和元会被乘上一百。现在照店家讲的数字记，由程序换算。
+# Bageo v2.7.7
 
 ## Appointments · 行程預約 · 日程预约
 
-- **Check the phone calendar.** In the standalone phone app, *Booking calls* can look at your calendar during the call. It is off by default. By default a free time is only held until you accept; you can also have it, or only contacts, booked right away. There is a *Bookings* tab, time off, and reminder texts (off by default; they may cost money). See [Features](docs/en/FEATURES.md) and [Settings](docs/en/SETTINGS.md).
-- **查手機行事曆。** 手機獨立版的「來電預約時間」可以讓 AI 在通話中看你的行事曆，預設關。有空的時段預設只暫時保留、等你同意；也可以改成直接答應，或只有聯絡人直接答應。另有「預約」分頁、臨時休息和提醒簡訊（預設關，可能要錢）。見[功能](docs/zh-TW/FEATURES.md)與[設定參考](docs/zh-TW/SETTINGS.md)。
-- **查手机日历。** 手机独立版的「来电预约时间」可以让 AI 在通话中看你的日历，默认关。有空的时段默认只暂时保留、等你同意；也可以改成直接答应，或只有联系人直接答应。另有「预约」分页、临时休息和提醒短信（默认关，可能收费）。见[功能](docs/zh-CN/FEATURES.md)与[设置参考](docs/zh-CN/SETTINGS.md)。
-- **Shop mode and a master notification switch (standalone phone app).** Shop mode answers like shop staff and turns off scam protection. *All phone notifications* silences the phone's other alerts; important callers and urgent calls still ring.
-- **店家模式和手機通知總開關（手機獨立版）。** 店家模式像店員接客人，並關閉防詐騙。「所有手機通知」關掉後其他通知都不出現，重要的人打來和急事照樣響。
-- **店家模式和手机通知总开关（手机独立版）。** 店家模式像店员接客人，并关闭防诈骗。「所有手机通知」关掉后其他通知都不出现，重要的人打来和急事照样响。
+- **The AI can book from a calendar on your computer.** With linked phones, choose *AI books from this computer's calendar* under *Settings → Summary & calendar* (off by default). The AI checks free times during the call. All phones share the one calendar, so two calls cannot get the same time, and no phone needs calendar access. See [Features](docs/en/FEATURES.md) and [Settings](docs/en/SETTINGS.md).
+- **AI 可以看電腦上的月曆約時間。** 電腦連動版在「設定 → 摘要與行事曆」選「AI 看電腦月曆約時間」（預設關），AI 就會在通話中查空檔。所有手機共用這一份月曆，兩通電話不會約到同一個時間，手機也不用給行事曆權限。見[功能](docs/zh-TW/FEATURES.md)與[設定參考](docs/zh-TW/SETTINGS.md)。
+- **AI 可以看电脑上的日历约时间。** 电脑联动版在“设置 → 摘要与日历”选“AI 看电脑日历约时间”（默认关），AI 就会在通话中查空档。所有手机共用这一份日历，两通电话不会约到同一个时间，手机也不用给日历权限。见[功能](docs/zh-CN/FEATURES.md)与[设置参考](docs/zh-CN/SETTINGS.md)。
+- **See bookings by month, week, day or list.** This is on the *Bookings* tab of the computer's console. Drag a booking to change its time; you are asked before the caller is told. With *Add event* you put in your own plans: the AI keeps those times free and never sees what they are called.
+- **預約可以看月、週、日或清單。** 在電腦控制台的「預約」分頁。拖動預約就能改時間，通知對方之前會先問你。按「新增行程」可以加自己的行程，AI 會避開那些時間，也看不到行程名稱。
+- **预约可以看月、周、日或列表。** 在电脑控制台的“预约”页。拖动预约就能改时间，通知对方之前会先问你。点“添加日程”可以加自己的日程，AI 会避开那些时间，也看不到日程名称。
+- **The standalone phone app can check the phone's calendar.** Choose *Check phone calendar* under *Settings → Appointments & calendar* (off by default) and allow calendar access. The app has a *Bookings* tab too.
+- **手機獨立版可以查手機行事曆。** 在「設定 → 行程預約與行事曆」選「查手機行事曆」（預設關），並給行事曆權限。App 裡也有「預約」分頁。
+- **手机独立版可以查手机日历。** 在“设置 → 行程预约与日历”选“查手机日历”（默认关），并给日历权限。App 里也有“预约”页。
+- **You decide how far the AI may go.** By default a free time is only held until you accept. You can also have it booked right away, for everyone or only for contacts. You can choose what the AI asks the caller, set *Time off*, and turn on *Text callers a reminder* (off by default; it may cost money).
+- **AI 能做到哪一步由你決定。** 有空的時段預設只先保留，你同意才算。也可以改成直接答應，或只有聯絡人直接答應。還能設定要問對方什麼、排「臨時休息」，和打開「傳簡訊提醒客人」（預設關，可能要錢）。
+- **AI 能做到哪一步由你决定。** 有空的时段默认只先保留，你同意才算。也可以改成直接答应，或只有联系人直接答应。还能设置要问对方什么、排“临时休息”，和打开“发短信提醒客人”（默认关，可能收费）。
+- **A yes is understood in many more languages.** "Let me ask my wife first", "I'll call again to confirm" or a change of mind before hanging up is not taken as a yes. That time waits for you.
+- **更多語言聽得懂對方答應了。** 「我先問我太太」「我再打來確認」，或掛斷前改變主意，都不算答應，那個時間會等你決定。
+- **更多语言听得懂对方答应了。** “我先问我太太”“我再打来确认”，或挂断前改变主意，都不算答应，那个时间会等你决定。
+- **Callers can cancel or change a booking.** Turn on *Callers can cancel or change* (off by default). When the caller says it clearly, it is done the first time, without asking them to repeat it. Anything uncertain waits under *Needs you*, where you press *Cancel booking* or *Keep*.
+- **對方可以打來取消或改時間。** 要先打開「對方可以打來取消或改時間」（預設關）。對方說清楚，一次就辦好，不用再說一遍。不確定的列在「等你決定」，由你按「取消預約」或「保留」。
+- **对方可以打来取消或改时间。** 要先打开“对方可以打来取消或改时间”（默认关）。对方说清楚，一次就办好，不用再说一遍。不确定的列在“等你决定”，由你点“取消预约”或“保留”。
+- **Set how early they must cancel.** *Cancel ahead* has no limit by default and goes up to 30 days. A later request waits for you. A booking just made can still be taken back for 10 minutes.
+- **可以規定多早之前要取消。** 「取消要提前」預設不限制，最長 30 天。太晚才說的會等你決定。剛約好 10 分鐘內仍可以反悔。
+- **可以规定多早之前要取消。** “取消要提前”默认不限制，最长 30 天。太晚才说的会等你决定。刚约好 10 分钟内仍可以反悔。
+- **Bookings are kept when they should be.** Deleting a call keeps a booking that has not come yet. If the phone drops and reconnects during a call, a time already agreed is not asked again. A sales or scam call, or one the AI failed to take, leaves no unfinished booking, and you are told.
+- **該留的預約會留著。** 刪通話紀錄時，還沒到的預約不會刪。通話中手機斷線又連上，說好的時間不會再問一次。推銷、詐騙或 AI 沒接成的通話，不留未完成的預約，並告訴你。
+- **该留的预约会留着。** 删通话记录时，还没到的预约不会删。通话中手机断线又连上，说好的时间不会再问一次。推销、诈骗或 AI 没接成的通话，不留未完成的预约，并告诉你。
+
+## Answering calls · 接聽 · 接听
+
+- **A number the caller leaves is checked.** The AI compares it with the number they are calling from and puts a misheard digit right during the call. For this, the caller's number is now sent to Gemini on ordinary calls too. Hidden numbers and people on the blacklist or stall list are left out. See [Privacy](docs/en/PRIVACY_AND_LEGAL.md).
+- **會核對對方留的電話。** AI 會跟來電號碼比對，聽錯的數字當場改正。為了核對，一般來電的號碼現在也會送到 Gemini；隱藏號碼、黑名單和拖延名單上的不會送。見[隱私](docs/zh-TW/PRIVACY_AND_LEGAL.md)。
+- **会核对对方留的电话。** AI 会跟来电号码比对，听错的数字当场改正。为了核对，一般来电的号码现在也会送到 Gemini；隐藏号码、黑名单和拖延名单上的不会送。见[隐私](docs/zh-CN/PRIVACY_AND_LEGAL.md)。
+- **It follows the caller's language sooner, and says times the local way.** Half hours and the parts of the day are said and understood as people there say them. When the language changes, the AI no longer reads its own rules out loud.
+- **更快跟著對方的語言，時間照當地的說法。** 幾點半、早上或下午，都照當地人的習慣說和聽。換語言時，也不會再把自己的規則念出來。
+- **更快跟着对方的语言，时间照当地的说法。** 几点半、早上或下午，都按当地人的习惯说和听。换语言时，也不会再把自己的规则念出来。
+- **Write your own opening line.** The console and the phone app both have *Opening line*. Leave it blank for the usual one, and press *Preview* to hear it. You are reminded if it does not say it is an AI, and you can still save it.
+- **可以自己寫開頭。** 控制台和手機 App 都有「開頭要說的話」。空白就用預設的，按「試聽」可以先聽。沒提到是 AI 會提醒你，仍然可以存。
+- **可以自己写开头。** 控制台和手机 App 都有“开头要说的话”。空白就用默认的，点“试听”可以先听。没提到是 AI 会提醒你，仍然可以存。
+
+## AI errands · AI 代打 · AI 代打
+
+- **The AI agrees only to what you wrote.** A second choice you write down counts, such as "7 pm, or 8 if 7 is full". Another time or item you did not write down is turned down, and a deposit or an extra charge always is. The AI no longer stops to ask you during the call, as it did in 2.7.6. See [Features](docs/en/FEATURES.md).
+- **AI 只答應你寫的。** 寫了的備案也算，例如「七點，沒位子的話八點也行」。沒寫的時間或品項不答應，訂金和加錢一律不答應。通話中也不再像 2.7.6 那樣停下來問你。見[功能](docs/zh-TW/FEATURES.md)。
+- **AI 只答应你写的。** 写了的备选也算，例如“七点，没位子的话八点也行”。没写的时间或品项不答应，订金和加钱一律不答应。通话中也不再像 2.7.6 那样停下来问你。见[功能](docs/zh-CN/FEATURES.md)。
+- **If it can't be done, the result says why.** It also says what the other side offered. Change the task and have the AI call again.
+- **沒辦成，結果會寫原因。** 也會寫對方提了什麼條件。改好交辦，再打一次就好。
+- **没办成，结果会写明原因。** 也会写对方提了什么条件。改好要求，再打一次就好。
+- **You are told when they put down something else.** If the shop writes down something you did not ask for, the result gives their words and tells you to call and cancel if you do not want it.
+- **店家記成別的，會告訴你。** 對方自己登記了你沒交代的東西，結果會引用他說的話，並提醒你不要的話打去取消。
+- **店家记成别的，会告诉你。** 对方自己登记了你没要求的东西，结果会引用他说的话，并提醒你不要的话打去取消。
+- **A shop's price is no longer written a hundred times too high.** This happened with yen and yuan. The amount is now the number the shop said.
+- **店家講的金額不再被放大一百倍。** 日圓和元以前會這樣，現在照店家講的數字記。
+- **店家讲的金额不再被放大一百倍。** 日元和元以前会这样，现在照店家讲的数字记。
+- **It introduces itself once.** The AI does not repeat its opening or say goodbye before the shop has answered.
+- **開場只說一次。** AI 不會重複開場，也不會在店家回答前就道別。
+- **开场只说一次。** AI 不会重复开场，也不会在店家回答前就道别。
+- **Errand settings have their own place.** Who the AI says it is, the booking name and the callback number are together under *Errands*, on the phone and in the console.
+- **代打的設定集中在「AI 代打」。** 用什麼身分打、訂位姓名和回電號碼都在這裡，手機和控制台一樣。
+- **代打的设置集中在“AI 代打”。** 用什么身份打、订位姓名和回电号码都在这里，手机和控制台一样。
+
+## Texts · 簡訊 · 短信
+
+- **The standalone phone app can forward received texts.** *Forward received texts* under *Permissions and advanced* sends each text the phone receives, verification codes included, to your notification channels. It is off by default. See [Settings](docs/en/SETTINGS.md).
+- **手機獨立版可以轉發收到的簡訊。** 「權限與進階」的「轉發收到的簡訊」把手機收到的簡訊（含驗證碼）送到通知管道。預設關閉。見[設定參考](docs/zh-TW/SETTINGS.md)。
+- **手机独立版可以转发收到的短信。** “权限与进阶”的“转发收到的短信”把手机收到的短信（含验证码）发到通知渠道。默认关闭。见[设置参考](docs/zh-CN/SETTINGS.md)。
+
+## Summaries · 摘要 · 摘要
+
+- **A family emergency tells you to call back at once.** If the caller asks for money or a code, it tells you to check with your relative first.
+- **家人有急事，會請你盡快回電。** 對方有要錢或要驗證碼時，才會叫你先向家人本人查證。
+- **家人有急事，会请你尽快回电。** 对方有要钱或要验证码时，才会叫你先向家人本人核实。
+- **Summaries still arrive when one model is used up.** Bageo tries the next one. If all are used up, the summary is written later, even if Bageo was restarted.
+- **一個模型用完，摘要還是會出來。** Bageo 會換下一個。全都用完就晚點補寫，重新開啟也不會漏掉。
+- **一个模型用完，摘要还是会出来。** Bageo 会换下一个。全都用完就晚点补写，重新打开也不会漏掉。
+
+## Phone · 手機 · 手机
+
+- **Answers for what people often ask (standalone phone app).** Under *Settings → You*, fill in hours, prices, booking rules and common questions. The AI answers from them and does not make up the rest. *Note for the AI* lets another AI prepare the list for you to *Import*; you see what will change before it is saved, and can undo it. Sales and scam calls get none of it.
+- **常被問的事，可以先寫好答案（手機獨立版）。** 在「設定 → 你」填營業時間、價格、預約規定和常見問題，AI 照這裡答，沒寫的不編。也可以把「給 AI 的說明」交給常用的 AI 整理，再按「匯入」；存之前看得到會改什麼，也能復原。推銷和詐騙電話問不到這些。
+- **常被问的事，可以先写好答案（手机独立版）。** 在“设置 → 你”填营业时间、价格、预约规定和常见问题，AI 按这里答，没写的不编。也可以把“给 AI 的说明”交给常用的 AI 整理，再点“导入”；存之前看得到会改什么，也能恢复。推销和诈骗电话问不到这些。
+- **Shop mode (standalone phone app).** The AI answers like shop staff and does not give your name. Scam protection is off while it is on, also with your own prompt. Off by default.
+- **店家模式（手機獨立版）。** AI 像店員一樣接客人，不報你的名字。開著時防詐騙會關掉，用自訂提示詞也一樣。預設關。
+- **店家模式（手机独立版）。** AI 像店员一样接客人，不报你的名字。开着时防诈骗会关掉，用自定义提示词也一样。默认关。
+- **One switch for all phone notifications (standalone phone app).** Turn off *All phone notifications* and the other alerts stay quiet. Important callers and urgent calls still ring.
+- **手機通知有總開關（手機獨立版）。** 關掉「所有手機通知」，其他通知都不出現。重要的人打來和急事照樣響。
+- **手机通知有总开关（手机独立版）。** 关掉“所有手机通知”，其他通知都不出现。重要的人打来和急事照样响。
+- **Do Not Disturb while AI answers (standalone phone app).** This replaces *Keep phone notification sounds during AI calls* and works the other way round; your earlier choice is kept. A call the AI does not take now still rings.
+- **「AI 接聽時開啟勿擾」（手機獨立版）。** 取代原來的「AI 接聽時保留手機通知聲」，開關的意思相反，你原本的選擇會留著。AI 沒接的來電現在仍會響。
+- **“AI 接听时开启勿扰”（手机独立版）。** 取代原来的“AI 接听时保留手机通知声”，开关的意思相反，你原来的选择会留着。AI 没接的来电现在仍会响。
+- **Switching back to a normal phone picks the right phone app.** Without Google Phone, the phone's own phone app is used.
+- **切回一般手機時，會選對電話 App。** 沒有 Google 電話時，用手機原本的電話 App。
+- **切回一般手机时，会选对电话 App。** 没有 Google 电话时，用手机原来的电话 App。
+
+## Safety · 安全 · 安全
+
+- **A network backup folder is set only on the computer itself.** On Windows, open http://localhost:8787 on the computer running Bageo to set one. A folder you already saved keeps working.
+- **網路備份資料夾只能在那台電腦上設。** Windows 請在執行 Bageo 的電腦打開 http://localhost:8787 設定。已經存好的照舊可用。
+- **网络备份文件夹只能在那台电脑上设。** Windows 请在运行 Bageo 的电脑打开 http://localhost:8787 设置。已经存好的照旧可用。
+- **Testing a changed notification channel asks for the password.** Enter the console password when you test a new address or token in the browser.
+- **測試改過的通知管道要輸入密碼。** 用瀏覽器測試新的位址或權杖時，要輸入控制台密碼。
+- **测试改过的通知渠道要输入密码。** 用浏览器测试新的地址或令牌时，要输入控制台密码。
 
 ## Upgrading · 升級注意 · 升级注意
 
-- **Going back.** Once you have appointments on this version, to return to 2.7.6 or older, restore the backup you made before upgrading instead of only installing the older app. If you switch back and then change a to-do, the new data on appointments is lost.
-- **退回舊版。** 裝了這一版、有了預約之後要退回 2.7.6 或更舊，請還原升級前做的備份，不要只換回舊版 App。直接換回舊版再改動待辦，預約上新加的資料會不見。
-- **退回旧版。** 装了这一版、有了预约之后要退回 2.7.6 或更旧，请还原升级前做的备份，不要只换回旧版 App。直接换回旧版再改动待办，预约上新加的资料会不见。
-- **Ring preview.** *Full-screen preview while ringing* no longer has its own seconds; it follows *Ring before answering*. If you never changed the preview seconds, it still rings for 6 seconds after upgrading.
-- **響鈴預覽。** 「響鈴時全螢幕預覽」不再有自己的秒數，改用「響多久再接」那一格。沒改過秒數的人升級後仍響 6 秒。
-- **响铃预览。** 「响铃时全屏预览」不再有自己的秒数，改用「响多久再接」那一格。没改过秒数的人升级后仍响 6 秒。
+- **Back up before you upgrade.** Once you have appointments on this version, going back to 2.7.6 or older means restoring that backup, not only installing the older app. Otherwise the new data on appointments can be lost.
+- **升級前先備份。** 裝了這一版、有了預約之後要退回 2.7.6 或更舊，請還原這份備份，不要只換回舊版 App，不然預約上新加的資料可能會不見。
+- **升级前先备份。** 装了这一版、有了预约之后要退回 2.7.6 或更旧，请还原这份备份，不要只换回旧版 App，不然预约上新加的资料可能会不见。
+- **Bageo installed separately on the phone.** The phone module asks you to uninstall that app first. Back up before you do.
+- **手機上另外裝過 Bageo 的。** 刷模組時會請你先解除安裝那個 App，解除前請先備份。
+- **手机上另外装过 Bageo 的。** 刷模块时会请你先卸载那个 App，卸载前请先备份。
+- **Ring preview (standalone phone app).** *Full-screen preview while ringing* now follows *Ring before answering*. Seconds you set yourself move there. If you never changed them, it still rings for 6 seconds.
+- **響鈴預覽（手機獨立版）。** 「響鈴時全螢幕預覽」改用「響多久再接」的秒數。自己設過的會搬過去，沒改過的仍響 6 秒。
+- **响铃预览（手机独立版）。** “响铃时全屏预览”改用“响多久再接”的秒数。自己设过的会搬过去，没改过的仍响 6 秒。
 
 # Bageo v2.7.6
 

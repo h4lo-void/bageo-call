@@ -19,7 +19,7 @@
 
 ![A scammer calls and Bageo keeps them talking without giving out any details.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.6/docs/images/scene-stall.en.svg)
 
-![An AI errand: Bageo places the call, and checks with you before it agrees.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.6/docs/images/scene-errand.en.svg)
+![An AI errand: Bageo places the call, and agrees only to what you wrote.](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.6/docs/images/scene-errand.en.svg)
 
 ## Why Bageo
 

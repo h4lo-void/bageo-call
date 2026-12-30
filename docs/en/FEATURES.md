@@ -89,6 +89,8 @@ In the standalone phone app, if the calendar cannot be read, the AI takes a note
 
 **After the call.** Under *To do* on the *Calls* page, or on the *Bookings* tab, press *Accept* or *Decline*, then choose how to tell them: a text, an AI call-back, or nothing. The text goes out from the phone that took the call. The *Bookings* tab also cancels, moves and restores, and sets *Time off* (no new bookings on those days, optionally cancelling and telling callers). *Text callers a reminder* has to be turned on; it is sent from your number and may cost money.
 
+**The calendar on the computer.** With a computer, the *Bookings* tab shows bookings by *Month*, *Week*, *Day* or *List*. Drag a booking to change its time; you are asked before the caller is told. *Add event* puts in your own plans: the AI keeps those times free and never sees their names.
+
 For an appointment that is not in the phone's calendar, after you accept you can *Add to calendar*. The first time it asks *Which calendar should it go in?*: *Add to Google Calendar*, *Add to Outlook.com*, *Add to Microsoft 365*, *Add to Apple Calendar*, *Add to Yahoo Calendar*, or *Download .ics*. The choice is remembered. Later, press *Change* to pick another. Bageo does not need your calendar account.
 
 **Things people ask.** Under Settings, You. Give *Note for the AI* to an AI you use, add a menu or notes, then *Import*. Check prices before you save. You can also *Add one* yourself.
