@@ -1129,6 +1129,43 @@ pub(super) fn day_without_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>
     })
 }
 
+/// What the owner names in an answer that begins with a yes.
+#[derive(Debug, Default)]
+pub(super) struct Named {
+    pub(super) moves: bool,
+    /// Monday is 0.
+    pub(super) days: Vec<u32>,
+    /// In words, from two on.
+    pub(super) nums: Vec<u32>,
+}
+
+/// What `text` names in each of the languages of its letters: those it is a yes in, else all
+/// of them. In Latin letters only Vietnamese and `lang`: a short word there is another one in
+/// the next language.
+pub(super) fn named(text: &str, lang: Option<Lang>) -> Vec<Named> {
+    let script = text.chars().find_map(script_of);
+    let vietnamese = text.to_lowercase().chars().any(|c| matches!(c, 'đ' | 'ơ' | 'ư' | '\u{1EA0}'..='\u{1EF9}'));
+    let of_it = |t: &&Tongue| Some(t.script) == script && (t.script != Script::Latin || (t.vietnamese() && vietnamese) || lang.is_some_and(|l| l.code() == t.code));
+    let list: Vec<(bool, Named)> = TONGUES
+        .iter()
+        .filter(of_it)
+        .map(|t| {
+            let said = t.sentences(text);
+            let toks = all(&said);
+            let answers = |k: &Tok| k.is(Kind::Yes) || k.is(Kind::Ok) || k.is(Kind::Idiom);
+            let plain = |k: &&&Tok| !answers(k) && !k.is(Kind::Light) && !k.is(Kind::No);
+            let named = Named {
+                moves: !said.iter().any(|s| s.has(Kind::No)) && toks.iter().filter(plain).any(|k| k.is(Kind::Move)),
+                days: toks.iter().flat_map(|k| &k.kinds).filter_map(|k| if let Kind::Day(d) = k { Some(*d) } else { None }).collect(),
+                nums: toks.iter().filter(plain).filter(|k| k.number.is_none()).filter_map(|k| k.value()).filter(|n| *n > 1).collect(),
+            };
+            (toks.first().is_some_and(|k| answers(k)), named)
+        })
+        .collect();
+    let yes = list.iter().any(|(yes, _)| *yes);
+    list.into_iter().filter(|(own, _)| *own || !yes).map(|(_, named)| named).collect()
+}
+
 /// `text` asks, in one of these languages.
 pub(super) fn asks(text: &str) -> bool {
     tongues_of(text, None).iter().any(|t| t.asks(text))

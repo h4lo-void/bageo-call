@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Value};
 
+use super::offer_reply::other_terms;
 use super::universal::{self, money_mentions, numbers_in, MILLI};
 use super::{
     answers_given, details_in, one_line, promises_to_check, questions_in, said_weight, same_question, sentences, spells, AtHand, CallHooks, Question, ASKS_PER_CALL_MAX,
@@ -90,6 +91,34 @@ fn names_a_choice(options: &[String], answer: &str) -> bool {
         || (reply_to_offer(answer, None, lang) != OfferReply::Neither && options.iter().any(|o| reply_to_offer(o, None, lang) != OfferReply::Neither))
 }
 
+/// The one of `options` that `answer` takes: said as it stands, or by what no other has.
+fn chosen<'a>(question: &str, options: &'a [String], answer: &str) -> Option<&'a String> {
+    let same = |o: &&String| o.trim().to_lowercase() == answer.trim().to_lowercase();
+    if let Some(o) = options.iter().find(same) {
+        return Some(o);
+    }
+    let has = |o: &str| numbers_in(o).into_iter().map(|n| n.to_string()).chain(tokens(o)).collect::<Vec<_>>();
+    let said = has(answer);
+    let all: Vec<Vec<String>> = options.iter().map(|o| has(o)).collect();
+    let own = |i: usize| all[i].iter().any(|t| said.contains(t) && all.iter().enumerate().all(|(j, o)| j == i || !o.contains(t)));
+    let mut taken = (0..options.len()).filter(|i| own(*i));
+    let (one, more) = (taken.next()?, taken.next());
+    let card = format!("{question}\n{}", options.join("\n"));
+    let plain = reply_to_offer(answer, None, Some(notify_lang())) != OfferReply::No && !other_terms(answer, &card, None).any();
+    (more.is_none() && plain).then(|| &options[one])
+}
+
+/// `answer` says yes to `question` as it was asked, or takes one of its `options` that has a
+/// price or a time in it.
+fn says_yes_to(question: &str, options: &[String], answer: &str) -> bool {
+    let card = format!("{question}\n{}", options.join("\n"));
+    match reply_to_offer(answer, None, Some(notify_lang())) {
+        OfferReply::Yes => !other_terms(answer, &card, None).any(),
+        OfferReply::No => false,
+        OfferReply::Neither => chosen(question, options, answer).is_some_and(|o| !numbers_in(o).is_empty()),
+    }
+}
+
 /// What the owner's `answer` to `asked` covers and what it leaves open, for the call. On
 /// real calls the AI took any answer for the answer to all of it: a grandmother was left
 /// to choose between two pills, a dog was called gentle.
@@ -107,11 +136,15 @@ pub fn answer_covers(asked: &Asked<'_>, answer: &str, as_owner: bool) -> String 
         let list: Vec<String> = asked.options.iter().map(|o| format!("«{}»", quoted(o))).collect();
         out.push_str(&format!(" The answer names none of the choices ({}): unless it plainly says one of them in other words, none is chosen. Do not choose for them, not even the likeliest.", list.join(", ")));
     }
-    out.push_str(match reply_to_offer(answer, None, Some(notify_lang())) {
-        OfferReply::Yes => " There is a yes in it: to what was asked, as it was asked, and to nothing else.",
-        OfferReply::No => " It is a no.",
-        OfferReply::Neither => " There is no plain yes in it: it agrees to no price, time, charge, change or order.",
-    });
+    let card = format!("{}\n{}", asked.question, asked.options.join("\n"));
+    let took = chosen(asked.question, asked.options, answer);
+    match (reply_to_offer(answer, None, Some(notify_lang())), took) {
+        (OfferReply::No, _) => out.push_str(" It is a no."),
+        (_, Some(o)) => out.push_str(&format!(" That is the choice «{}»: they have chosen it, so go by it, and by nothing beyond it.", quoted(o))),
+        (OfferReply::Yes, _) if other_terms(answer, &card, None).any() => out.push_str(" There is a yes in it, and with it something else than was asked (another day, time, number or limit): what was asked is not agreed as it was. Put what they want to the other side first."),
+        (OfferReply::Yes, _) => out.push_str(" There is a yes in it: to what was asked, as it was asked, and to nothing else."),
+        (OfferReply::Neither, _) => out.push_str(" There is no plain yes in it: it agrees to no price, time, charge, change or order."),
+    }
     out.push_str(" What was asked and is not in the answer has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money.");
     out.push_str(if asked.again {
         " They have been asked this before: do not ask them again. Say of what is still open that you do not have it, and ask whether it can go on without it."
@@ -319,7 +352,8 @@ pub(super) fn made_up_note(as_owner: bool, said: &str) -> String {
 
 impl CallHooks {
     fn owner_said_yes(&self, e: &super::Errand) -> bool {
-        e.brief.as_ref().is_some_and(|b| b.commit_guard.owner_approved) || answers_given(&e.questions).any(|a| reply_to_offer(a, None, Some(notify_lang())) == OfferReply::Yes)
+        let guard = e.brief.as_ref().map(|b| &b.commit_guard);
+        guard.is_some_and(|g| g.owner_approved) || e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id))).any(|q| answers_given(std::slice::from_ref(q)).any(|a| says_yes_to(&q.text, &q.options, a)))
     }
 
     /// What the AI has just taken or agreed to on a call that only asks, with no yes of the
@@ -474,6 +508,28 @@ mod tests {
             assert!(again.contains("do not ask them again") && !again.contains("once more"), "{again}");
             assert!(!answer_covers(&Asked { question, things: &things, options: &options, again: false }, answer, true).contains("person you call for"));
         }
+    }
+
+    /// The owner takes one of the choices the AI gave them: that is their answer.
+    #[test]
+    fn e1_a_choice_the_owner_takes_is_chosen() {
+        let list = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let told = |question: &str, options: &[String], answer: &str| answer_covers(&Asked { question, things: &[], options, again: false }, answer, false);
+        for (question, options, answer, choice) in [
+            ("這個價格可以嗎？", vec!["接受", "不接受"], "接受", "接受"), ("要哪個時間？", vec!["19:30", "20:45"], "19:30", "19:30"), ("要哪個時間？", vec!["19:30", "20:45"], "那就19:30", "19:30"), ("Which one?", vec!["Aisle", "Window"], "window", "Window"), ("¿A qué hora?", vec!["19:30", "20:45"], "a las 20:45", "20:45"),
+            ("Quel jour ?", vec!["samedi", "dimanche"], "samedi", "samedi"), ("Welche Farbe?", vec!["Rot", "Blau"], "Blau", "Blau"), ("何時がよろしいですか？", vec!["10時", "11時"], "11時", "11時"), ("몇 시요?", vec!["10시", "11시"], "10시", "10시"), ("กี่โมง", vec!["10:00", "11:00"], "11:00", "11:00"), ("Во сколько?", vec!["10:00", "11:00"], "11:00", "11:00"),
+        ] {
+            let said = told(question, &list(&options), answer);
+            assert!(said.contains(&format!("the choice «{choice}»")) && !said.contains("no plain yes") && !said.contains("names none"), "{answer}: {said}");
+        }
+        for (question, options, answer) in [("要哪個時間？", vec!["19:30", "20:45"], "都不行"), ("Which one?", vec!["Aisle", "Window"], "whatever is free"), ("Quand ?", vec!["samedi", "dimanche"], "lundi")] {
+            let said = told(question, &list(&options), answer);
+            assert!(!said.contains("the choice «"), "{answer}: {said}");
+        }
+        assert!(told("這個價格可以嗎？", &list(&["接受", "不接受"]), "不接受").contains("It is a no."));
+        let other = told("Saturday at five for 60 dollars?", &[], "Yes, but make it Sunday");
+        assert!(!other.contains("as it was asked, and to nothing else"), "{other}");
+        assert!(told("星期六五點，六十元可以嗎？", &[], "好，改星期一").contains("not agreed as it was"));
     }
 
     #[test]

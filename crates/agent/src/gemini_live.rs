@@ -8287,7 +8287,8 @@ pub async fn run_session(
     let mut ask_offers: std::collections::HashMap<String, crate::errands::universal::Proposal> = std::collections::HashMap::new();
     // The offer the owner answered last in their own words, and what the call was
     // told: handed over again unchanged, it is not asked about again.
-    let mut offer_answered: Option<(crate::errands::universal::Proposal, Value)> = None;
+    // The last: said to have them asked something first, it is the answer until they speak.
+    let mut offer_answered: Option<(crate::errands::universal::Proposal, Value, Option<u64>)> = None;
     // The AI telling them the same thing over and over, and what it owes for it.
     let mut same_line = crate::errands::SameLine::default();
     let mut circling = crate::errands::Circling::No;
@@ -10483,6 +10484,8 @@ pub async fn run_session(
                             }
                         }
                         owner_said.push(text.clone());
+                        // They say something new: it may be about the offer they answered before.
+                        offer_answered = None;
                         model_turn_pending = true;
                         reply_clock.disarm();
                         repeat_guard.clear();
@@ -10815,6 +10818,9 @@ pub async fn run_session(
                         tool_seq += 1;
                         let key = format!("own#{tool_seq}");
                         let reached = ticket.reached_owner();
+                        if let Some((q, p)) = card.as_ref() {
+                            e.note_offer(&ticket, q, p);
+                        }
                         info!("Gemini Live errand question sent by the program serial={serial} id={key} offer={} reached_owner={reached}", card.is_some());
                         let brief_now = e.brief();
                         let kept = match card.as_ref() {
@@ -11375,7 +11381,11 @@ pub async fn run_session(
                                                     .iter()
                                                     .find(|(k, p)| ask_waiting.contains(*k) && p.same_offer(&offer))
                                                     .map(|(k, _)| !ask_not_delivered.contains(k));
-                                                let said = offer_answered.as_ref().filter(|(p, _)| with_owner.is_none() && p.same_offer(&offer)).map(|(_, r)| r.clone());
+                                                offer_answered.take_if(|(_, _, until)| until.is_some_and(|at| at != local_eou_sent));
+                                                let said = offer_answered.as_ref().filter(|(p, _, _)| with_owner.is_none() && p.same_offer(&offer)).map(|(p, r, _)| {
+                                                    e.offer_is_back(p);
+                                                    r.clone()
+                                                });
                                                 let checked = if with_owner.is_some() || said.is_some() { None } else { e.check_proposal(&call.args).await };
                                                 let answer_now = match checked {
                                                     _ if said.is_some() => {
@@ -13928,13 +13938,21 @@ pub async fn run_session(
                     ask_not_delivered.remove(&done.key);
                 }
                 let card = ask_cards.remove(&done.key);
-                if let Some(p) = ask_offers.remove(&done.key).filter(|_| done.response["decision"] == "owner_replied" && done.response["answer"].is_string()) {
+                let offer = ask_offers.remove(&done.key);
+                match (done.response["decision"].as_str(), offer.as_ref()) {
+                    // What they said to an earlier card is over: the choice they picked stands.
+                    (Some("owner_approved"), _) => offer_answered = None,
+                    (Some("owner_declined"), Some(p)) => offer_answered = Some((p.clone(), done.response.clone(), None)),
+                    _ => {}
+                }
+                if let Some(p) = offer.filter(|_| done.response["decision"] == "owner_replied" && done.response["answer"].is_string()) {
                     // Their words were no answer to the offer: the same card once more.
                     if let Some(q) = card.filter(|q| !offers_again.iter().any(|o| o.same_offer(&p)) && crate::errands::universal::ask_offer_again(&done.response, q, &p)) {
                         offers_again.push(p.clone());
                         own_ask = Some((crate::errands::universal::asked_again(&q, crate::locale::notify_lang()), Some((q, p.clone()))));
                     }
-                    offer_answered = Some((p, done.response.clone()));
+                    let until = (done.response["put_to_them"] == true).then_some(local_eou_sent);
+                    offer_answered = Some((p, done.response.clone(), until));
                 }
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 let superseded = done.response.get("superseded").and_then(Value::as_bool) == Some(true);

@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::call_days::{CallPlace, DayRead};
-use super::{Outcome, Slot};
+use super::{offer_reply, Outcome, Slot};
 
 /// Whether the AI may agree to something for the owner on its own, where the
 /// owner's words let it. Off: the program cannot stop a yes the AI says before
@@ -288,11 +288,111 @@ pub struct CommitGuard {
     /// The latest quote revision seen on the call: an older one is out of date.
     pub quote_revision: u32,
     pub attempt: u32,
-    /// The owner said yes to an offer on the call.
+    /// The owner said yes to the offer on the table ([Self::agreed]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub owner_approved: bool,
+    /// The offer they said yes to last. Kept when another one came after it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreed: Option<AgreedOffer>,
+    /// The questions about offers they said no to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
     /// The other side asked not to be called again: no redial, no grab.
     pub do_not_call_again: bool,
+}
+
+/// What the owner said yes to, and the questions they said it to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgreedOffer {
+    pub proposal_id: String,
+    pub total_minor: Option<i64>,
+    pub unit_minor: Option<i64>,
+    pub quantity: Option<u32>,
+    pub currency: String,
+    pub time_local: String,
+    pub questions: Vec<String>,
+}
+
+impl AgreedOffer {
+    /// `p` has the same price, how many and time. Its words are not kept.
+    fn is(&self, p: &Proposal) -> bool {
+        let own = Proposal {
+            total_minor: self.total_minor,
+            unit_minor: self.unit_minor,
+            quantity: self.quantity,
+            currency: Some(self.currency.clone()).filter(|c| !c.is_empty()),
+            time_local: self.time_local.clone(),
+            ..p.clone()
+        };
+        own.change_to(p) == Change::None
+    }
+}
+
+impl CommitGuard {
+    /// The owner says yes to `p`, asked in `questions`. `picked`: the choice itself, not words
+    /// that may hold a wish.
+    pub fn say_yes(&mut self, p: &Proposal, questions: Vec<String>, picked: bool, attempt: u32) {
+        if picked {
+            self.state = CommitState::PossibleCommit;
+            self.proposal_id = p.proposal_id.clone();
+            self.revision = p.brief_revision;
+            self.attempt = attempt;
+        }
+        self.owner_approved = true;
+        self.refused.retain(|q| !questions.contains(q));
+        self.agreed = Some(AgreedOffer {
+            proposal_id: p.proposal_id.clone(),
+            total_minor: program_total(p).ok().flatten(),
+            unit_minor: p.unit_minor,
+            quantity: p.quantity,
+            currency: p.currency.as_deref().and_then(currency_of_field).unwrap_or_else(|| p.local_currency.clone()),
+            time_local: p.time_local.clone(),
+            questions,
+        });
+    }
+
+    /// The owner says no to `p`, asked in `questions`.
+    pub fn say_no(&mut self, p: &Proposal, questions: Vec<String>) {
+        if self.agreed.as_ref().is_some_and(|a| a.proposal_id == p.proposal_id) {
+            self.owner_approved = false;
+        }
+        let questions = if questions.is_empty() { vec![p.proposal_id.clone()] } else { questions };
+        for q in questions.into_iter().filter(|q| !self.refused.contains(q)).collect::<Vec<_>>() {
+            self.refused.push(q);
+        }
+    }
+
+    /// The other side makes the offer `p`: a yes to another one is none to it. `agreed`: that
+    /// one, where the call still has it whole. One that may have been placed stays agreed.
+    pub fn next_offer(&mut self, p: &Proposal, agreed: Option<&Proposal>) {
+        if !self.owner_approved || matches!(self.state, CommitState::PossibleCommit | CommitState::ConfirmedCommit) {
+            return;
+        }
+        self.owner_approved = match (agreed, &self.agreed) {
+            (Some(a), _) => a.same_offer(p),
+            (None, Some(a)) => a.is(p),
+            (None, None) => false,
+        };
+    }
+
+    /// The offer `p` is on the table again: true when the owner had said yes to it.
+    pub fn back_to(&mut self, p: &Proposal) -> bool {
+        let is = self.agreed.as_ref().is_some_and(|a| a.proposal_id == p.proposal_id);
+        self.owner_approved |= is;
+        is
+    }
+
+    /// What the owner said yes to is not what is on the table, or they said no to that.
+    fn yes_is_gone(&self) -> bool {
+        !self.owner_approved && (self.agreed.is_some() || !self.refused.is_empty())
+    }
+
+    /// The owner's answer to `question` was to an offer that is not on the table any more,
+    /// or a no.
+    pub fn of_another_offer(&self, question: &str) -> bool {
+        self.refused.iter().any(|q| q == question) || (!self.owner_approved && self.agreed.as_ref().is_some_and(|a| a.questions.iter().any(|q| q == question)))
+    }
 }
 
 /// What the call gets of the brief (plan §4.3, §10.5).
@@ -2539,22 +2639,29 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
     // Their "no" to an offer's question is no word of theirs that could be a yes.
     let no = owner_words(owner_lang).decline.split("{offer}").next().unwrap_or_default().trim();
-    let agreed = agreed || (taken.is_empty() && !price_open && ctx.owner_said.iter().any(|s| !s.trim().starts_with(no)));
+    let booked = super::they_booked::their_words(&lines);
+    // Their yes was to another offer than the last one, or they said no to that. (A call that
+    // only asks has its answer all the same, unless they put something down.)
+    let gone = !ai_may_decide() && ctx.brief.commit_guard.yes_is_gone() && !said_yes_to_it && (!ctx.brief.only_asks || booked.is_some());
+    let agreed = agreed || (!gone && taken.is_empty() && !price_open && ctx.owner_said.iter().any(|s| !s.trim().starts_with(no)));
     let priced_at = quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).map(|q| q.line).min();
     let dated = v.get("event").is_some_and(|e| e.is_object());
     let offered = priced_at.is_some() || ctx.brief.commit_guard.state != CommitState::None || dated;
     // "They will be late, please keep the table": what they said yes to is the
     // owner's own message, no offer. No price in it, and nothing to be bought.
     let buys = ctx.brief.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. } | LimitRule::Quantity { .. }));
-    let own_message = priced_at.is_none() && (ctx.brief.only_asks || (taken.is_empty() && !buys && !dated));
+    let own_message = !gone && priced_at.is_none() && (ctx.brief.only_asks || (taken.is_empty() && !buys && !dated));
     // An errand that only asks: what they told is the answer, unless the AI took something.
-    let only_told = ctx.brief.only_asks && taken.is_empty();
+    let only_told = ctx.brief.only_asks && taken.is_empty() && !gone;
+    // They put another offer down themselves; the AI took nothing.
+    let other_offer = gone && !as_agreed && taken.is_empty() && (settled(&outcome) || accepted) && reason != "callee_do_not_call";
     // The AI asked them last to wait with it, and nobody said yes since.
     let held_back = evidence(&lines, v.get("held_back"), Side::Ai).filter(|(at, _)| priced_at.is_some() && !only_told && confirmed.as_ref().is_none_or(|(line, _)| line < at));
     let told_to_wait = held_back.is_some();
     let held_back = held_back.filter(|_| !said_yes_to_it);
     let without_yes = !ai_may_decide()
         && !agreed
+        && !other_offer
         && !own_message
         && !only_told
         && held_back.is_none()
@@ -2565,6 +2672,12 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     if without_yes {
         outcome = "need_owner".into();
         if !matches!(reason.as_str(), "over_budget" | "over_limit_accepted" | "unverified_total" | "callee_do_not_call") {
+            reason = "owner_unanswered".into();
+        }
+    }
+    if other_offer {
+        outcome = "need_owner".into();
+        if !over {
             reason = "owner_unanswered".into();
         }
     }
@@ -2591,8 +2704,20 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .take(LIST_MAX)
         .collect();
     let placed = claimed || accepted || said_commitments.iter().any(|c| matches!(c.kind.as_str(), "order" | "booking" | "fee"));
+    // Put down at a higher price, or for another time, than the owner said yes to.
+    let names_day = |day: chrono::NaiveDate| place.now.is_some_and(|now| lines.iter().any(|l| crate::appointments::said_day::days_of(l, now.date()).contains(&day)));
+    let yes_to = ctx.brief.commit_guard.agreed.as_ref().filter(|_| ctx.brief.commit_guard.owner_approved && !ai_may_decide());
+    let dearer = yes_to.and_then(|a| Some((a.total_minor?, a.currency.clone()))).filter(|(total, code)| {
+        let said_again = |line: usize| i128::from(*total).checked_mul(MILLI).map(|t| t / 10i128.pow(minor_exponent(code))).is_some_and(|n| lines.get(line..).unwrap_or_default().iter().any(|l| numbers_in(l).contains(&n)));
+        price_now.as_ref().is_some_and(|(now, c)| c == code && now > total) && !said_again(last.map_or(0, |q| q.line))
+    });
+    let other_time = yes_to.and_then(|a| parse_local(&a.time_local)).and_then(|agreed| match day_read {
+        // At the same hour of a day nobody named on the call: the offer had it counted wrong.
+        Some((_, _, DayRead::At(at))) if at.time() != agreed.time() || (at != agreed && names_day(agreed.date())) => Some(at),
+        _ => None,
+    });
     let said_yes = !ctx.owner_answered.is_empty() || ctx.brief.commit_guard.owner_approved;
-    let still_open = !without_yes && !only_told && placed && !over && reason != "callee_do_not_call" && !matches!(outcome.as_str(), "not_done" | "voicemail") && (moved || (said_yes && !added.is_empty()));
+    let still_open = !without_yes && !only_told && placed && !over && reason != "callee_do_not_call" && !matches!(outcome.as_str(), "not_done" | "voicemail") && (moved || dearer.is_some() || other_time.is_some() || (said_yes && !added.is_empty()));
     if still_open {
         outcome = "need_owner".into();
         reason = "owner_unanswered".into();
@@ -2615,7 +2740,6 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let awaited = waiting.is_some();
     // They had put it down before the owner's yes, and the AI told them nothing since:
     // booked, and agreed to.
-    let booked = super::they_booked::their_words(&lines);
     let booked_at = booked.as_ref().and_then(|words| lines.iter().rposition(|l| side_of(l).0 == Side::Callee && l.contains(words.as_str())));
     let already = !awaited
         && !over
@@ -2778,9 +2902,14 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         summary = taken_without_yes(owner_lang, what.unwrap_or(task), price_line);
     } else if still_open {
         // The model's line may call it placed at their price.
-        let agreed = named.iter().rev().find(|p| answered_price(p)).filter(|_| moved).map(|(t, c)| format_money(*t, c));
-        let now = price_now.as_ref().filter(|_| moved).map(|(t, c)| format_money(*t, c));
+        let agreed = named.iter().rev().find(|p| answered_price(p)).filter(|_| moved).or(dearer.as_ref()).map(|(t, c)| format_money(*t, c));
+        let now = price_now.as_ref().filter(|_| moved || dearer.is_some()).map(|(t, c)| format_money(*t, c));
         summary = still_open_summary(owner_lang, agreed.as_deref(), &added, now.as_deref());
+        if let Some(at) = other_time {
+            let w = owner_words(owner_lang);
+            let (open, close) = if spaced(w) { (" (", "). ") } else { ("（", "）。") };
+            summary = format!("{}{open}{}{close}{summary}", w.time, at.format("%Y-%m-%d %H:%M"));
+        }
     } else if awaited || (unheard && says_placed(ctx.owner_lang, &summary)) {
         let label = (ctx.label)(NOT_CONFIRMED);
         summary = nothing_agreed_summary(owner_lang, Some(label.trim_end_matches([':', '：', ' '])), task, price_line);
@@ -5100,6 +5229,15 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
     }
 }
 
+/// The verbs of an offer's two choices, to accept and to decline, in every language they
+/// are written in: the owner may type them.
+pub fn card_deeds() -> Vec<(&'static str, &'static str)> {
+    use crate::locale::Lang;
+    let more = ["ar", "th"].into_iter().filter_map(Lang::parse_any);
+    let verb = |choice: &'static str| choice.split("{offer}").next().unwrap_or_default().trim_matches([':', '：', ' ', '\u{a0}']);
+    [Lang::En, Lang::ZhTw, Lang::ZhCn, Lang::Ja, Lang::Ko, Lang::Es, Lang::Fr, Lang::De, Lang::Pt].into_iter().chain(more).map(owner_words).map(|w| (verb(w.accept), verb(w.decline))).collect()
+}
+
 /// An offer only the owner can decide, for them: the question and its two
 /// choices, each naming the action (plan §5.2: never a bare "yes").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5276,7 +5414,17 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
     open.extend(p.time_local.trim().is_empty().then_some("the time"));
     let open = if open.is_empty() { String::new() } else { format!(" They had left open, so it is not agreed: {}.", open.join(", ")) };
     let offer = parts.join("; ").replace(['«', '»'], "\"");
-    let told = out["instruction"].as_str().unwrap_or_default().to_string();
+    let mut told = out["instruction"].as_str().unwrap_or_default().to_string();
+    if let OwnerReply::Said(words) = reply {
+        let put = offer_reply::wants_put(words, &q.text, p.at());
+        if let Some(put) = put {
+            out["put_to_them"] = json!(true);
+            told.push_str(match put {
+                offer_reply::Put::Change => " They want something else than was offered (another day, time, number or limit): put just that to the other side now, in their words, and when it can be had hand it to check_proposal as a new offer. The offer as it was made is not agreed.",
+                offer_reply::Put::Question => " Ask the other side that now, before anything else, and hand the offer to check_proposal again once they have answered, with what they said in it.",
+            });
+        }
+    }
     out["instruction"] = json!(format!(
         "{told} The offer they were asked about ({}): «{offer}».{open} Nothing else is agreed: when what the other side says now differs from it in any term, amount, item, quantity or time, do not accept that; say only this offer is wanted, or that what they say now is only noted and has to be confirmed. Do not promise who will reply or call back, or when.",
         p.proposal_id
@@ -5317,7 +5465,7 @@ pub fn owner_reply_at(q: &OwnerQuestion, response: &Value, at: Option<chrono::Na
         Some(a) if same(a, &q.decline) => OwnerReply::Declined,
         Some(a) if same(a, &q.accept) => OwnerReply::Approved,
         Some(a) => match crate::agreed::reply_to_offer(a, at, Some(crate::locale::notify_lang())) {
-            crate::agreed::OfferReply::Yes if !names_another_number(a, &q.text, at) => OwnerReply::Agreed(a.to_string()),
+            crate::agreed::OfferReply::Yes if !offer_reply::other_terms(a, &q.text, at).any() => OwnerReply::Agreed(a.to_string()),
             crate::agreed::OfferReply::No => OwnerReply::Refused(a.to_string()),
             _ => OwnerReply::Said(a.to_string()),
         },
@@ -5325,31 +5473,18 @@ pub fn owner_reply_at(q: &OwnerQuestion, response: &Value, at: Option<chrono::Na
     }
 }
 
-/// `answer` has a number that is not on the `card`, a phone number aside: "fine, 50 at
-/// most" is no yes to 60.
-fn names_another_number(answer: &str, card: &str, at: Option<chrono::NaiveDateTime>) -> bool {
-    let on_card = numbers_on(card, at);
-    numbers_in(answer).iter().any(|n| *n > 2 * MILLI && *n < 10_000_000 * MILLI && !on_card.contains(n))
-}
-
-/// The numbers of the card, and those its time is said with.
-fn numbers_on(card: &str, at: Option<chrono::NaiveDateTime>) -> Vec<i128> {
-    use chrono::{Datelike, Timelike};
-    let mut on = numbers_in(card);
-    on.extend(at.into_iter().flat_map(|t| [t.day(), t.hour(), t.hour() % 12, t.minute()]).map(|n| i128::from(n) * MILLI));
-    on
-}
-
 /// The owner answered an offer's card with words that are neither a yes nor a no to it:
 /// it is put to them once more. Not when they name a price of their own near the one on
 /// the card (total or unit, in minor units), nor a number that is on it: then they have
-/// spoken of the offer.
+/// spoken of the offer. Nor when they want it changed, or something asked first: that is for
+/// the other side to answer.
 pub fn ask_offer_again(reply: &Value, q: &OwnerQuestion, p: &Proposal) -> bool {
-    if reply["agreed"] != "not_answered" {
+    let answer = reply["answer"].as_str().unwrap_or_default();
+    if reply["agreed"] != "not_answered" || reply["put_to_them"] == true || offer_reply::wants_put(answer, &q.text, p.at()).is_some() {
         return false;
     }
-    let said = numbers_in(reply["answer"].as_str().unwrap_or_default());
-    let on_card = numbers_on(&q.text, p.at());
+    let said = numbers_in(answer);
+    let on_card = offer_reply::numbers_on(&q.text, p.at());
     let code = p.currency.as_deref().and_then(currency_of_field).unwrap_or_else(|| p.local_currency.clone());
     let price = program_total(p).ok().flatten().or(p.unit_minor).map(|m| i128::from(m) * MILLI / 10i128.pow(minor_exponent(&code)));
     let near = |n: &i128| price.is_some_and(|p| p > 0 && *n * 2 >= p && *n <= p * 2);

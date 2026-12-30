@@ -438,6 +438,109 @@ async fn an_answer_after_they_left_still_counts_for_the_result() {
     }
 }
 
+/// The owner says yes to one offer; the other side puts another one down and is gone. That
+/// yes is none to it: with no answer, or a no, to the second card nothing is done.
+#[tokio::test]
+async fn e4_a_yes_is_to_the_offer_it_was_said_to() {
+    for (i, (yes, no, theirs, quote)) in [
+        ("好", "不行，太貴", "那幫您登記五點，600元，再見！", "幫您登記五點"),
+        ("Yes", "No, too much", "I have put you down for five, 600. Goodbye.", "I have put you down for five"),
+        ("Sí", "No, es caro", "Queda anotado a las cinco, 600. Adiós.", "Queda anotado a las cinco"),
+        ("はい", "いいえ、高いです", "5時で600円、ご予約を承りました。失礼します。", "ご予約を承りました"),
+        ("Ja", "Nein, zu teuer", "Ich habe Sie um fünf eingetragen, 600. Tschüss.", "Ich habe Sie um fünf eingetragen"),
+        ("Oui", "Non, trop cher", "C'est noté pour cinq heures, 600. Au revoir.", "C'est noté pour cinq heures"),
+        ("ตกลง", "ไม่เอา แพงไป", "จองให้แล้วห้าโมงเย็น 600 บาท สวัสดีค่ะ", "จองให้แล้วห้าโมงเย็น"),
+        ("Да", "Нет, дорого", "Я записала вас на пять, 600. До свидания.", "Я записала вас на пять"),
+    ].into_iter().enumerate() {
+        // The second card: not answered, or a no. And no second offer at all.
+        for second in [Some(None), Some(Some(no)), None] {
+            let (theirs, quote) = if second.is_some() { (theirs, quote) } else { ("15:00, 500. OK, OK.", "OK, OK") };
+            let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": quote}, "accepted": true});
+            let base = stand_in(Replies { summary: reply, review: "{}".into(), review_after: Duration::ZERO, review_finish: "stop" }, Arc::new(StdMutex::new(Vec::new()))).await;
+            let mut rig = Rig::new();
+            rig.eff.summary_api_base = base;
+            rig.eff.summary_api_key = "stand-in".into();
+            rig.eff.summary_model = "stand-in-model".into();
+            rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+            let id = format!("one-yes-{i}");
+            let brief = universal::UniversalBrief { revision: 1, task: "訂位".into(), public_task: "訂位".into(), asks_first: true, ..Default::default() };
+            rig.store.insert(Errand { id: id.clone(), number: crate::phone_region::routing_example("tw"), task: "訂位".into(), identity: "assistant".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief), ..Default::default() });
+            let hooks = rig.store.attach_call(&id, "rec");
+            let offers = [Some((500, "15:00", Some(yes))), second.map(|answer| (600, "17:00", answer))];
+            for (total, time, answer) in offers.into_iter().flatten() {
+                let args = json!({"action": "book", "total": total, "currency": "TWD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": format!("2030-01-02T{time}")});
+                let Some((universal::ProposalVerdict::AskOwner(ask), p)) = hooks.check_proposal(&args).await else { panic!("{yes}: asked") };
+                assert!(!rig.store.get(&id).unwrap().brief.unwrap().commit_guard.owner_approved, "{yes}: not to this one");
+                let q = hooks.proposal_question(&ask, &p).unwrap();
+                let ticket = hooks.ask_send(&q.ask_args(), Duration::from_millis(50)).unwrap_or_else(|r| panic!("{r}"));
+                hooks.note_offer(&ticket, &q, &p);
+                let open = rig.store.get(&id).unwrap().questions.last().unwrap().id.clone();
+                if let Some(answer) = answer {
+                    say(&rig.store, &id, answer, Some(&open)).unwrap();
+                }
+                let response = hooks.ask_wait(ticket).await;
+                hooks.proposal_answer(&q, &p, &response);
+            }
+            let guard = rig.store.get(&id).unwrap().brief.unwrap().commit_guard;
+            assert_eq!(guard.owner_approved, second.is_none(), "{yes} {second:?}: {guard:?}");
+            hooks.caption(false, "15:00.");
+            hooks.caption(true, theirs);
+            hooks.turn_done();
+            let env = rig.env();
+            after_call(&env.cb(), &rig.store, &id, "rec", &format!("接聽：您好，想訂位。\n對方：{theirs}"), "", true).await;
+            let r = rig.store.get(&id).unwrap().result.unwrap();
+            assert_eq!(r.outcome == "done", second.is_none(), "{yes} {second:?}: {r:?}");
+        }
+    }
+}
+
+/// The choice itself was picked for three o'clock and 500; what they put down is another
+/// hour, or dearer: the owner reads what differs.
+#[test]
+fn e4_what_is_put_down_is_held_against_what_was_agreed_to() {
+    let p = universal::Proposal { proposal_id: "1-1".into(), brief_revision: 1, quote_revision: 1, total_minor: Some(50_000), currency: Some("TWD".into()), time_local: "2030-01-02T15:00".into(), ..Default::default() };
+    for (lang, says) in [("zh-TW", "你還沒同意這部分"), ("en", "You have not agreed to that yet"), ("es", "Eso aún no lo has aceptado"), ("fr", "Vous n'avez pas encore accepté cela"), ("de", "Dem hast du noch nicht zugestimmt"), ("th", "ส่วนนี้คุณยังไม่ได้ตกลง"), ("ar", "لم توافق على ذلك بعد")] {
+        for (total, hour, done) in [(500, "15:00", true), (600, "15:00", false), (500, "17:00", false)] {
+            let mut b = universal::UniversalBrief { revision: 1, task: "Book a table".into(), public_task: "Book a table".into(), ..Default::default() };
+            b.commit_guard.say_yes(&p, vec!["q1".into()], true, 1);
+            let dialogue = format!("接聽：A table on January 2nd at {hour}?\n對方：Yes, January 2nd at {hour}, {total} dollars, I have booked it.");
+            let day = chrono::NaiveDate::from_ymd_opt(2029, 12, 31).unwrap();
+            let place = call_days::CallPlace { now: day.and_hms_opt(12, 0, 0), sure: true, bases: vec![day], asked_on: Some(day), currency: "TWD".into(), open: Vec::new() };
+            let (label, zone) = (|o: &str| format!("<{o}>"), |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600));
+            let said = ["好".to_string()];
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &said, dialogue: &dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place };
+            let quote = format!("January 2nd at {hour}");
+            let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": "I have booked it"}, "accepted": true, "quotes": [{"line": 2, "quote": format!("{total} dollars"), "total": total, "currency": "TWD", "includes_all_fees": true}],
+                "event": {"line": 2, "quote": quote, "start": format!("2030-01-02T{hour}"), "tz": "Asia/Taipei", "title": "x"}});
+            let r = universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome;
+            assert_eq!(r.outcome == "done", done, "{lang} {total} {hour}: {r:?}");
+            assert!(done || (r.summary.contains(says) && r.summary.contains(if total == 600 { "600" } else { "2030-01-02 17:00" }) && r.event.is_none()), "{lang} {total} {hour}: {}", r.summary);
+        }
+    }
+}
+
+/// The offer the owner said yes to comes back after another one: that yes stands.
+#[tokio::test]
+async fn e4_the_offer_agreed_to_may_come_back() {
+    let rig = Rig::new();
+    rig.store.insert(Errand { id: "back".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, brief: Some(gift_brief()), ..Default::default() });
+    let hooks = rig.store.attach_call("back", "");
+    let args = |total: i64| json!({"action": "order", "total": total, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let approved = || rig.store.get("back").and_then(|e| e.brief).unwrap().commit_guard.owner_approved;
+    let (v, p) = hooks.check_proposal(&args(58)).await.unwrap();
+    let universal::ProposalVerdict::AskOwner(ask) = v else { panic!("{v:?}") };
+    let q = hooks.proposal_question(&ask, &p).unwrap();
+    assert_eq!(hooks.proposal_answer(&q, &p, &json!({"answer": "好"}))["agreed"], "yes");
+    hooks.check_proposal(&args(58)).await.unwrap();
+    assert!(approved(), "the same offer");
+    let (_, dearer) = hooks.check_proposal(&args(70)).await.unwrap();
+    assert!(!approved(), "another one");
+    hooks.offer_is_back(&dearer);
+    assert!(!approved(), "nobody said yes to that");
+    hooks.offer_is_back(&p);
+    assert!(approved());
+}
+
 /// The owner said yes to 900; the shop put bags on top and noted down 980.
 /// The result says what was answered, what they want to add, the price now
 /// and that it is open, never that it is placed at 980, in the model's words

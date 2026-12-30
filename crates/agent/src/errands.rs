@@ -23,6 +23,7 @@
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
 mod call_days;
+mod offer_reply;
 pub(crate) mod private_facts;
 mod they_booked;
 pub(crate) mod unagreed;
@@ -3479,6 +3480,7 @@ impl ErrandStore {
             address_fixes: std::sync::atomic::AtomicU32::new(0),
             unagreed: Mutex::new(unagreed::Told::default()),
             last_offer: Mutex::new(None),
+            agreed_offer: Mutex::new(None),
             script_plan,
             spoken,
             script_lang,
@@ -3712,6 +3714,8 @@ pub struct CallHooks {
     unagreed: Mutex<unagreed::Told>,
     /// The offer `check_proposal` had last ([`universal::Proposal::reworded`]).
     last_offer: Mutex<Option<universal::Proposal>>,
+    /// The offer the owner said yes to last, whole.
+    agreed_offer: Mutex<Option<universal::Proposal>>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
     /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
@@ -3867,10 +3871,9 @@ impl CallHooks {
         };
         let facts = &e.brief.as_ref()?.public_facts;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
-        // "0912345678, right?" is no question for the owner.
-        if reads_number(&theirs, &AtHand::of(&e).phone) {
-            return None;
-        }
+        // "0912345678, right?" is no question for the owner; what they ask beside it is.
+        let phone = AtHand::of(&e).phone;
+        let question = if reads_number(&theirs, &phone) { beside_the_number(&theirs, &question, &phone) } else { question };
         let answers: Vec<String> = answers_given(&e.questions).map(str::to_string).collect();
         let own = [&facts.booking_name, &facts.owner_ref].into_iter().map(|n| n.trim()).any(|n| !n.is_empty() && reply.contains(n));
         let own_name = own && answers.is_empty() && facts.extra.is_empty() && crate::preflight::for_someone_unnamed(&e.task);
@@ -4415,6 +4418,7 @@ impl CallHooks {
             let mut p = universal::Proposal::from_call_args(args, &format!("{attempt}-{quote}"), b.revision, quote, &local);
             let mut last = self.last_offer.lock().unwrap_or_else(|p| p.into_inner());
             p.reworded = last.as_ref().filter(|l| l.change_to(&p) == universal::Change::Wording).map_or(0, |l| l.reworded + 1);
+            b.commit_guard.next_offer(&p, self.agreed_offer.lock().unwrap_or_else(|p| p.into_inner()).as_ref());
             let mut verdict = universal::evaluate_proposal(b, &p);
             // A price with no currency said: written in the money of the place called.
             if let universal::ProposalVerdict::AskOwner(ask) = &mut verdict {
@@ -4494,6 +4498,7 @@ impl CallHooks {
         let mut approved = false;
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
+            let asked = asked_in(&e.questions, q);
             if let Some(b) = e.brief.as_mut() {
                 let g = &b.commit_guard;
                 if decided && matches!(g.state, universal::CommitState::PossibleCommit | universal::CommitState::ConfirmedCommit) {
@@ -4503,14 +4508,10 @@ impl CallHooks {
                 } else if yes {
                     // A yes in their own words may go with a wish that changes the offer: it
                     // may be handed over again.
-                    if reply == universal::OwnerReply::Approved {
-                        b.commit_guard.state = universal::CommitState::PossibleCommit;
-                        b.commit_guard.proposal_id = p.proposal_id.clone();
-                        b.commit_guard.revision = b.revision;
-                        b.commit_guard.attempt = attempt;
-                    }
-                    b.commit_guard.owner_approved = true;
+                    b.commit_guard.say_yes(p, asked, reply == universal::OwnerReply::Approved, attempt);
                     approved = true;
+                } else if decided {
+                    b.commit_guard.say_no(p, asked);
                 }
                 brief = Some(b.clone());
             }
@@ -4522,6 +4523,11 @@ impl CallHooks {
                 now["answer"] = json!(one_line(&brief.unwrap_or_default().scrub(words), SAY_MAX_CHARS));
             }
             return now;
+        }
+        if approved {
+            *self.agreed_offer.lock().unwrap_or_else(|p| p.into_inner()) = Some(p.clone());
+        } else if decided {
+            self.store.persist_later();
         }
         if approved {
             if let Some(l) = self.store.live().get_mut(&self.errand_id) {
@@ -4543,6 +4549,16 @@ impl CallHooks {
         own_voice(self.as_owner(), universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p))
     }
 
+    /// The AI hands over once more the offer `p` the owner has answered, and hears that
+    /// answer again: their yes to it stands, whatever was offered in between.
+    pub fn offer_is_back(&self, p: &universal::Proposal) {
+        self.store.update(&self.errand_id, |e| {
+            if let Some(b) = e.brief.as_mut() {
+                b.commit_guard.back_to(p);
+            }
+        });
+    }
+
     /// The owner's question for an offer only they can decide, in their language.
     pub fn proposal_question(&self, ask: &universal::OwnerAsk, p: &universal::Proposal) -> Option<universal::OwnerQuestion> {
         let b = self.brief()?;
@@ -4561,6 +4577,13 @@ impl CallHooks {
         let p = all.get(&self.errand_id)?.pending.as_ref()?;
         Some(if p.original.is_empty() { p.text.clone() } else { p.original.clone() })
     }
+}
+
+/// The questions among `questions` that asked about the offer of the card `q`.
+fn asked_in(questions: &[Question], q: &universal::OwnerQuestion) -> Vec<String> {
+    let accept = choice_text(&q.accept);
+    let accept_there = locale::for_owner_in(locale::notify_lang(), &accept);
+    questions.iter().filter(|x| x.options.first().is_some_and(|o| *o == accept || *o == accept_there)).map(|x| x.id.clone()).collect()
 }
 
 const BLOCKED_CARD: &str = "blocked_card";
@@ -5623,6 +5646,28 @@ fn reads_number(theirs: &str, number: &str) -> bool {
         }
         before - mine.len() + 2 >= n
     })
+}
+
+/// `question`, what is open of `theirs`, without the sentences that read `number` back or
+/// only ask whether it is right: "0912345678, right? And the birthday?" asks for the birthday.
+fn beside_the_number(theirs: &str, question: &str, number: &str) -> String {
+    let asks_more = |s: &str| {
+        let low = s.to_lowercase();
+        ELSE_ASKED.iter().chain(NAME_ASKED).any(|w| begins_word(&low, w)) || DETAILS.iter().any(|w| low.contains(w) && !PHONE_ASKED.iter().any(|p| w.contains(p)))
+    };
+    let (mut out, mut after_it) = (Vec::new(), false);
+    for s in sentences(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)) {
+        if reads_number(s, number) {
+            after_it = true;
+            // "0912345678, and the birthday?"
+            let tail = s.rfind(char::is_numeric).map_or("", |i| s[i..].trim_start_matches(|c: char| c.is_numeric() || !c.is_alphanumeric()));
+            out.extend(asks_more(tail).then_some(tail));
+        } else if question.contains(s) && !(after_it && said_weight(s) <= FOLLOW_UP_MAX && !asks_more(s)) {
+            out.push(s);
+            after_it = false;
+        }
+    }
+    out.join(" ")
 }
 
 /// How often on a call the AI is told to say the address again.
@@ -7261,9 +7306,14 @@ impl ErrandStore {
 /// The questions to the owner as the one result request reads them: the
 /// question, and the owner's answer (None: not answered).
 fn owner_answers(e: &Errand) -> Vec<(String, Option<String>)> {
+    owner_answers_but(e, |_| false)
+}
+
+/// The same without the questions `but`.
+fn owner_answers_but(e: &Errand, but: impl Fn(&Question) -> bool) -> Vec<(String, Option<String>)> {
     e.questions
         .iter()
-        .filter(|q| q.answered_by.as_deref() != Some(SUPERSEDED))
+        .filter(|q| q.answered_by.as_deref() != Some(SUPERSEDED) && !but(q))
         .map(|q| (q.text.clone(), q.answer.clone().filter(|_| q.answered_by.as_deref() == Some("owner"))))
         .collect()
 }
@@ -7347,6 +7397,8 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     if private_facts::has_mark(&user) {
         system.push_str(GIVEN_RESULT);
     }
+    // A yes to an offer that another one took the place of, or a no, agrees to nothing here.
+    let answers = owner_answers_but(e, |q| b.commit_guard.of_another_offer(&q.id));
     let owner_answered: Vec<String> = answers.iter().filter_map(|(q, a)| a.as_ref().map(|a| format!("{q}\n{a}"))).collect();
     let owner_said: Vec<String> = answers.into_iter().filter_map(|(_, a)| a).chain(e.owner_instructions.iter().cloned()).collect();
     let label = |o: &str| match o {
@@ -7763,13 +7815,14 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
     }
     e.owner_instructions.iter_mut().for_each(|s| *s = private_facts::cover(s, &private));
     let e = &e;
+    let yes_gone = |q: &Question| e.brief.as_ref().is_some_and(|b| b.commit_guard.of_another_offer(&q.id) && !b.commit_guard.refused.contains(&q.id));
     let (vm_silent, left_asking, they_hung_up, owner_answered, new_price) = {
         let live = store.live();
         let l = live.get(id);
         let answered_seq = l.and_then(|l| l.answered_seq);
         // A question of this call, answered with something other than a no.
         let owner_answered = answered_seq.is_some()
-            && e.questions.iter().rev().find(|q| q.answered_by.as_deref() == Some("owner")).is_some_and(|q| {
+            && e.questions.iter().rev().find(|q| q.answered_by.as_deref() == Some("owner")).filter(|q| !yes_gone(q)).is_some_and(|q| {
                 q.answer.as_deref().is_some_and(|a| !crate::agreed::says_no_outright(a) && !universal::declines_offer(a, locale::notify_lang()))
             });
         let new_price = l.zip(answered_seq).is_some_and(|(l, seq)| l.new_price_since(seq, &e.questions));
@@ -7790,7 +7843,7 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
     let decided = !new_price
         && (owner_answered
             || brief.commit_guard.owner_approved
-            || e.questions.iter().any(|q| q.answered_by.as_deref() == Some("owner") && !universal::money_mentions(&q.text).is_empty()));
+            || e.questions.iter().any(|q| q.answered_by.as_deref() == Some("owner") && !yes_gone(q) && !universal::money_mentions(&q.text).is_empty()));
     let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up);
     store.update(id, |e| e.quote_left = quote_left);
     let declined = store.late_answer(id).filter(|_| late);
@@ -9608,17 +9661,15 @@ fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'stat
             crate::log_text::keep_out(&e.id, &e.private);
         }
         let attempt = e.attempts;
-        if let Some((b, (_, _, p))) = e.brief.as_mut().zip(offer.as_ref()).filter(|_| approved) {
+        let refused = matches!(reply, Some(universal::OwnerReply::Declined | universal::OwnerReply::Refused(_)));
+        if let Some((b, (_, q, p))) = e.brief.as_mut().zip(offer.as_ref()).filter(|_| approved || refused) {
             let g = &mut b.commit_guard;
-            if p.quote_revision == g.quote_revision && p.brief_revision == b.revision {
+            let asked = asked_in(&e.questions, q);
+            if refused {
+                g.say_no(p, asked);
+            } else if p.quote_revision == g.quote_revision && p.brief_revision == b.revision {
                 // In their own words: as on the call ([`CallHooks::proposal_answer`]).
-                if picked {
-                    g.state = universal::CommitState::PossibleCommit;
-                    g.proposal_id = p.proposal_id.clone();
-                    g.revision = b.revision;
-                    g.attempt = attempt;
-                }
-                g.owner_approved = true;
+                g.say_yes(p, asked, picked, attempt);
             }
         }
     });
@@ -13682,6 +13733,31 @@ mod tests {
         exchange(&hooks, "0912345678，對嗎？", "對，沒有錯，謝謝您的確認。");
         assert_eq!(hooks.to_read_back(), None, "once");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The number read back and something else asked in one breath: that is for the owner.
+    #[test]
+    fn e7_what_is_asked_beside_the_number_read_back_is_passed_on() {
+        for (i, (theirs, reply, want)) in [
+            ("0912345678 對嗎？生日呢？", "對，電話沒錯。生日的部分我這邊沒有資料。", "生日呢？"),
+            ("0912345678，那生日呢？", "電話沒有錯。生日的部分我這邊沒有資料。", "生日呢？"),
+            ("The number is 0912345678, right? And her date of birth?", "Yes, that is right. I do not have the other detail here.", "And her date of birth?"),
+            ("0912345678, ¿correcto? ¿Es la primera visita?", "Sí, es correcto. Lo otro no lo tengo aquí ahora mismo.", "¿Es la primera visita?"),
+            ("0912345678, c'est bien ça ? Et la date de naissance ?", "Oui, c'est bien ça. Je n'ai pas l'autre information ici.", "Et la date de naissance ?"),
+            ("0912345678, richtig? Und das Geburtsdatum?", "Ja, das ist richtig. Das andere habe ich gerade nicht hier.", "Und das Geburtsdatum?"),
+            ("0912345678でよろしいですか？生年月日は？", "はい、番号はそのとおりです。もう一つは手元にございません。", "生年月日は？"),
+            ("0912345678 맞나요? 생년월일은요?", "네, 번호는 맞습니다. 다른 내용은 제가 지금 알지 못합니다.", "생년월일은요?"),
+            ("0912345678, верно? А дата рождения?", "Да, всё верно. Другого у меня сейчас нет под рукой.", "А дата рождения?"),
+            ("0912345678 đúng không? Ngày sinh là gì?", "Dạ đúng rồi. Thông tin kia thì tôi chưa có ở đây.", "Ngày sinh là gì?"),
+        ].into_iter().enumerate() {
+            let id = format!("beside-{i}");
+            let (store, hooks, root) = asked_errand(&id, true);
+            store.update(&id, |e| e.brief.as_mut().unwrap().public_facts.callback_number = "0912345678".into());
+            exchange(&hooks, theirs, reply);
+            let got = hooks.to_pass_on().map(|p| p.question).unwrap_or_default();
+            assert!(got.contains(want) && !got.contains("0912345678"), "{theirs}: {got:?}");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     /// An errand for a child whose name was not given: the owner's own name is no

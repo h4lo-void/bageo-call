@@ -24,6 +24,7 @@ use crate::urgency::{fold_compact, fold_spaced};
 
 mod about;
 pub mod at_once;
+mod deed;
 mod shape;
 mod tongues;
 
@@ -855,7 +856,13 @@ pub enum OfferReply {
 pub fn reply_to_offer(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> OfferReply {
     let at = at.unwrap_or_default();
     let text = text.trim();
+    if let Some(yes) = deed::sign(text) {
+        return if yes { OfferReply::Yes } else { OfferReply::No };
+    }
     let said = sentences(text, at, lang);
+    if !said.iter().any(|s| s.asks) && deed::done(text) == Some(false) {
+        return OfferReply::No;
+    }
     if said.iter().any(|s| s.asks) || puts_off(&stated(text)) || about::undecided(text, at, lang) || tongues::asks(text) {
         return OfferReply::Neither;
     }
@@ -869,17 +876,32 @@ pub fn reply_to_offer(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>)
         spaced <= 2 && (letters <= 3 || !p.chars().any(|c| matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x9FFF)))
     };
     let no = |p: &str| known(tongues::is_no, p) || (short(p) && refuses(&[p], at, &[], lang));
-    if no(first) {
+    let deed = deed::done(first);
+    if no(first) || deed == Some(false) {
         return OfferReply::No;
     }
     let but = &WORDS.but;
     let turned = said.iter().flat_map(|s| &s.clauses).any(|c| c.is_but() || but.is_in(&c.spaced, "") || (c.pieces.is_some() && but.glued.iter().any(|b| c.compact.contains(b.as_str()))));
-    let yes = known(tongues::is_yes, first) || agrees(&[*first], at, &[], true, lang);
-    if yes && !turned && !parts[1..].iter().any(|p| no(p)) {
+    let yes = deed == Some(true) || known(tongues::is_yes, first) || agrees(&[*first], at, &[], true, lang);
+    let as_it_is = |p: &str| !but_no_change(p).chars().any(char::is_alphanumeric);
+    if yes && !turned && !parts[1..].iter().any(|p| no(p) && !as_it_is(p)) {
         OfferReply::Yes
     } else {
         OfferReply::Neither
     }
+}
+
+/// `text` in small letters without the words that want nothing changed ("no changes",
+/// 「不用改」): they take no yes back.
+pub fn but_no_change(text: &str) -> String {
+    deed::but_no_change(text)
+}
+
+/// What `text`, the owner's answer to an offer, names in the languages [`tongues`] has: that
+/// it is to be moved, the weekdays (Monday is 0), and the numbers in words. One for each
+/// language it may be in.
+pub fn named_beside_a_yes(text: &str, lang: Option<Lang>) -> Vec<(bool, Vec<u32>, Vec<u32>)> {
+    tongues::named(text, lang).into_iter().map(|n| (n.moves, n.days, n.nums)).collect()
 }
 
 /// The last they said of `at` in `turns` is that they do not want it.

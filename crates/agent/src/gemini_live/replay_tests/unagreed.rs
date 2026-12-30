@@ -191,3 +191,113 @@ async fn replay_bigb_an_answer_nobody_gave_is_looked_at() {
         assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     }
 }
+
+fn offer_of(action: &str) -> Value {
+    json!({"action": action, "currency": "EUR", "total": 35, "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false})
+}
+
+/// The owner says yes to another day, a number or a limit of their own, or has the AI ask
+/// first: the call hears it as something to put to the other side, and the same card does not
+/// go out again.
+#[tokio::test]
+async fn replay_bige_a_yes_to_something_else_is_put_to_them_and_brings_no_second_card() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, words, told) in [
+        ("zh", "好，改星期六", "put just that to the other side"),
+        ("en", "Yes, twenty at most", "put just that to the other side"),
+        ("es", "Sí, el sábado", "put just that to the other side"),
+        ("de", "Ja, aber frag nach Rabatt", "Ask the other side that now"),
+        ("ja", "もう少し安くできるか聞いて", "Ask the other side that now"),
+        ("th", "ได้ค่ะ, วันเสาร์", "put just that to the other side"),
+        ("ru", "Спроси, есть ли скидка", "Ask the other side that now"),
+    ] {
+        reset_refused_flags();
+        let id = "bige-other";
+        let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
+        let mut s = opened();
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, offer_of("Turno"))));
+        s.push(Step::Await("toolResponse", 1));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| store.replay_questions(id).len() == 1 && fake.count(0, "toolResponse") == 1).await, "{lang}: asked");
+        crate::errands::say(&store, id, words, Some("q1")).unwrap();
+        let heard = wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains(words) && t.contains(told))).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let asked = store.replay_questions(id).len();
+        let approved = store.get(id).and_then(|e| e.brief).is_some_and(|b| b.commit_guard.owner_approved);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("bige_other", &fake, &r, force);
+        assert!(heard && !approved, "{lang}: {:?}", client_texts(&fake, 0));
+        assert_eq!(asked, 1, "{lang}: one card");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// A detail, the card once more, and the choice picked on that one: handed over again, the
+/// offer is not said to be without a yes.
+#[tokio::test]
+async fn replay_bige_the_choice_on_the_second_card_replaces_what_they_said_to_the_first() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, detail, pick) in [("zh", "姓名李小紅", 0), ("es", "la gata pesa poco", 0), ("de", "rotes Damenrad", 0), ("ko", "태그 그대로 있어요", 0), ("uk", "купила недавно, чек є", 0), ("vi", "xe Vision nha", 0), ("en", "the red one", 1)] {
+        reset_refused_flags();
+        let id = "bige-second";
+        let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
+        let (go, wait_go) = tokio::sync::oneshot::channel();
+        let mut s = opened();
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, offer_of("Turno"))));
+        s.push(Step::Await("toolResponse", 1));
+        s.push(Step::AwaitSignal(wait_go));
+        s.push(Step::Send(tool_call("cp-2", crate::errands::CHECK_PROPOSAL, offer_of("Turno"))));
+        s.push(Step::Await("toolResponse", 2));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| store.replay_questions(id).len() == 1 && fake.count(0, "toolResponse") == 1).await, "{lang}: asked");
+        crate::errands::say(&store, id, detail, Some("q1")).unwrap();
+        assert!(wait_until(|| store.replay_questions(id).len() == 2).await, "{lang}: once more");
+        let choice = store.get(id).unwrap().questions[1].options[pick].clone();
+        let before = client_texts(&fake, 0).len();
+        crate::errands::say(&store, id, &choice, Some("q2")).unwrap();
+        assert!(wait_until(|| client_texts(&fake, 0).len() > before).await, "{lang}: the choice reaches the call");
+        go.send(()).unwrap();
+        let answered = wait_until(|| fake.count(0, "toolResponse") == 2).await;
+        let answer = tool_answer(&fake, 1);
+        let asked = store.replay_questions(id).len();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("bige_second", &fake, &r, force);
+        assert!(answered && asked == 2, "{lang}: {asked}");
+        assert_eq!(answer["response"]["decision"], if pick == 0 { "query_existing_only" } else { "owner_declined" }, "{lang}: {answer}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// The card that goes out once more is still with the owner when the call ends: their yes a
+/// moment later is to that offer.
+#[tokio::test]
+async fn replay_bige_the_second_card_answered_after_the_call_counts() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, detail, yes) in [("zh", "姓名李小紅", "同意"), ("en", "the red one", "I accept"), ("es", "la gata pesa poco", "Acepto"), ("fr", "elle est petite", "J'accepte"), ("ja", "赤い自転車です", "承諾します"), ("ar", "اللون أحمر", "أوافق"), ("vi", "xe Vision nha", "Đồng ý")] {
+        reset_refused_flags();
+        let id = "bige-late";
+        let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
+        let mut s = opened();
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, offer_of("Turno"))));
+        s.push(Step::Await("toolResponse", 1));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| store.replay_questions(id).len() == 1 && fake.count(0, "toolResponse") == 1).await, "{lang}: asked");
+        crate::errands::say(&store, id, detail, Some("q1")).unwrap();
+        assert!(wait_until(|| store.replay_questions(id).len() == 2).await, "{lang}: once more");
+        let (r, force) = call.hang_up().await;
+        report("bige_late", &fake, &r, force);
+        let said = crate::errands::say(&store, id, yes, Some("q2"));
+        let approved = store.get(id).and_then(|e| e.brief).is_some_and(|b| b.commit_guard.owner_approved);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(said.is_ok() && approved, "{lang}: {said:?}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
