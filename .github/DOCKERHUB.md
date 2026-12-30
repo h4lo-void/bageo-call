@@ -12,7 +12,7 @@
 - **Answers in the caller's language.** Only languages the voice model officially supports. The console has 9 built in. The phone app has 72. [How many, and Cantonese](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 - **32 notification services.** Telegram, LINE, Discord, email, and more. You can add up to 30 channels. Each message goes to every channel that is on.
 - **Passes urgent calls to you.** You choose who can be forwarded to your phone ("Settings" → "How it answers" → "Forward to your phone").
-- **Takes appointments.** A caller who wants a time lands under "To do". You accept or decline, and Bageo texts or calls them back. Off by default: set "Appointments" under "Settings" → "Summary & calendar".
+- **Takes appointments.** A caller who wants a time lands under "To do". You accept or decline, and Bageo texts or calls them back. Off by default: set "Booking calls" under "Settings" → "Summary & calendar".
 - **Your data stays on your disk.** Recordings, transcripts and settings are plain files in this container's volume. Backups can run on a schedule, and can be encrypted. There is no account with us.
 
 ![Live call screen with the transcript](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.7/docs/images/readme/en-live-call.webp)
@@ -142,7 +142,7 @@ Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h
 - **照對方的語言回。** 只用語音模型官方支援的語言。控制台內建 9 種，手機 App 內建 72 種。
 - **32 種通知管道。** 掛斷後送摘要。最多可加 30 個管道。
 - **急事轉給你。** 誰可以轉接由你決定（「設定」→「接聽方式」→「轉接到你的手機」）。
-- **幫你收預約。** 想約時間的來電會進「待處理事項」，由你按「同意」或「不同意」，Bageo 再傳簡訊或回電告訴對方。預設關閉，在「設定」→「摘要與行事曆」的「行程預約」打開。
+- **幫你收預約。** 想約時間的來電會進「待處理事項」，由你按「同意」或「不同意」，Bageo 再傳簡訊或回電告訴對方。預設關閉，在「設定」→「摘要與行事曆」的「來電預約時間」打開。
 - **資料在你的磁碟上。** 沒有帳號。
 
 ![通話中的畫面，有逐字稿。](https://cdn.jsdelivr.net/gh/h4lo-void/bageo-call@v2.7.7/docs/images/readme/zh-TW-live-call.webp)

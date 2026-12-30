@@ -166,7 +166,7 @@ After each call the AI writes a short summary. There is normally nothing else to
 |---|---|
 | Summary service | Uses your Gemini key by default. To use another service, choose Another service, then fill in the API address, the model, and the API key. Any service that speaks the OpenAI format works, for example `https://api.openai.com/v1`. |
 | Suggest calendar events | When a date was agreed on the call (a delivery, an appointment), the summary includes an Add to calendar link. |
-| Appointments | **Off**, **Take a note and ask me** or **AI books from this computer's calendar** (see below). With the note, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app this is *Booking calls*, and the third choice is *Check phone calendar*. |
+| Booking calls | **Off**, **Take a note and ask me** or **AI books from this computer's calendar** (see below). With the note, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app the third choice is *Check phone calendar*. |
 | Text the caller | After you decide, the phone that took the call texts them (mobile numbers only). Off: the AI calls them back instead. |
 | Default reply | **Automatic (by number)**: a text to a mobile, an AI call-back to a landline. You can also choose Always a text, or Always an AI call-back. A number that cannot be called back (abroad, a toll-free number, and the like) and a hidden number are not told. |
 
