@@ -986,7 +986,7 @@ mod tests {
         assert!(en(Scenario::WrongNumber, false).contains("no message") && en(Scenario::WrongNumber, false).contains("number."));
         let zh = |s, assistant| cue_with(s, Lang::ZhTw, false, false, assistant).unwrap();
         assert!(zh(Scenario::Emergency, false).contains("不說要趕過去") && zh(Scenario::Emergency, true).contains("趕快回電"));
-        assert!(zh(Scenario::CasualChat, false).contains("籠統帶過") && zh(Scenario::WorkRequest, true).contains("不說本人會回電"));
+        assert!(zh(Scenario::CasualChat, false).contains("籠統帶過") && zh(Scenario::WorkRequest, true).contains("說會轉達"));
     }
 
     /// "Can you put the delivery off a week?": once a look heard that it is about work,
@@ -1004,7 +1004,7 @@ mod tests {
         assert!(r.take_pending(false, None, false).is_none());
         let mut courier = Router::new(Lang::En, false).as_assistant(true);
         assert_eq!(courier.on_review(Scenario::CasualChat, Verdict::Normal, Confidence::High, false), RouteAction::Queued);
-        assert!(courier.take_pending(false, None, false).unwrap().1.contains("no call back promised"));
+        assert!(courier.take_pending(false, None, false).unwrap().1.contains("say you'll pass it on"));
         assert_eq!(courier.on_local(Scenario::Delivery, false), RouteAction::Queued);
     }
 

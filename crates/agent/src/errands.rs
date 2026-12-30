@@ -4589,7 +4589,7 @@ pub fn offer_first_client_content(as_owner: bool, approved: bool) -> String {
     let what = if approved {
         "they named an amount of money, and an answer to it is heard only after the program has it. The offer the person you call for said yes to stands as it was: you may confirm that one. What they add to it or change (another price, a fee, an extra) is not agreed: call check_proposal with it now and speak once it has answered, or tell them that only what was agreed is wanted. Say a whole new sentence from its first word, never the rest of the one you had begun."
     } else {
-        "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
+        "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
     };
     let what = if as_owner { universal::in_own_voice(what) } else { what.to_string() };
     crate::prompts::client_turn(&format!(

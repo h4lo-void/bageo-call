@@ -4640,14 +4640,14 @@ mod tests {
     #[test]
     fn a_pass_on_is_only_for_what_was_not_answered_and_money_is_still_passed_on() {
         let marks = [
-            (Lang::En, "Say once that you will pass on what is left; promise no call-back."),
-            (Lang::Ja, "相手を待たせず、答えられなかったことだけ一度「お伝えします」と言い、折り返しは約束しません。"),
-            (Lang::Ko, "상대를 기다리게 하지 않고, 답하지 못한 것만 한 번 ‘전달하겠습니다’라고 하고, 다시 전화하겠다고 약속하지 않습니다."),
-            (Lang::Es, "no prometas devolver la llamada"),
-            (Lang::Fr, "ne promets pas de rappel"),
-            (Lang::De, "versprich keinen Rückruf"),
-            (Lang::Pt, "não prometa retorno"),
-            (Lang::ZhTw, "不要說會回電或會聯絡"),
+            (Lang::En, "Pass on what is left, a wish to be called back too: say so once."),
+            (Lang::Ja, "相手を待たせず、答えられなかったことや折り返しの希望は、一度「お伝えします」と言います。"),
+            (Lang::Ko, "상대를 기다리게 하지 않고, 답하지 못한 것과 회신 요청은 한 번 ‘전달하겠습니다’라고 합니다."),
+            (Lang::Es, "di una vez que transmitirás lo que falte, también si piden que les llamen"),
+            (Lang::Fr, "tu transmettras le reste, même un rappel demandé"),
+            (Lang::De, "bei Unbeantwortetem oder einem Rückrufwunsch einmal, dass du es ausrichtest"),
+            (Lang::Pt, "diga uma vez que repassa o resto, até pedidos de retorno"),
+            (Lang::ZhTw, "對方真的留話或要求回電，記下並說會轉告"),
         ];
         for (lang, mark) in marks {
             let text = default_prompt(lang, true, "Alex");
