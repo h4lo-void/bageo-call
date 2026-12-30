@@ -635,7 +635,7 @@ pub fn extract_spoken_contact_in(
         });
     }
     // The raw text: folding turns 。 into a dot, which would join two numbers.
-    if let Some(phone) = extract_phone_hint_in(trimmed, region) {
+    if let Some(phone) = given_number(trimmed, caller_id, region) {
         let spoken = normalize_phone_digits(&phone);
         let caller = normalize_phone_digits(caller_id);
         if spoken.len() >= 8 && !phones_equivalent(&spoken, &caller) {
@@ -826,30 +826,61 @@ pub fn numbers_to_show(text: &str, caller_id: &str, region: Option<&str>) -> Vec
             said.push(number);
         }
     }
+    // What putting a part of one right made of it.
+    if let Some((number, end)) = extract_phone_hint_in(&joined, region) {
+        if let crate::said_number::Given::PutRight(n) = crate::said_number::put_right(&number, &joined[end..]) {
+            if !said.contains(&n) {
+                said.push(n);
+            }
+        }
+    }
     if said.len() < 2 && said.iter().all(|s| is_caller(s)) {
         said.clear();
     }
     said
 }
 
-/// The phone number in `text`: an unbroken run of digits (typed, spoken or
-/// mixed), where typed digits may be grouped by [`is_phone_separator`]. Runs
-/// that are no phone number ([`phone_candidate_score_in`]) are skipped.
-fn extract_phone_hint_in(text: &str, region: Option<&str>) -> Option<String> {
-    let mut best: Option<(String, i32)> = None;
-    for number in phone_runs(text) {
+/// The number they want to be called on, as they left it: one they put right later is
+/// the later one. None: they gave none, took it back and gave no whole one for it, or
+/// corrected it to (nearly) the one they call from.
+fn given_number(text: &str, caller_id: &str, region: Option<&str>) -> Option<String> {
+    use crate::said_number::{put_right, Given, Own};
+    let (number, end) = extract_phone_hint_in(text, region)?;
+    match put_right(&number, &text[end..]) {
+        Given::AsSaid => Some(number),
+        Given::PutRight(n) if phone_candidate_score_in(&n, region).is_some() && !Own::of(caller_id, region).is_some_and(|own| own.is_nearly(&n)) => Some(n),
+        Given::PutRight(_) | Given::TakenBack => None,
+    }
+}
+
+/// The phone number in `text`, and where it ends: an unbroken run of digits
+/// (typed, spoken or mixed), where typed digits may be grouped by
+/// [`is_phone_separator`]. Runs that are no phone number
+/// ([`phone_candidate_score_in`]) are skipped.
+fn extract_phone_hint_in(text: &str, region: Option<&str>) -> Option<(String, usize)> {
+    let mut best: Option<(String, i32, usize)> = None;
+    for (number, start, end) in phone_runs_at(text) {
         if let Some(score) = phone_candidate_score_in(&number, region) {
-            // The later of two alike: what they said after correcting.
-            if best.as_ref().map_or(true, |(_, s)| score >= *s) {
-                best = Some((number, score));
+            // The later of two alike: what they said after correcting. One in a sentence
+            // that begins with "no, …" counts for more than any before it.
+            let sentence = text[..start].rsplit(['\n', '。', '！', '!']).next().unwrap_or_default();
+            let sentence = sentence.rsplit(". ").next().unwrap_or(sentence);
+            if best.as_ref().map_or(true, |(_, s, _)| score >= *s || crate::said_number::begins_correcting(sentence)) {
+                best = Some((number, score, end));
             }
         }
     }
-    best.map(|(n, _)| n)
+    best.map(|(n, _, end)| (n, end))
 }
 
 /// Every run of digits in `text`, with its `+`.
 fn phone_runs(text: &str) -> Vec<String> {
+    phone_runs_at(text).into_iter().map(|(number, _, _)| number).collect()
+}
+
+/// [`phone_runs`], each with where it begins and ends in `text`.
+fn phone_runs_at(text: &str) -> Vec<(String, usize, usize)> {
+    let place: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
     let chars: Vec<char> = text.chars().collect();
     let typed = |i: usize| chars.get(i).and_then(|&c| phone_digit(c)).is_some_and(|(_, t)| t);
     let mut runs = Vec::new();
@@ -861,6 +892,7 @@ fn phone_runs(text: &str) -> Vec<String> {
             continue;
         }
         let mut number = String::new();
+        let start = i;
         if plus {
             number.push('+');
             i += 1;
@@ -882,7 +914,7 @@ fn phone_runs(text: &str) -> Vec<String> {
             }
             break;
         }
-        runs.push(number);
+        runs.push((number, place[start], place[i]));
     }
     runs
 }
@@ -1385,6 +1417,46 @@ mod tests {
     fn spoken_contact_takes_the_corrected_number() {
         let c = extract_spoken_contact_in("202 555 0193\nsorry, 202 555 0194", "+12025550143", Some("us")).unwrap();
         assert_eq!(c.contact, "2025550194");
+    }
+
+    /// Only a part of it was put right: never the number they took back.
+    #[test]
+    fn spoken_contact_is_never_one_they_took_back() {
+        let left = |said: &str, caller: &str, region: &str| extract_spoken_contact_in(said, caller, Some(region)).map(|c| c.contact);
+        // The simulated Czech call: the code put right makes it the caller ID.
+        let cz = "Je to +402.600.000.719. Raději to po mně zopakujte, ať máme jistotu.\nNe, ne, tam je trojka. Správně je +420. Takže už by to mělo být v pořádku. Děkuji, na shledanou.";
+        assert_eq!(left(cz, "+420600000719", "cz"), None);
+        assert_eq!(left(cz, "+420777123456", "cz").as_deref(), Some("+420600000719"));
+        assert_eq!(numbers_to_show(cz, "+420600000719", Some("cz")), ["+402600000719", "+420600000719"]);
+        for (said, caller, region, want) in [
+            ("202 555 0193\nSorry, it is 0194, not 0193.", "+13125550111", "us", Some("2025550194")),
+            ("0912-000-719\n不對，最後是729。", "+886900000111", "tw", Some("0912000729")),
+            ("Es el 600 000 719.\nNo, perdón, termina en 729.", "+34600111222", "es", Some("600000729")),
+            ("Die Nummer ist 0151 00000719.\nNein, am Ende 729.", "+4915111111111", "de", Some("015100000729")),
+            ("090-0000-0719です。\n違います、最後は0729です。", "+819011112222", "jp", Some("09000000729")),
+            ("Номер +79990000719.\nНет, в конце 729.", "+79991112233", "ru", Some("+79990000729")),
+            ("0912-000-719\n不對，是8866。", "+886900000111", "tw", None),
+            ("Mon numéro est le 06 00 00 07 19.\nNon, pardon, c'est 4477.", "+33611111111", "fr", None),
+        ] {
+            assert_eq!(left(said, caller, region).as_deref(), want, "{said}");
+        }
+    }
+
+    /// A mobile and an office number are two numbers, whatever else has digits in it.
+    #[test]
+    fn two_numbers_are_never_made_one() {
+        let left = |said: &str, caller: &str, region: &str| extract_spoken_contact_in(said, caller, Some(region)).map(|c| c.contact);
+        for (said, caller, region, want) in [
+            ("My mobile is 202 555 0193, the office is 415 555 0177.", "+12025550111", "us", "4155550177"),
+            ("手機 0912-000-719，公司 02-2345-0000。", "+886900000111", "tw", "0912000719"),
+            ("Mi móvil es 600 000 719 y el de la oficina 910 000 123.", "+34600111222", "es", "910000123"),
+            ("202 555 0193, extension 123.", "+12025550111", "us", "2025550193"),
+            ("202 555 0193.\nNo, that is all. My order number is 4471.", "+12025550111", "us", "2025550193"),
+            ("090-0000-0719です。\nいいえ、明日の10時30分にお願いします。", "+819011112222", "jp", "09000000719"),
+        ] {
+            assert_eq!(left(said, caller, region).as_deref(), Some(want), "{said}");
+        }
+        assert_eq!(left("0912-000-719\n不對，打公司，02-2345-0000。", "+886900000111", "tw").as_deref(), Some("0223450000"), "they would rather have the other one");
     }
 
     #[test]

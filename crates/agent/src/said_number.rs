@@ -443,9 +443,302 @@ pub fn to_tell(talk: &[(bool, String)], caller_id: &str, region: Option<&str>) -
     }
 }
 
+/// They take back what was said or read out ("no", "sorry", "it should be"), folded
+/// ([`crate::urgency::fold_spaced`]) as whole words.
+const CORRECTS: &[&str] = &[
+    "no", "nope", "not", "wrong", "incorrect", "correction", "actually", "sorry", "i mean", "mistake", "should be", "perdón", "corrijo", "me equivoqué", "en realidad", "mejor dicho", "não", "desculpe", "aliás", "errado", "na verdade", "quase", "non", "pardon", "erreur", "plutôt", "en fait",
+    "nein", "nicht", "falsch", "entschuldigung", "korrektur", "sondern", "scusi", "sbagliato", "anzi", "correggo", "nee", "niet", "fout", "nie", "przepraszam", "pomyłka", "poprawka", "ne", "není", "oprava", "správně", "správne", "špatně", "zle", "omlouvám se", "nem", "bocsánat", "helyesen", "tévedtem",
+    "nu", "scuze", "greșit", "corect este", "нет", "не", "извините", "ошибка", "ошибся", "ошиблась", "неправильно", "правильно", "точнее", "ні", "вибачте", "помилка", "помилився", "помилилась", "грешка", "извинете", "поправка", "pogrešno", "greška", "ispravno", "ispravka", "погрешно", "исправно",
+    "όχι", "λάθος", "συγγνώμη", "σωστό", "hayır", "değil", "yanlış", "düzeltiyorum", "doğrusu", "xeyr", "yox", "səhv", "jo", "gabim", "saktë", "không", "sai", "nhầm", "xin lỗi", "bukan", "salah", "maaf", "tidak", "koreksi", "ralat", "hapana", "samahani", "hindi", "mali", "nej", "nei", "fel", "forkert", "feil", "inte", "ikke", "ei", "väärin", "anteeksi",
+    "لا", "خطأ", "غلط", "عفوا", "آسف", "الصحيح", "تصحيح", "نه", "اشتباه", "ببخشید", "לא", "טעות", "סליחה", "תיקון", "नहीं", "गलत", "माफ", "सही", "না", "ভুল", "দুঃখিত", "সঠিক", "نہیں", "معاف", "არა", "შეცდომა", "ბოდიში", "ոչ", "սխալ", "ներեցեք",
+];
+const CORRECTS_GLUED: &[&str] = &[
+    "不是", "不對", "錯", "更正", "應該是", "抱歉", "唔係", "いいえ", "いや", "違い", "違う", "ちがう", "ちがいます", "訂正", "間違", "正しくは", "じゃなく", "ではなく", "すみません", "아니", "틀렸", "틀려", "잘못", "정정", "죄송", "ไม่ใช่", "ผิด", "ขอโทษ", "แก้ไข", "ບໍ່ແມ່ນ", "မဟုတ်", "មិនមែន", "ខុស",
+];
+/// Right before a number (or, where the language has it so, right after): not that one.
+const NOT_THIS: &[&str] = &["not", "nicht", "pas", "non", "no", "não", "nie", "ne", "не", "nije", "није", "niet", "inte", "ikke", "không phải", "bukan", "değil", "नहीं", "ليس", "مش", "לא"];
+const NOT_THIS_GLUED: &[&str] = &["不是", "唔係", "じゃなく", "ではなく", "아니라", "아니고", "말고", "ไม่ใช่"];
+/// It is the last digits, or the first, that they say again.
+const THE_END: &[&str] = &["end", "ends", "ending", "last", "final", "termina", "terminan", "últimos", "últimas", "finit", "derniers", "ende", "endet", "letzten", "finisce", "ultime", "ultimi", "eindigt", "laatste", "koniec", "końcówka", "ostatnie", "konec", "končí", "poslední", "конец", "конце", "последние", "кінці", "останні", "sonu", "cuối", "akhir", "terakhir", "hulihan", "الآخر", "آخر", "नंबर के आखिर", "आखिरी", "שיגמר", "בסוף"];
+const THE_END_GLUED: &[&str] = &["最後", "後面", "末", "尾", "下三", "終わり", "끝", "뒤", "마지막", "ลงท้าย", "สุดท้าย"];
+const THE_START: &[&str] = &["start", "starts", "starting", "begins", "beginning", "empieza", "comienza", "principio", "começa", "início", "commence", "début", "beginnt", "anfang", "vorne", "inizia", "inizio", "begint", "zaczyna", "początek", "začíná", "začátek", "начинается", "начало", "починається", "başı", "đầu", "awal", "depan", "أوله", "بداية", "शुरू"];
+const THE_START_GLUED: &[&str] = &["開頭", "前面", "最初", "はじめ", "앞", "처음", "ขึ้นต้น"];
+/// A country code said in words: "plus four two zero".
+const PLUS: &[&str] = &["plus", "más", "mas", "mais", "più", "плюс", "συν", "artı", "cộng", "زائد", "بلس", "प्लस", "plusz"];
+const PLUS_GLUED: &[&str] = &["加", "プラス", "플러스", "บวก"];
+
+struct Cues {
+    spaced: Vec<String>,
+    glued: Vec<String>,
+}
+
+impl Cues {
+    fn of(spaced: &[&str], glued: &[&str]) -> Self {
+        Self { spaced: spaced.iter().map(|w| crate::urgency::fold_spaced(w)).collect(), glued: glued.iter().map(|w| crate::urgency::fold_compact(w)).collect() }
+    }
+
+    fn is_in(&self, text: &str) -> bool {
+        let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+        self.spaced.iter().any(|w| spaced.contains(w.as_str())) || self.glued.iter().any(|w| compact.contains(w.as_str()))
+    }
+
+    fn begins(&self, text: &str) -> bool {
+        let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+        self.spaced.iter().any(|w| spaced.starts_with(w.as_str())) || self.glued.iter().any(|w| compact.starts_with(w.as_str()))
+    }
+
+    fn ends(&self, text: &str) -> bool {
+        let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
+        self.spaced.iter().any(|w| spaced.ends_with(w.as_str())) || self.glued.iter().any(|w| compact.ends_with(w.as_str()))
+    }
+}
+
+static CORRECT: LazyLock<Cues> = LazyLock::new(|| Cues::of(CORRECTS, CORRECTS_GLUED));
+static NOT_THAT: LazyLock<Cues> = LazyLock::new(|| Cues::of(NOT_THIS, NOT_THIS_GLUED));
+static AT_END: LazyLock<Cues> = LazyLock::new(|| Cues::of(THE_END, THE_END_GLUED));
+static AT_START: LazyLock<Cues> = LazyLock::new(|| Cues::of(THE_START, THE_START_GLUED));
+static PLUS_SAID: LazyLock<Cues> = LazyLock::new(|| Cues::of(PLUS, PLUS_GLUED));
+
+/// What a caller made, in what they said next, of a number they had given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Given {
+    /// Nothing: it stands.
+    AsSaid,
+    /// They put a part of it right: the whole number now.
+    PutRight(String),
+    /// They took it back, and what they said for it does not make a whole number.
+    TakenBack,
+}
+
+/// Digits they said, fewer than a whole number has, in one sentence.
+struct Part {
+    digits: String,
+    /// With a plus: a country code.
+    code: bool,
+    /// The plus is written, not a word that has other uses.
+    typed: bool,
+    /// "Not that one".
+    denied: bool,
+}
+
+/// `text` begins the way one does who takes back what was said ("No, …", "Sorry, …").
+pub fn begins_correcting(text: &str) -> bool {
+    CORRECT.begins(text)
+}
+
+/// `number` (digits, a plus before them or not), the last whole one the caller gave,
+/// after `next`, their own words from there on: "no, the code is +420", "it ends in 0194,
+/// not 0193". Two numbers they give one after the other are two: only words that take
+/// something back, or a country code by itself, change it.
+pub fn put_right(number: &str, next: &str) -> Given {
+    let mut number = number.to_string();
+    let mut given = Given::AsSaid;
+    let mut before = false;
+    // "Not 0193." waits for what it is instead.
+    let mut denied: Vec<Part> = Vec::new();
+    for sentence in sentences(next) {
+        let here = CORRECT.is_in(&sentence);
+        let mut parts = parts_of(&sentence);
+        if parts.is_empty() {
+            before = here;
+            continue;
+        }
+        parts.splice(0..0, denied.drain(..));
+        let says = here || before;
+        before = here;
+        // Something else with a number in it: "no, at half past ten".
+        let other = crate::preflight::names_clock(&sentence) || crate::preflight::names_date(&sentence);
+        match fitted(&number, &parts, says, &sentence) {
+            Some(Given::PutRight(n)) => {
+                number = n.clone();
+                given = Given::PutRight(n);
+            }
+            Some(Given::TakenBack) if (here || AT_END.is_in(&sentence)) && !other => {
+                given = Given::TakenBack;
+                denied = parts.into_iter().filter(|p| p.denied).collect();
+            }
+            _ => {}
+        }
+    }
+    given
+}
+
+/// `number` with `parts` put in their place. None: they are about something else.
+fn fitted(number: &str, parts: &[Part], says: bool, sentence: &str) -> Option<Given> {
+    let plus = number.starts_with('+');
+    let digits = number.trim_start_matches('+');
+    if let Some(code) = parts.iter().rev().find(|p| p.code && !p.denied).map(|p| p.digits.as_str()) {
+        if !says && (plus || !parts.iter().any(|p| p.typed)) {
+            return None;
+        }
+        if plus && digits.starts_with(code) {
+            return Some(Given::AsSaid);
+        }
+        let known = crate::phone_region::country_of_code(code).is_some();
+        let with = |rest: &str| Some(format!("+{code}{}", rest)).filter(|n| known && crate::phone_region::normalize(n, None).is_some());
+        let put = if plus {
+            // As many digits as they say now; else after the code it was taken for.
+            let was = crate::phone_region::normalize(number, None).and_then(|n| crate::phone_region::calling_code(n.country)).map(str::len);
+            std::iter::once(code.len()).chain(was).find_map(|cut| with(digits.get(cut..)?))
+        } else {
+            with(digits.trim_start_matches('0'))
+        };
+        return match put {
+            Some(n) => Some(Given::PutRight(n)),
+            None => says.then_some(Given::TakenBack),
+        };
+    }
+    if !says {
+        return None;
+    }
+    let sign = if plus { "+" } else { "" };
+    let set = |at: usize, new: &str| Some(Given::PutRight(format!("{sign}{}{new}{}", &digits[..at], &digits[at + new.len()..])));
+    let places = |part: &str| (0..=digits.len().saturating_sub(part.len())).filter(|&i| digits[i..].starts_with(part)).collect::<Vec<_>>();
+    let (there, new): (Vec<&Part>, Vec<&Part>) = parts.iter().filter(|p| !p.code && p.digits.len() < digits.len()).partition(|p| !places(&p.digits).is_empty());
+    // "Not 0194": the number has something else there already.
+    let Some(part) = new.iter().rev().find(|p| !p.denied) else {
+        let whole = parts.iter().any(|p| p.digits.len() >= digits.len());
+        return Some(if whole || there.iter().any(|p| p.denied) { Given::TakenBack } else { Given::AsSaid });
+    };
+    let part = part.digits.as_str();
+    let len = part.len();
+    // "0194, not 0193": in the place of the one that is wrong.
+    if let Some(old) = there.iter().rev().find(|p| p.digits.len() == len) {
+        if let [at] = places(&old.digits)[..] {
+            return set(at, part);
+        }
+    }
+    for (cue, at) in [(&*AT_END, digits.len() - len), (&*AT_START, 0)] {
+        if cue.is_in(sentence) {
+            // Most of it as before: else it is the end of something else.
+            return if apart(&digits[at..at + len], part) <= len.div_ceil(2) { set(at, part) } else { Some(Given::TakenBack) };
+        }
+    }
+    if len < 3 {
+        return Some(Given::AsSaid);
+    }
+    let off: Vec<(usize, usize)> = (0..=digits.len() - len).map(|i| (apart(&digits[i..i + len], part), i)).collect();
+    let least = off.iter().map(|(n, _)| *n).min().unwrap_or(usize::MAX);
+    let near: Vec<usize> = off.iter().filter(|(n, _)| *n == least).map(|(_, i)| *i).collect();
+    match near[..] {
+        [at] if least <= if len < 5 { 1 } else { MAX_OFF } => set(at, part),
+        _ => Some(Given::TakenBack),
+    }
+}
+
+/// The sentences of `text`; the points inside a number end none.
+fn sentences(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    for i in 0..c.len() {
+        let end = matches!(c[i], '。' | '！' | '？' | '؟' | '।' | '۔' | '\n') || (matches!(c[i], '.' | '!' | '?') && c.get(i + 1).is_none_or(|n| n.is_whitespace()));
+        if end || i + 1 == c.len() {
+            out.push(c[from..=i].iter().collect());
+            from = i + 1;
+        }
+    }
+    out
+}
+
+/// The digits said in `sentence`: typed, else in the words of the language that reads
+/// the most.
+fn parts_of(sentence: &str) -> Vec<Part> {
+    // Clause by clause: "0194, not 0193" is two.
+    let clauses: Vec<&str> = sentence.split([',', ';', '，', '；', '、', '،', '؛']).collect();
+    let read = |words: &Words| -> Vec<(usize, String)> {
+        clauses.iter().enumerate().flat_map(|(i, clause)| runs(&fold(clause), words).into_iter().map(move |run| (i, run.concat()))).filter(|(_, d)| d.len() >= 2).collect()
+    };
+    // Typed digits are the number: a word beside them may only sound like one.
+    let typed = read(&Words { unspaced: false, digits: HashMap::new(), longest: 0 });
+    let best = if typed.is_empty() { WORDS.iter().map(read).max_by_key(|parts| parts.iter().map(|(_, d)| d.len()).sum::<usize>()).unwrap_or_default() } else { typed };
+    let folded: Vec<String> = clauses.iter().map(|c| fold(c).into_iter().collect()).collect();
+    best.into_iter()
+        .map(|(i, digits)| {
+            let clause = folded[i].as_str();
+            // Where typed digits of it stand in the clause, for the words beside them.
+            let ascii: String = clause.chars().map(|c| crate::extract::typed_digit(c).unwrap_or(c)).collect();
+            let at = ascii.find(digits.as_str());
+            let (head, tail) = match at {
+                Some(at) => (&ascii[..at], &ascii[at + digits.len()..]),
+                None => (ascii.as_str(), ""),
+            };
+            let typed_plus = head.trim_end().ends_with(['+', '＋']);
+            let code = digits.len() <= 4 && (typed_plus || PLUS_SAID.is_in(if at.is_some() { head } else { clause }));
+            let only_after = ["じゃなく", "ではなく", "아니라", "아니고", "말고", "değil", "नहीं"].iter().any(|w| crate::urgency::fold_compact(tail).starts_with(&crate::urgency::fold_compact(w)));
+            let denied = only_after || (at.is_some() && NOT_THAT.ends(head));
+            Part { digits, code, typed: typed_plus, denied }
+        })
+        .collect()
+}
+
+impl Own {
+    /// `number` is this one, or a slip or two off it.
+    pub fn is_nearly(&self, number: &str) -> bool {
+        let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+        self.near(&digits).is_some_and(|(off, _)| off <= MAX_OFF)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last whole number, and the caller's words after it.
+    #[test]
+    fn a_part_they_put_right_goes_into_the_number_before() {
+        let right = |n: &str| Given::PutRight(n.to_string());
+        for (number, next, want) in [
+            // The simulated Czech call: the code was wrong, the rest was not.
+            ("+402600000719", " Raději to po mně zopakujte.\nNe, ne, tam je trojka. Správně je +420. Takže už by to mělo být v pořádku. Děkuji, na shledanou.", right("+420600000719")),
+            ("+402600000719", "\nNe, správně je plus čtyři dva nula.", right("+420600000719")),
+            ("+48600000123", "\nNein, die Vorwahl ist +49.", right("+49600000123")),
+            ("0600000123", "\nEl prefijo es +34.", right("+34600000123")),
+            ("2025550193", "\nSorry, it's 0194, not 0193.", right("2025550194")),
+            ("2025550193", "\nNo, not 0193. 0194.", right("2025550194")),
+            ("0900000719", "\n不對，最後是729。", right("0900000729")),
+            ("0900000719", "\n不是719，是729", right("0900000729")),
+            ("09000000719", "\n違います。719じゃなくて729です。", right("09000000729")),
+            ("01000000719", "\n아니요, 끝이 729예요.", right("01000000729")),
+            ("0600000719", "\nNon, pardon, ça finit par 729.", right("0600000729")),
+            ("99000000719", "\nНет, в конце 729.", right("99000000729")),
+            ("0500000719", "\nلا، الصحيح 729.", right("0500000729")),
+            ("0800000719", "\nไม่ใช่ครับ ลงท้าย 729", right("0800000729")),
+        ] {
+            assert_eq!(put_right(number, next), want, "{number} {next}");
+        }
+    }
+
+    #[test]
+    fn what_does_not_fit_takes_the_number_back() {
+        for (number, next) in [
+            ("+402600000719", "\nNe, správně je +999."),
+            ("2025550193", "\nNo, it's 4477."),
+            ("0900000719", "\n不對，是8866。"),
+            ("0600000719", "\nNon, c'est 4477."),
+        ] {
+            assert_eq!(put_right(number, next), Given::TakenBack, "{number} {next}");
+        }
+    }
+
+    #[test]
+    fn other_numbers_and_the_same_one_again_change_nothing() {
+        for (number, next) in [
+            ("2025550193", " Extension 123. Thank you."),
+            ("2025550193", "\nNo, that's all. My order number is 4471."),
+            ("2025550193", "\nNo, tomorrow at 10:30."),
+            ("2025550193", "\nYes, 0193."),
+            ("2025550193", "\nNo, it ends in 0193."),
+            ("2025550193", "\nNo, not 0194."),
+            ("+420600000719", "\nNe, správně je +420."),
+            ("0900000719", "\n不用了，謝謝。"),
+            ("0600000719", "\nLe code postal est 75011."),
+            ("0500000719", "\nשלום, 15 דקות."),
+            ("0600000719", "\nÇa fait plus 20 euros."),
+        ] {
+            assert_eq!(put_right(number, next), Given::AsSaid, "{number} {next}");
+        }
+    }
 
     fn told(caller: &str, ai: &str, id: &str, region: &str) -> Option<Tell> {
         to_tell(&[(false, "Hello?".into()), (true, caller.into()), (false, ai.into())], id, Some(region))

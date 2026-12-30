@@ -1926,9 +1926,9 @@ Answer with one JSON object only:\n\
 outcome: done = all that was asked is done and they confirmed it; fallback = the main ask could not be done and the owner's stated backup was followed; partial = some separate parts are done; need_owner = a new decision is needed, evidence is missing, or you are not sure; not_done = they clearly could not or would not; voicemail = only a recording answered.\n\
 commitments: saying it will ask its owner, pass something on or get back to them is none. owner_yes: words that only tell the AI to ask or to try for something agree to nothing.\n\
 What the owner agreed to is only what their answers and instructions above say yes to. What the other side adds to it on their own (an extra, another price) is not agreed, whatever they say they wrote down: list it in added, answer need_owner, and say in the summary what was agreed and what is still open. added is empty when they added nothing.\n\
-Write that they noted down, booked, ordered or keep something only when an Other side line says it is done: \"shall I put it down?\", \"I will put it down then\" and the AI's own words are not that.\n\
+Write that they noted down, booked, ordered or keep something only when an Other side line says it is done: \"shall I put it down?\", \"I will put it down then\" and the AI's own words are not that. When they say it is confirmed or put down though the owner has not agreed, say that they say so and that the owner has not agreed yet.\n\
 Every text for the owner is wholly in {language}: only the name of a person, a shop or a place may stay in the writing it was said in. The line numbers (L1, L2) are for the fields named line; never write one in a text.\n\
-{amount} stands for the last total they said; write any other amount as the number that was said, in braces, like {900} or {45.5}, and list what they said in quotes.\n\
+{amount} stands for the last total they said; write any other amount as the number that was said, in braces, like {900} or {45.5}, and list what they said in quotes. Only money goes in braces: a date, a time, a number of people and a phone number are written as they are, without braces, and where no price was said none is written.\n\
 reason_code: fully_booked = no room, slot or stock; callee_refused = they declined; callee_do_not_call = they asked not to be called again; language_mismatch = no language in common; voicemail_only; owner_unanswered = it waits on the owner's answer; fallback_taken; missing_evidence; leave the money codes to the program.\n\
 Prices are the numbers as they were said (4500 yen is 4500, 45 dollars 50 cents is 45.5), never converted to cents. Leave currency empty when they did not name one; never guess it from the place or the accent.\n\
 Today is {now}.";
@@ -2326,15 +2326,26 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let named: Vec<(i64, String)> = quotes.iter().filter_map(|q| Some((q.said?, q.currency.clone()?))).collect();
     // The owner's own limits are theirs to read, and a number said on the call.
     let known: Vec<(i64, String)> = named.iter().cloned().chain(money.iter().map(|m| (m.max_minor, m.currency.clone().unwrap_or_default()))).collect();
-    let spoken = numbers_in(ctx.dialogue);
+    let mut spoken = numbers_in(ctx.dialogue);
+    // The day, the hour and the people of the errand itself are no price either.
+    let own_words = format!("{}\n{}\n{}", ctx.brief.task, ctx.brief.public_task, ctx.owner_said.join("\n"));
+    let own_prices: Vec<i128> = money_mentions(&own_words).iter().flat_map(|m| numbers_in(m)).collect();
+    spoken.extend(numbers_in(&own_words).into_iter().filter(|n| day_or_count(*n) && !own_prices.contains(n)));
     let price_now = last.and_then(|q| Some((q.said?, q.currency.clone()?)));
     // The last total they said: fees settled or not, else in their own words.
+    // Empty when no one named any.
     let amount_text = Some(money_text.clone())
         .filter(|m| !m.is_empty())
         .or_else(|| price_now.as_ref().map(|(t, c)| format_money(*t, c)))
         .or_else(|| last.and_then(|q| money_mentions(&q.words).pop()))
         .or_else(|| lines.iter().rev().filter(|l| l.starts_with("對方：")).find_map(|l| money_mentions(l).pop()))
-        .unwrap_or_else(|| "—".into());
+        .unwrap_or_default();
+    // A line of a list: its amounts named, no braces left.
+    let listed = |text: String| {
+        let text = name_amounts(&plain_marks(&text, &spoken), &known, &spoken);
+        let text = if amount_text.is_empty() && text.contains("{amount}") { without_unsaid_amounts(&text) } else { text.replace("{amount}", &amount_text) };
+        text.replace(['{', '}'], "")
+    };
     // What the model says came of it, before the program's checks.
     let claimed = settled(&outcome);
     let unconfirmed = claimed && confirmed.is_none();
@@ -2382,7 +2393,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     let kind = str_of(c.get("kind"), 20).to_ascii_lowercase();
                     let kind = if COMMITMENT_KINDS.contains(&kind.as_str()) { kind } else { "other".to_string() };
                     let action = str_of(c.get("action"), ITEM_MAX);
-                    let text = name_amounts(&no_refs(str_of(c.get("text"), ITEM_MAX)), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], "");
+                    let text = listed(no_refs(str_of(c.get("text"), ITEM_MAX)));
                     // What the owner said never to do, by its action or in its words.
                     let forbidden = never.iter().any(|n| same_action(n, &action) || has_words(&quote, n) || has_words(&text, n));
                     let placed = matches!(kind.as_str(), "order" | "booking" | "fee");
@@ -2408,7 +2419,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                 .collect()
         })
         .unwrap_or_default();
-    let written = |text: &str| fix_amount_marks(&name_amounts(text, &known, &spoken), &amount_text);
+    let written = |text: &str| {
+        let text = name_amounts(&plain_marks(text, &spoken), &known, &spoken);
+        if amount_text.is_empty() { without_unsaid_amounts(&text) } else { fix_amount_marks(&text, &amount_text) }
+    };
     let mut unanswered_by_owner: Vec<String> = v
         .get("unanswered")
         .and_then(Value::as_array)
@@ -2455,9 +2469,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|a| evidence(&lines, Some(a), Side::Callee).is_some())
-        .map(|a| name_amounts(&no_refs(str_of(a.get("what"), ITEM_MAX)), &known, &spoken).replace("{amount}", &amount_text).replace(['{', '}'], ""))
-        .filter(|w| !w.is_empty())
+        .filter_map(|a| Some((str_of(a.get("what"), ITEM_MAX), evidence(&lines, Some(a), Side::Callee)?.1)))
+        .filter(|(what, _)| !what.is_empty())
+        // An addition with no amount to name is still one: in their words.
+        .map(|(what, quote)| Some(listed(no_refs(what))).filter(|w| !w.is_empty()).unwrap_or(quote))
         .take(LIST_MAX)
         .collect();
     let placed = claimed || accepted || said_commitments.iter().any(|c| matches!(c.kind.as_str(), "order" | "booking" | "fee"));
@@ -2535,13 +2550,18 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         original_text = if original_text.is_empty() { details.clone() } else { format!("{original_text}\n{details}") };
         details.clear();
     }
+    let had_summary = !summary.trim().is_empty();
     summary = written(&summary);
     details = written(&details);
     if (over || differs) && !money_text.is_empty() && !summary.contains(&money_text) {
         summary = format!("{} ({money_text})", summary.trim_end());
     }
     let task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
-    let price_line = priced_at.map(|_| amount_text.as_str());
+    let price_line = priced_at.map(|_| amount_text.as_str()).filter(|p| !p.is_empty());
+    if had_summary && summary.trim().is_empty() {
+        // All of it hung on an amount nobody named.
+        summary = nothing_agreed_summary(owner_lang, Some((ctx.label)(outcome.as_str()).trim_end_matches([':', '：', ' '])), task, None);
+    }
     if without_yes {
         let what = taken.last().map(|c| c.text.as_str()).filter(|t| !wrong_language(ctx.owner_lang, t));
         summary = taken_without_yes(owner_lang, what.unwrap_or(task), price_line);
@@ -2569,8 +2589,15 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         summary = [summary.as_str(), w.total_not_said].join(if spaced(w) { " " } else { "" });
     }
     // Open or not done, and the owner said yes to nothing: neither line may
-    // tell them it was booked or ordered.
-    if !ai_may_decide() && !agreed && !ctx.brief.only_asks && matches!(outcome.as_str(), "need_owner" | "not_done") {
+    // tell them it was booked or ordered. Where the other side says themselves
+    // that it is, the owner has to know that they hold it, to keep or to cancel.
+    let open = !ai_may_decide() && !agreed && !ctx.brief.only_asks;
+    let held = (open && outcome == "need_owner").then(|| super::they_booked::their_words(&lines)).flatten();
+    if let Some(words) = &held {
+        if !without_yes {
+            summary = held_summary(owner_lang, ctx.owner_lang, &summary, &details, words);
+        }
+    } else if open && matches!(outcome.as_str(), "need_owner" | "not_done") {
         details = without_claims(ctx.owner_lang, &details);
         if !without_yes && says_placed(ctx.owner_lang, &summary) {
             let label = (outcome == "not_done").then(|| (ctx.label)(outcome.as_str()));
@@ -2664,25 +2691,105 @@ fn nothing_agreed_summary(lang: crate::locale::Lang, over: Option<&str>, task: &
     parts.join(gap)
 }
 
+/// `summary`, and that the other side says it is booked (`words`, theirs) while
+/// the owner has agreed to nothing: to keep, or to cancel. In the words of the
+/// model's `details` where these say it, else theirs as they said them.
+fn held_summary(lang: crate::locale::Lang, code: &str, summary: &str, details: &str, words: &str) -> String {
+    let w = owner_words(lang);
+    let (stop, open, close, gap) = if spaced(w) { (".", "“", "”", " ") } else { ("。", "「", "」", "") };
+    let ended = |s: &str| {
+        let s = s.trim();
+        if s.is_empty() || s.ends_with(|c: char| !c.is_alphanumeric() && c != ')' && c != '）') { s.to_string() } else { format!("{s}{stop}") }
+    };
+    let mut parts = vec![ended(summary)];
+    if !says_placed(code, summary) {
+        parts.push(sentences(details).iter().find(|s| says_placed(code, s)).map_or_else(|| format!("{open}{}{close}", one_line(words, ITEM_MAX)), |s| ended(s)));
+    }
+    parts.push(w.not_agreed_yet.to_string());
+    parts.push(w.without_yes.rsplit("{what}").next().unwrap_or_default().trim_start_matches(['.', '。', ' ']).to_string());
+    parts.retain(|p| !p.is_empty());
+    parts.join(gap)
+}
+
+/// The sentences of `text`, each with its mark and what stands before it.
+pub(super) fn sentences(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    for i in 0..c.len() {
+        let end = matches!(c[i], '。' | '！' | '？' | '؟' | '।' | '۔' | '\n') || (matches!(c[i], '.' | '!' | '?') && c.get(i + 1).is_none_or(|n| n.is_whitespace()));
+        if end || i + 1 == c.len() {
+            out.push(c[from..=i].iter().collect());
+            from = i + 1;
+        }
+    }
+    out
+}
+
+/// `text` with each sentence as `keep` leaves it, or without it. The one after a
+/// sentence that went does not begin with the "however" that joined them.
+fn sentences_kept(text: &str, keep: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut gone = false;
+    for sentence in sentences(text) {
+        match keep(&sentence) {
+            None => gone = true,
+            Some(s) if gone && !s.trim().is_empty() => {
+                out.push_str(&without_joint(&s));
+                gone = false;
+            }
+            Some(s) => out.push_str(&s),
+        }
+    }
+    out.trim().to_string()
+}
+
 /// `text` without the sentences that say something was booked or ordered.
 fn without_claims(lang: &str, text: &str) -> String {
     if !says_placed(lang, text) {
         return text.to_string();
     }
-    let c: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut from = 0;
-    for i in 0..c.len() {
-        let end = matches!(c[i], '。' | '！' | '？' | '؟' | '\n') || (matches!(c[i], '.' | '!' | '?') && c.get(i + 1).is_none_or(|n| n.is_whitespace()));
-        if end || i + 1 == c.len() {
-            let sentence: String = c[from..=i].iter().collect();
-            if !says_placed(lang, &sentence) {
-                out.push_str(&sentence);
+    sentences_kept(text, |s| (!says_placed(lang, s)).then(|| s.to_string()))
+}
+
+/// Words that join a sentence to the one before it, the longer first.
+const JOINTS: &[&str] = &[
+    "however", "nevertheless", "nonetheless", "but", "sin embargo", "no obstante", "pero", "cependant", "toutefois", "néanmoins", "pourtant", "mais", "aber", "no entanto", "contudo", "todavia", "entretanto", "porém", "mas",
+    "tuttavia", "però", "однако", "однак", "проте", "але", "но", "jednak", "ale", "avšak", "tuy nhiên", "nhưng", "namun", "tetapi", "tapi", "ancak", "fakat", "ومع ذلك", "ولكن", "لكن", "हालांकि", "लेकिन", "परंतु", "อย่างไรก็ตาม", "แต่",
+    "しかしながら", "しかし", "ただし", "けれども", "하지만", "그러나", "그렇지만", "다만", "但是", "不過", "不过", "然而", "可是", "只是", "但",
+];
+/// The same in German, with the verb right after: another word has to hold the place.
+const JOINTS_VERB_NEXT: &[&str] = &["allerdings", "jedoch", "dennoch", "trotzdem", "doch"];
+const PLACE_HELD: &str = "Dabei";
+
+fn without_joint(sentence: &str) -> String {
+    let body = sentence.trim_start();
+    let lead = &sentence[..sentence.len() - body.len()];
+    // What follows `joint`, a word of its own where words are.
+    let after = |joint: &str| {
+        let n = joint.chars().count();
+        let head: String = body.chars().take(n).flat_map(char::to_lowercase).collect();
+        let rest: String = body.chars().skip(n).collect();
+        let last = joint.chars().next_back()?;
+        (head == joint && (unspaced(last) || rest.starts_with(|c: char| c.is_whitespace() || matches!(c, ',' | '،')))).then_some(rest)
+    };
+    let (rest, held) = match JOINTS.iter().find_map(|j| after(j)) {
+        Some(rest) => (rest, false),
+        None => match JOINTS_VERB_NEXT.iter().find_map(|j| after(j)) {
+            Some(rest) => {
+                let held = !rest.starts_with(',');
+                (rest, held)
             }
-            from = i + 1;
-        }
+            None => return sentence.to_string(),
+        },
+    };
+    if held {
+        return format!("{lead}{PLACE_HELD}{rest}");
     }
-    out.trim().to_string()
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '、' | '،'));
+    let mut c = rest.chars();
+    let first: String = c.next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    format!("{lead}{first}{}", c.as_str())
 }
 
 /// How a language says that something was booked, ordered or noted down, and
@@ -2863,6 +2970,203 @@ fn name_amounts(text: &str, known: &[(i64, String)], spoken: &[i128]) -> String 
     out
 }
 
+/// Where the braces that open at `i` close; None: they do not open there.
+fn mark_close(c: &[char], i: usize) -> Option<usize> {
+    if !matches!(c[i], '{' | '\u{FF5B}') {
+        return None;
+    }
+    (i + 1..c.len()).find(|&j| matches!(c[j], '{' | '}' | '\u{FF5B}' | '\u{FF5D}')).filter(|&j| matches!(c[j], '}' | '\u{FF5D}'))
+}
+
+/// What stands in braces is an amount, or an attempt at one.
+fn marks_amount(inner: &str) -> bool {
+    inner.chars().any(|ch| digit_value(ch).is_some()) || inner.to_lowercase().contains("amount")
+}
+
+/// A number that may be a day, an hour, a few people or a year.
+fn day_or_count(n: i128) -> bool {
+    n % MILLI == 0 && (n <= 31 * MILLI || (1900 * MILLI..=2100 * MILLI).contains(&n))
+}
+
+/// `text` with what the model put in braces though it is no money (`{10:30}`,
+/// `{4 de enero}`, `{2} people`) as it was written, without them. `said`: the
+/// numbers of the call. What is not plainly something else stays an amount.
+fn plain_marks(text: &str, said: &[i128]) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < c.len() {
+        if let Some(j) = mark_close(&c, i) {
+            let inner: String = c[i + 1..j].iter().collect();
+            let before: String = c[i.saturating_sub(16)..i].iter().collect();
+            if is_no_money(&inner, &before, &c[j + 1..]) || (inner.chars().any(char::is_alphabetic) && all_said(&inner, &c[j + 1..], said)) {
+                out.push_str(inner.trim());
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
+/// `s` (what stands in braces, `after` it the text goes on) names a currency.
+fn names_currency(s: &str, after: &[char]) -> bool {
+    // "{10:30} all day": a code is written in capitals.
+    let word: String = after.iter().skip_while(|c| c.is_whitespace()).take_while(|c| c.is_ascii_alphabetic()).collect();
+    let plain_word = iso_currency(&word).is_some() && !word.chars().all(|c| c.is_ascii_uppercase());
+    s.to_lowercase().contains("amount") || names_money(s) || currency_named(s).is_some() || (!plain_word && amount_mark_end(after, 0) > 0)
+}
+
+/// Words with numbers in braces, each of them said on the call, and no money.
+fn all_said(inner: &str, after: &[char], said: &[i128]) -> bool {
+    let numbers = numbers_in(inner);
+    !numbers.is_empty() && !names_currency(inner, after) && numbers.iter().all(|n| said.contains(n))
+}
+
+/// What stands in braces is a day, a time, a number of people or a phone number:
+/// by the way it is written, or by the words in it or right beside it.
+fn is_no_money(inner: &str, before: &str, after: &[char]) -> bool {
+    use crate::preflight::{names_clock, names_date, names_party};
+    let s: String = inner
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '：' => ':',
+            '／' => '/',
+            '－' | '–' => '-',
+            '＋' => '+',
+            _ => narrow_digit(c),
+        })
+        .collect();
+    // The currency may stand before the mark, with no other number between.
+    let lead = before.rsplit(|c: char| digit_value(c).is_some()).next().unwrap_or_default();
+    let letters = s.chars().any(char::is_alphabetic);
+    if names_currency(&s, after) || (!letters && !money_mentions(&format!("{lead}{s}")).is_empty()) {
+        return false;
+    }
+    let digits = s.chars().filter(char::is_ascii_digit).count();
+    let bare = s.trim_start_matches('(');
+    if digits >= 7 && !letters && (bare.starts_with('+') || (bare.starts_with('0') && !bare.contains(['.', ',']))) {
+        return true;
+    }
+    let next: String = after.iter().take(16).collect();
+    let (rest, dated) = without_dates(&s, &next);
+    let numbers = numbers_in(&rest);
+    if !letters {
+        // The word before it and the one after: "January {4}", "{4} de enero", "{2} people".
+        let gap = if next.starts_with(char::is_whitespace) { " " } else { "" };
+        let word = next.trim_start();
+        let word = ["de ", "of "].iter().find_map(|w| word.strip_prefix(w)).unwrap_or(word);
+        let word: String = word.chars().take_while(|c| c.is_alphanumeric()).take(12).collect();
+        let last = lead.split_whitespace().next_back().unwrap_or_default();
+        let whole = !s.contains(['.', ',']);
+        if whole && !word.is_empty() && names_party(&format!("{s}{gap}{word}")) {
+            return true;
+        }
+        let day = whole && ((!word.is_empty() && names_date(&format!("{s}{gap}{word}"))) || (lead.ends_with(' ') && !last.is_empty() && names_date(&format!("{last} {s}"))));
+        return numbers.iter().all(|n| day_or_count(*n)) && (dated || day);
+    }
+    numbers.iter().all(|n| day_or_count(*n)) && (dated || names_clock(&s) || names_date(&s) || names_party(&s))
+}
+
+/// `s` without the days and times written in digits ("2027-01-04", "4/1/2027",
+/// "31.12.", "10:30", "10.30 Uhr", "16h30"), and whether there were any.
+/// `next`: what follows it.
+fn without_dates(s: &str, next: &str) -> (String, bool) {
+    let c: Vec<char> = s.chars().collect();
+    let mut rest = String::new();
+    let mut found = false;
+    let mut i = 0;
+    while i < c.len() {
+        if !c[i].is_ascii_digit() {
+            rest.push(c[i]);
+            i += 1;
+            continue;
+        }
+        // Digits, and single marks between them.
+        let mut j = i;
+        let mut groups: Vec<String> = vec![String::new()];
+        let mut marks: Vec<char> = Vec::new();
+        while j < c.len() {
+            if c[j].is_ascii_digit() {
+                groups.last_mut().expect("never empty").push(c[j]);
+            } else if matches!(c[j], ':' | '-' | '/' | '.' | 'h' | 'H') && c.get(j + 1).is_some_and(char::is_ascii_digit) {
+                marks.push(c[j]);
+                groups.push(String::new());
+            } else {
+                break;
+            }
+            j += 1;
+        }
+        let n: Vec<u32> = groups.iter().map(|g| g.parse().unwrap_or(u32::MAX)).collect();
+        let len: Vec<usize> = groups.iter().map(String::len).collect();
+        let tail: String = c[j..].iter().chain(next.chars().collect::<Vec<_>>().iter()).collect::<String>().trim_start().to_lowercase();
+        let ends_time = crate::core_pack::words::errand_plan::TIME_ENDS.iter().any(|w| {
+            // "am" is also a German word: only an hour of twelve is told so.
+            (n[0] <= 12 || !matches!(*w, "am" | "pm")) && tail.strip_prefix(*w).is_some_and(|t| !w.ends_with(|c: char| c.is_ascii_alphabetic()) || !t.starts_with(char::is_alphanumeric))
+        });
+        let day = |d: u32, m: u32| (1..=31).contains(&d) && (1..=12).contains(&m);
+        let year = |i: usize| len[i] == 4 && (1900..=2100).contains(&n[i]);
+        let clock = |h: usize| n[h] <= 24 && len[h] <= 2 && len[h + 1] == 2 && n[h + 1] < 60;
+        let hit = match marks.as_slice() {
+            [] => n[0] <= 24 && len[0] <= 2 && ends_time,
+            [':'] | ['h' | 'H'] | [':', ':'] => clock(0),
+            ['.'] => clock(0) && ends_time || (day(n[0], n[1]) && c.get(j) == Some(&'.')),
+            ['-'] => year(0) && (1..=12).contains(&n[1]) && len[1] == 2,
+            ['/'] => len[0] <= 2 && len[1] <= 2 && (day(n[0], n[1]) || day(n[1], n[0])),
+            [a, b] if a == b => (year(0) && day(n[2], n[1])) || ((year(2) || len[2] == 2) && len[0] <= 2 && len[1] <= 2 && (day(n[0], n[1]) || day(n[1], n[0]))),
+            // "10:30-11:30"
+            [':', '-', ':'] => clock(0) && clock(2),
+            _ => false,
+        };
+        found |= hit;
+        if hit {
+            rest.push(' ');
+        } else {
+            rest.extend(&c[i..j]);
+        }
+        i = j;
+    }
+    (rest, found)
+}
+
+/// `text` without what hangs on an amount that nobody named: the clause with the
+/// mark, or its whole sentence where that clause begins it.
+fn without_unsaid_amounts(text: &str) -> String {
+    let marked = |s: &str| {
+        let c: Vec<char> = s.chars().collect();
+        (0..c.len()).any(|i| mark_close(&c, i).is_some_and(|j| marks_amount(&c[i + 1..j].iter().collect::<String>())))
+    };
+    if !marked(text) {
+        return text.to_string();
+    }
+    sentences_kept(text, |sentence| {
+        if !marked(sentence) {
+            return Some(sentence.to_string());
+        }
+        let c: Vec<char> = sentence.chars().collect();
+        let mut clauses: Vec<String> = Vec::new();
+        let mut from = 0;
+        for i in 0..c.len() {
+            let ends = matches!(c[i], '，' | '；' | '،' | '؛' | ')' | '）') || (matches!(c[i], ',' | ';') && c.get(i + 1).is_some_and(|n| n.is_whitespace()));
+            let opens = c.get(i + 1).is_some_and(|n| matches!(n, '(' | '（'));
+            if ends || opens || i + 1 == c.len() {
+                clauses.push(c[from..=i].iter().collect());
+                from = i + 1;
+            }
+        }
+        if clauses.first().is_none_or(|first| marked(first)) {
+            return None;
+        }
+        let end: String = sentence.chars().rev().take_while(|c| matches!(c, '。' | '！' | '？' | '؟' | '।' | '۔' | '\n' | '.' | '!' | '?')).collect::<Vec<_>>().into_iter().rev().collect();
+        let left: String = clauses.into_iter().filter(|clause| !marked(clause)).collect();
+        let left = left.trim_end_matches(|c: char| c.is_whitespace() || end.contains(c) || matches!(c, ',' | ';' | '，' | '；' | '،' | '؛'));
+        Some(format!("{left}{end}"))
+    })
+}
+
 /// `text` without an amount mark that names nothing known (`{amount }`, a
 /// number no one said): the last total stands in its place. Braces with no
 /// digit and no `amount` in them are the owner's own words and stay.
@@ -2872,18 +3176,12 @@ fn fix_amount_marks(text: &str, money_text: &str) -> String {
     let mut changed = false;
     let mut i = 0;
     while i < c.len() {
-        if matches!(c[i], '{' | '\u{FF5B}') {
-            let close = (i + 1..c.len()).find(|&j| matches!(c[j], '{' | '}' | '\u{FF5B}' | '\u{FF5D}'))
-                .filter(|&j| matches!(c[j], '}' | '\u{FF5D}'));
-            if let Some(j) = close {
-                let inner: String = c[i + 1..j].iter().collect();
-                let mark = !inner.contains(['{', '\u{FF5B}']) && (inner.chars().any(|ch| digit_value(ch).is_some()) || inner.to_lowercase().contains("amount"));
-                if mark {
-                    out.push_str(money_text);
-                    changed = true;
-                    i = amount_mark_end(&c, j + 1);
-                    continue;
-                }
+        if let Some(j) = mark_close(&c, i) {
+            if marks_amount(&c[i + 1..j].iter().collect::<String>()) {
+                out.push_str(money_text);
+                changed = true;
+                i = amount_mark_end(&c, j + 1);
+                continue;
             }
         }
         out.push(c[i]);
@@ -5636,9 +5934,11 @@ mod tests {
                 assert!(!text.contains("6000") && text.contains("USD 60.00"), "{summary}: {text}");
             }
         }
-        // No quote in the answer: a number they did say as it is, else a dash, never a blank.
+        // No quote in the answer: a number they did say as it is; one they did not goes
+        // with its sentence, and the program's own line stands in.
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "店家報價 {6000} 要你決定", "details": "{USD 60.00} 含稅", "accepted": false}));
-        assert_eq!((r.outcome.summary.as_str(), r.outcome.details.as_str()), ("店家報價 — 要你決定", "60.00 含稅"), "{:?}", r.outcome);
+        assert_eq!(r.outcome.details, "60.00 含稅", "{:?}", r.outcome);
+        assert!(r.outcome.summary.starts_with("<need_owner>：") && !r.outcome.summary.contains(['—', '{']) && !r.outcome.summary.contains("6000"), "{:?}", r.outcome);
         let r = read(&b, SHOP, json!({"outcome": "need_owner", "summary": "店名 {Sunny} 要你決定", "accepted": false}));
         assert_eq!(r.outcome.summary, "店名 {Sunny} 要你決定");
         assert_eq!(fix_amount_marks("報價 {6000} USD 超出預算", "USD 60.00"), "報價 USD 60.00 超出預算");

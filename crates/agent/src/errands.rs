@@ -22,6 +22,7 @@
 //! Errands are kept in `errands.json` in the data folder (the newest 500); the
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
+mod they_booked;
 pub(crate) mod universal;
 
 
@@ -2079,6 +2080,8 @@ struct Live {
     left_while_asking: bool,
     /// The call record says the other side ended the call.
     they_hung_up: bool,
+    /// The AI never got on this call ([`ErrandStore::note_ai_missed`]).
+    ai_missed: bool,
 }
 
 /// Questions kept in [`Live::delivered`], the latest.
@@ -3263,6 +3266,12 @@ impl ErrandStore {
     /// Who ended errand `id`'s call, as its record says ([`crate::ended_by`]).
     pub fn note_ended_by(&self, id: &str, by: Option<&str>) {
         self.live().entry(id.to_string()).or_default().they_hung_up = by == Some(crate::ended_by::REMOTE);
+    }
+
+    /// The AI could not get on errand `id`'s call, which was hung up for that:
+    /// whether anybody had picked up is not known.
+    pub fn note_ai_missed(&self, id: &str, missed: bool) {
+        self.live().entry(id.to_string()).or_default().ai_missed = missed;
     }
 
     fn yes_unheard(&self, id: &str, one_answer: bool) -> bool {
@@ -6669,6 +6678,7 @@ pub async fn after_call(
         let new_price = l.zip(answered_seq).is_some_and(|(l, seq)| l.new_price_since(seq, &e.questions));
         (l.is_some_and(|l| l.vm_silent), l.is_some_and(|l| l.left_while_asking), l.is_some_and(|l| l.they_hung_up), owner_answered, new_price)
     };
+    let ai_missed = store.live().get(id).is_some_and(|l| l.ai_missed);
     store.end_live(id);
     if e.is_final() {
         store.persist().await;
@@ -6703,6 +6713,10 @@ pub async fn after_call(
         Some(EndCause::Queue) => {
             let said = plan::words(locale::notify_lang()).queue_long.to_string();
             (Outcome { outcome: "no_answer".into(), summary: said, ..Default::default() }, "queue_wait", plan::GrabCase::QueueTooLong)
+        }
+        None if !answered && ai_missed => {
+            let said = locale::words(locale::notify_lang()).s_ai_failed.clone();
+            (Outcome { outcome: "failed".into(), summary: said, ..Default::default() }, "failed", plan::GrabCase::NoAnswer)
         }
         None if !answered => (Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].clone(), ..Default::default() }, "no_answer", plan::GrabCase::NoAnswer),
         None => {
@@ -9609,6 +9623,13 @@ mod tests {
         after_call(&cb, &rig.store, "e-none", "rec-1", "", "", false).await;
         let e = rig.store.get("e-none").unwrap();
         assert_eq!((e.status.as_str(), e.call_code.as_str(), e.result.unwrap().outcome.as_str()), (NO_ANSWER, "no_answer", "no_answer"));
+        // They may well have picked up: it was the AI that never got on.
+        rig.on_call("e-no-ai");
+        rig.store.note_ai_missed("e-no-ai", true);
+        after_call(&cb, &rig.store, "e-no-ai", "rec-1", "", "", false).await;
+        let e = rig.store.get("e-no-ai").unwrap();
+        assert_eq!((e.status.as_str(), e.call_code.as_str()), (FAILED, "failed"));
+        assert_eq!(e.result.unwrap().summary, locale::words(locale::notify_lang()).s_ai_failed);
         let menu = rig.on_call("e-menu");
         menu.note_menu(true);
         after_call(&cb, &rig.store, "e-menu", "rec-1", "對方：查帳單請按1，轉接專人請按9", "", true).await;
