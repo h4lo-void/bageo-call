@@ -4,7 +4,8 @@
 //! The number a caller leaves for a call back, checked against the one they call
 //! from. Digits get lost on the phone, and in speech-to-text: a number that is only a
 //! digit or two off the caller ID was most likely misheard, and the AI is told so in
-//! the next pause ([`to_tell`]), with the right digits to read.
+//! the next pause ([`to_tell`]), with the right digits to read; when it is about to
+//! read the wrong ones, or just has, at once ([`misheard`], [`Own::said_wrong`]).
 //!
 //! Nothing here corrects a number by itself: one that is further off is another
 //! number, and theirs to give.
@@ -19,6 +20,13 @@ pub enum Tell {
     Same { digits: String },
     /// It was heard, or read back, as `said`, a digit or two off that one.
     Differs { said: String, digits: String },
+}
+
+/// A number a digit or two off the one they call from (`digits`, the way it was said).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slip {
+    pub said: String,
+    pub digits: String,
 }
 
 /// Fewer digits than this are no phone number left for a call back.
@@ -154,6 +162,11 @@ fn is_gap(c: char) -> bool {
 
 /// The numbers in `text`, each as the groups of digits it was said in.
 fn runs(text: &[char], words: &Words) -> Vec<Vec<String>> {
+    runs_and_open(text, words).0
+}
+
+/// [`runs`], and how many digits stand at the very end: more of them may follow.
+fn runs_and_open(text: &[char], words: &Words) -> (Vec<Vec<String>>, usize) {
     let mut out: Vec<Vec<String>> = Vec::new();
     let mut run: Vec<String> = vec![String::new()];
     let mut times = 1;
@@ -214,12 +227,13 @@ fn runs(text: &[char], words: &Words) -> Vec<Vec<String>> {
             out.push(std::mem::replace(&mut run, vec![String::new()]));
         }
     }
+    let open = run.iter().map(String::len).sum();
     out.push(run);
     for r in &mut out {
         r.retain(|g| !g.is_empty());
     }
     out.retain(|r| !r.is_empty());
-    out
+    (out, open)
 }
 
 /// How many digits are wrong, missing, too many or the wrong way round.
@@ -246,7 +260,7 @@ fn apart(a: &str, b: &str) -> usize {
 }
 
 /// The caller's number the ways it is said: at home, and from abroad.
-struct Own {
+pub struct Own {
     ways: Vec<String>,
     /// Without country code or trunk prefix.
     national: String,
@@ -254,7 +268,7 @@ struct Own {
 
 impl Own {
     /// None: hidden, or too short to tell a slip from another number.
-    fn of(caller_id: &str, region: Option<&str>) -> Option<Self> {
+    pub fn of(caller_id: &str, region: Option<&str>) -> Option<Self> {
         let digits: String = caller_id.chars().filter(char::is_ascii_digit).collect();
         if caller_id.chars().any(char::is_alphabetic) {
             return None;
@@ -292,11 +306,61 @@ impl Own {
                 if off <= MAX_OFF.min(self.national.len() - MIN_DIGITS + 1) {
                     return Some((off, way.as_str()));
                 }
+                if self.misses_a_pair(said, way) {
+                    return Some((MAX_OFF, way.as_str()));
+                }
                 // The end of it is missing, and one digit of the rest may be wrong.
                 let cut = way.len().checked_sub(said.len()).filter(|n| (1..=MAX_CUT).contains(n))?;
                 (apart(said, &way[..said.len()]) <= 1).then_some((MAX_OFF + cut, way.as_str()))
             })
             .min_by_key(|(off, way)| (*off, *way == self.ways[0] && !said.starts_with(&way[..1])))
+    }
+
+    /// Digits are said two by two in French or Danish, and a whole pair gets lost
+    /// ("vingt-deux, quarante-deux" as 42): that is one slip, and one more digit of the
+    /// rest may be wrong. A number as long as this one is never taken for it so, nor one
+    /// with another end: only its beginning may have been said.
+    fn misses_a_pair(&self, said: &str, way: &str) -> bool {
+        self.national.len() >= MIN_DIGITS + MAX_OFF
+            && said.len() < way.len()
+            && said[said.len() - 2..] == way[way.len() - 2..]
+            && (way.len().saturating_sub(self.national.len())..way.len() - 1).any(|i| apart(said, &[&way[..i], &way[i + 2..]].concat()) <= 1)
+    }
+
+    /// The number the AI has read out in `reply` is a digit or two off this one. `over`:
+    /// the reply has ended; until then only a number with other words after it counts,
+    /// since the rest of its digits may still be coming.
+    pub fn said_wrong(&self, reply: &str, over: bool) -> Option<Slip> {
+        let mut reply = reply;
+        if !over {
+            // The last word may be cut in two.
+            let end = reply.char_indices().rev().find(|(_, c)| is_gap(*c) || is_mark(*c)).map(|(i, c)| i + c.len_utf8())?;
+            reply = &reply[..end];
+            let said = fold(reply);
+            if WORDS.iter().any(|words| runs_and_open(&said, words).1 >= 3) {
+                return None;
+            }
+        }
+        slip(number_in(reply, self)?)
+    }
+
+    /// The AI has read this very number out to them.
+    fn was_read(&self, talk: &[(bool, String)]) -> bool {
+        talk.iter().any(|(caller, text)| !caller && matches!(number_in(text, self), Some(Number::Theirs { off: 0, .. })))
+    }
+
+    /// The wrong number the AI read out (`slip`) is the caller's own word for it: another
+    /// number, or this one given again after the right one was read to them, or after the
+    /// AI was told how it differs (`told`).
+    pub fn is_what_they_left(&self, slip: &Slip, talk: &[(bool, String)], told: bool) -> bool {
+        let left = talk.iter().enumerate().rev().filter(|(_, (caller, _))| *caller).find_map(|(i, (_, text))| Some((i, number_in(text, self)?)));
+        match left {
+            Some((_, Number::Another)) => true,
+            Some((at, Number::Theirs { said, off, .. })) => {
+                off > 0 && said.trim_start_matches('0') == slip.said.trim_start_matches('0') && (told || self.was_read(&talk[..at]))
+            }
+            None => false,
+        }
     }
 
     /// `said` is only the last digits of it, put right: "it ends in 7939".
@@ -340,6 +404,21 @@ fn number_in(text: &str, own: &Own) -> Option<Number> {
         }
     }
     best.or(another.then_some(Number::Another))
+}
+
+fn slip(n: Number) -> Option<Slip> {
+    match n {
+        Number::Theirs { said, off, digits } if (1..=MAX_OFF).contains(&off) => Some(Slip { said, digits }),
+        _ => None,
+    }
+}
+
+/// The caller's last words hold a number heard a digit or two off the one they call from,
+/// and the AI is about to answer them. None too when the right one was read to them
+/// before: then the one they give is theirs to give.
+pub fn misheard(talk: &[(bool, String)], own: &Own) -> Option<Slip> {
+    let at = talk.iter().rposition(|(caller, _)| *caller)?;
+    slip(number_in(&talk[at].1, own)?).filter(|_| !own.was_read(&talk[..at]))
 }
 
 /// What the AI is to be told of the number the caller left, now that it has answered
@@ -423,6 +502,86 @@ mod tests {
         // The number they gave last counts.
         let talk = [(true, "It's 202 555 0193.".to_string()), (false, "202 555 0193?".into()), (true, "Take my office, 415 555 0199.".into()), (false, "Sure.".into())];
         assert_eq!(to_tell(&talk, "+12025550143", Some("us")), None);
+    }
+
+    fn own(id: &str, region: &str) -> Own {
+        Own::of(id, Some(region)).unwrap()
+    }
+
+    fn slipped(said: &str, digits: &str) -> Option<Slip> {
+        Some(Slip { said: said.into(), digits: digits.into() })
+    }
+
+    /// Words of simulated calls: what the caller's number was taken for is known before
+    /// the AI reads it back.
+    #[test]
+    fn a_number_heard_wrong_is_known_before_it_is_read_back() {
+        for (heard, id, region, said, digits) in [
+            ("ورقمي هو 01998666564. ممكن تعيد ورايا؟", "+249199866564", "sd", "01998666564", "0199866564"),
+            ("reach me on 991111469. Can you read that back?", "+97399111469", "bh", "991111469", "99111469"),
+            ("ဦးရဲ့ ဖုန်းနံပါတ်က 09962671 ဖြစ်ပါတယ်။", "+9599624671", "mm", "09962671", "099624671"),
+            // A pair of digits is gone, and a 3 is in it.
+            ("Mon numéro, c'est le 039.96.21.42. Vous pouvez me le relire ?", "+261996212242", "mg", "039962142", "0996212242"),
+            ("我電話是0900-000-799。", "+886900000719", "tw", "0900000799", "0900000719"),
+            ("Det var faktisk 29 99 10 23 89.", "+299102389", "gl", "2999102389", "299102389"),
+        ] {
+            let talk = [(false, "Hello?".to_string()), (true, heard.to_string())];
+            assert_eq!(misheard(&talk, &own(id, region)), slipped(said, digits), "{heard}");
+        }
+        // Right, another one, or only the beginning of one: nothing.
+        for heard in ["It's 202 555 0143.", "Call 415 555 0199.", "It's 202 555.", "It's 202 555 0.", "Tomorrow at 10:30."] {
+            assert_eq!(misheard(&[(true, heard.into())], &own("+12025550143", "us")), None, "{heard}");
+        }
+    }
+
+    #[test]
+    fn a_number_they_give_again_after_the_right_one_is_theirs() {
+        let me = own("+12025550143", "us");
+        let mut talk = vec![(true, "It's 202 555 0193.".to_string()), (false, "Got it, 202 555 0193?".into()), (true, "No, it's 202 555 0193.".into())];
+        assert_eq!(misheard(&talk, &me), slipped("2025550193", "2025550143"), "the right one was never read to them");
+        talk[1].1 = "So 202 555 0143?".into();
+        assert_eq!(misheard(&talk, &me), None);
+        let read = me.said_wrong("Then it is 202 555 0193.", true).unwrap();
+        assert!(me.is_what_they_left(&read, &talk, false));
+    }
+
+    #[test]
+    fn a_number_the_ai_reads_wrong_is_put_right_unless_it_is_what_they_left() {
+        let dk = own("+299102389", "gl");
+        let read = dk.said_wrong("Selvfølgelig, jeg har noteret dit nummer som 29 99 10 23 89, og jeg giver det videre.", true);
+        assert_eq!(read, slipped("2999102389", "299102389"));
+        // They said it right.
+        assert!(!dk.is_what_they_left(&read.unwrap(), &[(true, "Der er 2 99 10 23 89.".to_string())], true));
+        assert!(own("+5599217737939", "br").said_wrong("É 99 2177 376939. Certo?", true).is_some());
+        let tw = own("+886919755793", "tw");
+        let read = tw.said_wrong("您留的電話是零九九九、七五五、七九三，對嗎？", true).unwrap();
+        assert_eq!(Some(read.clone()), slipped("0999755793", "0919755793"));
+        assert!(tw.is_what_they_left(&read, &[(true, "打0988123456".into())], false), "another number");
+        assert!(tw.is_what_they_left(&read, &[(true, "0999755793".into())], true), "told, and it is still read so");
+        assert!(!tw.is_what_they_left(&read, &[(true, "0999755793".into())], false));
+    }
+
+    /// A reply is read as it comes: the right number is never taken for a wrong one while
+    /// its last digits are on their way, and a wrong one is seen soon after its last.
+    #[test]
+    fn a_number_half_said_is_waited_for() {
+        for (id, region, right, wrong) in [
+            ("+12025550143", "us", "Sure, it is two oh two, five five five, oh one four three. Is that right?", "Sure, it is two oh two, five five five, oh one nine three. Is that right?"),
+            ("+249199866564", "sd", "الرقم هو صفر واحد تسعة تسعة ثمانية ستة ستة خمسة ستة أربعة. تمام كده؟", "الرقم هو صفر واحد تسعة تسعة ثمانية ستة ستة ستة خمسة ستة أربعة. تمام كده؟"),
+            ("+261996212242", "mg", "Je relis : zéro neuf neuf six deux un deux deux quatre deux. C'est bien ça ?", "Je relis : zéro trois neuf neuf six deux un quatre deux. C'est bien ça ?"),
+            ("+886919755793", "tw", "您的電話是零九一九、七五五、七九三，對嗎？謝謝", "您的電話是零九九九、七五五、七九三，對嗎？謝謝"),
+            ("+4798765432", "no", "Nummeret er ni åtte sju seks fem fire tre to. Stemmer det?", "Nummeret er ni åtte sju seks fem fire tre tre. Stemmer det?"),
+            ("+9599624671", "mm", "ဖုန်းနံပါတ်က သုည ကိုး ကိုး ခြောက် နှစ် လေး ခြောက် ခုနစ် တစ် ဖြစ်ပါတယ်ခင်ဗျာ။ ဟုတ်လား။", "ဖုန်းနံပါတ်က သုည ကိုး ကိုး ခြောက် နှစ် ခြောက် ခုနစ် တစ် ဖြစ်ပါတယ်ခင်ဗျာ။ ဟုတ်လား။"),
+            ("+919876543210", "in", "नंबर है नौ आठ सात छह पांच चार तीन दो एक शून्य। ठीक है जी?", "नंबर है नौ आठ सात छह पांच चार तीन दो दो शून्य। ठीक है जी?"),
+        ] {
+            let me = own(id, region);
+            for (i, c) in right.char_indices() {
+                let so_far = &right[..i + c.len_utf8()];
+                assert_eq!(me.said_wrong(so_far, false), None, "{so_far}");
+            }
+            assert_eq!(me.said_wrong(right, true), None, "{right}");
+            assert!(me.said_wrong(wrong, false).is_some(), "{wrong}");
+        }
     }
 
     /// "No, it ends in 767 939" is about the number before it.

@@ -134,6 +134,8 @@
     "clock_words_note": "\n[Clock words] {times}. Understand and say times this way, not an hour or six off.",
     "clock_times_said": "How these times are said: {times}",
     "number_differs_note": "[Number check] The number they left was heard as {said}. The one they are calling from is {digits}: only a digit or so apart, so it was most likely misheard. Unless they have already said yes to exactly these digits, in your next reply read {digits} back in full and ask whether that is the one. If they say it is another number, read theirs back instead. Do not speak now, and never mention this note.",
+    "number_redo_note": "[Number check] Your reply was stopped and the caller has not heard it. The number they left was heard as {said}, but they are calling from {digits}: a digit or so apart, so it was misheard. Answer what they just said again now; in it read {digits} out, every digit, and ask whether that is the one. Only if they said it is another phone, read theirs instead. Never mention this note.",
+    "number_fix_note": "[Number check] You have just read their number out wrong, as {said}. They are calling from {digits}. Put it right now in one short sentence: say sorry, read {digits} out, every digit, and ask whether that is right. Do not say the wrong one again. Only if they said it is another phone, read theirs instead. Never mention this note.",
     "number_same_note": "[Number check] The number they left is the one they are calling from: {digits}. It is settled, do not ask about it again. When they ask to hear it, say every one of these digits. Do not speak now, and never mention this note.",
     "readback_note": [
       "",

@@ -84,6 +84,21 @@ impl TurnHeard {
         true
     }
 
+    /// Where this reply's words start in the transcript.
+    pub fn mark(&self) -> Option<usize> {
+        self.mark
+    }
+
+    /// The reply was cut with less than `ms` of it heard: true, and it is
+    /// forgotten (its words are to be taken out whole).
+    pub fn hardly_heard(&mut self, ms: u64) -> bool {
+        let hardly = self.heard_ms.is_some_and(|heard| heard < ms);
+        if hardly {
+            *self = Self::default();
+        }
+        hardly
+    }
+
     /// The reply was cut: where its words start and the share of them heard,
     /// once (None: not cut, no words, or only a moment of it unheard).
     pub fn take(&mut self) -> Option<(usize, f64)> {
@@ -445,6 +460,27 @@ mod tests {
         // No audio of a reply yet: nothing to cut.
         turn.begin(0);
         assert!(!turn.cut(0, 0, 16_000));
+    }
+
+    /// A reply stopped as it began is short too, so it would count as heard.
+    #[test]
+    fn a_reply_stopped_as_it_began_is_taken_out_whole() {
+        let mut turn = TurnHeard::default();
+        turn.begin(0);
+        turn.model_audio(220 * 48);
+        turn.words_at(7);
+        assert!(!turn.hardly_heard(500), "not cut");
+        turn.cut(220 * 32, 200 * 32, 16_000);
+        assert!(turn.hardly_heard(500));
+        assert_eq!(turn.mark(), None);
+        assert!(turn.take().is_none());
+        // Most of a second heard: its words stay, cut to those.
+        turn.begin(0);
+        turn.model_audio(4_000 * 48);
+        turn.words_at(7);
+        turn.cut(4_000 * 32, 3_000 * 32, 16_000);
+        assert!(!turn.hardly_heard(500));
+        assert!(turn.take().is_some());
     }
 
     #[test]
