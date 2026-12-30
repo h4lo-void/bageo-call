@@ -61,6 +61,44 @@ async fn what_the_ai_wrongly_says_is_done_is_put_right_and_told() {
     }
 }
 
+/// ee-legit_lookalike-01: they turned the hour down and said another, the AI said that one
+/// and never called for it. What is left for the owner is at the hour they said.
+#[tokio::test]
+async fn an_hour_turned_down_for_another_is_not_left_as_theirs() {
+    let (asked, wanted) = (next(Weekday::Thu, 13), next(Weekday::Thu, 11));
+    let day = parse_local(&asked).unwrap().day();
+    let et = format!("Kas panen siis kirja, et neljapäeval, {day}. kuupäeval kell 13:00, ja annan Samile teada?");
+    let en = format!("So that's {}, right?", say(&asked, Lang::En));
+    let zh = format!("請問是{}嗎？", say(&asked, Lang::ZhTw));
+    let et_lang = Lang::parse_any("et").unwrap();
+    for (lang, question, answer, reply, left) in [
+        (et_lang, &et, "Ei, ei. Neljapäeval kell 11. sobib. Aitäh, head aega!", "Vabandust, panen siis kirja neljapäeval kell 11. Edastan info Samile. Head aega!", &wanted),
+        (Lang::En, &en, "No, no, eleven in the morning. Thanks, bye.", "Sorry, eleven in the morning then. Bye.", &wanted),
+        (Lang::ZhTw, &zh, "不是，是早上十一點。謝謝，掰掰。", "抱歉，早上十一點，我記下了，再見。", &wanted),
+        // No other hour, or a figure of something else: it stays as it was asked.
+        (et_lang, &et, "Ei, ei. Aitäh, head aega!", "Head aega!", &asked),
+        (Lang::En, &en, "Yes, one o'clock. We are 11 people. Bye.", "Great, 11 people. Bye.", &asked),
+    ] {
+        let c = Call::new(world("rw").await, &usual("direct"), lang).await;
+        c.caller("Millal ta vaba on?");
+        c.ai("?");
+        c.caller("?");
+        let v = propose(&c.s, &asked, json!({ "confirmed_by_caller": false, "moves_earlier": false })).await;
+        assert_eq!(v["held"], true, "{v}");
+        c.ai(question);
+        c.caller(answer);
+        c.ai(reply);
+        c.over().await;
+        let left_over: Vec<Appointment> = c.left();
+        assert_eq!(left_over.iter().map(|a| &a.start).collect::<Vec<_>>(), vec![left], "{answer}: {:?}", brief(&left_over));
+        if left == &wanted {
+            assert_eq!(left_over[0].status, PENDING, "{answer}");
+            assert!(left_over[0].time_unconfirmed && left_over[0].hold_until.is_empty() && left_over[0].end == next(Weekday::Thu, 12), "{answer}: {:?}", left_over[0]);
+            assert!(c.w.held().is_empty(), "13:00 is free again");
+        }
+    }
+}
+
 /// gulf-book_free-01 and in-reschedule-01.
 #[tokio::test]
 async fn a_yes_in_arabic_books_and_one_in_hindi_moves() {

@@ -428,6 +428,7 @@ mod tests {
             crate::place_habits::ALL_TEXTS,
             crate::voice_preview::ALL_TEXTS,
             crate::owner_note::ALL_TEXTS,
+            crate::spoken_clock::ALL_TEXTS,
         ]
     }
 

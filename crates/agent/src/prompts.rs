@@ -2627,7 +2627,7 @@ pub fn knowledge_block_for_with(lang: Lang, owner: &str, kb: &str, calendar: boo
     let owner = owner_label(lang, owner);
     pack_with(lang, calendar)
         .knowledge_block
-        .replace("{kb}", &kb)
+        .replace("{kb}", &crate::spoken_clock::with_times_said(&kb, lang))
         .replace("{owner}", &owner)
 }
 
@@ -3075,7 +3075,7 @@ pub fn build_parts_with(ctx: &Ctx, calendar: bool) -> (String, String) {
     let kb_block = if kb.is_empty() {
         String::new()
     } else {
-        p.knowledge_block.replace("{kb}", &kb)
+        p.knowledge_block.replace("{kb}", &crate::spoken_clock::with_times_said(&kb, ctx.lang))
     };
     let stall_about;
     let about_ref = match (stalling, ctx.about) {

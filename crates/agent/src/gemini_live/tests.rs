@@ -5923,7 +5923,7 @@
         // after tomorrow" was counted from the UTC day.
         let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 30).unwrap().and_hms_opt(3, 31, 0).unwrap();
         let date = crate::appointments::date_line(at);
-        assert!(date.contains("2026-12-30 03:31 (Wednesday)") && date.contains("tomorrow = Thu 2026-12-31"), "{date}");
+        assert!(date.contains("2026-12-30 03:31 (Wednesday)") && date.contains("tomorrow = Thu 2026-12-31") && date.contains("the day after tomorrow = Fri 2027-01-01"), "{date}");
         // The prompt: unchanged when off, the appointment part after it when on.
         let now = chrono::Local::now();
         assert_eq!(call_system_prompt("你是我。", None, now, false), "你是我。");

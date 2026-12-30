@@ -1694,6 +1694,45 @@ async fn replay_e11_plain_idle_line_is_cant_communicate() {
     assert!(took + Duration::from_secs(1) >= cap && took < cap + Duration::from_secs(2), "{took:?}");
 }
 
+/// The number they left was heard one digit off the one they call from: in the pause after
+/// the AI's answer it is told so once, as a note that asks for no turn. The same number: that
+/// it is settled. A hidden number, a stalled call: nothing.
+#[tokio::test]
+async fn replay_a_number_heard_wrong_is_told_in_the_next_pause() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (said, ai, id, stalled, told) in [
+        ("My number is 202 555 0193.", "Got it, 202 555 0193?", "+12025550143", false, Some("2 0 2 5 5 5 0 1 4 3")),
+        ("My number is 202 555 0143. Read it back, please.", "I have your number.", "+12025550143", false, Some("every one of these digits")),
+        ("My number is 202 555 0143.", "It is 202 555 0143.", "+12025550143", false, None),
+        ("My number is 202 555 0193.", "Got it.", "", false, None),
+        ("My number is 202 555 0193.", "Got it.", "+12025550143", true, None),
+    ] {
+        reset_refused_flags();
+        let script = || {
+            let mut s = opened();
+            s.push(Step::Await("realtimeInput.activityEnd", 1));
+            s.extend([Step::Send(in_text(said)), Step::Send(model_audio(300)), Step::Send(out_text(ai)), Step::Send(turn_complete())]);
+            s
+        };
+        let fake = Fake::start(vec![script(), script()]).await;
+        let mut cfg = stall_cfg(None, stalled);
+        let number = id.to_string();
+        cfg.caller_context = Some(CallerContextFn(Arc::new(move || crate::stall_review::CallerContext { number: number.clone(), ..Default::default() })));
+        let call = Call::start(Opts { persona: true, stall: Some(cfg), transcript: Some(Arc::default()), ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        call.say(caller_turn(600));
+        tokio::time::sleep(Duration::from_millis(4500)).await;
+        let notes: Vec<String> = client_texts(&fake, 0).into_iter().filter(|t| t.contains("Number check") || t.contains("號碼核對")).collect();
+        let (r, force) = call.hang_up().await;
+        report("number_check", &fake, &r, force);
+        assert_eq!(notes.len(), usize::from(told.is_some()), "{said} {id}: {notes:?}");
+        if told.is_some_and(|t| t.starts_with('2')) {
+            assert!(notes[0].contains(told.unwrap()), "{notes:?}");
+        }
+    }
+}
+
 /// Persona: opened, the caller says something (no goodbye), the AI answers
 /// with its own goodbye; then `then`.
 fn ai_says_bye(then: Vec<Step>) -> Vec<Step> {
