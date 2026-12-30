@@ -9891,6 +9891,59 @@ async fn replay_a_goodbye_while_the_owner_is_asked_keeps_the_line_a_few_seconds(
     assert_eq!(crate::errands::say(&store, id, "Yes", Some(&q.id)), Ok(()), "their answer still counts");
 }
 
+/// They said goodbye while the owner was asked, nobody answered in time, and they went on
+/// after all with something new to ask. The page shows the new question, its answer reaches
+/// the AI, and so does the answer the owner then gives to the old one.
+#[tokio::test]
+async fn replay_a_new_question_errands_ask_after_a_goodbye_that_was_none() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (i, (bye, back, first, second, answer, late, asking, thanks)) in [
+        ("Alright then, thank you, goodbye!", "Wait, one more thing: which floor should we bring it to?", "Two boxes for 55 dollars?", "Which floor?", "The third floor", "Yes, two boxes", "One moment, I am asking her.", "Thank you for waiting, I have it now."),
+        ("Bueno, gracias, adiós.", "Ah, otra cosa: ¿a qué piso lo llevamos?", "¿Dos cajas por 55 dólares?", "¿A qué piso?", "Al tercer piso", "Sí, dos cajas", "Un momento, le estoy preguntando.", "Gracias por esperar, ya lo tengo."),
+        ("では、ありがとうございました、さようなら。", "あ、すみません、何階にお届けしますか？", "二箱で55ドルですか？", "何階ですか？", "三階です", "はい、二箱で", "少々お待ちください、確認しております。", "お待たせしました、確認が取れました。"),
+    ].into_iter().enumerate() {
+        reset_refused_flags();
+        let id = format!("bye-new-{i}");
+        let (root, store) = reach_errand(&id, true);
+        let (closed, wait_closed) = tokio::sync::oneshot::channel();
+        let (told, wait_told) = tokio::sync::oneshot::channel();
+        let mut s = opened_then_ask("ask-1", first);
+        s.extend(short_turn(asking));
+        s.push(Step::Pause(1_500));
+        s.push(Step::Send(in_text(bye)));
+        s.push(Step::AwaitSignal(wait_closed));
+        s.push(Step::Send(in_text(back)));
+        s.push(Step::Send(ask_owner("ask-2", second)));
+        s.push(Step::Await("toolResponse", 2));
+        s.extend(short_turn(asking));
+        s.push(Step::AwaitSignal(wait_told));
+        s.extend(short_turn(thanks));
+        s.push(Step::Pause(30_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, &id));
+        let from = tokio::time::Instant::now();
+        while !store.get(&id).unwrap().questions.first().is_some_and(|q| q.answered_by.is_some()) && from.elapsed() < Duration::from_secs(25) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = closed.send(());
+        let asked = wait_until(|| store.get(&id).unwrap().questions.len() == 2).await;
+        let shown = store.live_view(&id, 0).unwrap()["question"].clone();
+        let open = crate::errands::open_question_id(&store, &id);
+        let said = crate::errands::say(&store, &id, answer, open.as_deref());
+        let heard = |words: &str| client_texts(&fake, 0).iter().any(|t| t.contains(words));
+        let new = wait_until(|| heard(answer)).await;
+        let _ = told.send(());
+        let then = crate::errands::say(&store, &id, late, Some("q1"));
+        let old = wait_until(|| heard(late)).await;
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(&id, &fake, &r, force);
+        assert!(asked, "{second}");
+        assert_eq!((shown["id"].as_str(), open.as_deref()), (Some("q2"), Some("q2")), "{shown}");
+        assert_eq!((said, then), (Ok(()), Ok(())), "{second}");
+        assert!(new && old, "the AI heard the new answer: {new}, the old one: {old}: {:#?}", client_texts(&fake, 0));
+    }
+}
 /// The shop names its price and says goodbye; the model hands the offer over, and
 /// the owner does not answer. Nobody waits 40 s: the call hears within seconds
 /// that there is no answer, says so and closes.

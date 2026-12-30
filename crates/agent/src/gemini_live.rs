@@ -8196,6 +8196,9 @@ pub async fn run_session(
     // one at a time, in order.
     let mut errand_says = errand.as_ref().and_then(|e| e.take_says());
     let mut errand_says_waiting: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    // The owner's answer to a question they were still asked when the other side sounded as
+    // if they were leaving, on its way to the AI.
+    let mut errand_late_answer: Option<String> = None;
     // What the owner tells the AI from the phone (live_feed) waits there for a
     // pause (owner_note::may_send, checked on each pass of the loop); an errand
     // is woken by it here.
@@ -10477,6 +10480,28 @@ pub async fn run_session(
                 errand_says_waiting.clear();
             }
             owner_notes_drop(serial);
+        } else if let Some(note) = errand.as_ref().filter(|_| crate::owner_note::errand_may_send(owner_pause) && owner_note_due).and_then(|e| {
+            errand_late_answer = errand_late_answer.take().or_else(|| e.take_late_answer());
+            errand_late_answer.clone()
+        }) {
+            match send_text_before_deadline(&mut sink, note, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini errand late answer send").await {
+                Ok(()) => {
+                    errand_late_answer = None;
+                    owner_note_retry_at = None;
+                    // As any answer of the owner's: what they decided is said next.
+                    offer_hold.owner_decided();
+                    ask_answer_in = Some(tokio::time::Instant::now());
+                    model_turn_pending = true;
+                    reply_clock.disarm();
+                    repeat_guard.clear();
+                    last_activity_at = tokio::time::Instant::now();
+                    info!("Gemini Live errand answer to an earlier question sent as a note serial={serial}");
+                }
+                Err(e) => {
+                    owner_note_retry_at = Some(tokio::time::Instant::now() + OWNER_NOTE_RETRY_WAIT);
+                    warn!("Gemini Live errand late answer send failed serial={serial} — tried again: {e:#}");
+                }
+            }
         } else if errand.is_some() && crate::owner_note::errand_may_send(owner_pause) && owner_note_due {
             // The web console's first (their order is the owner's), then the phone's.
             let next = match errand_says_waiting.front() {

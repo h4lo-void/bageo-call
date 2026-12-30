@@ -11,6 +11,10 @@ use serde_json::{json, Value};
 use super::universal;
 use crate::appointments::said_day;
 
+mod steps;
+
+use steps::steps;
+
 /// Where and when a call was, for the check of the days and prices named on it.
 #[derive(Debug, Clone, Default)]
 pub struct CallPlace {
@@ -55,8 +59,11 @@ impl CallPlace {
             [n] => (vec![n], theirs.iter().filter(|t| !firm(t)).chain(ours).collect()),
             _ => (theirs.iter().chain(ours).flat_map(|t| said_day::counted(t)).collect(), theirs.iter().chain(ours).collect()),
         };
-        // A day they do name is meant as it stands.
-        let named: Vec<NaiveDate> = but.iter().flat_map(|t| said_day::days_of(t, today)).collect();
+        // A day they do name is meant as it stands, and so is one counted on from it: "tomorrow
+        // is full, the next day works".
+        let mut named: Vec<NaiveDate> = but.iter().flat_map(|t| said_day::days_of(t, today)).collect();
+        let all: Vec<&str> = theirs.iter().chain(ours).copied().collect();
+        named.extend(counted_on(&all, today));
         let mut out: Vec<(NaiveDate, NaiveDate)> = counts.into_iter().flat_map(moved).filter(|(wrong, _)| !named.contains(wrong)).collect();
         out.dedup();
         out
@@ -81,13 +88,22 @@ impl CallPlace {
         if !self.sure {
             return if past { DayRead::Unsaid } else { DayRead::At(at) };
         }
-        let named: Vec<NaiveDate> = lines.iter().flat_map(|l| said_day::days_of(l, today)).collect();
-        let said = |d: NaiveDate| named.iter().any(|n| *n == d || *n + Duration::days(7) == d);
+        let named = named_in(lines, today);
+        let next_week = || lines.iter().any(|l| steps(l).next_week) && (1..=14).contains(&(day - today).num_days());
+        let said = |d: NaiveDate| named.iter().any(|n| *n == d || *n + Duration::days(7) == d) || next_week();
         if said(day) {
             return DayRead::At(day.and_time(at.time()));
         }
         if let [one] = said_day::days_of(on, today)[..] {
-            return DayRead::At(one.and_time(at.time()));
+            // Put right only where counting from another day explains it, or the date has
+            // nothing to do with the call: a year that is over, or months away.
+            if past || self.counted_elsewhere(day, one) || (one - day).num_days().abs() > 60 {
+                return DayRead::At(one.and_time(at.time()));
+            }
+            // The day beside it may well be "the day after", in words not known here.
+            if (one - day).num_days().abs() <= 2 {
+                return DayRead::At(day.and_time(at.time()));
+            }
         }
         // A date in a language whose months are not known here still has its number.
         let number = |l: &&str| universal::numbers_in(l).contains(&(i128::from(day.day()) * universal::MILLI));
@@ -97,15 +113,29 @@ impl CallPlace {
         DayRead::Unsaid
     }
 
-    /// `day` is not the one the errand asks for, and the owner named it on the call
-    /// neither. Only where the errand counts one day ("the day after tomorrow"), from the
-    /// owner's today or from theirs.
+    /// The model wrote `day` for `right` because it counted from another day than theirs.
+    fn counted_elsewhere(&self, day: NaiveDate, right: NaiveDate) -> bool {
+        self.today().is_some_and(|today| self.bases.iter().any(|b| *b != today && right - day == today - *b))
+    }
+
+    /// `day` is not the one the errand asks for, and the owner neither named it on the call
+    /// nor said yes to it (`owner_said`: their words, and the cards they said yes to). Only
+    /// where the errand counts one day ("the day after tomorrow"), from the owner's today or
+    /// from theirs. A weekday or a date in it is one they ask for: "I am away tomorrow, book
+    /// it for Saturday".
     pub fn not_the_day_asked(&self, task: &str, owner_said: &[String], day: NaiveDate) -> bool {
         let Some(today) = self.today() else { return false };
         let [n] = said_day::counted(task)[..] else { return false };
         let from: Vec<NaiveDate> = self.asked_on.into_iter().chain([today]).collect();
         let named = |t: &String| from.iter().chain(&self.bases).any(|d| said_day::days_of(t, *d).contains(&day));
-        self.asked_on.is_some() && !from.iter().any(|d| *d + Duration::days(n) == day) && !owner_said.iter().any(named)
+        let dated = from.iter().flat_map(|d| said_day::dated(task, *d)).any(|d| d == day || d + Duration::days(7) == day);
+        self.asked_on.is_some() && !dated && !from.iter().any(|d| *d + Duration::days(n) == day) && !owner_said.iter().any(named)
+    }
+
+    /// `text` of the owner's names the day of `at`.
+    pub fn names_time(&self, text: &str, at: NaiveDateTime) -> bool {
+        let from = self.asked_on.into_iter().chain(self.today()).chain(self.bases.iter().copied());
+        from.into_iter().any(|d| said_day::days_of(text, d).contains(&at.date()))
     }
 
     /// The offer `args` of the call's tool with the day and the money as they were said.
@@ -135,12 +165,10 @@ impl CallPlace {
             return *right;
         }
         let Some(today) = self.today() else { return day };
-        let mut named: Vec<NaiveDate> = theirs.iter().chain(ours).flat_map(|t| said_day::days_of(t, today)).collect();
-        named.sort_unstable();
-        named.dedup();
-        match named[..] {
-            // One day was named, and this is the one beside it.
-            [one] if (one - day).num_days().abs() <= 2 => one,
+        let all: Vec<&str> = theirs.iter().chain(ours).copied().collect();
+        match named_in(&all, today)[..] {
+            // One day was named, and the model counted it from another day than theirs.
+            [one] if self.counted_elsewhere(day, one) => one,
             _ => day,
         }
     }
@@ -159,6 +187,26 @@ impl CallPlace {
             days.join(", ")
         )
     }
+}
+
+/// The days `lines` count on from another one that is named in them, or from today.
+fn counted_on(lines: &[&str], today: NaiveDate) -> Vec<NaiveDate> {
+    let on: Vec<i64> = lines.iter().flat_map(|l| steps(l).days).collect();
+    if on.is_empty() {
+        return Vec::new();
+    }
+    let from: Vec<NaiveDate> = lines.iter().flat_map(|l| said_day::days_of(l, today)).collect();
+    // "In two days" may be from today also where a day was named; "the day after" is not.
+    on.iter().flat_map(|n| from.iter().copied().chain((from.is_empty() || *n > 1).then_some(today)).map(|d| d + Duration::days(*n))).collect()
+}
+
+/// Every day named in `lines`, each once, `today` being the date.
+fn named_in(lines: &[&str], today: NaiveDate) -> Vec<NaiveDate> {
+    let mut out: Vec<NaiveDate> = lines.iter().flat_map(|l| said_day::days_of(l, today)).collect();
+    out.extend(counted_on(lines, today));
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// The weekdays as the owner reads them, Monday first.
@@ -180,14 +228,93 @@ const WEEKDAYS: &[[&str; 7]] = &[
     ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"],
 ];
 
+/// `text` with `new` for `old` wherever `is_it` says so of what stands before and after it.
+fn put(text: &str, old: &str, new: &str, is_it: impl Fn(&str, &str) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, _) in text.match_indices(old) {
+        let end = at + old.len();
+        if is_it(&text[..at], &text[end..]) {
+            out.push_str(&text[from..at]);
+            out.push_str(new);
+            from = end;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// `text` with the year `is` for `was`; a price in braces and a longer number stay.
+pub fn right_year(text: &str, was: &str, is: &str) -> String {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_numeric() || matches!(c, '{' | '}'));
+    put(text, was, is, |before, after| !part(before.chars().next_back()) && !part(after.chars().next()))
+}
+
+/// Before a weekday: each of them, and no day of the call ("every Friday they close early").
+const EVERY: &[&str] = &[
+    "every", "each", "cada", "los", "chaque", "tous les", "jeden", "jede", "jedem", "immer", "toda", "todo", "todas as", "todos os", "setiap", "tiap", "mỗi", "كل", "black", "good",
+];
+const EVERY_GLUED: &[&str] = &["每", "毎", "毎週", "毎週の", "매주", "ทุก", "ทุกๆ"];
+/// Before "thứ hai" it is the second of them, and not Monday.
+const ORDINAL_VI: &[&str] = &[
+    "lần", "tầng", "người", "cái", "chiếc", "căn", "số", "phần", "món", "ly", "lượt", "bước", "đợt", "tuần", "mũi", "buổi", "phòng", "con", "hạng", "loại", "ca", "điều", "việc", "hộp", "suất", "khách", "chuyến", "tháng", "năm", "lớp", "bài", "bên", "cửa", "đơn", "câu", "ngày", "giờ", "dãy", "hàng", "tòa", "đường", "ngõ",
+];
+
+/// The name of a weekday that stands between `before` and `after` is a day: 週一 in 每週一次
+/// is none, nor "thứ hai" in "lần thứ hai", "Minggu" in "Minggu depan" (next week).
+fn is_weekday(name: &str, before: &str, after: &str) -> bool {
+    let (prev, next) = (before.chars().next_back(), after.chars().next());
+    if EVERY_GLUED.iter().any(|w| before.trim_end().ends_with(w)) {
+        return false;
+    }
+    if name.starts_with(['週', '周', '星', '禮']) {
+        // 兩個星期一次, and not 這個星期一.
+        let counted = before.trim_end_matches(['個', '个']).ends_with(['一', '兩', '两', '二', '三', '四', '五', '六', '幾', '几', '數', '数', '半', '整', '單', '单', '雙', '双']);
+        let times = (after.starts_with('次') && !after.starts_with("次日"))
+            || after.starts_with(['趟', '遍'])
+            || (after.starts_with('天') && !after.starts_with("天氣") && !after.starts_with("天气"))
+            || (after.starts_with('回') && !after.chars().nth(1).is_some_and(|c| "診诊覆复電电來来家去店報报程國国".contains(c)));
+        return !counted && !times;
+    }
+    // Written without spaces, or with what belongs to it against the word.
+    if name.chars().any(|c| matches!(c as u32, 0x0E00..=0x0E7F | 0x3040..=0x30FF | 0x3400..=0x9FFF | 0xAC00..=0xD7A3)) {
+        return !after.starts_with("大工");
+    }
+    let words = |s: &str| s.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect::<Vec<_>>();
+    let (left, right) = (words(before), words(after));
+    let last = left.last().map(String::as_str).unwrap_or_default();
+    let last_two = left[left.len().saturating_sub(2)..].join(" ");
+    let beside = before.chars().next_back().is_some_and(char::is_whitespace);
+    if beside && EVERY.iter().any(|w| *w == last || *w == last_two) {
+        return false;
+    }
+    if name.starts_with('ا') {
+        let two = name == "الاثنين" && (["كلا", "نحن", "أنتما", "هما", "بين", "هذين"].contains(&last) || right.first().is_some_and(|w| ["معا", "معًا", "معاً"].contains(&w.as_str())));
+        return !two && !next.is_some_and(char::is_alphabetic);
+    }
+    if prev.is_some_and(char::is_alphabetic) {
+        return false;
+    }
+    match name {
+        "Minggu" if last != "hari" && right.first().is_some_and(|w| ["depan", "ini", "lalu", "kemarin", "pertama", "kedua", "ketiga", "berikutnya", "hadapan"].contains(&w.as_str())) => return false,
+        _ if name.starts_with("thứ") && ORDINAL_VI.contains(&last) => return false,
+        _ => {}
+    }
+    // "Montagabend" is Monday's; "montags" and "lundis" are all of them.
+    let german = name.ends_with("tag") || name == "Mittwoch";
+    !next.is_some_and(char::is_alphabetic) || (german && ["abend", "morgen", "früh", "nachmittag", "vormittag", "mittag", "nacht"].iter().any(|w| after.starts_with(w)))
+}
+
 /// `text` with the days of `shifts` as they were meant, by date or by weekday.
 pub fn right_days(text: &str, shifts: &[(NaiveDate, NaiveDate)]) -> String {
     for (wrong, right) in shifts {
-        let mut out = text.replace(&wrong.to_string(), &right.to_string());
+        let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
+        let mut out = put(text, &wrong.to_string(), &right.to_string(), |before, after| !digit(before.chars().next_back()) && !digit(after.chars().next()));
         let (w, r) = (wrong.weekday().num_days_from_monday() as usize, right.weekday().num_days_from_monday() as usize);
         for names in WEEKDAYS {
-            if !out.contains(names[r]) {
-                out = out.replace(names[w], names[r]);
+            let day = |name: &'static str| move |before: &str, after: &str| is_weekday(name, before, after);
+            if !out.match_indices(names[r]).any(|(at, name)| day(names[r])(&out[..at], &out[at + name.len()..])) {
+                out = put(&out, names[w], names[r], day(names[w]));
             }
         }
         // Each is one step on: what is right now is not to be moved again.

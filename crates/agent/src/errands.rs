@@ -2200,10 +2200,13 @@ struct Live {
     ai_missed: bool,
     /// The offer the last question was about, by that question's id.
     offer: Option<(String, universal::OwnerQuestion, universal::Proposal)>,
-    /// A question that was with the owner when the other side left.
-    late: Option<LateAsk>,
-    /// The owner's answer to it, and whether it was a no.
-    late_answer: Option<bool>,
+    /// The questions that were with the owner when the other side left, or sounded as
+    /// if they were leaving; the latest last.
+    late: Vec<LateAsk>,
+    /// The owner's answer to one of them, and whether it was a no.
+    late_answer: Option<LateNo>,
+    /// Such answers that came while the call goes on after all: the AI has yet to hear them.
+    late_told: VecDeque<LateTold>,
     /// That answer came after the result was written: it is read again.
     late_due: bool,
     /// The call as the result read it, kept while [`Live::late`] is open.
@@ -2221,6 +2224,36 @@ struct LateAsk {
     asked_at: String,
     /// [`Pending::seq`].
     seq: u64,
+    /// The offer it is about ([`Live::offer`]).
+    offer: Option<(universal::OwnerQuestion, universal::Proposal)>,
+}
+
+impl LateAsk {
+    /// An answer to this one answers `other`: the same offer, or the same words again.
+    fn answers(&self, other: &LateAsk) -> bool {
+        let words = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        match (&self.offer, &other.offer) {
+            (Some((_, a)), Some((_, b))) => a.same_offer(b),
+            (None, None) => words(&self.text) == words(&other.text) && self.options == other.options,
+            _ => false,
+        }
+    }
+
+    /// With `newer` answered or left to the owner this one asks nothing more.
+    fn done_with(&self, newer: &LateAsk) -> bool {
+        let again = || self.offer.is_none() && newer.offer.is_none() && same_question(&self.text, &newer.text) && universal::numbers_in(&self.text) == universal::numbers_in(&newer.text);
+        self.answers(newer) || again()
+    }
+}
+
+/// Whether the owner's late answer was a no, and its line in the captions: which one it is.
+type LateNo = (bool, u64);
+
+/// See [`Live::late_told`].
+struct LateTold {
+    asked: LateAsk,
+    /// The owner's words as they typed them.
+    text: String,
 }
 
 /// See [`Live::over`].
@@ -2232,9 +2265,9 @@ struct CallOver {
 }
 
 impl Pending {
-    /// What stays of it for an answer after the call; none when it never got to the owner.
-    fn left(&self, delivered: &[String]) -> Option<LateAsk> {
-        (self.delivered || delivered.contains(&self.id)).then(|| LateAsk {
+    /// As it is kept once nobody waits for it on the call. `offer`: [`Live::offer`].
+    fn as_late(&self, offer: &Option<(String, universal::OwnerQuestion, universal::Proposal)>) -> LateAsk {
+        LateAsk {
             id: self.id.clone(),
             text: self.text.clone(),
             options: self.options.clone(),
@@ -2242,7 +2275,8 @@ impl Pending {
             untranslated: self.untranslated,
             asked_at: self.asked_at.clone(),
             seq: self.seq,
-        })
+            offer: offer.as_ref().filter(|(qid, _, _)| *qid == self.id).map(|(_, q, p)| (q.clone(), p.clone())),
+        }
     }
 }
 
@@ -2254,6 +2288,31 @@ fn ends_sentence(s: &str) -> bool {
 }
 
 impl Live {
+    /// The question the call waits for now.
+    fn asking(&self) -> Option<&Pending> {
+        self.pending.as_ref().filter(|p| p.answer.is_some())
+    }
+
+    /// The question waiting is waited for no longer. One that got to the owner stays
+    /// theirs to answer ([`say`]), in place of older ones that asked the same: those,
+    /// by their ids.
+    fn leave_open(&mut self) -> (Option<LateAsk>, Vec<String>) {
+        let left = self.pending.as_ref().filter(|p| p.delivered || self.delivered.contains(&p.id)).map(|p| p.as_late(&self.offer));
+        let Some(left) = left else { return (None, Vec::new()) };
+        let over = self.drop_late(|old| old.id != left.id && old.done_with(&left));
+        self.late.retain(|old| old.id != left.id);
+        self.late.push(left.clone());
+        self.left_while_asking = true;
+        (Some(left), over)
+    }
+
+    /// The older questions that `over` says are asked no more, by their ids.
+    fn drop_late(&mut self, over: impl Fn(&LateAsk) -> bool) -> Vec<String> {
+        let (gone, kept): (Vec<LateAsk>, Vec<LateAsk>) = std::mem::take(&mut self.late).into_iter().partition(over);
+        self.late = kept;
+        gone.into_iter().map(|q| q.id).collect()
+    }
+
     fn push(&mut self, who: &'static str, text: &str, at: String) {
         let text = text.trim();
         if text.is_empty() {
@@ -3407,13 +3466,17 @@ impl ErrandStore {
             }
         }
         let lines: Vec<&LiveLine> = l.lines.iter().filter(|x| x.seq > after).collect();
-        // One the other side left on has no end: it waits for the owner.
-        let late = l.late.as_ref().map(|p| {
-            json!({"id": p.id, "text": p.text, "options": p.options, "original": p.original, "untranslated": p.untranslated, "asked_at": p.asked_at, "expires_at": ""})
-        });
-        let question = late.or_else(|| l.pending.as_ref().map(|p| {
+        // The one the call waits for now comes first. One the other side left on has no
+        // end: it waits for the owner.
+        let asked = |p: &Pending| {
             json!({"id": p.id, "text": p.text, "options": p.options, "original": p.original, "untranslated": p.untranslated, "asked_at": p.asked_at, "expires_at": p.expires_at})
-        }));
+        };
+        let late = || {
+            l.late.last().map(|p| {
+                json!({"id": p.id, "text": p.text, "options": p.options, "original": p.original, "untranslated": p.untranslated, "asked_at": p.asked_at, "expires_at": ""})
+            })
+        };
+        let question = l.asking().map(asked).or_else(late).or_else(|| l.pending.as_ref().map(asked));
         Some(json!({"status": e.status, "lines": lines, "question": question, "watching": l.watching()}))
     }
 
@@ -3491,17 +3554,24 @@ impl ErrandStore {
     fn end_live(&self, id: &str) {
         let w = words(locale::notify_lang());
         let private = self.given_for(id);
-        let mut all = self.live();
-        let l = all.entry(id.to_string()).or_default();
-        l.say = None;
-        l.pending = None;
-        l.close();
-        if !private.is_empty() {
-            l.lines.iter_mut().filter(|x| x.who != "system").for_each(|x| x.text = private_facts::cover_kept(&x.text, &private));
-            l.lines.iter_mut().filter(|x| x.who == "system").for_each(|x| x.text = private_facts::cover(&x.text, &private));
-        }
-        if l.lines.back().map_or(true, |x| x.text != w.ended.as_str()) {
-            l.line("system", &w.ended);
+        let untold = {
+            let mut all = self.live();
+            let l = all.entry(id.to_string()).or_default();
+            l.say = None;
+            l.pending = None;
+            l.close();
+            if !private.is_empty() {
+                l.lines.iter_mut().filter(|x| x.who != "system").for_each(|x| x.text = private_facts::cover_kept(&x.text, &private));
+                l.lines.iter_mut().filter(|x| x.who == "system").for_each(|x| x.text = private_facts::cover(&x.text, &private));
+            }
+            if l.lines.back().map_or(true, |x| x.text != w.ended.as_str()) {
+                l.line("system", &w.ended);
+            }
+            std::mem::take(&mut l.late_told)
+        };
+        // Answers the call ended on before the AI heard them count for the result.
+        for told in untold {
+            approve_late(self, id, &told.asked, &told.text);
         }
     }
 
@@ -3612,13 +3682,27 @@ impl ErrandStore {
     /// Errand `id`'s call as its result reads it, kept while a question of it is
     /// still with the owner ([`Live::late`]).
     fn keep_over(&self, id: &str, record_id: &str, dialogue: &str, call_summary: &str) {
-        if let Some(l) = self.live().get_mut(id).filter(|l| l.late.is_some() || l.late_answer.is_some()) {
+        if let Some(l) = self.live().get_mut(id).filter(|l| !l.late.is_empty() || l.late_answer.is_some()) {
             l.over = Some(CallOver { record_id: record_id.to_string(), dialogue: dialogue.to_string(), call_summary: call_summary.to_string() });
         }
     }
 
+    /// Questions `ids` of errand `id` are answered with a newer one, or out of date with it.
+    fn asked_anew(&self, id: &str, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.update(id, |e| {
+            for q in e.questions.iter_mut().filter(|q| ids.contains(&q.id) && q.answer.is_none()) {
+                q.still_open = false;
+                q.callback_needed = false;
+                q.answered_by = Some(SUPERSEDED.to_string());
+            }
+        });
+    }
+
     /// The owner's answer after the other side had left: whether it was a no.
-    fn late_answer(&self, id: &str) -> Option<bool> {
+    fn late_answer(&self, id: &str) -> Option<LateNo> {
         self.live().get(id).and_then(|l| l.late_answer)
     }
 
@@ -3626,7 +3710,7 @@ impl ErrandStore {
     /// not wait for; true when it came. Nobody is on the line.
     async fn late_answer_soon(&self, id: &str) -> bool {
         let until = tokio::time::Instant::now() + LATE_GRACE;
-        while self.live().get(id).is_some_and(|l| l.late.is_some()) {
+        while self.live().get(id).is_some_and(|l| !l.late.is_empty()) {
             if tokio::time::Instant::now() >= until {
                 return false;
             }
@@ -3637,7 +3721,7 @@ impl ErrandStore {
 
     /// The result of errand `id` was written knowing `read_with`: an answer that
     /// came in the last moment is read by the timer.
-    fn late_since(&self, id: &str, read_with: Option<bool>) {
+    fn late_since(&self, id: &str, read_with: Option<LateNo>) {
         let missed = {
             let mut all = self.live();
             let l = all.get_mut(id).filter(|l| l.over.is_some() && l.late_answer != read_with);
@@ -3972,18 +4056,12 @@ impl CallHooks {
         let left = {
             let mut all = self.store.live();
             let Some(l) = all.get_mut(&self.errand_id) else { return };
-            let delivered = std::mem::take(&mut l.delivered);
-            let left = l.pending.as_mut().and_then(|p| {
+            let waited = l.pending.as_mut().is_some_and(|p| {
                 p.cancel_notification = None;
-                p.answer.take().and_then(|_| p.left(&delivered))
+                p.answer.take().is_some()
             });
-            l.delivered = delivered;
             l.close();
-            if left.is_some() {
-                l.left_while_asking = true;
-                l.late = left.clone();
-            }
-            left
+            if waited { l.leave_open() } else { (None, Vec::new()) }
         };
         self.keep_open(left);
     }
@@ -3996,25 +4074,19 @@ impl CallHooks {
         let (closed, left) = {
             let mut all = self.store.live();
             let Some(l) = all.get_mut(&self.errand_id) else { return false };
-            let delivered = std::mem::take(&mut l.delivered);
-            let (mut closed, mut left) = (false, None);
-            if let Some(p) = l.pending.as_mut() {
-                left = p.left(&delivered);
-                closed = p.answer.take().is_some_and(|tx| tx.send(Reply::Leaving).is_ok());
+            let closed = l.pending.as_mut().is_some_and(|p| {
                 p.cancel_notification = None;
-            }
-            l.delivered = delivered;
-            if closed {
-                l.left_while_asking = true;
-                l.late = left.clone();
-            }
-            (closed, left.filter(|_| closed))
+                p.answer.take().is_some_and(|tx| tx.send(Reply::Leaving).is_ok())
+            });
+            l.left_while_asking |= closed;
+            (closed, if closed { l.leave_open() } else { (None, Vec::new()) })
         };
         self.keep_open(left);
         closed
     }
 
-    fn keep_open(&self, left: Option<LateAsk>) {
+    fn keep_open(&self, (left, over): (Option<LateAsk>, Vec<String>)) {
+        self.store.asked_anew(&self.errand_id, &over);
         let Some(left) = left else { return };
         self.store.update(&self.errand_id, |e| {
             if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == left.id) {
@@ -4025,9 +4097,53 @@ impl CallHooks {
     }
 
     /// The question of `ticket` is about the offer `p`, asked as `q`: the owner's
-    /// answer after the call is read against it ([`say`]).
+    /// answer after the call is read against it ([`say`]). A card of another offer, still
+    /// open from before, is out of date with it.
     pub fn note_offer(&self, ticket: &AskTicket, q: &universal::OwnerQuestion, p: &universal::Proposal) {
-        self.store.live().entry(self.errand_id.clone()).or_default().offer = Some((ticket.qid.clone(), q.clone(), p.clone()));
+        let over = {
+            let mut all = self.store.live();
+            let l = all.entry(self.errand_id.clone()).or_default();
+            l.offer = Some((ticket.qid.clone(), q.clone(), p.clone()));
+            l.drop_late(|old| old.offer.as_ref().is_some_and(|(_, old)| !old.same_offer(p)))
+        };
+        self.store.asked_anew(&self.errand_id, &over);
+    }
+
+    /// What the AI has yet to hear of the owner's answers to questions the call no longer
+    /// waited for, one at a time, as the note for it: the other side had only sounded as if
+    /// they were leaving.
+    pub fn take_late_answer(&self) -> Option<String> {
+        let LateTold { asked, text } = {
+            let mut all = self.store.live();
+            let l = all.get_mut(&self.errand_id)?;
+            let told = l.late_told.pop_front()?;
+            if l.late_told.is_empty() {
+                l.late_answer = None;
+            }
+            l.close();
+            l.answer_at = Some(l.seq);
+            told
+        };
+        let owner = owner_in_ask_instruction();
+        let response = if reply_blocked(&text, &asked.text).is_some() {
+            let instruction = by_identity(self.as_owner(), &owner, &EN_ERRANDS_WITHHELD_REPLY, &EN_ERRANDS_WITHHELD_REPLY_OWNER);
+            json!({"answer": Value::Null, "owner_available": true, "instruction": instruction})
+        } else if let Some((q, p)) = &asked.offer {
+            self.proposal_answer(q, p, &json!({"answer": text}))
+        } else {
+            let again = self.store.get(&self.errand_id).is_some_and(|e| unagreed::asked_before(&e.questions, &asked.id));
+            json!({
+                "answer": text,
+                "owner_available": true,
+                "instruction": format!(
+                    "{} {}",
+                    EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+                    unagreed::answer_covers(&unagreed::Asked { question: &asked.text.replace(['«', '»'], "\""), things: &[], options: &asked.options, again }, &text, self.as_owner()),
+                ),
+            })
+        };
+        info!(errand = self.errand_id.as_str(), question = asked.id.as_str(), "errand question: the answer to an earlier one goes to the call");
+        Some(late_answer_client_content(&response))
     }
 
     /// The address, when they have just said it back as another one and the AI
@@ -7777,7 +7893,7 @@ pub async fn after_call(
                 let (again, fx) = read_result(cb, store, &e, dialogue, call_summary, true).await;
                 if unread(&again) {
                     // The result there was stands, with what they answered.
-                    r = with_late_answer(if unread(&r) { again } else { r }, &e, now);
+                    r = with_late_answer(if unread(&r) { again } else { r }, &e, now.map(|(no, _)| no));
                 } else {
                     (r, effects) = (again, fx);
                     keep_effects(store, id, &effects);
@@ -7846,7 +7962,7 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
             || e.questions.iter().any(|q| q.answered_by.as_deref() == Some("owner") && !yes_gone(q) && !universal::money_mentions(&q.text).is_empty()));
     let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up);
     store.update(id, |e| e.quote_left = quote_left);
-    let declined = store.late_answer(id).filter(|_| late);
+    let declined = store.late_answer(id).is_some_and(|(no, _)| late && no);
     let (mut r, effects) = universal_result(cb, e, brief, dialogue, call_summary, !late && store.yes_unheard(id, one_answer), late).await;
     if quote_left {
         let said = r.summary.clone();
@@ -7860,7 +7976,7 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
         }
     }
     // The owner said no to it and the other side has not heard that.
-    if declined == Some(true) && matches!(r.outcome.as_str(), "done" | "partial" | "fallback") {
+    if declined && matches!(r.outcome.as_str(), "done" | "partial" | "fallback") {
         r.outcome = "need_owner".into();
         r.reason_code = "missing_evidence".into();
         r.event = None;
@@ -9542,7 +9658,8 @@ pub async fn delete(env: &Env<'_>, id: &str) -> Result<(), &'static str> {
 pub fn open_question_id(store: &ErrandStore, id: &str) -> Option<String> {
     let live = store.live();
     let l = live.get(id)?;
-    l.late.as_ref().map(|p| p.id.clone()).or_else(|| l.pending.as_ref().map(|p| p.id.clone()))
+    // As the page shows them ([`ErrandStore::live_view`]).
+    l.asking().map(|p| p.id.clone()).or_else(|| l.late.last().map(|p| p.id.clone())).or_else(|| l.pending.as_ref().map(|p| p.id.clone()))
 }
 
 /// `POST …/{id}/say`: the owner's words to the AI on the call. With a
@@ -9561,8 +9678,8 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
         return Err("text_too_long");
     }
     let question_id = question_id.map(str::trim).filter(|q| !q.is_empty());
-    if question_id.is_some_and(|qid| late_question(store, id, qid).is_some()) {
-        return answer_late(store, &e, &text);
+    if let Some(qid) = question_id.filter(|qid| late_question(store, id, qid).is_some()) {
+        return answer_late(store, &e, qid, &text);
     }
     if e.status != ON_CALL {
         return Err("not_on_call");
@@ -9574,10 +9691,16 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     if let Some(qid) = question_id {
         let tx = l.pending.as_mut().filter(|p| p.id == qid).and_then(|p| p.answer.take()).ok_or("question_closed")?;
         let sent = tx.send(Reply::Owner(text.clone()));
-        l.answered_seq = l.pending.take().map(|p| p.seq);
+        let asked = l.pending.take();
+        l.answered_seq = asked.as_ref().map(|p| p.seq);
         sent.map_err(|_| "question_closed")?;
         l.line("owner", &text);
         l.answer_at = Some(l.seq);
+        // An older question that asked the same is answered with it.
+        let asked = asked.map(|p| p.as_late(&l.offer));
+        let over = l.drop_late(|old| asked.as_ref().is_some_and(|asked| old.done_with(asked)));
+        drop(all);
+        store.asked_anew(id, &over);
         return Ok(());
     }
     // No question id: an instruction, whether or not a card is open. It goes
@@ -9620,34 +9743,60 @@ fn keep_said(store: &ErrandStore, id: &str, text: &str, qid: Option<&str>) -> St
 /// The choices of question `qid` of errand `id` when the other side left before
 /// the owner had answered it, and they still may.
 pub fn late_question(store: &ErrandStore, id: &str, qid: &str) -> Option<Vec<String>> {
-    store.live().get(id)?.late.as_ref().filter(|l| l.id == qid).map(|l| l.options.clone())
+    store.live().get(id)?.late.iter().find(|l| l.id == qid).map(|l| l.options.clone())
+}
+
+/// What the owner's `text` says to the offer `asked` is about; None: about none, or words
+/// that are not to be passed on.
+fn late_reply(asked: &LateAsk, text: &str) -> Option<universal::OwnerReply> {
+    let lang = locale::notify_lang();
+    let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
+    let (q, p) = asked.offer.as_ref().filter(|_| reply_blocked(text, &asked.text).is_none())?;
+    Some(universal::owner_reply_at(q, &json!({"answer": text}), p.at(), same))
 }
 
 /// The owner's answer to a question the other side did not wait for: it is on the
 /// errand as any answer, and counts for the result. A yes to an offer approves
-/// that very offer, as on the call; nobody is told it.
-fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'static str> {
+/// that very offer, as on the call. Where the call goes on after all the AI is told it
+/// ([`CallHooks::take_late_answer`]), or it is the answer to the same question asked
+/// again since; after the call nobody is told.
+fn answer_late(store: &ErrandStore, e: &Errand, qid: &str, text: &str) -> Result<(), &'static str> {
     if e.status == CANCELLED {
         return Err("question_closed");
     }
-    let (asked, offer, blocked, kept, private) = {
+    // Before the AI hears it, as in [`say`]. With its result out an address in it has no use any more.
+    let kept = if e.is_final() {
+        let asked = e.questions.iter().rfind(|q| q.id == qid).cloned().unwrap_or_default();
+        let mut masker = private_facts::Masker { facts: e.private.clone() };
+        if reply_blocked(text, &asked.text).is_some() { "•••".to_string() } else { mask_id_numbers(&masker.answer(text, &asked.text, &asked.options)) }
+    } else {
+        keep_said(store, &e.id, text, Some(qid))
+    };
+    let declined;
+    let (asked, on_call) = {
         let mut all = store.live();
         let l = all.get_mut(&e.id).ok_or("question_closed")?;
-        let asked = l.late.take().ok_or("question_closed")?;
-        let blocked = reply_blocked(text, &asked.text).is_some();
-        // Its call is over: an address in it has no use any more.
-        let mut masker = private_facts::Masker { facts: e.private.clone() };
-        let kept = if blocked { "•••".to_string() } else { mask_id_numbers(&masker.answer(text, &asked.text, &asked.options)) };
-        l.line("owner", &kept);
-        let offer = l.offer.clone().filter(|(qid, _, _)| *qid == asked.id);
-        (asked, offer, blocked, kept, masker.facts)
+        let at = l.late.iter().position(|q| q.id == qid).ok_or("question_closed")?;
+        let on_call = e.status == ON_CALL && !l.cancel && l.say.as_ref().is_some_and(|line| !line.is_closed());
+        let newer = l.asking().filter(|_| on_call).map(|p| p.as_late(&l.offer)).filter(|newer| l.late[at].answers(newer));
+        if let Some(newer) = newer {
+            // A choice by its place: the card may be worded anew.
+            let text = l.late[at].options.iter().position(|o| o == text).and_then(|i| newer.options.get(i)).cloned().unwrap_or_else(|| text.to_string());
+            drop(all);
+            return say(store, &e.id, &text, Some(&newer.id));
+        }
+        let asked = l.late.remove(at);
+        declined = matches!(late_reply(&asked, text), Some(universal::OwnerReply::Declined | universal::OwnerReply::Refused(_)))
+            || crate::agreed::says_no_outright(text)
+            || universal::declines_offer(text, locale::notify_lang());
+        l.line("owner", if on_call { text } else { &kept });
+        l.answered_seq = Some(asked.seq);
+        if on_call {
+            l.late_answer = Some((declined, l.seq));
+            l.late_told.push_back(LateTold { asked: asked.clone(), text: text.to_string() });
+        }
+        (asked, on_call)
     };
-    let lang = locale::notify_lang();
-    let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
-    let reply = offer.as_ref().filter(|_| !blocked).map(|(_, q, p)| universal::owner_reply_at(q, &json!({"answer": text}), p.at(), same));
-    let picked = reply == Some(universal::OwnerReply::Approved);
-    let approved = picked || matches!(reply, Some(universal::OwnerReply::Agreed(_)));
-    let declined = matches!(reply, Some(universal::OwnerReply::Declined | universal::OwnerReply::Refused(_))) || crate::agreed::says_no_outright(text) || universal::declines_offer(text, lang);
     let saved = store.update(&e.id, |e| {
         if let Some(q) = e.questions.iter_mut().rfind(|q| q.id == asked.id) {
             q.answer = Some(kept);
@@ -9655,14 +9804,30 @@ fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'stat
             q.still_open = false;
             q.callback_needed = false;
         }
-        // Until its result is out: then it goes with the rest ([`seal`]).
-        if !e.is_final() {
-            e.private = private;
-            crate::log_text::keep_out(&e.id, &e.private);
+    });
+    if !on_call {
+        approve_late(store, &e.id, &asked, text);
+        if let Some(l) = store.live().get_mut(&e.id) {
+            l.late_answer = Some((declined, l.seq));
+            l.late_due = saved.is_some_and(|e| e.is_final());
         }
+    }
+    info!(errand = e.id.as_str(), question = asked.id.as_str(), declined, on_call, "errand question: the owner answered after the call had stopped waiting for it");
+    // The timer writes the result again where it is out already ([`late_results`]).
+    store.wake();
+    Ok(())
+}
+
+/// A yes or a no of the owner's in `text` to the offer `asked` is about, with nobody on the
+/// line to be told.
+fn approve_late(store: &ErrandStore, id: &str, asked: &LateAsk, text: &str) {
+    let reply = late_reply(asked, text);
+    let picked = reply == Some(universal::OwnerReply::Approved);
+    let approved = picked || matches!(reply, Some(universal::OwnerReply::Agreed(_)));
+    let refused = matches!(reply, Some(universal::OwnerReply::Declined | universal::OwnerReply::Refused(_)));
+    store.update(id, |e| {
         let attempt = e.attempts;
-        let refused = matches!(reply, Some(universal::OwnerReply::Declined | universal::OwnerReply::Refused(_)));
-        if let Some((b, (_, q, p))) = e.brief.as_mut().zip(offer.as_ref()).filter(|_| approved || refused) {
+        if let Some((b, (q, p))) = e.brief.as_mut().zip(asked.offer.as_ref()).filter(|_| approved || refused) {
             let g = &mut b.commit_guard;
             let asked = asked_in(&e.questions, q);
             if refused {
@@ -9673,18 +9838,6 @@ fn answer_late(store: &ErrandStore, e: &Errand, text: &str) -> Result<(), &'stat
             }
         }
     });
-    {
-        let mut all = store.live();
-        if let Some(l) = all.get_mut(&e.id) {
-            l.answered_seq = Some(asked.seq);
-            l.late_answer = Some(declined);
-            l.late_due = saved.is_some_and(|e| e.is_final());
-        }
-    }
-    info!(errand = e.id.as_str(), question = asked.id.as_str(), approved, declined, "errand question: the owner answered after the other side had left");
-    // The timer writes the result again where it is out already ([`late_results`]).
-    store.wake();
-    Ok(())
 }
 
 /// The results that were written before the owner answered ([`answer_late`]): each
@@ -9702,7 +9855,7 @@ async fn late_results(env: &Env<'_>) {
         if unread(&r) {
             // Out of quota, say: what was read before stands, with their answer.
             let was = e.result.clone().filter(|was| !unread(was)).unwrap_or(r);
-            r = with_late_answer(was, &e, env.store.late_answer(&id));
+            r = with_late_answer(was, &e, env.store.late_answer(&id).map(|(no, _)| no));
         } else {
             keep_effects(env.store, &id, &fx);
         }
@@ -10379,6 +10532,8 @@ mod role_tests;
 mod outcome_tests;
 #[cfg(test)]
 mod result_right_tests;
+#[cfg(test)]
+mod right_day_tests;
 
 #[cfg(test)]
 pub(crate) mod terms_tests;

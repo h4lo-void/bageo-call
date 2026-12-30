@@ -1536,6 +1536,14 @@ fn time_within(t: &str, local: &str, window_end: &str) -> Option<bool> {
     Some(start <= t && t <= end)
 }
 
+/// The errand asks for a part of a day alone ("tomorrow morning") and `at` is not in it.
+/// Where a time was read from it that one is checked.
+fn outside_part_asked(brief: &UniversalBrief, at: Option<chrono::NaiveDateTime>) -> bool {
+    let task = if brief.task.trim().is_empty() { &brief.public_task } else { &brief.task };
+    let timed = brief.limits.iter().any(|l| matches!(l.kind, LimitRule::Time { .. }));
+    !brief.only_asks && !timed && at.is_some_and(|at| crate::appointments::said_day::outside_part(task, at.date(), at.time()))
+}
+
 /// One time the owner would like best, with a window around it among their
 /// other limits ("7, if not then 6:30 to 8"): the window is the limit.
 fn only_preferred(local: &str, window_end: &str, limits: &[Limit]) -> bool {
@@ -1703,6 +1711,10 @@ fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
                 None => return ProposalVerdict::ClarifyWithCallee(Clarify::Time),
             }
         }
+    }
+    // "Tomorrow morning" with no limit read from it: an hour in the afternoon is another time.
+    if outside_part_asked(brief, p.at()) {
+        return ask(OwnerWhy::TimeDiffers, "");
     }
     // An amount no one could read never stands in for one that was.
     let unread = brief.limits.iter().find(|l| unread_amount_limit(l));
@@ -2413,13 +2425,14 @@ fn unique_offset(zone: &ZoneFn<'_>, tz: &str, naive: chrono::NaiveDateTime) -> O
 /// The calendar entry of a result: only with the other side's words for it,
 /// a time that reads, a zone that gives it one offset, and the owner's own
 /// time (plan §4.4, R03). Never made from a state set by hand.
-fn event_of(v: Option<&Value>, naive: chrono::NaiveDateTime, ctx: &VerifyCtx<'_>) -> Option<Slot> {
+/// `agreed`: the owner said yes to this very time, whatever they had asked for first.
+fn event_of(v: Option<&Value>, naive: chrono::NaiveDateTime, ctx: &VerifyCtx<'_>, agreed: bool) -> Option<Slot> {
     let ev = v?.as_object()?;
     let tz = ev.get("tz")?.as_str()?.trim();
     if tz.is_empty() {
         return None;
     }
-    for l in &ctx.brief.limits {
+    for l in ctx.brief.limits.iter().filter(|_| !agreed) {
         if let LimitRule::Time { local, window_end, .. } = &l.kind {
             if !local.trim().is_empty() && time_within(&naive.format("%Y-%m-%dT%H:%M:%S").to_string(), local, window_end) != Some(true) {
                 return None;
@@ -2430,6 +2443,20 @@ fn event_of(v: Option<&Value>, naive: chrono::NaiveDateTime, ctx: &VerifyCtx<'_>
     let start = off.from_local_datetime(&naive).single()?.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
     let title = str_of(ev.get("title"), 80);
     Some(Slot { start, end: String::new(), title: if title.is_empty() { one_line(ctx.event_title, 80) } else { title } })
+}
+
+/// What the owner said themselves on the call, a card's no aside, and each card they said yes
+/// to: the days that are theirs.
+fn owner_took(ctx: &VerifyCtx<'_>, lang: crate::locale::Lang) -> Vec<String> {
+    let accept = owner_words(lang).accept.split("{offer}").next().unwrap_or_default();
+    let yes = |card: &str, answer: &str| {
+        let q = OwnerQuestion { text: card.to_string(), accept: String::new(), decline: String::new() };
+        // Their own words: neither choice of the card is one of them.
+        let read = || owner_reply_at(&q, &json!({"answer": answer}), None, |_, _| false);
+        !declines_offer(answer, lang) && ((!accept.trim().is_empty() && answer.starts_with(accept)) || matches!(read(), OwnerReply::Agreed(_)))
+    };
+    let cards = ctx.owner_answered.iter().filter_map(|a| a.split_once('\n')).filter(|(card, answer)| yes(card, answer)).map(|(card, _)| card.to_string());
+    ctx.owner_said.iter().filter(|s| !declines_offer(s, lang)).cloned().chain(cards).collect()
 }
 
 /// The day and time of the entry `v` as the call has them ([CallPlace::day_agreed]), with
@@ -2820,7 +2847,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         DayRead::At(at) => Some(at),
         DayRead::Unsaid => None,
     });
-    let other_day = day_agreed.filter(|at| !ctx.brief.only_asks && place.not_the_day_asked(if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task }, ctx.owner_said, at.date()));
+    let took = owner_took(ctx, owner_lang);
+    let other_day = day_agreed.filter(|at| !ctx.brief.only_asks && place.not_the_day_asked(if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task }, &took, at.date()));
+    let agreed_time = |at: chrono::NaiveDateTime| took.iter().any(|t| place.names_time(t, at) && says_hour(t, at));
+    let other_day = other_day.or_else(|| day_agreed.filter(|at| outside_part_asked(ctx.brief, Some(*at)) && !agreed_time(*at)));
     if settled(&outcome) && (!missing.is_empty() || other_day.is_some()) {
         outcome = "need_owner".into();
         reason = if missing.is_empty() { "owner_unanswered" } else { "missing_evidence" }.into();
@@ -2839,7 +2869,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         None
     };
     let event = if outcome == "done" && !over && !said_commitments.iter().any(|c| c.exceeded_authority && matches!(c.kind.as_str(), "order" | "booking" | "fee")) {
-        day_agreed.and_then(|at| event_of(v.get("event"), at, ctx))
+        day_agreed.and_then(|at| event_of(v.get("event"), at, ctx, agreed_time(at)))
     } else {
         None
     };
@@ -2852,7 +2882,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             Some(((_, given, _), at)) if given.date() != at.date() => {
                 let text = super::call_days::right_days(&text, &[(given.date(), at.date())]);
                 let (was, is) = (given.format("%Y").to_string(), at.format("%Y").to_string());
-                if was != is && !known_words.contains(&was) { text.replace(&was, &is) } else { text }
+                if was != is && !known_words.contains(&was) { super::call_days::right_year(&text, &was, &is) } else { text }
             }
             _ => text,
         }
@@ -4406,9 +4436,21 @@ fn is_shared_word(word: &str, local: &str) -> bool {
 
 /// Words beside "dollars" or "pesos" that say whose they are.
 const WHOSE_MONEY: &[&str] = &[
-    "us ", "u.s.", "us-", "america", "américa", "améric", "amerika", "estadounid", "canad", "kanad", "austral", "singap", "zealand", "hong kong", "taiwan", "mexic", "méxic", "mexik", "argentin", "chilen", "colomb", "uruguay", "dominic", "filipin", "philippin", "egypt", "british", "sterling", "norw", "norsk", "swed", "svensk",
+    "u.s.", "america", "américa", "améric", "amerika", "estadounid", "canad", "kanad", "austral", "singap", "zealand", "hong kong", "taiwan", "mexic", "méxic", "mexik", "argentin", "chilen", "colomb", "uruguay", "dominic", "filipin", "philippin", "egypt", "british", "sterling", "norw", "norsk", "swed", "svensk",
     "danish", "dansk", "swiss", "schweiz", "india", "pakistan", "nepal", "美", "加", "澳", "紐", "纽", "新", "港", "人民", "日", "韓", "韩",
 ];
+
+/// "US" right beside the money word `w` that ends `before` or begins `after`: a word of its
+/// own, never the end of "plus", nor "pay us $45".
+fn us_beside(text: &str, w: &str, before: &str, after: &str) -> bool {
+    let is_us = |word: Option<&str>| word.is_some_and(|word| matches!(word.trim_matches(|c: char| !c.is_alphanumeric()), "us" | "usa"));
+    let capitals = || text.split(|c: char| !c.is_alphanumeric()).any(|word| matches!(word, "US" | "USA"));
+    let words = |s: &'static str| move |c: char| c.is_whitespace() || s.contains(c);
+    let left = is_us(before.split(words("-")).rfind(|w| !w.is_empty()));
+    // "Dollars US", "$45 US".
+    let right = is_us(after.trim_start_matches(char::is_alphabetic).split(words("-")).find(|w| w.chars().any(char::is_alphabetic)));
+    (left && (w != "$" || capitals())) || (right && capitals())
+}
 
 /// `text` names money with a word that `local` shares with others ("dollars", 元) and
 /// does not say whose.
@@ -4426,7 +4468,7 @@ pub fn names_shared_money(text: &str, local: &str) -> bool {
                 let after = low[at + w.len()..].split_whitespace().take(2).collect::<Vec<_>>().join(" ");
                 format!("{} {after}", before.into_iter().rev().collect::<Vec<_>>().join(" "))
             };
-            if WHOSE_MONEY.iter().any(|q| format!("{near} ").contains(q)) {
+            if WHOSE_MONEY.iter().any(|q| near.contains(q)) || us_beside(text, w, &low[..at], &low[at + w.len()..]) {
                 return false;
             }
             found = true;

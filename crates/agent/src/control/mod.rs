@@ -1322,17 +1322,21 @@ impl Controller {
                 Err(o) => return o,
             },
         };
+        // An older question's button leaves the one asked since open in the chat.
+        let close = |m: &mut Memory| {
+            if m.question.as_ref().is_some_and(|q| q.errand == errand && Some(&q.id) == qid.as_ref()) {
+                m.question = None;
+            }
+        };
         match errands::say(&self.state.errands, &errand, text, qid.as_deref()) {
             Ok(()) => {
-                if qid.is_some() {
-                    self.mem(chat, |m| m.question = None);
-                }
+                self.mem(chat, close);
                 info!(errand = errand.as_str(), "errand answered from a chat");
                 Outcome::Answered
             }
             Err(code) => {
                 if code == "question_closed" {
-                    self.mem(chat, |m| m.question = None);
+                    self.mem(chat, close);
                 }
                 error_outcome(code)
             }
@@ -2086,6 +2090,47 @@ mod p1_11_tests {
         let res = ask.await.unwrap();
         assert_eq!(res["answer"].as_str(), Some("yes"), "{res}");
         assert!(errands::open_question_id(&rig.state.errands, &created.id).is_none());
+    }
+
+    /// The other side sounded as if they were leaving, went on, and the AI asked something
+    /// new: words typed in the chat answer the new question, and the old one's button is
+    /// still taken without closing the new one in the chat.
+    #[tokio::test]
+    async fn a_chat_answers_the_question_errands_ask_now_and_the_older_one_by_its_button() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let mut pushes = c.subscribe();
+        let store = &rig.state.errands;
+        store.set_question_hook(c.question_hook());
+        store.insert(serde_json::from_value(json!({"id": "chat-late", "number": "0223459207", "task": "x", "status": errands::ON_CALL, "attempts": 1})).unwrap());
+        let hooks = store.attach_call("chat-late", "rec-chat-late");
+        let _says = hooks.take_says();
+        let ask = |text: &'static str| {
+            let hooks = hooks.clone();
+            tokio::spawn(async move { hooks.ask_within(&json!({"question": text, "options": ["A", "B"]}), Duration::from_secs(20)).await })
+        };
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let rt = c.settings();
+        let w = for_lang(crate::locale::notify_lang());
+        let press = |data: &str| Inbound { body: Body::Button(data.into()), ..reply_msg("") };
+        for old_first in [true, false] {
+            let old = ask("包廂還是大廳？");
+            let first = pushes.recv().await.unwrap().out.buttons[1].data.clone();
+            assert!(hooks.close_question());
+            old.await.unwrap();
+            let new = ask("要不要蛋糕？");
+            let second = pushes.recv().await.unwrap().out.buttons[0].data.clone();
+            if old_first {
+                assert!(c.on_button(&rt, &chat_key, &press(&first), &first, w).await.is_some());
+                assert!(hooks.take_late_answer().is_some_and(|n| n.contains("包廂還是大廳")), "the call hears the older answer");
+                assert!(c.on_button(&rt, &chat_key, &press(&second), &second, w).await.is_some());
+                assert_eq!(new.await.unwrap()["answer"], "A", "the new question's own button still counts");
+            } else {
+                let out = c.perform(&rt, &chat_key, Action::Answer { text: "要".into() }).await;
+                assert!(matches!(out, Outcome::Answered), "{out:?}");
+                assert_eq!(new.await.unwrap()["answer"], "要");
+            }
+        }
     }
 
     /// A reply typed when no AI call is on the line and nothing was asked:

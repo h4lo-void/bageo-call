@@ -10,7 +10,9 @@ use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use crate::urgency::{fold_compact, fold_spaced};
 
 mod aside;
+mod part;
 
+pub(crate) use part::outside_part;
 use aside::Of;
 pub(super) use aside::has_hour;
 
@@ -552,10 +554,75 @@ const MORE_WEEKDAYS: [&[&str]; 7] = [
 ];
 
 /// `text` in small letters, a space between its words and nothing else.
-fn plain_words(text: &str) -> String {
+pub(crate) fn plain_words(text: &str) -> String {
     let mark = |c: char| c.is_whitespace() || ".,;:!?…()[]«»\"“”„，。、！？；：।؟،-–—/".contains(c);
     let low = text.to_lowercase();
     format!(" {} ", low.split(mark).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
+}
+
+/// [`plain_words`] of `text` with "the day after tomorrow" taken out, in every language
+/// there is a word for.
+pub(crate) fn without_day_after_tomorrow(text: &str) -> String {
+    let two = SPACED.iter().chain(MORE).filter(|(days, _)| *days == 2).flat_map(|(_, words)| words.iter());
+    two.fold(plain_words(text), |plain, w| plain.replace(&format!(" {}", plain_words(w).trim()), " |"))
+}
+
+/// The dates `text` writes in figures, the year first ("2027-01-02 10:00"), and the rest
+/// of it.
+fn dates_in_figures(text: &str) -> (Vec<NaiveDate>, String) {
+    let c: Vec<char> = text.chars().collect();
+    let digits = |from: usize| c.iter().skip(from).take_while(|ch| ch.is_ascii_digit()).count();
+    let number = |from: usize, len: usize| c[from..from + len].iter().collect::<String>().parse::<u32>().ok();
+    let at = |i: usize| -> Option<(NaiveDate, usize)> {
+        if digits(i) != 4 || (i > 0 && c[i - 1].is_ascii_digit()) {
+            return None;
+        }
+        let mark = *c.get(i + 4).filter(|m| ['-', '/', '.'].contains(m))?;
+        let (month_at, month) = (i + 5, digits(i + 5));
+        let (day_at, day) = (month_at + month + 1, digits(month_at + month + 1));
+        if !(1..=2).contains(&month) || c.get(month_at + month) != Some(&mark) || !(1..=2).contains(&day) {
+            return None;
+        }
+        let date = NaiveDate::from_ymd_opt(i32::try_from(number(i, 4)?).ok()?, number(month_at, month)?, number(day_at, day)?)?;
+        Some((date, day_at + day))
+    };
+    let (mut out, mut rest) = (Vec::new(), String::new());
+    let mut i = 0;
+    while i < c.len() {
+        if let Some((date, end)) = at(i) {
+            out.push(date);
+            rest.push(' ');
+            i = end;
+        } else {
+            rest.push(c[i]);
+            i += 1;
+        }
+    }
+    (out, rest)
+}
+
+/// `text` without 二日後 and 3일 뒤: two and three days on, not the 2nd and the 3rd. 1月5日後
+/// is a date.
+fn without_days_later(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let numeral = |ch: &char| ch.is_numeric() || "一二三四五六七八九十".contains(*ch);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        let run = c[i..].iter().take_while(|ch| numeral(ch)).count();
+        let unit = i + run;
+        let after = c.iter().skip(unit + 1).copied().find(|ch| !ch.is_whitespace() && !['以', '之'].contains(ch));
+        let later = run > 0 && c.get(unit).is_some_and(|u| ['日', '일'].contains(u)) && after.is_some_and(|a| ['後', '后', '후', '뒤'].contains(&a));
+        let of_a_month = out.trim_end().ends_with(['月', '월']);
+        if later && !of_a_month {
+            out.push(' ');
+            i = unit + 1;
+        } else {
+            out.extend(&c[i..i + run.max(1)]);
+            i += run.max(1);
+        }
+    }
+    out
 }
 
 /// How many days on from today the days are that `text` counts that way, each once, in
@@ -619,6 +686,17 @@ fn more_weekdays(text: &str) -> Vec<u32> {
 /// its date (the next one there is).
 pub(crate) fn days_of(text: &str, today: NaiveDate) -> Vec<NaiveDate> {
     let mut out: Vec<NaiveDate> = counted(text).into_iter().map(|n| today + Duration::days(n)).collect();
+    out.extend(dated(text, today));
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The days `text` names by their weekday or their date alone.
+pub(crate) fn dated(text: &str, today: NaiveDate) -> Vec<NaiveDate> {
+    let (mut out, text) = dates_in_figures(text);
+    let text = without_days_later(&text);
+    let text = text.as_str();
     let (mut weekdays, days) = dates_named(text);
     weekdays.extend(more_weekdays(text));
     weekdays.sort_unstable();
