@@ -5025,6 +5025,9 @@ struct RepeatGuard {
     /// there, and what was dropped may have been the answer to them, so it is
     /// asked for again unless the rest of the turn is heard.
     reply_owed: bool,
+    /// The turn being dropped is known to be a repeat ([`SaidAgain`]): their
+    /// voice or words do not make the rest of it an answer.
+    to_the_end: bool,
 }
 
 impl RepeatGuard {
@@ -5086,7 +5089,7 @@ impl RepeatGuard {
     fn caller_words(&mut self) {
         self.armed = None;
         if self.dropping {
-            self.dropping = false;
+            self.dropping = self.to_the_end;
             self.reply_owed = true;
         }
     }
@@ -5095,7 +5098,7 @@ impl RepeatGuard {
     /// says next is for them.
     fn caller_started(&mut self) {
         self.armed = None;
-        self.dropping = false;
+        self.dropping &= self.to_the_end;
     }
 
     /// The dropped turn may have answered the caller (see [`Self::caller_words`]).
@@ -5106,6 +5109,7 @@ impl RepeatGuard {
     /// turnComplete: true when it ends the dropped turn. Clears what was owed.
     fn turn_complete(&mut self) -> bool {
         self.reply_owed = false;
+        self.to_the_end = false;
         std::mem::take(&mut self.dropping)
     }
 
@@ -5114,13 +5118,123 @@ impl RepeatGuard {
         self.armed = None;
         self.dropping = false;
         self.reply_owed = false;
+        self.to_the_end = false;
     }
 
     /// The turn being dropped is no repeat after all: it is heard.
     fn let_through(&mut self) {
         self.armed = None;
         self.dropping = false;
+        self.to_the_end = false;
     }
+
+    /// The turn that has begun is dropped whole, whatever they say meanwhile.
+    fn drop_to_the_end(&mut self) {
+        self.armed = None;
+        self.dropping = true;
+        self.to_the_end = true;
+    }
+}
+
+/// How much an errand's opening says besides who is calling
+/// ([`letter_weight`]) before a number of the task in it counts.
+const MATTER_LEAST: usize = 20;
+/// The same for an opening whose day and time cannot be told in it (said in
+/// words, in a language whose numbers the program does not read). On 230 real
+/// calls a wish without its day came to 58 at most, one with its day and time
+/// in words to 79 and more.
+const MATTER_IN_WORDS: usize = 70;
+/// The same for a task that has no number in it.
+const MATTER_NO_NUMBERS: usize = 40;
+
+/// What an errand's opening is to say.
+#[derive(Default)]
+struct Matter {
+    /// Who is calling, in the call's language ([`letter_weight`]).
+    intro: usize,
+    day: Option<chrono::NaiveDate>,
+    time: Option<chrono::NaiveTime>,
+    /// The numbers of a task with no date or time written in figures.
+    numbers: Vec<i128>,
+    /// The task is known and has none of these.
+    no_numbers: bool,
+}
+
+impl Matter {
+    fn of(brief: Option<&crate::errands::universal::UniversalBrief>, intro: &str) -> Self {
+        use crate::errands::universal::{numbers_in, LimitRule, MILLI};
+        let Some(brief) = brief else {
+            return Matter { intro: said_weight(intro), ..Default::default() };
+        };
+        let task = brief.outbound_context().task;
+        let limits = brief.limits.iter().filter_map(|l| match &l.kind {
+            LimitRule::Time { local, .. } => Some(local.as_str()),
+            _ => None,
+        });
+        let (mut day, mut time) = (None, None);
+        for text in std::iter::once(task.as_str()).chain(limits) {
+            for w in text.split(|c: char| !(c.is_ascii_digit() || c == '-' || c == ':')) {
+                day = day.or_else(|| chrono::NaiveDate::parse_from_str(w, "%Y-%m-%d").ok());
+                time = time.or_else(|| chrono::NaiveTime::parse_from_str(w, "%H:%M").ok());
+            }
+        }
+        let numbers: Vec<i128> = if day.is_none() && time.is_none() {
+            numbers_in(&task).into_iter().filter(|n| *n > 2 * MILLI).collect()
+        } else {
+            Vec::new()
+        };
+        Matter { intro: said_weight(intro), day, time, no_numbers: day.is_none() && time.is_none() && numbers.is_empty(), numbers }
+    }
+
+    /// `heard`, all the AI has said so far, has said what it calls for.
+    fn said_in(&self, heard: &str) -> bool {
+        let more = said_weight(heard).saturating_sub(self.intro);
+        if more >= MATTER_IN_WORDS || (self.no_numbers && more >= MATTER_NO_NUMBERS) {
+            return true;
+        }
+        more >= MATTER_LEAST && self.numbers_said(heard)
+    }
+
+    /// The day or the time of the task (any two numbers of one without) is in
+    /// `heard`: in figures of any script, or in words where the program reads them.
+    fn numbers_said(&self, heard: &str) -> bool {
+        use chrono::{Datelike, Timelike};
+        use crate::errands::universal::{numbers_in, MILLI};
+        // Each run of figures by itself as well: "4 2027" is no 42 027.
+        // Lao, Tibetan, Burmese and Khmer figures as plain ones.
+        let plain = |c: char| {
+            let zero = [0x0ED0, 0x0F20, 0x1040, 0x17E0u32].into_iter().find(|z| (*z..*z + 10).contains(&(c as u32)));
+            zero.and_then(|z| char::from_digit(c as u32 - z, 10)).unwrap_or(c)
+        };
+        let apart: String = heard.chars().map(|c| if c.is_alphanumeric() { plain(c) } else { '|' }).collect();
+        let mut said = numbers_in(heard);
+        said.extend(numbers_in(&apart));
+        if self.day.is_none() && self.time.is_none() {
+            let found = self.numbers.iter().filter(|n| said.contains(n)).count();
+            return found > 0 && found >= self.numbers.len().min(2);
+        }
+        let has = |n: u32| said.contains(&(i128::from(n) * MILLI));
+        // A one or a two may be of "one hour", "a table for two".
+        let sure = |n: u32| n > 2 && has(n);
+        let day = self.day.map(|d| d.day());
+        let hours = self.time.map(|t| [t.hour(), t.hour() % 12]);
+        let minute = self.time.map(|t| t.minute()).filter(|m| *m != 0);
+        if day.is_some_and(sure) || minute.is_some_and(sure) || hours.is_some_and(|h| h.into_iter().any(sure)) {
+            return true;
+        }
+        if day.is_some_and(has) && hours.is_some_and(|h| h.into_iter().any(has)) {
+            return true;
+        }
+        match (self.day, self.time) {
+            (Some(d), Some(t)) => crate::booking::names_day_and_hour(heard, d.and_time(t)) || crate::booking::names_time(heard, d.and_time(t)),
+            _ => false,
+        }
+    }
+}
+
+/// How much `said` says ([`letter_weight`]).
+fn said_weight(said: &str) -> usize {
+    said.chars().filter(|c| c.is_alphanumeric()).map(letter_weight).sum()
 }
 
 /// An opening that says less than this ([`letter_weight`]) is hardly more than
@@ -5255,24 +5369,32 @@ struct TurnAfterOpening {
     bytes: u64,
     said: String,
     is: AfterOpening,
+    /// The matter was out before it began ([`Matter::said_in`]).
+    matter_said: bool,
 }
 
-/// An errand's opening, and the turn the model opens on its own right after it
-/// (~0.45 s later): the cue and the model's own answer to their "hello?" can
-/// cross. After an opening said in full it is that opening again, and is not
-/// heard. But the model also ends its first turn with who is calling, and goes
-/// on with the matter in the next: dropped, the other side never heard it (67
-/// of 89 calls had such a turn dropped; in 15 the opening had said no more
-/// than who was calling). So the turn waits for its first words, which come
-/// within ~50 ms of its audio: new ones, and it goes out at once; the same
-/// ones, and it is kept back until something new comes or it ends.
+/// An errand's opening, and the turns the model opens on its own right after it
+/// (~0.45 s later), before the other side has answered. Once the matter is out
+/// ([`Matter::said_in`]) none of them is heard: they say it again in other words
+/// ("I'm calling to find out if…"), and the one after that thanks them and says
+/// goodbye (11 of 136 calls), which the shop took for the end. But the model
+/// also ends its first turn with who is calling, or in the middle of a
+/// sentence, and goes on with the matter in the next: dropped, the other side
+/// never heard it. So while the matter is not out the turn waits for its first
+/// words, which come within ~50 ms of its audio: new ones, and it goes out at
+/// once; the same ones, and it is kept back until something new comes or it ends.
 ///
 /// Also what was said in the turn before, for the log of any dropped repeat.
 #[derive(Default)]
 struct SaidAgain {
-    /// The model's words as they came: the turn under way, and the last one heard.
+    /// The model's words as they came: the turn under way, the last one heard,
+    /// and those before it until they answer.
     now: String,
     last: String,
+    earlier: String,
+    matter: Matter,
+    /// They have said something since the AI began.
+    answered: bool,
     /// Of the turn being dropped.
     dropped: String,
     /// The opening has just been said (`turns_done` once it was counted).
@@ -5297,8 +5419,22 @@ impl SaidAgain {
     fn turn_over(&mut self) {
         self.dropped.clear();
         if !self.now.is_empty() {
-            self.last = std::mem::take(&mut self.now);
+            let before = std::mem::replace(&mut self.last, std::mem::take(&mut self.now));
+            if !self.answered {
+                push_tx_window(&mut self.earlier, &format!("{before} "), Self::KEPT);
+            }
         }
+    }
+
+    /// They have answered: only the last turn is what the next may repeat.
+    fn they_answered(&mut self) {
+        self.answered = true;
+        self.earlier.clear();
+    }
+
+    /// What the other side has heard, of the opening or of the last turn.
+    fn heard(&self) -> String {
+        format!("{} {}", self.earlier, self.last)
     }
 
     /// The letters dropped, and how many in a hundred of them the turn before
@@ -5309,7 +5445,7 @@ impl SaidAgain {
     }
 
     fn alike(&self, said: &str) -> (usize, usize) {
-        let known = letter_groups(&self.last).into_iter().map(|(g, _)| g).collect();
+        let known = letter_groups(&self.heard()).into_iter().map(|(g, _)| g).collect();
         let (k, all) = known_of(&letter_groups(said), &known);
         (said.chars().filter(|c| c.is_alphanumeric()).count(), k * 100 / all.max(1))
     }
@@ -5318,29 +5454,55 @@ impl SaidAgain {
         self.held.is_some()
     }
 
+    /// A new connection: nothing of the old one is held or looked for.
+    fn forget(&mut self) {
+        self.held = None;
+        self.opened = None;
+        self.now.clear();
+    }
+
     /// The turn after the opening begins, and nobody asked for it.
     fn hold(&mut self, now: tokio::time::Instant) {
         self.opened = None;
         self.held = Some(TurnAfterOpening {
             since: now, messages: Default::default(), bytes: 0, said: String::new(), is: AfterOpening::Unsure,
+            matter_said: self.matter.said_in(&self.heard()),
         });
+    }
+
+    /// The turn held cannot be anything the other side is to hear.
+    fn matter_said(&self) -> bool {
+        self.held.as_ref().is_some_and(|h| h.matter_said)
     }
 
     /// One more message of the held turn; `over`: it holds the turn's end.
     fn keep(&mut self, message: &str, audio: u64, words: Option<&str>, over: bool) -> AfterOpening {
+        let heard = self.heard();
         let Some(h) = self.held.as_mut() else { return AfterOpening::Unsure };
         h.messages.push_back((message.to_string(), audio));
         h.bytes += audio;
         if let Some(w) = words {
             push_tx_window(&mut h.said, w, Self::KEPT);
         }
+        if h.matter_said {
+            // Its first words are only waited for to tell it from an answer
+            // to them: theirs would be in by then.
+            if over || !h.said.trim().is_empty() {
+                h.is = AfterOpening::Again;
+            }
+            return h.is;
+        }
         if words.is_some() || over {
-            h.is = after_opening(&self.last, &h.said, over);
+            h.is = after_opening(&heard, &h.said, over);
+            // Nobody says goodbye before they have answered.
+            if h.is == AfterOpening::New && errand_closing_in(&h.said, true, None) {
+                h.is = AfterOpening::Again;
+            }
         }
         // Said before up to here: only what may hold the beginning of something
         // new stays, so that a new end is heard without the whole opening.
         if h.is == AfterOpening::Again && words.is_some() && !over {
-            let known = letter_groups(&self.last).into_iter().map(|(g, _)| g).collect();
+            let known = letter_groups(&heard).into_iter().map(|(g, _)| g).collect();
             let groups = letter_groups(&h.said);
             let (k, all) = known_of(last_groups(&groups, NEW_AFTER_SHORT), &known);
             while k * 3 >= all * 2 && h.messages.front().is_some_and(|(_, b)| h.bytes - b >= REPEAT_TAIL_KEPT) {
@@ -8052,6 +8214,17 @@ pub async fn run_session(
     let mut ai_reply_text = String::new();
     let mut repeat_guard = RepeatGuard::default();
     let mut said_again = SaidAgain::default();
+    if errand.is_some() {
+        let owner_ref = errand_brief.as_ref().map_or("", |b| b.public_facts.owner_ref.as_str());
+        said_again.matter = Matter::of(errand_brief.as_ref(), &errand_opening_identity_line(errand_lang, errand_as_owner, owner_ref));
+    }
+    // An errand's function was called in the middle of a reply: what the model
+    // says once it has its answer is a reply of its own in the record.
+    let mut reply_goes_on = false;
+    // Their turns when the AI's opening began, and whether how they picked up
+    // was not in as words yet: what comes in late is no answer to the opening.
+    let mut opening_eou: Option<u64> = None;
+    let mut pickup_unheard: Option<bool> = None;
     let mut repeat_drops: u32 = 0;
     // The repeat guard is armed for our closing (closing_repeat_guard), not for
     // a propose_appointment: it is disarmed when the closing is called off.
@@ -8724,7 +8897,7 @@ pub async fn run_session(
                         stream = new_stream;
                         // Nothing of the old connection is held, looked at or dropped on the new one.
                         offer_hold.reconnected();
-                        said_again = SaidAgain::default();
+                        said_again.forget();
                         let_go.clear();
                         conn_opened_at = tokio::time::Instant::now();
                         let was_dead = ws_dead;
@@ -10268,12 +10441,20 @@ pub async fn run_session(
         // They began to talk while the turn after the opening was held: the
         // drop is over ([`RepeatGuard::caller_started`]).
         if said_again.holding() && !repeat_guard.is_dropping() {
+            // Begun before they spoke, with the matter out: no answer to them.
+            let known = said_again.matter_said();
             if let Some((held, about, again)) = said_again.settle() {
-                info!("Gemini Live turn after our opening serial={serial} {about} — they began to talk, heard={}", !again);
-                if !again {
+                let heard = !again && !known;
+                info!("Gemini Live turn after our opening serial={serial} {about} — they began to talk, heard={heard}");
+                if heard {
                     next_first(&mut let_go, held);
+                } else if known {
+                    repeat_guard.drop_to_the_end();
                 }
             }
+        }
+        if opening_eou.is_none() && audio_chunks_out > 0 {
+            opening_eou = Some(local_eou_sent);
         }
         if offer_hold.due(tokio::time::Instant::now()) {
             match offer_hold.late(tokio::time::Instant::now()) {
@@ -10390,6 +10571,29 @@ pub async fn run_session(
                                 // the matter (SaidAgain)?
                                 let their_words = !extract_transcription_snippets(&v).0.is_empty();
                                 let cut_in = flag("/serverContent/interrupted");
+                                if server_msg_has_audio(&v) && pickup_unheard.is_none() {
+                                    pickup_unheard = Some(errand.is_some() && callback && caller_text_all.trim().is_empty());
+                                }
+                                let pickup_words = their_words
+                                    && pickup_unheard == Some(true)
+                                    && !activity_open
+                                    && opening_eou.is_none_or(|n| n == local_eou_sent)
+                                    && first_downlink_at.is_some_and(|t| t.elapsed() < LATE_TRANSCRIPT_TAIL);
+                                let their_words = their_words && !pickup_words;
+                                if their_words && audio_chunks_out > 0 {
+                                    said_again.they_answered();
+                                }
+                                // Nobody has answered an errand's opening yet; a recording, a
+                                // menu or a queue goes its own way.
+                                let unanswered = errand.is_some()
+                                    && callback
+                                    && !said_again.answered
+                                    && !wrap_up_sent
+                                    && errand_vm_at.is_none()
+                                    && !errand_voicemail
+                                    && errand_menu_since.is_none()
+                                    && !errand_queue
+                                    && errand_carrier.is_none();
                                 if said_again.opened == Some(turns_done)
                                     && server_msg_has_audio(&v)
                                     && !their_words
@@ -10411,6 +10615,10 @@ pub async fn run_session(
                                         if let Some((_, about, again)) = said_again.settle() {
                                             info!("Gemini Live turn after our opening serial={serial} {about} repeat={again} — they cut in before any of it was heard");
                                         }
+                                    } else if !called.is_empty() && said_again.matter_said() {
+                                        // What the function brings is heard, what was said before it is not.
+                                        let _ = said_again.settle();
+                                        repeat_guard.let_through();
                                     } else if their_words || !called.is_empty() {
                                         if let Some((mut held, about, again)) = said_again.settle() {
                                             info!("Gemini Live turn after our opening serial={serial} {about} their_words={their_words} heard={}", !again);
@@ -10425,17 +10633,23 @@ pub async fn run_session(
                                             }
                                         }
                                     } else if speech || turn_complete || generation_complete {
-                                        last_activity_at = tokio::time::Instant::now();
+                                        // Nothing of a turn that is not heard puts off the
+                                        // reminder on a quiet line.
+                                        let known = said_again.matter_said();
+                                        if !known {
+                                            last_activity_at = tokio::time::Instant::now();
+                                        }
                                         let is = said_again.keep(&t, model_audio_bytes(&v), output_transcription_text(&v), turn_complete || generation_complete);
                                         let go = is == AfterOpening::New;
-                                        if go || turn_complete {
+                                        if go || turn_complete || (known && is == AfterOpening::Again) {
                                             if let Some((held, about, _)) = said_again.settle() {
                                                 if go {
                                                     repeat_guard.let_through();
                                                     info!("Gemini Live unasked turn after our opening serial={serial} {about} — not said before, it goes out");
                                                 } else {
                                                     repeat_drops += 1;
-                                                    info!("Gemini Live unasked turn after our opening serial={serial} n={repeat_drops} {about} — repeat dropped (not played, not transcribed)");
+                                                    repeat_guard.drop_to_the_end();
+                                                    info!("Gemini Live unasked turn after our opening serial={serial} n={repeat_drops} {about} matter_said={known} — repeat dropped (not played, not transcribed)");
                                                 }
                                                 next_first(&mut let_go, held);
                                             }
@@ -10554,7 +10768,7 @@ pub async fn run_session(
                                 let tool_calls = crate::appointments::parse_tool_calls(&v);
                                 if !tool_calls.is_empty() {
                                     if errand.is_some() {
-                                        repeat_guard.clear();
+                                        repeat_guard.let_through();
                                     }
                                     let now = tokio::time::Instant::now();
                                     let active_before = std::mem::replace(&mut last_activity_at, now);
@@ -10846,7 +11060,7 @@ pub async fn run_session(
                                                     }
                                                 });
                                                 if !reached && play_head.ai_audible(Duration::ZERO) {
-                                                    note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                    reply_goes_on |= note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                                     play_head.request_flush();
                                                 }
                                             }
@@ -11014,7 +11228,7 @@ pub async fn run_session(
                                 // Caller words in this message: what the model says next
                                 // answers them — checked before the repeat guard, so a
                                 // short 「嗯」 is not taken for nobody asking.
-                                if !extract_transcription_snippets(&v).0.is_empty() {
+                                if their_words {
                                     repeat_guard.caller_words();
                                 }
                                 // A turn the model opened on its own to say again what it said
@@ -11026,7 +11240,11 @@ pub async fn run_session(
                                 // A new reply: the one before, if cut off, keeps only the
                                 // words heard (its late words are in by now). Before any
                                 // mark of this reply is taken: the cut moves what follows.
-                                if has_audio && !model_generating {
+                                // Nor does what was queued when a function was called and not
+                                // played count against what came after its answer, in the
+                                // same turn and heard whole.
+                                if has_audio && (!model_generating || std::mem::take(&mut reply_goes_on)) {
+                                    reply_goes_on = false;
                                     settle_reply_cut(&mut heard_turn, &transcript_out, serial, "next_reply");
                                     heard_turn.begin(play_head.handed_total());
                                     play_head.mark_reply(crate::said_at::ai_reply(serial, &transcript_out));
@@ -11317,6 +11535,16 @@ pub async fn run_session(
                                         } else {
                                             looks_like_persona_closing(s) || looks_like_persona_closing(&out_tx_window)
                                         };
+                                        // Not before they have answered the opening: the shop
+                                        // took it for the end of the call.
+                                        if closing && unanswered {
+                                            if (model_generating || has_audio) && !mute_model_audio {
+                                                mute_model_audio = true;
+                                                play_head.set_generating(false);
+                                                info!("Persona closing ignored serial={serial} — nobody has answered the opening yet, the rest of the turn is not heard text={s}", s = Said(s));
+                                            }
+                                            continue;
+                                        }
                                         if closing
                                             && !callback
                                             && !wrap_up_sent
@@ -11535,7 +11763,7 @@ pub async fn run_session(
                                         approved: errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved),
                                         their_turns: local_eou_sent,
                                     };
-                                    match offer_hold.their_words(s, offer_now, tokio::time::Instant::now()) {
+                                    match if pickup_words { offer_hold::Heard::Nothing } else { offer_hold.their_words(s, offer_now, tokio::time::Instant::now()) } {
                                         offer_hold::Heard::Go => let_go.extend(offer_hold.release()),
                                         // A price in words that came after the reply to them had begun
                                         // to go out: what is queued of it is not played, the rest is
@@ -12508,15 +12736,12 @@ pub async fn run_session(
                                         said_again.turn_over();
                                     }
                                     // A cue and an autonomous answer can cross in flight.
-                                    // Guard only the first spoken opening. A new voice,
+                                    // Guard every turn until they answer. A new voice,
                                     // transcript, tool request or owner note releases it.
-                                    // Whether that turn is a repeat, its words say (SaidAgain).
-                                    if errand_pickup_kicked && turn_had_audio && chunks_at_turn_start == 0
+                                    // Whether that turn is heard, SaidAgain says.
+                                    if unanswered && turn_had_audio
                                         && !tool_quiet && !activity_open && !errand_asking && !goodbye_pending
-                                        // They can answer before turnComplete arrives.
-                                        && ai_spoke_since_caller && caller_turn_text.trim().is_empty()
                                         && last_tool_turn.is_none()
-                                        && crate::closing::says_more_than_greetings(&turn_out_text)
                                     {
                                         repeat_guard.arm(
                                             CallTurn { turns_done, caller_eous: local_eou_sent },
@@ -12659,6 +12884,16 @@ pub async fn run_session(
                                         info!(
                                             "Gemini Live dropped repeat turn complete serial={serial} chars={chars} similar_pct={alike} — turn checks skipped"
                                         );
+                                        // Nobody has answered yet: the next one is looked at too.
+                                        if unanswered && !activity_open {
+                                            repeat_guard.arm(
+                                                CallTurn { turns_done: turns_done.saturating_sub(1), caller_eous: local_eou_sent },
+                                                turns_done,
+                                                false,
+                                                tokio::time::Instant::now(),
+                                            );
+                                            said_again.opened = Some(turns_done);
+                                        }
                                         // Our closing still stands: a further turn of the model's own
                                         // is the goodbye again too.
                                         if closing_guard && (goodbye_pending || end_call_pending.is_some()) {
@@ -13644,10 +13879,11 @@ pub async fn run_session(
                                     }
                                     // The caller talks: whatever the model says next is for them,
                                     // never a repeat to drop.
-                                    if repeat_guard.is_dropping() {
+                                    let was_dropping = repeat_guard.is_dropping();
+                                    repeat_guard.caller_started();
+                                    if was_dropping && !repeat_guard.is_dropping() {
                                         info!("Gemini Live caller started talking serial={serial} — repeat drop ended");
                                     }
-                                    repeat_guard.caller_started();
                                     // The syllables VAD needed to confirm voice go first.
                                     let pre = std::mem::take(&mut preroll);
                                     let preroll_ms = pcm16_ms(pre.len() as u64, 16_000);

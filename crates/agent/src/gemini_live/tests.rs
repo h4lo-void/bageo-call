@@ -4012,6 +4012,93 @@
             assert_eq!(after_opening(opening, said, over), want, "{said:?} (over={over}) after {opening:?}");
         }
     }
+    fn matter_of(day_time: &str, lang: crate::locale::Lang, as_owner: bool) -> Matter {
+        let task = format!("Call them and book for {day_time}, one hour, under the name Sam.");
+        let b = crate::errands::universal::prepare(None, &task, &task, "Sam", "", "Sam");
+        Matter::of(Some(&b), &kick::errand_opening_identity_line(lang, as_owner, "Sam"))
+    }
+
+    /// First turns of real calls: whether the matter is out, in figures of any
+    /// script or in words.
+    #[test]
+    fn an_opening_has_said_the_matter_or_not() {
+        use crate::locale::{Ext, Lang};
+        let l = |c: &str| match c {
+            "en" => Lang::En, "es" => Lang::Es, "de" => Lang::De, "ja" => Lang::Ja, "ko" => Lang::Ko, "zh" => Lang::ZhTw, "pt" => Lang::Pt, "fr" => Lang::Fr,
+            c => Lang::Ext(Ext::from_code(c).unwrap_or_else(|| panic!("{c}"))),
+        };
+        for (lang, as_owner, at, heard, want) in [
+            ("en", true, "2027-01-01 at 14:00", "Hello, this is Sam. I'd like to book a plumber for Friday, January first, at two o'clock in the afternoon for one hour.", true),
+            ("en", false, "2026-12-31 at 11:00", "Hello, this is an AI assistant calling on behalf of Sam. I would like to book a table for Thursday, December thirty-first, at eleven o'clock in the morning.", true),
+            ("nl", true, "2027-01-01 at 14:00", "Hallo, met Sam. Ik bel om een afspraak te maken voor een reparatie op vrijdag 1 januari om veertien uur voor een uur.", true),
+            ("tr", true, "2027-01-01 at 14:00", "Merhaba, ben Sam. 1 Ocak Cuma günü saat 14.00 için bir saatlik randevu almak istiyorum.", true),
+            ("ur", true, "2027-01-04 at 16:00", "ہیلو، میں سام بول رہا ہوں۔ میں پیر 4 جنوری 2027 کو شام 4 بجے ایک گھنٹے کے لیے بکنگ کروانا چاہتا ہوں۔", true),
+            ("si", true, "2027-01-04 at 16:00", "ආයුබෝවන්, මම සැම්. මම කතා කරන්නේ 2027 ජනවාරි 4 සඳුදා සවස 4.00ට පැයක කාලයක් සඳහා වෙන්කරවා ගැනීමටයි.", true),
+            ("ne", false, "2026-12-31 at 10:30", "नमस्ते, म सामको तर्फबाट कल गर्ने एआई सहायक हुँ। म आउँदो बिहीबार, डिसेम्बर ३१ मा, बिहान दश बजेर तीस मिनेटमा एक घण्टाको लागि टेबल बुक गर्न चाहन्छु।", true),
+            ("my", true, "2026-12-31 at 10:30", "ဟလို၊ Sam ပါ။ ကြာသပတေးနေ့ ဒီဇင်ဘာလ ၃၁ ရက် မနက် ၁၀ နာရီခွဲ။", true),
+            ("sr", true, "2026-12-31 at 10:30", "Pozdrav, ovde Sam. Želeo bih da zakažem vodoinstalatera za četvrtak, trideset prvi decembar, u deset i trideset, na sat vremena.", true),
+            ("ko", true, "2026-12-31 at 10:30", "안녕하세요, Sam입니다. 12월 31일 목요일 10시 30분에 1시간 동안 머리 예약하려고 전화드렸어요.", true),
+            ("zh", true, "2026-12-31 at 10:30", "您好，我是Sam。我想預約十二月三十一日星期四十點半剪頭髮，一個小時。", true),
+            // Who is calling, a greeting, a turn cut off after two words.
+            ("lt", false, "2026-12-30 at 10:30", "Labas diena, aš esu dirbtinio intelekto asistentas, skambinantis Samo vardu.", false),
+            ("de", false, "2026-12-30 at 10:30", "Guten Tag, hier ist ein KI-Assistent, ich rufe im Auftrag von Sam an.", false),
+            ("it", false, "2026-12-30 at 16:00", "Buongiorno, sono", false),
+            ("bn", false, "2027-01-05 at 11:00", "ওয়ালাইকুম আসসালাম।", false),
+            // The wish without its day; "one hour" is no first of January.
+            ("nb", false, "2027-01-04 at 14:00", "Hei, dette er en AI-assistent som ringer på vegne av Sam. Jeg vil gjerne høre om det er mulig å booke en time, og hva det vil koste.", false),
+            ("pt", true, "2027-01-04 at 14:00", "Olá, aqui é Sam. Gostaria de saber se é possível realizar um serviço e qual seria o custo.", false),
+            ("zh", false, "2027-01-01 at 14:00", "您好，我是 AI 助理，替Sam打這通電話。我想預約一個活動，請問可以嗎？", false),
+            ("en", true, "2027-01-01 at 14:00", "Hello, this is Sam. I'd like to book 1 hour, please.", false),
+        ] {
+            assert_eq!(matter_of(at, l(lang), as_owner).said_in(heard), want, "{lang}: {heard}");
+        }
+        // A task without a day in figures: its own numbers, else how much was said.
+        let b = |task: &str| crate::errands::universal::prepare(None, task, task, "Sam", "", "Sam");
+        let intro = kick::errand_opening_identity_line(Lang::En, false, "Sam");
+        assert!(!Matter::of(Some(&b("Ask whether they are open on public holidays.")), &intro).said_in(&intro));
+        assert!(Matter::of(Some(&b("Ask whether they are open on public holidays.")), &intro).said_in(&format!("{intro} I would like to ask whether you are open on public holidays.")));
+        assert!(Matter::of(Some(&b("Order 12 cakes for tomorrow.")), &intro).said_in(&format!("{intro} I'd like to order 12 cakes for tomorrow.")));
+        // No brief at all: only how much was said counts.
+        assert!(!Matter::of(None, &intro).said_in(&format!("{intro} Are you open today?")));
+    }
+
+    /// In no language is the introduction alone the matter.
+    #[test]
+    fn an_introduction_is_never_the_matter() {
+        use crate::locale::{Ext, Lang, ALL};
+        for lang in ALL.into_iter().chain(Ext::all().map(Lang::Ext)) {
+            for as_owner in [false, true] {
+                let m = matter_of("2027-01-01 at 11:00", lang, as_owner);
+                for other in [lang, Lang::En] {
+                    let intro = kick::errand_opening_identity_line(other, as_owner, "Sam");
+                    assert!(!m.said_in(&intro), "{} as_owner={as_owner}: {intro}", lang.code());
+                }
+            }
+        }
+    }
+
+    /// A drop known to be a repeat goes on to its end over their voice and
+    /// words; the reply they are owed is still asked for.
+    #[test]
+    fn a_known_repeat_is_dropped_to_its_end() {
+        let now = tokio::time::Instant::now();
+        let mut g = RepeatGuard::default();
+        g.arm(CallTurn { turns_done: 0, caller_eous: 2 }, 1, false, now);
+        assert!(g.drops(true, 1, false, 2, false, now));
+        g.drop_to_the_end();
+        g.caller_started();
+        assert!(g.is_dropping());
+        g.caller_words();
+        assert!(g.is_dropping() && g.reply_owed());
+        assert!(g.turn_complete() && !g.is_dropping() && !g.reply_owed());
+        // Cut off, or a function called: what comes next is heard.
+        for end in [RepeatGuard::interrupted, RepeatGuard::let_through] {
+            g.drop_to_the_end();
+            end(&mut g);
+            g.caller_started();
+            assert!(!g.is_dropping() && !g.drops(true, 2, false, 2, false, now));
+        }
+    }
     #[test]
     fn latin_keywords_count_only_as_whole_words() {
         let mut hits = Vec::new();
