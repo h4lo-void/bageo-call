@@ -6927,7 +6927,7 @@ mod calendar_off_tests {
     /// telling the model to translate the rules and say them; that sentence is
     /// the only text [rendered] reads that changed. Then the assistant's hard line
     /// ruled out suggesting a parcel spot.
-    const BEFORE: &str = "2323c5046395d0544c5fd1d9ab8c19aa98c7e0869c973a0df12402f5a234311d";
+    const BEFORE: &str = "911055ca9bb16d1f1d7e99f45a453d8073129da2124f71021fc38889ea7b66bb";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.

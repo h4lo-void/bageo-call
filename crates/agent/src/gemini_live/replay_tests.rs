@@ -7429,7 +7429,7 @@ async fn replay_l2_no_wait_note_sent_when_ai_asks_to_wait() {
 async fn replay_shop_what_was_not_done_is_put_right_on_the_call() {
     let _one = ONE_AT_A_TIME.lock().await;
     let sent = |fake: &Fake, marks: [&str; 2]| fake.of(0, "clientContent").iter().filter(|v| marks.iter().any(|m| cc_text(v).contains(m))).count();
-    let only_notes = ["you can only take notes", "這通電話你只能記下來"];
+    let only_notes = ["you can only take notes", "這通只能記下來"];
     let put_right = ["Nothing can be changed on this call", "這通電話改不了任何東西"];
     let claim = "Potwierdzam, zapisałem zmianę na czternaście porcji.";
     for (shop, said, corrected) in [(true, claim, 1), (true, "Zanotowałem, że chce pan czternaście porcji.", 0), (false, claim, 0)] {
