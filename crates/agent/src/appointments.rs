@@ -5427,7 +5427,7 @@ impl CallAppointments {
         let lines = self.lines();
         let all: Vec<NaiveDateTime> = open.iter().filter_map(|s| parse_local(s)).collect();
         let put = |start: &str| parse_local(start).and_then(|at| crate::agreed::put_at(&lines[0], at, None, &all));
-        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s) && self.is_claimed_after(s, false)).max_by_key(|s| put(s))?;
+        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s) && self.is_claimed_after(s, false) && !self.is_still_undecided(s)).max_by_key(|s| put(s))?;
         if self.place_unclear(&start) {
             return None;
         }

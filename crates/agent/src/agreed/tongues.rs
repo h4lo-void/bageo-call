@@ -25,6 +25,7 @@ use super::*;
 mod tests;
 mod asides;
 mod holds;
+mod later;
 mod opens;
 mod words;
 
@@ -998,6 +999,17 @@ pub(super) fn unsettles(talk: &[Line], i: usize, at: NaiveDateTime, lang: Option
 /// `call`: all that was said on it.
 pub(super) fn undecided(call: &str, turn: &str, lang: Option<Lang>) -> bool {
     tongues_of(call, lang).into_iter().chain(TONGUES.iter().filter(|t| lang.is_some_and(|l| l.code() == t.code))).any(|t| t.sentences(turn).iter().filter(|s| !s.marked).flat_map(|s| &s.clauses).any(|c| c.iter().any(|k| k.is(Kind::Open)) && t.unknown_in(&[], c) <= 2))
+}
+
+/// They will ring, tell or decide later whether it is to be, or it is not decided, says
+/// `turn`, in any language ([`later`]).
+pub(super) fn settles_later(turn: &str) -> bool {
+    later::puts_off(turn)
+}
+
+/// The call is in one of these languages.
+pub(super) fn is_heard_on(call: &str, lang: Option<Lang>) -> bool {
+    !tongues_of(call, lang).is_empty()
 }
 
 /// What the caller said in `since`, the end of `call`, after the one at `at` was set and

@@ -756,7 +756,7 @@ const RINGS_BACK_GLUED: &[&str] = &[
 /// Done before they tell ([`asks_first`]).
 const FIRST_THEN: &[&str] = &["問了", "問過", "問完", "問一下", "看了", "看過", "查了", "確認", "確定", "商量", "討論", "決定"];
 /// Asked of the AI, not said of themselves.
-const FOR_ME_GLUED: &[&str] = &["幫我確認", "替我確認", "給我確認", "跟我確認", "和我確認", "向我確認", "幫我查", "幫我看一下時間", "幫我看一下", "幫我看", "幫我留意"];
+const FOR_ME_GLUED: &[&str] = &["나중에확인문자", "확인문자", "나중에확인메일", "幫我確認", "替我確認", "給我確認", "跟我確認", "和我確認", "向我確認", "幫我查", "幫我看一下時間", "幫我看一下", "幫我看", "幫我留意"];
 /// When they will, which is nothing of what about.
 const SOON: &[&str] = &[
     "later", "tomorrow", "soon", "tonight", "back", "luego", "mañana", "más", "tarde", "después", "plus", "tard", "demain", "bientôt", "später", "morgen", "noch", "nochmal", "mal", "wieder", "depois", "amanhã", "mais", "demà", "sau", "mai", "ngày", "nanti", "besok", "lagi", "بعدين", "بكرة", "تاني",
@@ -842,7 +842,12 @@ pub(super) fn still_to_see(turn: &str) -> bool {
     // "I still have to look at the roster."
     let spaced = format!("{spaced} {}", without_first(&spaced));
     let (spaced, compact) = without_requests(&spaced, &fold_compact(turn));
-    NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || has(&NOT_SURE_YET.undecided, turn) || has(&NOT_SURE_YET.hoped, turn) || not_decided(turn) || split(turn).iter().any(|c| asks_first(c) || intends_to_ask(c))
+    NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || has(&NOT_SURE_YET.undecided, turn) || has(&NOT_SURE_YET.hoped, turn) || not_decided(turn) || split(turn).iter().any(|c| asks_first(c) || intends_to_ask(c)) || tongues::settles_later(turn)
+}
+
+/// How many come, what for: something to go with an appointment.
+pub(super) fn names_a_topic(text: &str) -> bool {
+    has(&ABOUT.topics, text)
 }
 
 /// It is to stay open, or only hoped, in so many words.
@@ -901,14 +906,33 @@ static WHEN_ASKED: LazyLock<Lists> = LazyLock::new(|| {
 
 /// `turn`, said after `ai` once the one at `at` was set, says in so many words that they have
 /// not made up their mind on it. Not what answers a question of its own, nor "the rest
-/// another time" to "anything else?".
-pub(super) fn is_left_open(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
-    let put = before(ai, at).put;
+/// another time" to "anything else?". `elsewhere`: the AI speaks a language whose questions
+/// are not told apart here.
+pub(super) fn is_left_open(ai: &str, turn: &str, at: NaiveDateTime, elsewhere: bool) -> bool {
+    let before = before(ai, at);
+    // "Gibt es sonst noch etwas, wobei ich Ihnen helfen kann?"
+    let more = lines_of(ai).last().is_some_and(|q| is_question(q) && has(&ASKED.other, q));
+    let put = if more { Put::More } else { before.put };
+    let says = |turn: &str| {
+        let (spaced, compact) = without_requests(&fold_spaced(turn), &fold_compact(turn));
+        NOT_SURE_YET.undecided.is_in(&spaced, &compact) || not_decided(turn)
+    };
     // "And when would you like to come?" "Let's leave that open."
-    if (matches!(put, Put::Thing | Put::Extra) && !has(&WHEN_ASKED, ai)) || (put == Put::More && has(&ASKED.other, turn)) {
+    if matches!(put, Put::Thing | Put::Extra) && !has(&WHEN_ASKED, ai) {
+        return (elsewhere && tongues::settles_later(turn)) || goes_on(turn, at).is_some_and(|rest| (says(&rest) || tongues::settles_later(&rest)) && !of_another(&rest) && !before.takes_up(&rest, at));
+    }
+    if put == Put::More && has(&ASKED.other, turn) {
         return false;
     }
-    has(&NOT_SURE_YET.undecided, turn) || not_decided(turn) || (put != Put::More && has(&NOT_SURE_YET.another_time, turn))
+    says(turn) || tongues::settles_later(turn) || (put != Put::More && has(&NOT_SURE_YET.another_time, turn))
+}
+
+/// What they go on to once they have answered a question of its own, and said something more to
+/// that: "yes, that number is fine, thank you, and I'll decide later".
+fn goes_on(turn: &str, at: NaiveDateTime) -> Option<String> {
+    let list = split(turn);
+    let i = list.iter().position(|c| bare_no(c) || Clause::new(c, at, None).says_yes())?;
+    list.get(i + 2..).filter(|rest| !rest.is_empty()).map(|rest| rest.join(", "))
 }
 
 /// The AI hands it on and says nothing of an answer to wait for: "I'll pass that on".
@@ -1008,7 +1032,7 @@ fn on_condition(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
             };
             // "Let me know if …"
             let whole = || format!("{} {c}", i.checked_sub(1).map_or("", |b| clauses[b]));
-            if has(&NOT_SURE_YET.courtesy, c) || has(&NOT_SURE_YET.courtesy, &whole()) || has(&NOT_SURE_YET.matters, c) || has(&ABOUT.rings_again, c) || !own(&body) || own(&head) {
+            if has(&NOT_SURE_YET.courtesy, c) || has(&NOT_SURE_YET.courtesy, &whole()) || has(&NOT_SURE_YET.matters, c) || has(&ABOUT.rings_again, c) || has(&ABOUT.rings_again, &whole()) || !own(&body) || own(&head) {
                 return false;
             }
             if !tail.is_empty() {
