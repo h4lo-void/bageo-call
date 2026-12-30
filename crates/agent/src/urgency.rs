@@ -781,6 +781,17 @@ pub fn other_told_apart(said: &str, now: crate::locale::Ext) -> Option<Lang> {
             }
             ready(to)
         }
+        // A Persian speaker on a call in Pashto (Afghanistan speaks both).
+        Script::Arabic if now.code() == "ps" => {
+            let tokens: Vec<&str> = said.split(|c: char| !c.is_alphabetic()).filter(|t| !t.is_empty()).collect();
+            let pashto = said.chars().any(|c| matches!(c, 'ښ' | 'ږ' | 'څ' | 'ځ' | 'ډ' | 'ټ' | 'ړ' | 'ڼ' | 'ې' | 'ۍ' | 'ګ'))
+                || tokens.iter().any(|t| matches!(*t, "زما" | "ستا" | "ستاسو" | "یم" | "ده" | "دی" | "په"));
+            let hits = tokens.iter().filter(|t| FA_WORDS.contains(t) || FA_NOT_PASHTO.contains(t)).count();
+            if pashto || hits < 4 || hits * 4 < tokens.len() {
+                return None;
+            }
+            ready("fa")
+        }
         Script::Arabic => {
             if !matches!(now.code(), "ar" | "fa" | "ur") {
                 return None;
@@ -827,6 +838,12 @@ pub fn other_told_apart(said: &str, now: crate::locale::Ext) -> Option<Lang> {
         _ => None,
     }
 }
+
+/// Everyday words of Persian as Afghans speak it that Pashto does not have.
+const FA_NOT_PASHTO: &[&str] = &[
+    "ما", "وقت", "خوش", "آمدید", "می", "توانم", "میتوانم", "خواهم", "کنم", "کنید", "کنیم", "کرده", "شدم", "بودم", "هستند", "میدم", "میشه", "بپرسم", "بگویید", "بگذارید",
+    "گرفته", "سر", "چه", "کسی", "چند", "نفر", "دیگه", "خود", "یا", "آیا", "بسیار", "خوب", "تشکر", "تماس",
+];
 
 fn is_strong_other_latin(text: &str) -> bool {
     let (_, total_scores, word_scores) = latin_word_and_total_scores(text);
@@ -897,6 +914,38 @@ pub fn latin_margin(text: &str, lang: Lang, other: Lang) -> i32 {
     let (langs, score) = latin_score_table(text);
     let of = |l: Lang| langs.iter().position(|x| *x == l).map_or(0, |i| score[i]);
     of(lang.base()) - of(other.base())
+}
+
+/// Common words of `lang`, one of the five setting Latin languages, in `text`.
+pub fn latin_words_of(text: &str, lang: Lang) -> i32 {
+    let (langs, _, words) = latin_word_and_total_scores(text);
+    langs.iter().position(|x| *x == lang.base()).map_or(0, |i| words[i])
+}
+
+/// How much more a few words read as `lang` than as `other`, by the word lists
+/// of the setting languages and of [OTHER_LATIN_CODES] (Malay by the Indonesian
+/// one, whose words it shares). With a list for `lang` alone, five words that
+/// have none of its are `other`'s; with one for `other` alone it takes three of
+/// its words. None: neither has a list, or they do not tell.
+pub fn word_lean(text: &str, lang: Lang, other: Lang) -> Option<i32> {
+    let score = |l: Lang| -> Option<i32> {
+        // A translated language's base is the one its interface falls back to.
+        if l.is_core() && is_latin_lang(l) {
+            let (langs, total, _) = latin_word_and_total_scores(text);
+            return langs.iter().position(|x| *x == l.base()).map(|i| total[i]);
+        }
+        let code = if l.code() == "ms" { "id" } else { l.code() };
+        let i = OTHER_LATIN_CODES.iter().position(|c| *c == code)?;
+        Some(other_latin_stats(text).scores[i])
+    };
+    let words = text.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count();
+    match (score(lang), score(other)) {
+        (Some(a), Some(b)) => Some(a - b),
+        (Some(0), None) => (words >= 5).then_some(-1),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => (b >= 3).then_some(-b),
+        (None, None) => None,
+    }
 }
 
 /// The Latin-script languages [latin_scores] tells apart.

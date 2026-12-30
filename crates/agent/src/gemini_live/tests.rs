@@ -36,10 +36,10 @@
                 assert!(on.contains(&hello), "{lang:?} {hello}: {on}");
                 assert!(!on.contains("{shop}") && !on.contains("{named}") && !on.contains("{example}"), "{on}");
                 assert_eq!(on.contains("AI 助理") || on.contains("AI assistant"), assistant, "{lang:?}: {on}");
-                let asks = ["需要什麼", "需要什么", "ask what they need"].iter().any(|w| on.contains(w));
+                let asks = ["需要什麼", "需要什么", "ask how you can help"].iter().any(|w| on.contains(w));
                 assert_eq!(asks, assistant, "{lang:?}: the name alone is enough: {on}");
                 let bare = open(lang, assistant, Some(""));
-                assert!(!bare.contains(shop) && ["需要什麼", "需要什么", "ask what they need"].iter().any(|w| bare.contains(w)), "{bare}");
+                assert!(!bare.contains(shop) && ["需要什麼", "需要什么", "ask how you can help"].iter().any(|w| bare.contains(w)), "{bare}");
                 if assistant {
                     assert!(bare.contains(&sent(unnamed.trim_matches('"'))), "{lang:?}: {bare}");
                 }

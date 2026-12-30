@@ -589,6 +589,20 @@ crate::prompt_book::prompt_texts! {
     EN_LANGUAGE_SWITCH_NOTE = "en/prompts_language_switch_note";
     ZH_LANGUAGE_SWITCH_OTHER_NOTE = "zh-TW/prompts_language_switch_other_note";
     EN_LANGUAGE_SWITCH_OTHER_NOTE = "en/prompts_language_switch_other_note";
+    ZH_LANGUAGE_REDO = "zh-TW/prompts_language_redo";
+    EN_LANGUAGE_REDO = "en/prompts_language_redo";
+    ZH_OPENING_REDO = "zh-TW/prompts_opening_redo";
+    EN_OPENING_REDO = "en/prompts_opening_redo";
+    ZH_LET_GO_NOTE = "zh-TW/prompts_let_go_note";
+    EN_LET_GO_NOTE = "en/prompts_let_go_note";
+    ZH_HOUR_NIGHT = "zh-TW/prompts_hour_night";
+    EN_HOUR_NIGHT = "en/prompts_hour_night";
+    ZH_HOUR_MORNING = "zh-TW/prompts_hour_morning";
+    EN_HOUR_MORNING = "en/prompts_hour_morning";
+    ZH_HOUR_AFTERNOON = "zh-TW/prompts_hour_afternoon";
+    EN_HOUR_AFTERNOON = "en/prompts_hour_afternoon";
+    ZH_HOUR_EVENING = "zh-TW/prompts_hour_evening";
+    EN_HOUR_EVENING = "en/prompts_hour_evening";
     ZH_NO_WAIT_NOTE = "zh-TW/prompts_no_wait_note";
     EN_NO_WAIT_NOTE = "en/prompts_no_wait_note";
     ZH_LEGACY_PERSONA_V2 = "zh-TW/prompts_legacy_persona_v2";
@@ -2165,6 +2179,71 @@ pub fn language_switch_note(pack_lang: Lang, call: Option<Lang>, cantonese: bool
     match call {
         Some(call) => format!("{note}{}", cantonese_follow(pack_lang, call, cantonese, region)),
         None => note,
+    }
+}
+
+/// [`language_switch_note`] for a reply that had begun in the old language and
+/// was stopped (`crate::gemini_live`'s reply_redo): it asks for that reply again.
+pub fn language_redo_note(pack_lang: Lang, call: Option<Lang>, cantonese: bool, region: Option<Region>) -> String {
+    let again = if zh_ins(pack_lang) { zh_text(pack_lang, ZH_LANGUAGE_REDO.get().to_string()) } else { EN_LANGUAGE_REDO.get().to_string() };
+    format!("{}{again}", language_switch_note(pack_lang, call, cantonese, region))
+}
+
+/// The opening held while the phone rings came out wrong
+/// (`crate::gemini_live`'s kick::opening_slips): it is asked for again.
+pub fn opening_redo_note(pack_lang: Lang, call: Lang, cantonese: bool) -> String {
+    let l = note_language_name(pack_lang, call, cantonese);
+    if zh_ins(pack_lang) {
+        zh_text(pack_lang, ZH_OPENING_REDO.fill(&[("language", &l)]))
+    } else {
+        EN_OPENING_REDO.fill(&[("language", &l)])
+    }
+}
+
+/// A sales or scam caller says goodbye before the AI has begun to keep them
+/// talking: the reply that would hold them is replaced by a goodbye.
+pub fn let_go_note(pack_lang: Lang) -> String {
+    if zh_ins(pack_lang) {
+        zh_text(pack_lang, ZH_LET_GO_NOTE.get().to_string())
+    } else {
+        EN_LET_GO_NOTE.get().to_string()
+    }
+}
+
+/// What part of the day it is where a call is, for its greetings and wishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DayPart {
+    Night,
+    Morning,
+    Afternoon,
+    Evening,
+}
+
+impl DayPart {
+    pub fn at(hour: u32) -> Self {
+        match hour {
+            5..=11 => DayPart::Morning,
+            12..=17 => DayPart::Afternoon,
+            18..=21 => DayPart::Evening,
+            _ => DayPart::Night,
+        }
+    }
+}
+
+/// The part of the day it is now and which greetings and wishes do not fit it,
+/// worked out by the program: with the clock alone in its prompt the model still
+/// wished callers a nice day at midnight, mostly after they had.
+pub fn hour_note(pack_lang: Lang, part: DayPart) -> String {
+    let (zh, en) = match part {
+        DayPart::Night => (&ZH_HOUR_NIGHT, &EN_HOUR_NIGHT),
+        DayPart::Morning => (&ZH_HOUR_MORNING, &EN_HOUR_MORNING),
+        DayPart::Afternoon => (&ZH_HOUR_AFTERNOON, &EN_HOUR_AFTERNOON),
+        DayPart::Evening => (&ZH_HOUR_EVENING, &EN_HOUR_EVENING),
+    };
+    if zh_ins(pack_lang) {
+        zh_text(pack_lang, zh.get().to_string())
+    } else {
+        en.get().to_string()
     }
 }
 

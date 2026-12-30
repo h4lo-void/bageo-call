@@ -3350,6 +3350,15 @@ impl CallHooks {
         self.script_lang.unwrap_or_else(locale::current)
     }
 
+    /// The time it is now where this call goes ([`CallClock`]); None when their
+    /// clock is not known.
+    pub(crate) fn there_now(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        let number = self.store.get(&self.errand_id)?.number;
+        let home = crate::phone_region::country_of_code(&locale::country_code()).unwrap_or_default();
+        let clock = CallClock::for_number(&number, home);
+        (!clock.day_unknown).then(|| clock.theirs.map_or(clock.owner, |(t, _)| t))
+    }
+
     /// What the owner types on the web console during the call (taken once).
     pub fn take_says(&self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.says.lock().unwrap_or_else(|e| e.into_inner()).take()
