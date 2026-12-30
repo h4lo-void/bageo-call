@@ -147,3 +147,43 @@ async fn a_time_they_want_to_keep_stays_booked() {
         assert_eq!((c.w.events(), c.left()[0].status.as_str()), (vec![at.clone()], BOOKED), "{code}: {:?}", brief(&c.left()));
     }
 }
+
+/// The model never sent the time: a plain yes sets it all the same once they are gone, one
+/// that goes on to say that they do not know yet does not.
+#[tokio::test]
+async fn a_yes_the_model_never_sent_counts_only_when_it_is_plain() {
+    let at = next(Weekday::Tue, 11);
+    for (code, asks, said, on, booked) in [
+        ("ja", "はい、{when}は空きがございます。こちらの日時でご予約をお進めしてもよろしいでしょうか?", "はい。ええと、その時間なんですけど。まだちょっと子供を預けられるか分からなくて。確実なところがまだ言えなくてですね。", Some("承知いたしました。予定がはっきりされましたら、またお気軽にお問い合わせください。他にご質問などはございませんか。"), false),
+        ("en", "{when} is free. Shall I book it?", "Yes, please.", Some("Is there anything else?"), true),
+        ("en", "{when} is free. Shall I book it?", "Yes, please. Thanks, bye.", None, true),
+    ] {
+        let lang = Lang::parse_any(code).unwrap();
+        let c = Call::new(world("rw").await, &usual("direct"), lang).await;
+        c.caller("...");
+        check(&c.s, json!({ "start": at })).await;
+        c.ai(&asks.replace("{when}", &say(&at, lang)));
+        c.caller(said);
+        if let Some(on) = on {
+            c.ai(on);
+            c.caller("...");
+        }
+        c.over().await;
+        assert_eq!(!c.w.events().is_empty(), booked, "{code} {said}: {:?}", brief(&c.left()));
+    }
+}
+
+/// They wanted theirs moved and it stayed as it was: the new time is not one more.
+#[tokio::test]
+async fn a_new_time_that_came_to_nothing_is_no_second_appointment() {
+    let (old, new) = (next(Weekday::Mon, 11), next(Weekday::Wed, 14));
+    let c = Call::again(&old, Lang::En).await;
+    c.caller("I'd like to move my appointment to Wednesday at two.");
+    changes::manage(&c.s, "reschedule", json!({ "new_start": new, "confirmed_by_caller": false })).await;
+    c.ai(&format!("So I'll pass on that you would like it on {}, is that right?", say(&new, Lang::En)));
+    c.caller("Very good, thank you.");
+    changes::manage(&c.s, "keep", json!({})).await;
+    c.ai("Thank you, have a nice day.");
+    c.over().await;
+    assert_eq!(c.w.events(), vec![old.clone()], "{:?}", brief(&c.left()));
+}

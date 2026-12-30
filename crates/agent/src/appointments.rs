@@ -2942,6 +2942,8 @@ struct Book {
     /// ([`CallAppointments::is_claimed`]).
     claimed: HashSet<String>,
     claimed_off: HashSet<String>,
+    /// Start times sent as the new time of an appointment from before the call.
+    new_times: HashSet<String>,
     /// How often it sent one without that though their words agree (true: to cancel it).
     unclaimed: HashMap<(String, bool), usize>,
     /// Start times sent back because the caller had named the day and no hour.
@@ -4278,6 +4280,11 @@ impl CallAppointments {
         })
     }
 
+    /// The model has sent `start` as a time to set on this call.
+    fn was_sent(&self, start: &str) -> bool {
+        self.book().slots.iter().any(|s| s.appt.start == start)
+    }
+
     /// The model sent `start` without a yes, and the words of the call have one.
     fn note_unclaimed(&self, start: &str, off: bool) {
         *self.book().unclaimed.entry((start.to_string(), off)).or_default() += 1;
@@ -4289,6 +4296,12 @@ impl CallAppointments {
     fn words_agree(&self, start: &str) -> bool {
         let from = self.book().changes.requests.iter().find(|r| r.appt.start == start).map(|r| r.appt.change_from.clone());
         self.words_settle(start, from.as_deref())
+    }
+
+    /// `start` came up as the new time of an appointment they have, and is no longer wanted as
+    /// that: it is not one more.
+    fn was_new_time(&self, start: &str) -> bool {
+        !self.was_sent(start) && self.book().new_times.contains(start)
     }
 
     /// The same; `from`: when the appointment is that it is a new time of.
@@ -4769,6 +4782,7 @@ impl CallAppointments {
             self.note_told_of(prior);
         }
         let mut b = self.book();
+        b.new_times.extend(to.map(str::to_string));
         let over = b.left_open.last().filter(|_| to.is_none()).map(|o| o.start.clone());
         let asks_it = |t: &&Turn| if to.is_none() { booking::wants_cancel(&t.said) } else { booking::speaks_of_moving(&t.said) };
         let words = b.words.iter().rev().find(asks_it).or(b.words.last()).map(|t| t.said.clone()).unwrap_or_default();
@@ -5303,6 +5317,7 @@ impl CallAppointments {
         b.words.extend(new.words);
         b.day_asked.extend(new.day_asked);
         b.doubted.extend(new.doubted);
+        b.new_times.extend(new.new_times);
         b.agreed = new.agreed.or(b.agreed.take());
         b.looked.extend(new.looked);
         b.withdrawn.extend(new.withdrawn);
@@ -5428,7 +5443,7 @@ impl CallAppointments {
         let lines = self.lines();
         let all: Vec<NaiveDateTime> = open.iter().filter_map(|s| parse_local(s)).collect();
         let put = |start: &str| parse_local(start).and_then(|at| crate::agreed::put_at(&lines[0], at, None, &all));
-        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s) && self.is_claimed_after(s, false) && !self.is_still_undecided(s) && !self.is_no_yes_to_it(s)).max_by_key(|s| put(s))?;
+        let start = open.into_iter().filter(|s| !self.changes_to(s) && !self.was_new_time(s) && self.words_agree(s) && self.is_claimed_after(s, false) && !self.is_still_undecided(s) && !self.is_no_yes_to_it(s)).max_by_key(|s| put(s))?;
         if self.place_unclear(&start) {
             return None;
         }

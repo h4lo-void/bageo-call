@@ -1914,7 +1914,9 @@ pub fn is_plain_answer(talk: &[Line], at: NaiveDateTime, off: bool, lang: Option
         return false;
     };
     let to = if off { To::Cancel } else { To::Move };
-    replies(talk, i).is_some_and(|(first, _)| !shape::only_listens(&first) && shape_of(talk, i, &first, at, to, false, lang).clean)
+    // No word of the model's stands behind it: what they went on to in another sentence counts too.
+    let in_one = |text: &str| [". ", "! ", "। ", "。", "！"].iter().fold(text.trim().to_string(), |t, end| t.replace(end, ", "));
+    replies(talk, i).is_some_and(|(first, _)| !shape::only_listens(&first) && [first.clone(), in_one(&first)].iter().all(|said| shape_of(talk, i, said, at, to, false, lang).clean))
 }
 
 /// "Nothing else": what may stand before a goodbye.
