@@ -85,6 +85,7 @@ mod mcp;
 mod mdns;
 mod notify;
 mod openclaw;
+mod own_events;
 mod owner_note;
 mod pack_docs;
 mod pack_update;
@@ -108,10 +109,13 @@ mod prompts;
 mod recent_notices;
 mod reply_latency;
 mod said_at;
+mod said_number;
 mod services;
 mod settings_store;
+mod shop_claims;
 mod sms_hook;
 mod sms_store;
+mod spoken_clock;
 mod scam_db;
 mod scenario;
 mod stall_review;
@@ -1471,7 +1475,7 @@ async fn see_to_after_call(state: AppState, mut call: CallRecord, mut left: call
     let _wrap_up = state.calls.wrap_up();
     // The phone's app connects a moment after the start: its calendar and its
     // notices go through it.
-    let on_calendar = !appointments::all_events(&left.appointment).is_empty();
+    let on_calendar = !state.task_store.desk().is_here() && !appointments::all_events(&left.appointment).is_empty();
     let until = tokio::time::Instant::now() + INTERRUPT_PHONE_WAIT;
     while tokio::time::Instant::now() < until {
         let ready = if on_calendar { state.control.calendar_capability(&call.serial).await.is_some() } else { state.control.is_connected(&call.serial).await };
@@ -1663,6 +1667,11 @@ fn recover_interrupted_calls(state: &AppState) {
 fn recover_interrupted(state: &AppState, phone: bool) {
     let state = state.clone();
     tokio::spawn(async move {
+        // What calls had set when the program stopped, before anything goes by it.
+        let left = appointments::tasks_left_by_calls(&state.task_store, &state.calls).await;
+        if !left.is_empty() {
+            tokio::spawn(tell_of_left(state.clone(), left));
+        }
         // The calls that had ended, with an end nobody had seen to: once, and not
         // when over a day old, like the ones cut off below.
         let ended = state.calls.after_calls().await;
@@ -1726,6 +1735,19 @@ fn recover_interrupted(state: &AppState, phone: bool) {
             });
         }
     });
+}
+
+/// The owner reads of the appointments of calls that nothing else will tell of.
+async fn tell_of_left(state: AppState, left: Vec<tasks::TaskRecord>) {
+    let rt = state.settings_store.snapshot();
+    let console = settings_store::effective_console_url(&rt.effective(&state.settings));
+    let owner = appointments::Owner { rt: &rt, console: &console, store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
+    for task in &left {
+        // Read again and told of with its call, when there is one.
+        if !state.calls.still_to_be_read(&task.call_id).await {
+            appointments::after_summary(&state.http, &owner, task, "").await;
+        }
+    }
 }
 
 /// The notice of an interrupted call for the phone's app, once it is
@@ -1954,6 +1976,9 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
     }
     let control = ControlRegistry::new();
     control.set_sim_book(phone_sims);
+    // A computer that phones are linked to keeps the calendar itself; Bageo on the phone
+    // goes by the phone's.
+    appointments::keep_calendar_here(&task_store, &control, !crate::config::is_embedded());
     let phones = calls_http::PhoneDevices::open(PathBuf::from(&settings.calls_data_dir).join("audio_fit.json"));
     let state = AppState {
         settings: settings.clone(),
@@ -2071,6 +2096,9 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
                     calls: &state.calls,
                     control: Some(state.control.as_ref()),
                 };
+                for task in appointments::tasks_left_by_calls(&state.task_store, &state.calls).await {
+                    appointments::after_summary(&state.http, &owner, &task, "").await;
+                }
                 owner.tend_holds(&state.http, chrono::Local::now().naive_local()).await;
                 owner.finish_left(&state.http, chrono::Local::now().naive_local()).await;
                 owner.resend_texts(&state.http, chrono::Local::now().naive_local(), chrono::Utc::now().timestamp()).await;
@@ -4219,7 +4247,7 @@ async fn handle_control_idle_ws(
                             continue;
                         }
                         let ring_ms = rt.answer_ring_ms;
-                        let calendar = state.control.calendar_capability(&serial).await;
+                        let calendar = appointments::calendar_of(&state.task_store, &state.control, &serial).await;
                         let prewarm_id =
                             start_ring_prewarm(&state, &serial, &caller, sample_rate, &rt, ring_ms, calendar);
                         let prewarm = prewarm_id.is_some();
@@ -5114,7 +5142,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                                     &serial,
                                                     &caller_id,
                                                     sample_rate,
-                                                    state.control.calendar_capability(&serial).await,
+                                                    appointments::calendar_of(&state.task_store, &state.control, &serial).await,
                                                 ) {
                                                     Some(pw) => {
                                                         adopt_ring_prewarm(
@@ -5315,7 +5343,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                                     &serial,
                                                     &caller_id,
                                                     sample_rate,
-                                                    state.control.calendar_capability(&serial).await,
+                                                    appointments::calendar_of(&state.task_store, &state.control, &serial).await,
                                                 ) {
                                                     Some(pw) => {
                                                         adopt_ring_prewarm(
@@ -7705,6 +7733,9 @@ async fn adopt_ring_prewarm(
         let mut slot = active_call.lock().await;
         if let Some(c) = slot.as_mut() {
             c.share_barge_in_flag(core.barge_in.clone());
+            if let Some(book) = core.appointments.as_ref() {
+                book.on_record(&c.id);
+            }
             // The call goes on with the data it started ringing with.
             c.adopt_snap(snap.clone());
             c.push_event("gemini_ring_prewarm");
@@ -8001,7 +8032,7 @@ async fn spawn_gemini_session_tasks(
         Some(spoken) => callback_lang_plan(&rt, spoken, call_sim_country(&serial).as_deref()),
         None => call_lang_plan(&rt, &caller_id, call_sim_country(&serial).as_deref()),
     };
-    let calendar = state.control.calendar_capability(&serial).await;
+    let calendar = appointments::calendar_of(&state.task_store, &state.control, &serial).await;
     let looks = persona && callback.is_none() && appointments::calendar_accept(&rt, calendar).is_some();
     // A SIM's own number in that SIM's language (setting `sim_languages`): the
     // call's prompt in it. A call-back follows its own script. Made here, from
@@ -8044,6 +8075,9 @@ async fn spawn_gemini_session_tasks(
         state.trtc_talk.clone(),
         calendar_link(&state, calendar),
     );
+    if let (Some(book), Some(c)) = (core.appointments.as_ref(), active_call.lock().await.as_ref()) {
+        book.on_record(&c.id);
+    }
     // Kept for one fresh-socket retry if this session never delivers audio
     // (not for a call-back: nobody may have answered, and a retry would greet).
     let retry_cfg = (fresh_retry_left && callback.is_none()).then_some(cfg);
@@ -10084,6 +10118,7 @@ fn ai_talk_tg_summary_with(
     let errand_store = state.errands.clone();
     // A call-back nobody answered ends the AI's way too: no "AI failed".
     let ai_failed = record_had_ai_fail_hangup(&record.events) && !ai_callback;
+    let ai_missed_errand = errand_call && ai_never_got_on(&record.events);
     // What was agreed to before the line dropped stands, whoever answered after that.
     let ai_missed = ai_failed && ai_missed(record);
     // The caller heard the not-available message first, and why the AI failed when
@@ -10336,6 +10371,17 @@ fn ai_talk_tg_summary_with(
                 Some(&region),
             )
         };
+        // All they said, for the owner, where one is not the caller ID or they corrected it.
+        let numbers_said = if stalled || uncleared.is_some() || ai_failed || ai_callback || errand_call {
+            Vec::new()
+        } else {
+            let region = call_record
+                .sim_country
+                .clone()
+                .or_else(|| phone_region::country_of_code(&rt.effective_country_code()).map(str::to_string))
+                .unwrap_or_else(|| rt.default_region().to_string());
+            extract::numbers_to_show(&caller_side_text(&live_full, &remote_tx), &caller, Some(&region))
+        };
         if let Some(c) = &spoken_contact {
             let kept = calls.set_reply_contact(&call_id, &c.method, &c.contact).await;
             info!(
@@ -10515,7 +10561,7 @@ fn ai_talk_tg_summary_with(
                     events.len(),
                     failed.len()
                 );
-                sales_voided.extend(events.into_iter().filter(|e| !e.event_id.is_empty() && !failed.contains(e)));
+                sales_voided.extend(events.into_iter().filter(|e| !failed.contains(e)));
                 void_failed.extend(failed);
             }
         }
@@ -10588,6 +10634,12 @@ fn ai_talk_tg_summary_with(
             } else {
                 body = told(&body, note_source == "model");
             }
+        }
+
+        if !numbers_said.is_empty() && !says_sales {
+            let p = locale::notify_words();
+            let line = locale::fill(&p.s_numbers_said, &numbers_said.join(", "));
+            body.push_str(&format!("\n{}", locale::fill(&line, &display_caller_id(&caller))));
         }
 
         // A date the call fixed (delivery, appointment, callback time) becomes a
@@ -10825,6 +10877,7 @@ fn ai_talk_tg_summary_with(
             };
             if errand_call {
                 errand_store.note_ended_by(task_id, ended_by.as_deref());
+                errand_store.note_ai_missed(task_id, ai_missed_errand);
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
                 if let Some(summary) = errands::record_summary(&errand_store, task_id, &call_id, &notes.summary) {
                     let kept = calls
@@ -11806,7 +11859,7 @@ async fn settle_late_wish(state: &AppState, p: &summary_retry::Pending, text: &s
     let rt = state.settings_store.snapshot();
     let console = settings_store::effective_console_url(&rt.effective(&state.settings));
     let owner = appointments::Owner { rt: &rt, console: &console, store: &state.task_store, calls: &state.calls, control: Some(state.control.as_ref()) };
-    let link = calendar_link(state, state.control.calendar_capability(&call.serial).await);
+    let link = calendar_link(state, appointments::calendar_of(&state.task_store, &state.control, &call.serial).await);
     let none = summary::BookingCheck { gone: Vec::new(), ..check.clone() };
     let (wish, check) = if sales { (&no, &none) } else { (wish, &check) };
     let task = owner.settle_wish(&state.http, &link, &call, &dialogue, wish, check).await?;
@@ -12070,6 +12123,13 @@ async fn errand_run(state: &AppState, due: bool) {
 /// Persona mode gave up on the AI and hung up (`persona_ai_unavailable_hangup`).
 fn record_had_ai_fail_hangup(events: &[String]) -> bool {
     events.iter().any(|e| e == "persona_ai_fail_hangup")
+}
+
+/// The AI gave the call up before it was on it. One that waited for somebody to pick up
+/// and heard nobody ends the same way, but with "nothing of it was played" noted first.
+fn ai_never_got_on(events: &[String]) -> bool {
+    let at = |name: &str| events.iter().position(|e| e == name);
+    at("persona_ai_fail_hangup").is_some_and(|failed| at("gemini_zero_delivery_to_voicemail").is_none_or(|waited| failed < waited))
 }
 
 /// Whether call teardown must invoke [`spawn_ai_talk_tg_summary`] (which also completes
@@ -15012,6 +15072,17 @@ mod call_control_tests {
         assert!(p.take_for_hello("pixel-10341", "+886912345678").is_some());
         p.mark("pixel-10341", "0912345678");
         assert!(p.take_for_hello("pixel-10341", " ").is_some());
+    }
+
+    #[test]
+    fn an_errand_the_ai_never_got_on_is_no_missing_answer() {
+        let ev = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        // As recorded: not ready in five seconds, hung up, its session ended after that.
+        assert!(ai_never_got_on(&ev(&["active", "ai_callback", "ai_errand", "ringing", "persona_ai_fail_hangup", "gemini_zero_delivery_to_voicemail", "ended"])));
+        assert!(ai_never_got_on(&ev(&["ai_errand", "gemini_fail_to_voicemail", "persona_ai_fail_hangup"])));
+        // It was ready, and nobody picked up.
+        assert!(!ai_never_got_on(&ev(&["ai_errand", "gemini_zero_delivery_to_voicemail", "persona_ai_fail_hangup"])));
+        assert!(!ai_never_got_on(&ev(&["ai_errand", "gemini_zero_delivery_to_voicemail", "ended"])));
     }
 
     #[test]

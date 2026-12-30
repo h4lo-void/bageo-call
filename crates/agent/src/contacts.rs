@@ -43,6 +43,18 @@ use crate::urgent_call::TransferWho;
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
 crate::prompt_book::prompt_texts! {
     AI_PROMPT = "en/contacts_ai_prompt";
+    ZH_NUMBER_READING_BLOCK = "zh-TW/number_reading_block";
+    EN_NUMBER_READING_BLOCK = "en/number_reading_block";
+    ZH_CALLER_NUMBER_BLOCK = "zh-TW/caller_number_block";
+    EN_CALLER_NUMBER_BLOCK = "en/caller_number_block";
+    ZH_NUMBER_DIFFERS_NOTE = "zh-TW/number_differs_note";
+    EN_NUMBER_DIFFERS_NOTE = "en/number_differs_note";
+    ZH_NUMBER_REDO_NOTE = "zh-TW/number_redo_note";
+    EN_NUMBER_REDO_NOTE = "en/number_redo_note";
+    ZH_NUMBER_FIX_NOTE = "zh-TW/number_fix_note";
+    EN_NUMBER_FIX_NOTE = "en/number_fix_note";
+    ZH_NUMBER_SAME_NOTE = "zh-TW/number_same_note";
+    EN_NUMBER_SAME_NOTE = "en/number_same_note";
     ZH_CONTACTS_URGENT_INTRO_1 = "zh-TW/contacts_urgent_intro_1";
     ZH_CONTACTS_URGENT_INTRO_2 = "zh-TW/contacts_urgent_intro_2";
     EN_CONTACTS_URGENT_INTRO = "en/contacts_urgent_intro";
@@ -1875,7 +1887,11 @@ pub fn with_caller(
 ) -> String {
     // The contact's note and the contacts-only knowledge go to its very number only.
     let c = lookup_exact(caller_id, sim_country);
-    with_contact(prompt, rt, c.as_ref(), lang, urgent)
+    let prompt = with_contact(prompt, rt, c.as_ref(), lang, urgent);
+    if rt.shop().is_none() {
+        return prompt;
+    }
+    crate::prompts::with_shop_number(&prompt, lang, crate::booking::number_key(caller_id, sim_country).is_some())
 }
 
 /// [`with_caller`] for the contact `c` the number belongs to (None: not in the contacts).
@@ -1902,6 +1918,70 @@ pub(crate) fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contac
         return prompt.to_string();
     }
     with_caller_block(prompt, lang, &blk)
+}
+
+/// `prompt` with how a number left for a call back is said back, and the number
+/// this call comes from, so what they leave can be checked against it. A hidden
+/// number gets the first only; a blacklist or stall contact neither.
+pub fn with_caller_number(prompt: &str, caller_id: &str, sim_country: Option<&str>, lang: Lang) -> String {
+    let number = caller_id.trim();
+    let shown = number.chars().filter(char::is_ascii_digit).count() >= 6 && number.chars().all(|c| c.is_ascii_digit() || "+ -()".contains(c));
+    if (!shown && !number.is_empty()) || (shown && lookup_exact(number, sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall")) {
+        return prompt.to_string();
+    }
+    let mut block = in_prompt_words(lang, &ZH_NUMBER_READING_BLOCK, &EN_NUMBER_READING_BLOCK);
+    if shown {
+        let theirs = in_prompt_words(lang, &ZH_CALLER_NUMBER_BLOCK, &EN_CALLER_NUMBER_BLOCK);
+        block.push_str(&crate::prompt_book::fill_in(&theirs, &[("number", &number)]));
+    }
+    with_caller_block(prompt, lang, &block)
+}
+
+/// A text in the language a call's prompt is written in.
+fn in_prompt_words(lang: Lang, zh: &crate::prompt_book::Text, en: &crate::prompt_book::Text) -> String {
+    match lang {
+        Lang::ZhTw => zh.get().to_string(),
+        Lang::ZhCn => crate::zh_convert::to_cn(&zh.get()),
+        _ => en.get().to_string(),
+    }
+}
+
+/// The note for the pause after the AI answered a caller who left a number
+/// ([`crate::said_number`]), and what was heard, for telling it once. None: nothing to
+/// tell, a hidden number, or a blacklist or stall contact.
+pub fn number_note(talk: &[(bool, String)], caller_id: &str, sim_country: Option<&str>, lang: Lang) -> Option<(String, String)> {
+    use crate::said_number::Tell;
+    let tell = crate::said_number::to_tell(talk, caller_id, sim_country)?;
+    if lookup_exact(caller_id.trim(), sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall") {
+        return None;
+    }
+    let read = crate::extract::phone_readback_display;
+    Some(match tell {
+        Tell::Same { digits } => {
+            let note = in_prompt_words(lang, &ZH_NUMBER_SAME_NOTE, &EN_NUMBER_SAME_NOTE);
+            (crate::prompt_book::fill_in(&note, &[("digits", &read(&digits))]), digits)
+        }
+        Tell::Differs { said, digits } => {
+            let note = in_prompt_words(lang, &ZH_NUMBER_DIFFERS_NOTE, &EN_NUMBER_DIFFERS_NOTE);
+            (crate::prompt_book::fill_in(&note, &[("said", &read(&said)), ("digits", &read(&digits))]), said)
+        }
+    })
+}
+
+/// The note that asks for a reply at once with the caller's number right
+/// ([`crate::said_number::Slip`]). `aloud`: the AI has read the wrong one to them;
+/// else its reply was stopped before it could. None: a blacklist or stall contact.
+pub fn number_slip_note(slip: &crate::said_number::Slip, aloud: bool, caller_id: &str, sim_country: Option<&str>, lang: Lang) -> Option<String> {
+    if lookup_exact(caller_id.trim(), sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall") {
+        return None;
+    }
+    let read = crate::extract::phone_readback_display;
+    let note = if aloud {
+        in_prompt_words(lang, &ZH_NUMBER_FIX_NOTE, &EN_NUMBER_FIX_NOTE)
+    } else {
+        in_prompt_words(lang, &ZH_NUMBER_REDO_NOTE, &EN_NUMBER_REDO_NOTE)
+    };
+    Some(crate::prompt_book::fill_in(&note, &[("said", &read(&slip.said)), ("digits", &read(&slip.digits))]))
 }
 
 /// The first sentence of [`urgent_block`]: who the caller is to the owner. A
@@ -4110,6 +4190,43 @@ mod tests {
     }
 
     #[test]
+    fn the_prompt_carries_the_number_the_call_comes_from_unless_hidden() {
+        for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn] {
+            let with = with_caller_number("PROMPT", "+12025550143", None, lang);
+            assert!(with.contains("+12025550143") && !with.contains("{number}"), "{with}");
+            let hidden = with_caller_number("PROMPT", "", None, lang);
+            assert!(hidden.starts_with("PROMPT") && hidden.len() > "PROMPT".len() && !hidden.contains("+1"), "{hidden}");
+            for hidden in ["unknown", "private", "Anonymous"] {
+                assert_eq!(with_caller_number("PROMPT", hidden, None, lang), "PROMPT", "{hidden:?}");
+            }
+        }
+        let en = with_caller_number("PROMPT", "+12025550143", None, Lang::En);
+        assert!(en.contains("Say it to this caller only") && en.contains("digit for digit in their order: none added"), "{en}");
+        assert!(en.contains("say the whole number again"), "{en}");
+        assert!(with_caller_number("PROMPT", "", None, Lang::ZhTw).contains("成對唸的數字不要自己補零"));
+        // Asked to read it, "I have your number" is no answer.
+        assert!(en.contains("say all of it: that you have it is no answer") && !en.contains("say you have the number"), "{en}");
+        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("一定整組唸出來"));
+        // "What number is this?" got the caller's own number read out as the owner's.
+        assert!(en.contains("not the number they reached"), "{en}");
+        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("不是他打到的"));
+    }
+
+    #[test]
+    fn a_number_heard_wrong_comes_with_the_right_digits_to_read() {
+        let talk = |said: &str| vec![(true, said.to_string()), (false, "OK.".to_string())];
+        for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn] {
+            let (note, key) = number_note(&talk("202 555 0193"), "+12025550143", Some("us"), lang).unwrap();
+            assert!(note.contains("2 0 2 5 5 5 0 1 9 3") && note.contains("2 0 2 5 5 5 0 1 4 3") && !note.contains('{'), "{note}");
+            assert_eq!(key, "2025550193");
+            let (note, _) = number_note(&talk("202 555 0143"), "+12025550143", Some("us"), lang).unwrap();
+            assert!(note.contains("2 0 2 5 5 5 0 1 4 3") && !note.contains('{'), "{note}");
+            assert_eq!(number_note(&talk("202 555 0143"), "", Some("us"), lang), None);
+            assert_eq!(number_note(&talk("I will ring again."), "+12025550143", Some("us"), lang), None);
+        }
+    }
+
+    #[test]
     fn numbers_match_however_written() {
         let key = |s: &str, r: Option<&str>| num_key(s, r).unwrap_or_else(|| panic!("{s}"));
         let mobile = key("+886912000000", TW);
@@ -4817,6 +4934,36 @@ mod tests {
                 assert!(off.contains("喂？"), "not a shop: {off}");
             } else {
                 assert!(off.contains("short hello") || off.contains("normally talk"), "not a shop: {off}");
+            }
+        }
+    }
+
+    /// A shop's caller whose number shows is not asked to say it; a hidden one is
+    /// asked for a number. Not a shop: nothing of it.
+    #[test]
+    fn shop_caller_is_asked_for_a_number_only_when_it_is_hidden() {
+        let mut rt = RuntimeSettings::from_base(&crate::config::Settings::from_env());
+        rt.gemini_persona_mode = true;
+        rt.gemini_persona_prompt.clear();
+        rt.gemini_assistant_prompt.clear();
+        for style in ["persona", "assistant"] {
+            rt.answer_style = style.into();
+            for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Es] {
+                rt.shop_mode = true;
+                rt.shop_name = "Sunny Cafe".into();
+                let prompt = rt.gemini_system_prompt_for_call_with(Some(lang), false);
+                let (known, hidden) = (with_caller(&prompt, &rt, "0912000000", TW, lang, None), with_caller(&prompt, &rt, "", TW, lang, None));
+                let (this_one, ask) = match lang {
+                    Lang::ZhTw => ("只問用這支聯絡好不好", "問一支可以聯絡的電話"),
+                    Lang::ZhCn => ("只问用这支联络好不好", "问一支可以联络的电话"),
+                    _ => ("whether to use this one", "ask for one to reach them on"),
+                };
+                assert!(!prompt.contains(this_one) && !prompt.contains(ask), "{style} {lang:?}: {prompt}");
+                assert!(known.contains(this_one) && !known.contains(ask), "{style} {lang:?}: {known}");
+                assert!(hidden.contains(ask) && !hidden.contains(this_one), "{style} {lang:?}: {hidden}");
+                rt.shop_mode = false;
+                let plain = rt.gemini_system_prompt_for_call_with(Some(lang), false);
+                assert_eq!(with_caller(&plain, &rt, "0912000000", TW, lang, None), plain, "{style} {lang:?}");
             }
         }
     }

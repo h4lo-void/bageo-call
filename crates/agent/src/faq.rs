@@ -744,7 +744,7 @@ fn hours_text(faq: &Faq, lang: Lang) -> Option<String> {
     if let Some(v) = speakable(&faq.hours.note) {
         lines.push(v.to_string());
     }
-    (lines.len() > 1).then(|| lines.join("\n"))
+    (lines.len() > 1).then(|| crate::spoken_clock::with_times_said(&lines.join("\n"), lang))
 }
 
 fn closures_text(closures: &[ClosureNote], lang: Lang) -> Option<String> {
@@ -777,7 +777,7 @@ fn rules_text(faq: &Faq, spoken: &SpokenSettings, lang: Lang) -> Option<String> 
             }
             let slots = spoken_slots(&spoken.hours);
             if !slots.is_empty() {
-                lines.push(format!("{}: {slots}", label(lang, "rules.slots")));
+                lines.push(crate::spoken_clock::with_times_said(&format!("{}: {slots}", label(lang, "rules.slots")), lang));
             }
         }
         if spoken.minutes > 0 {

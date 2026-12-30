@@ -52,6 +52,10 @@ The phone app's page uses **Beer CSS** 5.0.3 (<https://github.com/beercss/beercs
 Copyright (c) 2021 Beer css!, `MIT`), copied unchanged with its license into
 `crates/agent/static/vendor/beercss/`.
 
+The console's Bookings tab uses **EventCalendar** 5.24.4
+(<https://github.com/vkurko/calendar>, Copyright (c) 2021 vkurko, `MIT`), copied
+unchanged with its license into `crates/agent/static/vendor/eventcalendar/`.
+
 Background sounds the owner uploads are decoded with **Symphonia**
 (<https://github.com/pdeljanov/Symphonia>, `MPL-2.0`, used unmodified; its source
 is at that address and on crates.io).

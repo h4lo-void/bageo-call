@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "営業／詐欺の電話（話に出たもの：{}）",
     "s_stall_reply": "約{}引き延ばしました",
     "s_nothing": "なし",
+    "s_numbers_said": "通話中に伝えられた番号：{}（発信者番号：{}）",
     "vm_call_back_to": "折り返し希望：{}",
     "vm_call_back_unknown": "折り返し希望（番号不明）",
     "vm_email_to": "メール返信希望：{}",

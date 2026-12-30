@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "Llamada de ventas / estafa (mencionó: {})",
     "s_stall_reply": "Se alargó unos {}",
     "s_nothing": "Nada",
+    "s_numbers_said": "Números dichos en la llamada: {} (identificador de llamada: {})",
     "vm_call_back_to": "Pide que le devuelvas la llamada: {}",
     "vm_call_back_unknown": "Pide una devolución (número desconocido)",
     "vm_email_to": "Pide un correo: {}",

@@ -79,7 +79,7 @@ Before the `*`, apart from a leading 0, there must be at least 3 digits, for exa
 | The phone app is too old | Update the module on that phone. See [Phone setup](PHONE.md). |
 | The phone has no signal, is in airplane mode, or the carrier did not accept it | Sort that out on the phone, then press *Send the text again*. |
 | A landline, a toll-free number or a hidden number has no *Text* | Those numbers cannot receive a text. You can have the AI call back instead, or choose not to tell them. See [Summary & calendar](SETTINGS.md#summary--calendar). |
-| The console's *Appointments* has no *Check phone calendar* | Only the standalone phone app has it, under *Settings → Appointments & calendar* on the phone. |
+| The console has no *Check phone calendar* | That is the standalone phone app's choice. With a computer, pick *AI books from this computer's calendar*; nothing to set up on the phone. |
 | *Allow calendar access to check times* | Press *Allow*. |
 | *Read only: bookings are not added* | Allow writing to the calendar, or pick a writable one under *Add bookings to*. Until then every time waits for your yes. |
 | *No calendar to check. Show one in your calendar app* | Show a calendar in the phone's calendar app. |

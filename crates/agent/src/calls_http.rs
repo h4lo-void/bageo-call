@@ -124,6 +124,28 @@ async fn beercss_file(Path(file): Path<String>, headers: HeaderMap) -> Response 
     asset_response(&headers, &assets[i], BEERCSS[i].1, "Accept-Encoding")
 }
 
+/// EventCalendar 5.24.4 (static/vendor/eventcalendar, MIT): the calendar on the
+/// console's Bookings tab, unchanged. Name, type, text.
+const EVENTCALENDAR: [(&str, &str, &str); 2] = [
+    ("event-calendar.min.js", "text/javascript; charset=utf-8", include_str!("../static/vendor/eventcalendar/event-calendar.min.js")),
+    ("event-calendar.min.css", "text/css; charset=utf-8", include_str!("../static/vendor/eventcalendar/event-calendar.min.css")),
+];
+/// The release's files (its README has the checksum of every file).
+#[cfg(test)]
+const EVENTCALENDAR_JS_SHA256: &str = "fbf06635d8e198c8fc2db92769aecea7d10a4a213961599c6a9921fb87cc5eeb";
+#[cfg(test)]
+const EVENTCALENDAR_CSS_SHA256: &str = "80d350fbd06347109904c8405029f4705cf89dbd4836e95a5b804bfce06bfe32";
+
+/// `GET /calls/vendor/eventcalendar/<file>`: one of [`EVENTCALENDAR`]. Public like the page.
+async fn eventcalendar_file(Path(file): Path<String>, headers: HeaderMap) -> Response {
+    static ASSETS: std::sync::OnceLock<Vec<crate::console_i18n::Asset>> = std::sync::OnceLock::new();
+    let Some(i) = EVENTCALENDAR.iter().position(|f| f.0 == file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let assets = ASSETS.get_or_init(|| EVENTCALENDAR.iter().map(|f| crate::console_i18n::asset_of(f.2.to_string())).collect());
+    asset_response(&headers, &assets[i], EVENTCALENDAR[i].1, "Accept-Encoding")
+}
+
 /// Bageo's look on Beer CSS that the phone page and the console share (static/beer-ui.css).
 const BEER_UI_CSS: &str = include_str!("../static/beer-ui.css");
 
@@ -465,14 +487,26 @@ fn script_hashes(page: &str) -> Vec<String> {
 /// The console page's content security policy: only its own scripts run
 /// (each by its hash, nothing else inline, nothing from elsewhere), it talks
 /// only to this agent, and no other site may frame it. Styles may be inline
-/// (the page sets them on its elements).
+/// (the page sets them on its elements). A page that names EventCalendar may
+/// also run that one file, fetched and put in the page as text.
 pub(crate) fn console_csp(page: &str) -> String {
+    let mut scripts = script_hashes(page);
+    if page.contains("/vendor/eventcalendar/") {
+        scripts.push(text_hash(EVENTCALENDAR[0].2));
+    }
     format!(
         "default-src 'self'; script-src {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
          media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
          form-action 'self'; frame-ancestors 'none'",
-        script_hashes(page).join(" ")
+        scripts.join(" ")
     )
+}
+
+/// The `sha256-…` source of a script with exactly this text.
+fn text_hash(text: &str) -> String {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    format!("'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(text.as_bytes())))
 }
 
 /// [`console_csp`] of a page that is the same every time (one per language page).
@@ -4575,6 +4609,137 @@ async fn closures_reason(
     }
 }
 
+/// What the owner has put into the computer's calendar ([`crate::own_events`]).
+fn own_events_json(state: &CallsState) -> Value {
+    let file = crate::own_events::path(state.task_store.root());
+    let mut out = json!({"ok": true, "events": crate::own_events::list(&file, chrono::Local::now().naive_local())});
+    out["unreadable"] = json!(state.task_store.desk().unread());
+    out
+}
+
+/// Signed in, and the calendar is this computer's: on the phone there is none of it.
+fn own_events_refused(state: &CallsState, headers: &HeaderMap, query: &TokenQuery) -> Option<Response> {
+    if !token_ok(&state.settings, headers, query) {
+        return Some(unauthorized());
+    }
+    (!state.task_store.desk().is_here()).then(|| api_error(StatusCode::NOT_FOUND, "not_found", "not found"))
+}
+
+fn own_event_bad(bad: crate::own_events::Bad) -> Response {
+    let status = if bad == crate::own_events::Bad::NotFound { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
+    api_error(status, bad.code(), bad.code())
+}
+
+fn own_events_not_saved(e: std::io::Error) -> Response {
+    tracing::warn!("the owner's own events not saved: {e}");
+    api_error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved", "not saved")
+}
+
+async fn own_events_list(State(state): State<CallsState>, headers: HeaderMap, Query(query): Query<TokenQuery>) -> Response {
+    own_events_refused(&state, &headers, &query).unwrap_or_else(|| Json(own_events_json(&state)).into_response())
+}
+
+#[derive(serde::Deserialize)]
+struct PutOwnEvent {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    start: String,
+    end: String,
+    #[serde(default)]
+    all_day: bool,
+    #[serde(default)]
+    force: bool,
+}
+
+/// `POST {id?, title, start, end, all_day, force?}`: 409 `conflict` with whom it is over.
+async fn own_events_put(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    use crate::appointments::OwnPut;
+    if let Some(refused) = own_events_refused(&state, &headers, &query) {
+        return refused;
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let Ok(new) = serde_json::from_slice::<PutOwnEvent>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let event = crate::own_events::OwnEvent {
+        id: new.id.unwrap_or_default(),
+        title: new.title.unwrap_or_default(),
+        start: new.start,
+        end: new.end,
+        all_day: new.all_day,
+    };
+    let rt = state.settings_store.snapshot();
+    match appointment_owner(&state, &rt, "").put_own(event, new.force).await {
+        Ok(OwnPut::Kept(event)) => {
+            let mut out = own_events_json(&state);
+            out["event"] = json!(event);
+            Json(out).into_response()
+        }
+        Ok(OwnPut::Conflict(with)) => (StatusCode::CONFLICT, Json(json!({"ok": false, "code": "conflict", "error": "conflict", "with": with}))).into_response(),
+        Ok(OwnPut::Bad(bad)) => own_event_bad(bad),
+        Err(e) => own_events_not_saved(e),
+    }
+}
+
+/// `POST {}`: the owner has looked at what did not read.
+async fn own_events_seen(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Some(refused) = own_events_refused(&state, &headers, &query) {
+        return refused;
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    if serde_json::from_slice::<serde_json::Map<String, Value>>(&body).is_err() {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    }
+    crate::own_events::seen(&crate::own_events::path(state.task_store.root()));
+    Json(own_events_json(&state)).into_response()
+}
+
+/// `DELETE {id}`.
+async fn own_events_remove(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Some(refused) = own_events_refused(&state, &headers, &query) {
+        return refused;
+    }
+    if !is_json_request(&headers) {
+        return json_required();
+    }
+    let Ok(gone) = serde_json::from_slice::<EndClosure>(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_request", "bad_request");
+    };
+    let file = crate::own_events::path(state.task_store.root());
+    let unread = crate::own_events::noted(&file);
+    match crate::own_events::remove(&file, &gone.id, chrono::Local::now().naive_local()) {
+        Ok(Ok(())) => {
+            if unread {
+                crate::own_events::seen(&file);
+            }
+            Json(own_events_json(&state)).into_response()
+        }
+        Ok(Err(bad)) => own_event_bad(bad),
+        Err(e) => own_events_not_saved(e),
+    }
+}
+
 /// `POST /api/appointments/{id}/{cancel|restore|move|write-calendar|notify|keep}`:
 /// `{ok: true, booking, notice}`, or [`change_refused`].
 async fn appointment_change(
@@ -5507,7 +5672,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The console runs only its own two scripts: each is named by its hash,
+    /// The console runs only its own two scripts and EventCalendar: each is named by its hash,
     /// the language data block is not a script, and nothing else may run.
     #[tokio::test]
     async fn the_console_runs_only_its_own_scripts() {
@@ -5522,7 +5687,8 @@ pub(crate) mod tests {
             let hashes = script_hashes(&page.body);
             assert_eq!(hashes.len(), 2, "{code}: the theme script and the page script");
             let script_src = csp.split(';').map(str::trim).find(|d| d.starts_with("script-src ")).unwrap();
-            assert_eq!(script_src, format!("script-src {}", hashes.join(" ")), "{code}");
+            let calendar = text_hash(EVENTCALENDAR[0].2);
+            assert_eq!(script_src, format!("script-src {} {calendar}", hashes.join(" ")), "{code}");
             assert!(!script_src.contains("unsafe") && !script_src.contains("'self'") && !script_src.contains('*'), "{code}");
             for part in ["default-src 'self'", "object-src 'none'", "base-uri 'none'", "connect-src 'self'", "frame-ancestors 'none'"] {
                 assert!(csp.contains(part), "{code}: {part}");
@@ -5550,6 +5716,31 @@ pub(crate) mod tests {
         assert!(script_hashes("<p>no scripts</p><script>unclosed").is_empty());
     }
 
+    /// The console's calendar comes from this agent, byte for byte as released;
+    /// only the console's policy names it.
+    #[tokio::test]
+    async fn event_calendar_is_served_from_here_unchanged() {
+        use sha2::Digest as _;
+        for (file, want, kind) in [
+            ("event-calendar.min.js", EVENTCALENDAR_JS_SHA256, "text/javascript; charset=utf-8"),
+            ("event-calendar.min.css", EVENTCALENDAR_CSS_SHA256, "text/css; charset=utf-8"),
+        ] {
+            assert!(include_str!("../static/vendor/eventcalendar/README.md").contains(want), "{file}");
+            let res = eventcalendar_file(Path(file.to_string()), HeaderMap::new()).await;
+            assert_eq!(res.status(), StatusCode::OK, "{file}");
+            assert_eq!(res.headers()[header::CONTENT_TYPE], kind);
+            let body = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+            let digest: String = sha2::Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(digest, want, "{file}");
+        }
+        for bad in ["event-calendar.min.js.map", "../calls.html", "README.md", "LICENSE", ""] {
+            let res = eventcalendar_file(Path(bad.to_string()), HeaderMap::new()).await;
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{bad}");
+        }
+        let calendar = text_hash(EVENTCALENDAR[0].2);
+        assert!(console_csp(&crate::console_i18n::page("en").body).contains(&calendar));
+        assert!(!console_csp(&crate::console_i18n::mobile_page("en").body).contains(&calendar));
+    }
     /// The phone page's Beer CSS comes from this agent, as released, under the
     /// page's own policy (styles and images from here, no script, no other site).
     #[tokio::test]
@@ -8306,6 +8497,99 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The owner's own events: only with the calendar on this computer, signed in, as JSON.
+    #[tokio::test]
+    async fn bookings_and_the_owners_own_events_over_http() {
+        use crate::appointments::{calendar_calls as cal, Appointment, BOOKED};
+        let root = std::env::temp_dir().join(format!("bageo-own-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = quick_state(&root);
+        state.settings.calls_ui_token = "own-pw".into();
+        let base = spawn_router(state.clone()).await;
+        let url = format!("{base}/api/booking/own");
+        let client = reqwest::Client::new();
+        let send = |method: reqwest::Method, body: Option<Value>| {
+            let mut r = client.request(method, &url).bearer_auth("own-pw");
+            if let Some(body) = body {
+                r = r.json(&body);
+            }
+            async move {
+                let r = r.send().await.unwrap();
+                (r.status().as_u16(), r.json::<Value>().await.unwrap())
+            }
+        };
+        let (get, post, delete) = (reqwest::Method::GET, reqwest::Method::POST, reqwest::Method::DELETE);
+        // Bageo on the phone: there is no such thing.
+        assert_eq!(send(get.clone(), None).await.0, 404);
+        crate::appointments::keep_calendar_here(&state.task_store, &state.control, true);
+        for method in [get.clone(), post.clone(), delete.clone()] {
+            assert_eq!(client.request(method, &url).json(&json!({})).send().await.unwrap().status().as_u16(), 401);
+        }
+        for method in [post.clone(), delete.clone()] {
+            assert_eq!(send(method.clone(), None).await.0, 400, "JSON only");
+            assert_eq!(send(method, Some(json!([]))).await.1["code"], "bad_request");
+        }
+        assert_eq!(send(get.clone(), None).await, (200, json!({"ok": true, "events": [], "unreadable": false})));
+
+        let event = |start: String, end: String| json!({"title": "看牙", "start": start, "end": end, "all_day": false});
+        let (status, v) = send(post.clone(), Some(event(cal::on(2, 15), cal::on(2, 16)))).await;
+        let made = v["event"].clone();
+        assert_eq!((status, &v["ok"], &made["title"], &made["start"], &made["all_day"]), (200, &json!(true), &json!("看牙"), &json!(cal::on(2, 15)), &json!(false)), "{v}");
+        assert_eq!(v["events"], json!([made]));
+        let mut keys: Vec<&String> = made.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["all_day", "end", "id", "start", "title"]);
+        for (bad, status, code) in [
+            (event(cal::on(2, 16), cal::on(2, 15)), 400, "bad_time"),
+            (event("tomorrow".into(), cal::on(2, 15)), 400, "bad_time"),
+            (event(cal::on(2, 10), cal::on(34, 10)), 400, "too_long"),
+            (json!({"id": "nobody", "start": cal::on(2, 9), "end": cal::on(2, 10)}), 404, "not_found"),
+        ] {
+            let (got, v) = send(post.clone(), Some(bad.clone())).await;
+            assert_eq!((got, &v["ok"], v["code"].as_str()), (status, &json!(false), Some(code)), "{bad}: {v}");
+        }
+
+        // Over a booking: said with whom, and only with `force`, which leaves the booking.
+        let appt = Appointment { start: cal::on(3, 10), end: cal::on(3, 11), caller_name: "Alex".into(), status: BOOKED.into(), tag: "tag-own".into(), ..Default::default() };
+        let mut task = crate::tasks::draft_from_voicemail("call-own", cal::PHONE, "0912000001", "", crate::tasks::ReplyMethod::None, None, false);
+        task.appointment = Some(appt);
+        let task = state.task_store.create(task).await.unwrap();
+        let mut over = event(cal::on(3, 9), cal::on(3, 12));
+        over["id"] = made["id"].clone();
+        let (status, v) = send(post.clone(), Some(over.clone())).await;
+        assert_eq!((status, &v["ok"], v["code"].as_str(), &v["with"]), (409, &json!(false), Some("conflict"), &json!([{"start": cal::on(3, 10), "end": cal::on(3, 11), "name": "Alex"}])), "{v}");
+        assert_eq!(send(get.clone(), None).await.1["events"][0]["start"], json!(cal::on(2, 15)), "nothing changed");
+        over["force"] = json!(true);
+        let (status, v) = send(post.clone(), Some(over)).await;
+        assert_eq!((status, v["event"]["id"] == made["id"], v["events"].as_array().unwrap().len()), (200, true, 1), "{v}");
+        assert_eq!(state.task_store.get(&task.id).await.unwrap().appointment, task.appointment);
+
+        assert_eq!(send(delete.clone(), Some(json!({"id": made["id"]}))).await, (200, json!({"ok": true, "events": [], "unreadable": false})));
+        let (status, v) = send(delete, Some(json!({"id": made["id"]}))).await;
+        assert_eq!((status, v["code"].as_str()), (404, Some("not_found")));
+
+        // A file that does not read: said so until the owner has changed the calendar.
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(crate::own_events::path(state.task_store.root()), "not json").unwrap();
+        assert_eq!(send(get.clone(), None).await, (200, json!({"ok": true, "events": [], "unreadable": true})));
+        let (status, v) = send(post, Some(event(cal::on(2, 9), cal::on(2, 10)))).await;
+        assert_eq!((status, &v["unreadable"]), (200, &json!(false)), "{v}");
+        assert_eq!(send(get.clone(), None).await.1["unreadable"], json!(false));
+
+        // Or has said that they looked, which is fine to say with nothing to look at.
+        let seen = format!("{url}/seen");
+        assert_eq!(client.post(&seen).json(&json!({})).send().await.unwrap().status().as_u16(), 401);
+        assert_eq!(client.post(&seen).bearer_auth("own-pw").send().await.unwrap().status().as_u16(), 400, "JSON only");
+        std::fs::write(crate::own_events::path(state.task_store.root()), "not json").unwrap();
+        assert_eq!(send(get.clone(), None).await.1["unreadable"], json!(true));
+        for _ in 0..2 {
+            let v: Value = client.post(&seen).bearer_auth("own-pw").json(&json!({})).send().await.unwrap().json().await.unwrap();
+            assert_eq!(v, json!({"ok": true, "events": [], "unreadable": false}));
+        }
+        assert_eq!(send(get, None).await.1["unreadable"], json!(false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The bookings page over HTTP, against a phone with a calendar: the
     /// answers' shape, the console password and JSON on every change.
     #[tokio::test]
@@ -9604,6 +9888,7 @@ pub fn router(state: CallsState) -> Router {
         .route("/mobile/", get(mobile_ui))
         .route("/i18n/{file}", get(i18n_file))
         .route("/vendor/beercss/{file}", get(beercss_file))
+        .route("/vendor/eventcalendar/{file}", get(eventcalendar_file))
         .route("/beer-ui.css", get(beer_ui_css))
         .route("/manifest.webmanifest", get(|| async { static_file(MANIFEST, "application/manifest+json") }))
         .route("/icon-192.png", get(|| async { static_file(ICON_192, "image/png") }))
@@ -9657,6 +9942,8 @@ pub fn router(state: CallsState) -> Router {
         .route("/api/appointments/{id}/{action}", post(appointment_change))
         .route("/api/bookings", get(bookings_list))
         .route("/api/booking/closures", get(closures_list).post(closures_add).put(closures_reason).delete(closures_end))
+        .route("/api/booking/own", get(own_events_list).post(own_events_put).delete(own_events_remove))
+        .route("/api/booking/own/seen", post(own_events_seen))
         .merge(crate::book_http::router())
         .merge(crate::contacts::router())
         .merge(crate::errands::router())

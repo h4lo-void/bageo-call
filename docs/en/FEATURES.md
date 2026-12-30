@@ -74,19 +74,19 @@ A chat can ask it to call too. See [Chat commands](CHAT_COMMANDS.md).
 
 ## Appointments
 
-*Appointments* under *Settings → Summary & calendar* is off by default. After you change it to *Ask me first*, if the caller wants to set a time, the AI takes it down without agreeing and you decide. In the standalone phone app, *Booking calls* under *Settings → Appointments & calendar* offers *Take a note and ask me* or *Check phone calendar*.
+*Booking calls* under *Settings → Summary & calendar* is off by default. After you change it to *Take a note and ask me*, if the caller wants to set a time, the AI takes it down without agreeing and you decide. You can also pick *AI books from this computer's calendar*. In the standalone phone app, under *Settings → Appointments & calendar*, the choices are *Take a note and ask me* or *Check phone calendar*.
 
-**Check phone calendar** is only in the standalone phone app, off by default, and needs calendar access. During the call the AI checks whether a time works and offers other times if not, without saying what you are doing. *When free* has three choices:
+**Booking open times** is off by default. *Check phone calendar* in the standalone phone app needs calendar access. *AI books from this computer's calendar* looks only at the computer's calendar, with nothing to set up on a phone. During the call the AI checks whether a time works and offers other times if not, without saying what you are doing. *When free* has three choices:
 
 - **Hold until I accept** (default): the time is held for the caller and written into your calendar only when you press *Accept*.
 - **Book right away**: written into your calendar during the call, and you are told.
 - **Book contacts right away**: contacts and whitelisted numbers are booked; everyone else is held.
 
-If the phone calendar cannot be read, the AI takes a note and asks you; if it can only be read, not written, every time waits for your yes. Days, hours, length, gap, earliest notice and how far ahead can all be changed (default: Monday to Friday 09:00–15:00, 1 hour, within 30 days). An unanswered hold lasts 48 hours (at most until the time itself), and the caller is not told automatically when it ends.
+In the standalone phone app, if the calendar cannot be read, the AI takes a note and asks you; if it can only be read, not written, every time waits for your yes. Days, hours, length, gap, earliest notice and how far ahead can all be changed (default: Monday to Friday 09:00–15:00, 1 hour, within 30 days). An unanswered hold lasts 48 hours (at most until the time itself), and the caller is not told automatically when it ends.
 
 **Cancelling and changing.** With *Callers can cancel or change* on (off by default), a caller whose number is shown and who has an appointment to come can do this. It is done only when they clearly say yes, also after the call if they hang up right after; anything uncertain is left to you. A caller who asks to move an appointment that cannot be found under their number does not get a second one: the new time waits for you, with what they said. If they want to cancel, or take back what they said, and the time has not passed, it is listed under *Needs you*. Press *Cancel booking* or *Keep*. Cancelled that way, the caller only hears that it is done, without an apology. *Cancel ahead* is no limit by default, up to 30 days. Asked later than that, a cancel or change is not done and waits for you. Whatever left it with you, if they keep it after all and the AI records that, the request is cleared and you are told once. Your own cancel and time off are not held to it. For 10 minutes after making a booking, a caller can ring again to cancel or change it whatever this says. Just after moving a booking themselves, they can also move it back or cancel it: the limit is counted from where it was before. It does not apply after going back to an older version.
 
-**After the call.** Under *To do* on the *Calls* page, or on the *Bookings* tab of the standalone phone app, press *Accept* or *Decline*, then choose how to tell them: a text, an AI call-back, or nothing. The text goes out from the phone that took the call. The *Bookings* tab also cancels, moves and restores, and sets *Time off* (no new bookings on those days, optionally cancelling and telling callers). *Text callers a reminder* has to be turned on; it is sent from your number and may cost money.
+**After the call.** Under *To do* on the *Calls* page, or on the *Bookings* tab, press *Accept* or *Decline*, then choose how to tell them: a text, an AI call-back, or nothing. The text goes out from the phone that took the call. The *Bookings* tab also cancels, moves and restores, and sets *Time off* (no new bookings on those days, optionally cancelling and telling callers). *Text callers a reminder* has to be turned on; it is sent from your number and may cost money.
 
 For an appointment that is not in the phone's calendar, after you accept you can *Add to calendar*. The first time it asks *Which calendar should it go in?*: *Add to Google Calendar*, *Add to Outlook.com*, *Add to Microsoft 365*, *Add to Apple Calendar*, *Add to Yahoo Calendar*, or *Download .ics*. The choice is remembered. Later, press *Change* to pick another. Bageo does not need your calendar account.
 
@@ -94,7 +94,7 @@ For an appointment that is not in the phone's calendar, after you accept you can
 
 When you change phones, include *Settings* and *To do items and bookings* in the backup. The question book, hours, address and time off are in *Settings*. Saved bookings are in *To do items and bookings*.
 
-After an import or a restore, the new phone has a different calendar. Under Settings, *Appointments & calendar*, choose again which calendar to write to.
+After an import or a restore, the new phone has a different calendar. In the standalone phone app, under Settings, *Appointments & calendar*, choose again which calendar to write to.
 
 ## Contacts
 

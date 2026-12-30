@@ -26,6 +26,7 @@ use crate::core_pack::words::scenario::{
     BANK_WORDS, CARD_WORDS, CHARGE_WORDS, COD_WORDS, DELIVERY_WORDS, NOTICE_FROM_WORDS, NOTICE_WHAT_WORDS, OWNER_CHECK_WORDS,
     SCAM_ASK_WORDS, THREAT_WORDS,
 };
+#[cfg(test)]
 use crate::country_profile::Region;
 use crate::locale::Lang;
 use crate::prompt_book::Text;
@@ -107,6 +108,54 @@ crate::prompt_book::prompt_texts! {
     PT_CUE_SCHEDULE_INVITE_CALENDAR = "pt/scenario_cue_schedule_invite_booking_cal";
     PT_CUE_CASUAL_CHAT = "pt/scenario_cue_casual_chat";
     PT_CUE_WRONG_NUMBER = "pt/scenario_cue_wrong_number";
+    ZH_CUE_WORK_REQUEST = "zh-TW/scenario_cue_work_request";
+    ZH_CUE_EMERGENCY = "zh-TW/scenario_cue_emergency";
+    ZH_CUE_CASUAL_CHAT_ASSISTANT = "zh-TW/scenario_cue_casual_chat_assistant";
+    ZH_CUE_SCHEDULE_INVITE_ASSISTANT = "zh-TW/scenario_cue_schedule_invite_assistant";
+    ZH_CUE_WORK_REQUEST_ASSISTANT = "zh-TW/scenario_cue_work_request_assistant";
+    ZH_CUE_EMERGENCY_ASSISTANT = "zh-TW/scenario_cue_emergency_assistant";
+    EN_CUE_WORK_REQUEST = "en/scenario_cue_work_request";
+    EN_CUE_EMERGENCY = "en/scenario_cue_emergency";
+    EN_CUE_CASUAL_CHAT_ASSISTANT = "en/scenario_cue_casual_chat_assistant";
+    EN_CUE_SCHEDULE_INVITE_ASSISTANT = "en/scenario_cue_schedule_invite_assistant";
+    EN_CUE_WORK_REQUEST_ASSISTANT = "en/scenario_cue_work_request_assistant";
+    EN_CUE_EMERGENCY_ASSISTANT = "en/scenario_cue_emergency_assistant";
+    JA_CUE_WORK_REQUEST = "ja/scenario_cue_work_request";
+    JA_CUE_EMERGENCY = "ja/scenario_cue_emergency";
+    JA_CUE_CASUAL_CHAT_ASSISTANT = "ja/scenario_cue_casual_chat_assistant";
+    JA_CUE_SCHEDULE_INVITE_ASSISTANT = "ja/scenario_cue_schedule_invite_assistant";
+    JA_CUE_WORK_REQUEST_ASSISTANT = "ja/scenario_cue_work_request_assistant";
+    JA_CUE_EMERGENCY_ASSISTANT = "ja/scenario_cue_emergency_assistant";
+    KO_CUE_WORK_REQUEST = "ko/scenario_cue_work_request";
+    KO_CUE_EMERGENCY = "ko/scenario_cue_emergency";
+    KO_CUE_CASUAL_CHAT_ASSISTANT = "ko/scenario_cue_casual_chat_assistant";
+    KO_CUE_SCHEDULE_INVITE_ASSISTANT = "ko/scenario_cue_schedule_invite_assistant";
+    KO_CUE_WORK_REQUEST_ASSISTANT = "ko/scenario_cue_work_request_assistant";
+    KO_CUE_EMERGENCY_ASSISTANT = "ko/scenario_cue_emergency_assistant";
+    ES_CUE_WORK_REQUEST = "es/scenario_cue_work_request";
+    ES_CUE_EMERGENCY = "es/scenario_cue_emergency";
+    ES_CUE_CASUAL_CHAT_ASSISTANT = "es/scenario_cue_casual_chat_assistant";
+    ES_CUE_SCHEDULE_INVITE_ASSISTANT = "es/scenario_cue_schedule_invite_assistant";
+    ES_CUE_WORK_REQUEST_ASSISTANT = "es/scenario_cue_work_request_assistant";
+    ES_CUE_EMERGENCY_ASSISTANT = "es/scenario_cue_emergency_assistant";
+    FR_CUE_WORK_REQUEST = "fr/scenario_cue_work_request";
+    FR_CUE_EMERGENCY = "fr/scenario_cue_emergency";
+    FR_CUE_CASUAL_CHAT_ASSISTANT = "fr/scenario_cue_casual_chat_assistant";
+    FR_CUE_SCHEDULE_INVITE_ASSISTANT = "fr/scenario_cue_schedule_invite_assistant";
+    FR_CUE_WORK_REQUEST_ASSISTANT = "fr/scenario_cue_work_request_assistant";
+    FR_CUE_EMERGENCY_ASSISTANT = "fr/scenario_cue_emergency_assistant";
+    DE_CUE_WORK_REQUEST = "de/scenario_cue_work_request";
+    DE_CUE_EMERGENCY = "de/scenario_cue_emergency";
+    DE_CUE_CASUAL_CHAT_ASSISTANT = "de/scenario_cue_casual_chat_assistant";
+    DE_CUE_SCHEDULE_INVITE_ASSISTANT = "de/scenario_cue_schedule_invite_assistant";
+    DE_CUE_WORK_REQUEST_ASSISTANT = "de/scenario_cue_work_request_assistant";
+    DE_CUE_EMERGENCY_ASSISTANT = "de/scenario_cue_emergency_assistant";
+    PT_CUE_WORK_REQUEST = "pt/scenario_cue_work_request";
+    PT_CUE_EMERGENCY = "pt/scenario_cue_emergency";
+    PT_CUE_CASUAL_CHAT_ASSISTANT = "pt/scenario_cue_casual_chat_assistant";
+    PT_CUE_SCHEDULE_INVITE_ASSISTANT = "pt/scenario_cue_schedule_invite_assistant";
+    PT_CUE_WORK_REQUEST_ASSISTANT = "pt/scenario_cue_work_request_assistant";
+    PT_CUE_EMERGENCY_ASSISTANT = "pt/scenario_cue_emergency_assistant";
 }
 
 /// What an ordinary call is about.
@@ -116,6 +165,12 @@ pub enum Scenario {
     BankVerify,
     ImportantNotice,
     ScheduleInvite,
+    /// A colleague or a client about work: a meeting that moved, something to
+    /// change, send or bring. Taken for an invitation, or for a courier by the word
+    /// "delivery", it got no word on what not to agree to.
+    WorkRequest,
+    /// Family or a friend telling that somebody is hurt, ill or in hospital.
+    Emergency,
     CasualChat,
     WrongNumber,
     #[default]
@@ -123,11 +178,13 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 7] = [
+    pub const ALL: [Scenario; 9] = [
         Scenario::Delivery,
         Scenario::BankVerify,
         Scenario::ImportantNotice,
         Scenario::ScheduleInvite,
+        Scenario::WorkRequest,
+        Scenario::Emergency,
         Scenario::CasualChat,
         Scenario::WrongNumber,
         Scenario::None,
@@ -139,6 +196,8 @@ impl Scenario {
             Scenario::BankVerify => "bank_verify",
             Scenario::ImportantNotice => "important_notice",
             Scenario::ScheduleInvite => "schedule_invite",
+            Scenario::WorkRequest => "work_request",
+            Scenario::Emergency => "emergency",
             Scenario::CasualChat => "casual_chat",
             Scenario::WrongNumber => "wrong_number",
             Scenario::None => "none",
@@ -236,6 +295,21 @@ static CUES: [(Lang, &Text, [&Text; 7]); 8] = [
     ]),
 ];
 
+/// Per language: work_request and emergency as the owner, then casual_chat,
+/// schedule_invite (no booking), work_request and emergency of the owner's
+/// assistant. The texts of [CUES] for the first two speak as the owner ("you'll
+/// get back to them"): from the assistant that was a promise in the owner's name.
+static MORE_CUES: [(Lang, [&Text; 6]); 8] = [
+    (Lang::ZhTw, [&ZH_CUE_WORK_REQUEST, &ZH_CUE_EMERGENCY, &ZH_CUE_CASUAL_CHAT_ASSISTANT, &ZH_CUE_SCHEDULE_INVITE_ASSISTANT, &ZH_CUE_WORK_REQUEST_ASSISTANT, &ZH_CUE_EMERGENCY_ASSISTANT]),
+    (Lang::En, [&EN_CUE_WORK_REQUEST, &EN_CUE_EMERGENCY, &EN_CUE_CASUAL_CHAT_ASSISTANT, &EN_CUE_SCHEDULE_INVITE_ASSISTANT, &EN_CUE_WORK_REQUEST_ASSISTANT, &EN_CUE_EMERGENCY_ASSISTANT]),
+    (Lang::Ja, [&JA_CUE_WORK_REQUEST, &JA_CUE_EMERGENCY, &JA_CUE_CASUAL_CHAT_ASSISTANT, &JA_CUE_SCHEDULE_INVITE_ASSISTANT, &JA_CUE_WORK_REQUEST_ASSISTANT, &JA_CUE_EMERGENCY_ASSISTANT]),
+    (Lang::Ko, [&KO_CUE_WORK_REQUEST, &KO_CUE_EMERGENCY, &KO_CUE_CASUAL_CHAT_ASSISTANT, &KO_CUE_SCHEDULE_INVITE_ASSISTANT, &KO_CUE_WORK_REQUEST_ASSISTANT, &KO_CUE_EMERGENCY_ASSISTANT]),
+    (Lang::Es, [&ES_CUE_WORK_REQUEST, &ES_CUE_EMERGENCY, &ES_CUE_CASUAL_CHAT_ASSISTANT, &ES_CUE_SCHEDULE_INVITE_ASSISTANT, &ES_CUE_WORK_REQUEST_ASSISTANT, &ES_CUE_EMERGENCY_ASSISTANT]),
+    (Lang::Fr, [&FR_CUE_WORK_REQUEST, &FR_CUE_EMERGENCY, &FR_CUE_CASUAL_CHAT_ASSISTANT, &FR_CUE_SCHEDULE_INVITE_ASSISTANT, &FR_CUE_WORK_REQUEST_ASSISTANT, &FR_CUE_EMERGENCY_ASSISTANT]),
+    (Lang::De, [&DE_CUE_WORK_REQUEST, &DE_CUE_EMERGENCY, &DE_CUE_CASUAL_CHAT_ASSISTANT, &DE_CUE_SCHEDULE_INVITE_ASSISTANT, &DE_CUE_WORK_REQUEST_ASSISTANT, &DE_CUE_EMERGENCY_ASSISTANT]),
+    (Lang::Pt, [&PT_CUE_WORK_REQUEST, &PT_CUE_EMERGENCY, &PT_CUE_CASUAL_CHAT_ASSISTANT, &PT_CUE_SCHEDULE_INVITE_ASSISTANT, &PT_CUE_WORK_REQUEST_ASSISTANT, &PT_CUE_EMERGENCY_ASSISTANT]),
+];
+
 /// The scheduling cue of a call that looks at the owner's calendar.
 static CALENDAR_CUES: [(Lang, &Text); 8] = [
     (Lang::ZhTw, &ZH_CUE_SCHEDULE_INVITE_CALENDAR),
@@ -249,17 +323,30 @@ static CALENDAR_CUES: [(Lang, &Text); 8] = [
 ];
 
 /// The cue of `scenario` in `lang` (None for none); `booking`: appointments are on
-/// (the AI books the time). Where parcels go in the call's region is in its prompt
-/// already ([`crate::country_profile::block`]): the cue does not say it again. The
+/// (the AI books the time). Where parcels go in the call's region is
+/// not said by it, nor by the prompt ([`crate::country_profile::block`]). The
 /// delivery cue asks for the AI's goodbye once the caller wraps up with thanks:
 /// a cue saying "brief" left the AI answering 「好，謝謝」 with no 掰掰, and the
 /// call did not end.
-pub fn cue(scenario: Scenario, lang: Lang, region: Option<Region>, booking: bool) -> Option<String> {
-    cue_with(scenario, lang, region, booking, false)
+#[cfg(test)]
+pub fn cue(scenario: Scenario, lang: Lang, _region: Option<Region>, booking: bool) -> Option<String> {
+    cue_with(scenario, lang, booking, false, false)
 }
 
 /// [cue]; `calendar`: with booking on, the call also looks at the owner's calendar.
-pub fn cue_with(scenario: Scenario, lang: Lang, _region: Option<Region>, booking: bool, calendar: bool) -> Option<String> {
+/// `assistant`: the owner's assistant answers, not the owner.
+pub fn cue_with(scenario: Scenario, lang: Lang, booking: bool, calendar: bool, assistant: bool) -> Option<String> {
+    let more = match (scenario, assistant) {
+        // With booking on a time goes by the tools: only what the call is about is said.
+        (Scenario::WorkRequest, _) if booking => None,
+        (Scenario::WorkRequest, false) => Some(0),
+        (Scenario::Emergency, false) => Some(1),
+        (Scenario::CasualChat, true) => Some(2),
+        (Scenario::ScheduleInvite, true) if !booking => Some(3),
+        (Scenario::WorkRequest, true) => Some(4),
+        (Scenario::Emergency, true) => Some(5),
+        _ => None,
+    };
     let i = match scenario {
         Scenario::Delivery => 0,
         Scenario::BankVerify => 1,
@@ -268,11 +355,14 @@ pub fn cue_with(scenario: Scenario, lang: Lang, _region: Option<Region>, booking
         Scenario::ScheduleInvite => 3,
         Scenario::CasualChat => 5,
         Scenario::WrongNumber => 6,
+        Scenario::WorkRequest | Scenario::Emergency => 2,
         Scenario::None => return None,
     };
     let row_lang = if lang == Lang::ZhCn { Lang::ZhTw } else { lang.base() };
     let (_, mark, texts) = CUES.iter().find(|(l, _, _)| *l == row_lang)?;
+    let own = more.and_then(|n| MORE_CUES.iter().find(|(l, _)| *l == row_lang).map(|(_, list)| list[n]));
     let text = match CALENDAR_CUES.iter().find(|(l, _)| *l == row_lang) {
+        _ if own.is_some() => own?,
         Some((_, cal)) if calendar && i == 4 => *cal,
         _ => texts[i],
     };
@@ -624,7 +714,8 @@ const OLD_BANK_WORDS: &[&str] = &[
 /// family chat and a wrong number do not: "guess who this is" and "sorry, wrong
 /// number" open scams too.
 fn eases_the_check(s: Scenario) -> bool {
-    matches!(s, Scenario::Delivery | Scenario::BankVerify | Scenario::ImportantNotice | Scenario::ScheduleInvite)
+    // The last two were read as a notice or as setting a time before they had a name.
+    matches!(s, Scenario::Delivery | Scenario::BankVerify | Scenario::ImportantNotice | Scenario::ScheduleInvite | Scenario::WorkRequest | Scenario::Emergency)
 }
 
 /// What the call is about, when it is a kind that makes it harder to take for
@@ -646,7 +737,7 @@ pub fn ordinary(known: Option<Scenario>, caller: &str) -> Option<Scenario> {
     if !eases_the_check(s) || (s == Scenario::BankVerify && !card_check(caller)) {
         return None;
     }
-    if matches!(s, Scenario::ImportantNotice | Scenario::ScheduleInvite) && Words::of(caller).any(*BANK_WORDS) {
+    if matches!(s, Scenario::ImportantNotice | Scenario::ScheduleInvite | Scenario::WorkRequest | Scenario::Emergency) && Words::of(caller).any(*BANK_WORDS) {
         return None;
     }
     Some(s)
@@ -686,9 +777,9 @@ impl RouteAction {
 #[derive(Debug, Clone)]
 pub struct Router {
     lang: Lang,
-    region: Option<Region>,
     booking: bool,
     calendar: bool,
+    assistant: bool,
     sent: Vec<Scenario>,
     pending: Option<Scenario>,
     /// The last scenario a look named for sure enough (see [ordinary]).
@@ -696,13 +787,19 @@ pub struct Router {
 }
 
 impl Router {
-    pub fn new(lang: Lang, region: Option<Region>, booking: bool) -> Self {
-        Router { lang, region, booking, calendar: false, sent: Vec::new(), pending: None, known: None }
+    pub fn new(lang: Lang, booking: bool) -> Self {
+        Router { lang, booking, calendar: false, assistant: false, sent: Vec::new(), pending: None, known: None }
     }
 
     /// This call looks at the owner's calendar ([cue_with]).
     pub fn with_calendar(mut self, calendar: bool) -> Self {
         self.calendar = calendar;
+        self
+    }
+
+    /// The owner's assistant answers this call ([cue_with]).
+    pub fn as_assistant(mut self, assistant: bool) -> Self {
+        self.assistant = assistant;
         self
     }
 
@@ -730,9 +827,10 @@ impl Router {
     }
 
     /// The caller's turn ended and their words name `scenario` ([local_guess]).
-    /// A cue already owed is kept (None: nothing new).
+    /// A cue already owed is kept (None: nothing new). A client who wants a delivery
+    /// put off a week is no courier: a look that heard work beats the word.
     pub fn on_local(&mut self, scenario: Scenario, stalling: bool) -> RouteAction {
-        if scenario == Scenario::None {
+        if scenario == Scenario::None || (scenario == Scenario::Delivery && self.known == Some(Scenario::WorkRequest)) {
             return RouteAction::None;
         }
         if stalling {
@@ -782,7 +880,7 @@ impl Router {
         }
         self.sent.push(s);
         if other {
-            let en = cue_with(s, Lang::En, self.region, self.booking, self.calendar)?;
+            let en = cue_with(s, Lang::En, self.booking, self.calendar, self.assistant)?;
             let text = en.strip_prefix(&*note_mark(Lang::En)).unwrap_or(&en);
             return Some((s, format!("{EN_OTHER_LANGUAGE_MARK}{text}")));
         }
@@ -790,7 +888,7 @@ impl Router {
             Some(l) if !(l.is_zh() && self.lang.is_zh()) => l,
             _ => self.lang,
         };
-        Some((s, cue_with(s, lang, self.region, self.booking, self.calendar)?))
+        Some((s, cue_with(s, lang, self.booking, self.calendar, self.assistant)?))
     }
 }
 
@@ -827,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn delivery_asks_for_the_goodbye_and_leaves_the_local_habit_to_the_prompt() {
+    fn delivery_asks_for_the_goodbye_and_names_no_local_place() {
         use crate::country_profile::block;
         for (lang, region, habit, bye) in [
             (Lang::ZhTw, r("tw"), "管理室", "掰掰"),
@@ -837,7 +935,7 @@ mod tests {
         ] {
             let c = cue(Scenario::Delivery, lang, Some(region), false).unwrap();
             assert!(c.contains(bye) && !c.contains(habit), "{c}");
-            assert!(block(region, lang, false).contains(habit), "{lang:?}");
+            assert!(!block(region, lang, false).contains(habit), "{lang:?}");
             // No "keep it short" any more: it cost the goodbye.
             for brief in ["俐落", "brief", "手短", "kurz", "짧게", "breve", "bref"] {
                 assert!(!c.contains(brief), "{c}");
@@ -859,6 +957,55 @@ mod tests {
         assert!(bank.contains("要再想想"), "{bank}");
         let en = cue(Scenario::ScheduleInvite, Lang::En, None, false).unwrap();
         assert!(!en.contains("confirm") && en.contains("get back to them"), "{en}");
+    }
+
+    /// What the owner's own voice may say ("I'll get back to you") is a promise in the
+    /// owner's name from the assistant; work and an emergency have a cue of their own.
+    #[test]
+    fn the_assistants_cues_promise_nothing_for_the_owner() {
+        for lang in crate::locale::ALL {
+            for s in Scenario::ALL.into_iter().filter(|s| *s != Scenario::None) {
+                let (mine, assistant) = (cue_with(s, lang, false, false, false).unwrap(), cue_with(s, lang, false, false, true).unwrap());
+                for c in [&mine, &assistant] {
+                    assert!(c.chars().count() <= MAX_CUE_CHARS, "{lang:?} {s:?} {}: {c}", c.chars().count());
+                }
+                let apart = matches!(s, Scenario::CasualChat | Scenario::ScheduleInvite | Scenario::WorkRequest | Scenario::Emergency);
+                assert_eq!(mine != assistant, apart, "{lang:?} {s:?}");
+            }
+            // With booking on the tools say how a time stands, whoever answers.
+            assert_eq!(cue_with(Scenario::ScheduleInvite, lang, true, true, false), cue_with(Scenario::ScheduleInvite, lang, true, true, true));
+            assert_eq!(cue_with(Scenario::WorkRequest, lang, true, true, false), cue_with(Scenario::ImportantNotice, lang, true, true, false));
+        }
+        let en = |s, assistant| cue_with(s, Lang::En, false, false, assistant).unwrap();
+        assert!(en(Scenario::ScheduleInvite, false).contains("get back to them") && !en(Scenario::ScheduleInvite, true).contains("get back"));
+        assert!(en(Scenario::WorkRequest, false).contains("No yes to change, send or bring") && en(Scenario::WorkRequest, true).contains("passed on"));
+        for assistant in [false, true] {
+            assert!(en(Scenario::Emergency, assistant).contains("say back who, what happened, where"));
+        }
+        assert!(en(Scenario::CasualChat, false).contains("not busy") && !en(Scenario::CasualChat, false).contains("as usual"));
+        assert!(en(Scenario::WrongNumber, false).contains("no message") && en(Scenario::WrongNumber, false).contains("number."));
+        let zh = |s, assistant| cue_with(s, Lang::ZhTw, false, false, assistant).unwrap();
+        assert!(zh(Scenario::Emergency, false).contains("不說要趕過去") && zh(Scenario::Emergency, true).contains("趕快回電"));
+        assert!(zh(Scenario::CasualChat, false).contains("籠統帶過") && zh(Scenario::WorkRequest, true).contains("說會轉達"));
+    }
+
+    /// "Can you put the delivery off a week?": once a look heard that it is about work,
+    /// the word alone makes no courier of the client.
+    #[test]
+    fn a_client_who_speaks_of_a_delivery_is_no_courier() {
+        let said = "I went through your quote, could you put the delivery off by a week?";
+        assert_eq!(local_guess(said), Scenario::Delivery);
+        let mut r = Router::new(Lang::En, false);
+        assert_eq!(r.on_local(local_guess(said), false), RouteAction::Queued);
+        assert_eq!(r.on_review(Scenario::WorkRequest, Verdict::Normal, Confidence::High, false), RouteAction::Queued);
+        let (s, text) = r.take_pending(false, None, false).unwrap();
+        assert!(s == Scenario::WorkRequest && text.contains("Work matter"), "{text}");
+        assert_eq!(r.on_local(local_guess(said), false), RouteAction::None);
+        assert!(r.take_pending(false, None, false).is_none());
+        let mut courier = Router::new(Lang::En, false).as_assistant(true);
+        assert_eq!(courier.on_review(Scenario::CasualChat, Verdict::Normal, Confidence::High, false), RouteAction::Queued);
+        assert!(courier.take_pending(false, None, false).unwrap().1.contains("say you'll pass it on"));
+        assert_eq!(courier.on_local(Scenario::Delivery, false), RouteAction::Queued);
     }
 
     #[test]
@@ -914,10 +1061,10 @@ mod tests {
         for (line, want) in lines {
             assert_eq!(guess_for_call(false, line), want, "not a shop: {line}");
             assert_eq!(guess_for_call(true, line), Scenario::None, "shop: {line}");
-            let mut plain = Router::new(Lang::En, None, false);
+            let mut plain = Router::new(Lang::En, false);
             assert_eq!(plain.on_local(guess_for_call(false, line), false), RouteAction::Queued, "{line}");
             assert!(plain.take_pending(false, None, false).is_some(), "not a shop, the cue goes: {line}");
-            let mut shop = Router::new(Lang::En, None, false);
+            let mut shop = Router::new(Lang::En, false);
             assert_eq!(shop.on_local(guess_for_call(true, line), false), RouteAction::None, "{line}");
             assert!(shop.take_pending(false, None, false).is_none(), "shop, no cue: {line}");
         }
@@ -977,7 +1124,7 @@ mod tests {
 
     #[test]
     fn one_cue_per_scenario_and_none_while_stalling() {
-        let mut r = Router::new(Lang::ZhTw, Some(self::r("tw")), false);
+        let mut r = Router::new(Lang::ZhTw, false);
         assert_eq!(r.on_review(Scenario::None, Verdict::Normal, Confidence::High, false), RouteAction::None);
         assert_eq!(r.on_review(Scenario::Delivery, Verdict::ScamOrSales, Confidence::High, false), RouteAction::NotNormal);
         assert_eq!(r.on_review(Scenario::Delivery, Verdict::Normal, Confidence::Low, false), RouteAction::LowConfidence);
@@ -1002,22 +1149,22 @@ mod tests {
     #[test]
     fn the_cue_is_in_the_language_the_caller_speaks() {
         // A Chinese-set call where the caller speaks Japanese: the cue is Japanese.
-        let mut r = Router::new(Lang::ZhTw, Some(self::r("jp")), false);
+        let mut r = Router::new(Lang::ZhTw, false);
         r.on_review(Scenario::Delivery, Verdict::Normal, Confidence::High, false);
         let (_, text) = r.take_pending(false, Some(Lang::Ja), false).unwrap();
         assert!(text.starts_with("[メモ]") && text.contains("宅配"), "{text}");
         // Chinese of the other script keeps the call's own.
-        let mut r = Router::new(Lang::ZhTw, Some(self::r("tw")), false);
+        let mut r = Router::new(Lang::ZhTw, false);
         r.on_review(Scenario::WrongNumber, Verdict::Normal, Confidence::High, false);
         let (_, text) = r.take_pending(false, Some(Lang::ZhCn), false).unwrap();
         assert!(text.contains("打錯"), "{text}");
         // An English caller on the same call: English.
-        let mut r = Router::new(Lang::ZhTw, Some(self::r("tw")), false);
+        let mut r = Router::new(Lang::ZhTw, false);
         r.on_review(Scenario::Delivery, Verdict::Normal, Confidence::High, false);
         assert!(r.take_pending(false, Some(Lang::En), false).unwrap().1.starts_with("[Note]"));
         // A Thai caller on a Taiwan SIM's Chinese call (their earlier Chinese still
         // in the transcript): the cue in English, said in Thai.
-        let mut r = Router::new(Lang::ZhTw, Some(self::r("tw")), false);
+        let mut r = Router::new(Lang::ZhTw, false);
         r.on_review(Scenario::Delivery, Verdict::Normal, Confidence::High, false);
         let (_, text) = r.take_pending(false, Some(Lang::ZhTw), true).unwrap();
         assert!(text.starts_with(&*EN_OTHER_LANGUAGE_MARK.get()) && !text.contains("系統小抄") && !text.contains("[Note] "), "{text}");
@@ -1481,7 +1628,7 @@ mod everyday_calls {
     /// while stalling, and a cue a look queued first is kept.
     #[test]
     fn the_callers_words_queue_a_cue_once() {
-        let mut r = Router::new(Lang::En, None, false);
+        let mut r = Router::new(Lang::En, false);
         assert!(!r.named());
         assert_eq!(r.on_local(Scenario::None, false), RouteAction::None);
         assert_eq!(r.on_local(Scenario::Delivery, true), RouteAction::Stalling);
@@ -1494,13 +1641,13 @@ mod everyday_calls {
         assert!(text.starts_with(&*note_mark(Lang::Es)), "{text}");
         assert_eq!(r.on_local(Scenario::Delivery, false), RouteAction::AlreadySent);
         // A look's cue owed first stays.
-        let mut r = Router::new(Lang::Ja, None, false);
+        let mut r = Router::new(Lang::Ja, false);
         assert_eq!(r.on_review(Scenario::ImportantNotice, Verdict::Normal, Confidence::High, false), RouteAction::Queued);
         assert_eq!(r.known(), Some(Scenario::ImportantNotice));
         assert_eq!(r.on_local(Scenario::Delivery, false), RouteAction::None);
         assert_eq!(r.take_pending(false, None, false).unwrap().0, Scenario::ImportantNotice);
         // A guess or a scam answer is not remembered.
-        let mut r = Router::new(Lang::De, None, false);
+        let mut r = Router::new(Lang::De, false);
         r.on_review(Scenario::Delivery, Verdict::Normal, Confidence::Low, false);
         r.on_review(Scenario::Delivery, Verdict::ScamOrSales, Confidence::High, false);
         assert_eq!(r.known(), None);
@@ -1510,7 +1657,7 @@ mod everyday_calls {
     /// whatever its verdict, never a guess, and never while stalling.
     #[test]
     fn a_look_only_for_the_scenario_queues_its_cue() {
-        let mut r = Router::new(Lang::Ko, None, true);
+        let mut r = Router::new(Lang::Ko, true);
         assert_eq!(r.on_scenario(Scenario::None, Confidence::High, false), RouteAction::None);
         assert_eq!(r.on_scenario(Scenario::CasualChat, Confidence::Low, false), RouteAction::LowConfidence);
         assert_eq!(r.on_scenario(Scenario::CasualChat, Confidence::Medium, false), RouteAction::Queued);

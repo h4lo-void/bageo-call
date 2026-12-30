@@ -109,7 +109,7 @@ AI errands and appointment call-backs use the same outgoing path. The same numbe
 
 ## When the AI has tools
 
-On an ordinary call, the model cannot go online in the middle. Only when the standalone phone app checks the phone calendar can it ask, through a tool, whether a time works. With nothing to look up, it should not say "let me look that up".
+On an ordinary call, the model cannot go online in the middle. Only with open-time booking on (the phone's calendar in the standalone phone app, the computer's calendar with a computer) can it ask, through a tool, whether a time works. With nothing to look up, it should not say "let me look that up".
 
 Only two kinds of call get a tool:
 

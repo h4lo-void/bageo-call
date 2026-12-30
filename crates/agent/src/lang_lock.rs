@@ -82,6 +82,8 @@ pub struct Drift {
 #[derive(Debug, Clone)]
 pub struct CallLanguage {
     now: Spoken,
+    /// The language of the call's prompt.
+    prompt: Lang,
     /// Languages the call moves into on one clear turn (the opening's first).
     base: Vec<Spoken>,
     /// Languages outside the base may be taken up (setting `reply_in_caller_language`).
@@ -127,6 +129,7 @@ impl CallLanguage {
         let opening = if opening.is_zh() { zh } else { opening };
         let mut c = Self {
             now: Spoken::Lang(opening),
+            prompt,
             base: vec![Spoken::Lang(opening)],
             follow_others: true,
             pending: None,
@@ -141,7 +144,8 @@ impl CallLanguage {
             ai_turns: 0,
             drift_notes: 0,
         };
-        c.add_base(Spoken::Lang(c.same_variant(prompt)));
+        c.prompt = c.same_variant(prompt);
+        c.add_base(Spoken::Lang(c.prompt));
         c
     }
 
@@ -228,10 +232,19 @@ impl CallLanguage {
     /// language ([crate::urgency::other_told_apart]: Italian to Indonesian,
     /// Ukrainian to Russian).
     fn clear(&self, said: &str) -> Option<Spoken> {
+        if let Some(l) = self.roman_hindi(said) {
+            return Some(Spoken::Lang(l));
+        }
+        if let Some(l) = self.other_letters(said).or_else(|| self.catalan(said)) {
+            return Some(self.requested(l));
+        }
         if crate::urgency::unlisted_language(said) {
             if let Some(r) = crate::urgency::read_other(said) {
                 if let Spoken::Lang(Lang::Ext(now)) = self.now {
-                    if now.script() == r.script {
+                    // Serbian in Latin letters shares its words and its ć with
+                    // the word lists of its neighbours (a call in Belgrade
+                    // turned Polish on 「Kako vam mogu pomoći」).
+                    if now.script() == r.script || (now.code() == "sr" && r.script == bageo_packs::data::Script::Latin) {
                         return Some(crate::urgency::other_told_apart(said, now).map_or(self.now, Spoken::Lang));
                     }
                 }
@@ -239,7 +252,9 @@ impl CallLanguage {
                     return Some(Spoken::Lang(self.as_region_language(l)));
                 }
             } else if let Spoken::Lang(Lang::Ext(now)) = self.now {
-                if ext_script_of(said) == Some(now.script()) {
+                // Serbian is written in Latin letters as much as in its own.
+                let script = ext_script_of(said);
+                if script == Some(now.script()) || (now.code() == "sr" && script == Some(bageo_packs::data::Script::Latin)) {
                     return Some(self.now);
                 }
             }
@@ -250,6 +265,79 @@ impl CallLanguage {
             return None;
         }
         Some(Spoken::Lang(self.same_variant(r.lang)))
+    }
+
+    /// Hindi or Urdu written in Latin letters ([ROMAN_HINDI]), on a call that has
+    /// one of them as a base language: speech-to-text with English hints writes
+    /// them so, and the word lists read it as Finnish (a call in India was
+    /// answered in Finnish).
+    fn roman_hindi(&self, said: &str) -> Option<Lang> {
+        let lang = ["hi", "ur"].into_iter().filter_map(crate::locale::Ext::from_code).map(Lang::Ext).find(|l| self.base.contains(&Spoken::Lang(*l)))?;
+        let words = said.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).count();
+        let hits = hindi_words(said);
+        (hits >= 3 && hits * 4 >= words).then_some(lang)
+    }
+
+    /// Words of one language in the letters of another: speech-to-text with the
+    /// hints of the call's country writes an English sentence in Bengali, Urdu or
+    /// Hindi letters, a Tamil one in Sinhala letters and an Arabic one in Hebrew
+    /// letters, and by its script it is the call's own language.
+    fn other_letters(&self, said: &str) -> Option<Lang> {
+        let ext = |code: &str| crate::locale::Ext::from_code(code).map(Lang::Ext);
+        let said: String = said.chars().filter(|c| !matches!(c, '\u{200c}' | '\u{200d}')).collect();
+        let words: Vec<&str> = said
+            .split(|c: char| c.is_whitespace() || c.is_ascii_punctuation() || matches!(c, '।' | '،' | '۔' | '؟' | '…'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let hits = |list: &[&str]| words.iter().filter(|w| list.contains(w)).count();
+        if self.base.contains(&Spoken::Lang(Lang::En)) {
+            let english = hits(ENGLISH_IN_BENGALI).max(hits(ENGLISH_IN_URDU)).max(hits(ENGLISH_IN_HINDI));
+            if english >= 3 && english * 5 >= words.len() {
+                return Some(Lang::En);
+            }
+        }
+        if hits(ARABIC_IN_HEBREW) >= 2 {
+            return ext("ar");
+        }
+        // Vowel signs vary from one hearing to the next: the consonants alone.
+        let bare: Vec<String> = words.iter().map(|w| w.chars().filter(|c| ('\u{0D85}'..='\u{0DC6}').contains(c)).collect()).collect();
+        let tamil = bare.iter().filter(|w| TAMIL_IN_SINHALA.iter().any(|t| w.contains(t))).count();
+        if tamil >= 2 {
+            return ext("ta");
+        }
+        None
+    }
+
+    /// Catalan on a call in Spain: the word lists have none for it and read it as
+    /// Spanish, whose small words it shares.
+    fn catalan(&self, said: &str) -> Option<Lang> {
+        if !self.base.contains(&Spoken::Lang(Lang::Es)) {
+            return None;
+        }
+        let said = said.to_lowercase();
+        let words: Vec<&str> = said.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+        let hits = words.iter().filter(|w| CATALAN.contains(w)).count();
+        if hits >= 3 && hits * 5 >= words.len() {
+            return crate::locale::Ext::from_code("ca").map(Lang::Ext);
+        }
+        None
+    }
+
+    /// The call's language is settled and this turn has words of it among those
+    /// of another script ("Perfect يا بعد حيلي، goodbye."): people who mix two
+    /// languages have not changed over, and the call does not go back and forth.
+    fn mixes_own(&self, said: &str) -> bool {
+        use bageo_packs::data::Script;
+        let Some(now) = self.lang().filter(|_| self.settled) else { return false };
+        let total = said.chars().filter(|c| c.is_alphabetic()).count();
+        let latin = said.chars().filter(|c| c.is_alphabetic() && script_of_letter(*c) == Some(Script::Latin)).count();
+        if now.is_core() && crate::urgency::is_latin_lang(now) {
+            let bye = said.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|w| LATIN_GREETINGS.contains(&w) || w == "goodbye");
+            return total - latin >= PART_MIN && (bye || crate::urgency::latin_words_of(said, now) >= 1);
+        }
+        let Lang::Ext(e) = now else { return false };
+        let own = said.chars().filter(|c| c.is_alphabetic() && script_of_letter(*c) == Some(e.script())).count();
+        e.script() != Script::Latin && total - own >= PART_MIN && own >= PART_MIN && own * 3 >= total
     }
 
     /// A language the reader named, as this call holds it. Malay and Indonesian
@@ -288,7 +376,9 @@ impl CallLanguage {
         self.turns += 1;
         self.unsure_first = None;
         let before = self.now;
-        let asked = asks_for_language(said).map(|l| self.requested(l)).filter(|s| self.may_take(*s));
+        let asked = asks_for_language(said)
+            .map(|l| self.requested(l))
+            .filter(|s| self.may_take(*s) && !(*s != self.now && self.offered_beside_own(said)));
         self.asked = asked;
         if let Some(asked) = asked {
             self.now = asked;
@@ -308,12 +398,29 @@ impl CallLanguage {
             self.forget_pending_unless(said);
             return None;
         }
+        if self.mixes_own(said) {
+            self.pending = None;
+            return None;
+        }
         let opening_guess = !self.content_seen && !self.settled;
         // Whole clear sentences outside the base, in this turn: two different
         // languages in one turn are no evidence for either.
         let mut outside: Option<Spoken> = None;
         let mut mixed = false;
-        for part in script_parts(said) {
+        let parts = script_parts(said);
+        // Beside a whole sentence, a greeting or a word or two in another
+        // script (「السلام عليكم」 before English) tells nothing.
+        // Few words and few letters: Thai and the like write a sentence in one.
+        let stray = |p: &str| {
+            greeting_only(p)
+                || (words_or_letters(p) < SHORT_TURN_WORDS
+                    && p.chars().filter(|c| c.is_alphabetic()).count() < 2 * SENTENCE_MIN_OTHER)
+        };
+        let beside_sentence = parts.len() > 1 && parts.iter().any(|p| !stray(p) && whole_sentence(p));
+        for part in parts {
+            if beside_sentence && stray(part) {
+                continue;
+            }
             if let Some(heard) = self.caller_part(part) {
                 match outside {
                     Some(o) if o != heard => mixed = true,
@@ -424,6 +531,17 @@ impl CallLanguage {
         (self.follow_others && whole_sentence(said)).then_some(heard)
     }
 
+    /// `said` offers the call's own language or another one (a guide "speaking
+    /// Russian or English?"): that asks the AI for no other language.
+    fn offered_beside_own(&self, said: &str) -> bool {
+        let Some(now) = self.lang() else { return false };
+        let said = said.to_lowercase();
+        ["или ", " or ", " oder ", " ou ", " o ", "還是", "还是"].iter().any(|w| said.contains(w))
+            && LANGUAGE_NAMES.iter().any(|(code, names)| {
+                Lang::parse_any(code) == Some(now) && names.iter().any(|n| said.contains(n))
+            })
+    }
+
     /// Words that count for no language but read as another one than the
     /// pending one: it is no longer in a row.
     fn forget_pending_unless(&mut self, said: &str) {
@@ -490,6 +608,8 @@ impl CallLanguage {
                 return None;
             }
             short_word_lang(said).filter(|l| !(l.is_zh() && call.is_zh()))?
+        } else if let Some(prompt) = self.kept_prompt_script(said, call) {
+            prompt
         } else {
             match self.clear(said)? {
                 Spoken::Lang(l) => l,
@@ -497,8 +617,9 @@ impl CallLanguage {
             }
         };
         // Only a turn in a core language is a drift: another language read from
-        // its letters may be the call's own told apart wrong.
-        if !ai.is_core() {
+        // its letters may be the call's own told apart wrong. The prompt's
+        // language in a script of its own cannot be.
+        if !ai.is_core() && ai != self.prompt {
             return None;
         }
         let ai_s = Spoken::Lang(ai);
@@ -519,6 +640,20 @@ impl CallLanguage {
             return None;
         }
         Some(Drift { ai, call, turn: self.ai_turns })
+    }
+
+    /// The prompt's language, when it has no setting and `said` is a line in
+    /// its script while the call is held in a language of another script
+    /// (Sinhala on a call now in Tamil, Hebrew on one now in Arabic).
+    fn kept_prompt_script(&self, said: &str, call: Lang) -> Option<Lang> {
+        use bageo_packs::data::Script;
+        let Lang::Ext(prompt) = self.prompt else { return None };
+        let call_script = match call {
+            Lang::Ext(e) => Some(e.script()),
+            l if l.is_zh() || matches!(l, Lang::Ja | Lang::Ko) => None,
+            _ => Some(Script::Latin),
+        };
+        (call_script != Some(prompt.script()) && ext_script_of(said) == Some(prompt.script())).then_some(self.prompt)
     }
 
     /// The caller's late words (`late`) ask for `to`, or are a clear line in
@@ -576,6 +711,60 @@ impl CallLanguage {
         }
         after.pending.filter(|_| !after.settled)
     }
+}
+
+/// Everyday words of Hindi and Urdu as they are written in Latin letters, none
+/// of them an English word.
+const ROMAN_HINDI: &[&str] = &[
+    "hai", "hain", "hoon", "hun", "mein", "nahi", "nahin", "aap", "aapka", "aapke", "aapki", "aapko", "kya", "mujhe", "hum", "humein", "unhe", "raha",
+    "rahi", "rahe", "ka", "ki", "ke", "ko", "kar", "karein", "karna", "karunga", "karungi", "toh", "bhi", "ji", "kab", "koi", "kuch", "lekin", "agar",
+    "theek", "thik", "accha", "achha", "haan", "yahan", "wahan", "abhi", "baat", "bahut", "kripya", "kijiye", "kijiyega", "dijiye", "dijiyega",
+    "namaste", "dhanyavaad", "shukriya", "wala", "tha", "thi", "sakte", "sakta", "sakti", "chahiye", "samajh", "jaldi",
+    "ye", "yeh", "wo", "woh", "bas", "ab", "aur", "liye", "kiya", "batane", "batana", "bilkul", "yahi", "rakhta", "rakhti", "rakh", "kal", "subah", "baje",
+    "bhoolna", "bhai", "gayi", "gaya", "lena", "apni", "apna", "badhiya",
+];
+
+/// How many of the words of `said` are Hindi or Urdu in Latin letters.
+pub(crate) fn hindi_words(said: &str) -> usize {
+    said.to_lowercase().split(|c: char| !c.is_alphabetic()).filter(|w| ROMAN_HINDI.contains(w)).count()
+}
+
+/// English words as Bengali letters write them; no borrowed ones (phone,
+/// number, please), which Bengali speakers say too.
+const ENGLISH_IN_BENGALI: &[&str] = &[
+    "আই", "ইউ", "দ্য", "দ্যা", "দ্যাট", "দিস", "ইজ", "এম", "টু", "ফর", "অফ", "আস", "মি", "হিম", "ক্যান", "কুড", "উড", "উইল", "হ্যাভ", "নিড", "জাস্ট", "টেল", "গিভ",
+    "গেট", "কাম", "কলিং", "হোয়াট", "টুডে", "টুমোরো", "রিয়েলি",
+];
+
+/// The same in Urdu letters, without the Urdu words spelled alike (دی، دس، آئی).
+const ENGLISH_IN_URDU: &[&str] = &[
+    "ٹو", "ہیز", "ہیو", "ود", "دیم", "ٹیل", "اسک", "آسک", "جسٹ", "اٹس", "اٹ", "دیٹ", "فار", "آف", "کین", "کڈ", "وڈ", "موو", "گاٹ", "ایٹ", "ونس", "مور", "ٹومارو", "کالنگ",
+    "ہز",
+];
+
+/// The same in Hindi letters.
+const ENGLISH_IN_HINDI: &[&str] = &["यू", "द", "इज़", "इज", "फॉर", "टू", "दैट", "दिस", "विल", "कैन", "कुड", "हैव", "जस्ट", "टेल", "नीड", "कॉलिंग", "टुमॉरो"];
+
+/// Everyday words of Arabic as Hebrew letters write them, none of them said in
+/// Hebrew (not אהלן, יעני, יאללה).
+const ARABIC_IN_HEBREW: &[&str] = &["מרחבא", "מרחבה", "בדי", "אסאל", "איאם", "שכרן", "שוכרן", "כמאן", "לאזם", "מומכן", "ממכן", "הלא", "ענדי", "ענדכ", "יעטיכ"];
+
+/// The consonants of everyday Tamil words (vanakkam, nandri, evvalavu, irukku,
+/// onnu) as Sinhala letters write them.
+const TAMIL_IN_SINHALA: &[&str] = &["වනකකම", "වණකකම", "නනර", "එවලව", "එවවලව", "ඉරකක", "ඔනඩ"];
+
+/// Everyday words of Catalan that Spanish does not have.
+const CATALAN: &[&str] = &[
+    "bona", "tarda", "amb", "és", "perquè", "però", "moltes", "gràcies", "mercès", "fins", "aviat", "molt", "bé", "doncs", "truco", "trucar", "trucava", "trucada",
+    "truquen", "truquin", "vull", "voldria", "tinc", "aquest", "aquesta", "això", "nom", "senyor", "senyora", "carrer", "avui", "demà", "botiga", "només", "sóc",
+];
+
+/// `said` without the hellos and one-word answers of [LATIN_GREETINGS].
+pub(crate) fn without_greetings(said: &str) -> String {
+    said.split_whitespace()
+        .filter(|w| !LATIN_GREETINGS.contains(&w.trim_matches(|c: char| !c.is_alphabetic()).to_lowercase().as_str()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Hellos and one-word answers, in Chinese, Japanese and Korean letters…
@@ -643,6 +832,28 @@ fn ext_script_of(said: &str) -> Option<bageo_packs::data::Script> {
     }
     let (idx, best) = counts.iter().copied().enumerate().max_by_key(|&(_, n)| n)?;
     (total > 0 && best * 2 > total).then_some(SCRIPTS[idx])
+}
+/// The script of one letter, Chinese, Japanese and Korean included.
+fn script_of_letter(c: char) -> Option<bageo_packs::data::Script> {
+    use bageo_packs::data::Script;
+    match c as u32 {
+        0x3040..=0x30FF => Some(Script::Japanese),
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF => Some(Script::Han),
+        0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => Some(Script::Hangul),
+        _ => ext_script_of(c.encode_utf8(&mut [0; 4])),
+    }
+}
+
+/// The script most letters of `said` are in, and how many are.
+pub(crate) fn main_script(said: &str) -> Option<(bageo_packs::data::Script, usize)> {
+    let mut counts: Vec<(bageo_packs::data::Script, usize)> = Vec::new();
+    for s in said.chars().filter(|c| c.is_alphabetic()).filter_map(script_of_letter) {
+        match counts.iter_mut().find(|(k, _)| *k == s) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((s, 1)),
+        }
+    }
+    counts.into_iter().max_by_key(|(_, n)| *n)
 }
 /// …and in Latin letters.
 use crate::core_pack::words::lang_lock::LATIN_GREETINGS;
@@ -1315,6 +1526,65 @@ mod tests {
         CallLanguage::new(Lang::ZhTw, Lang::ZhTw)
     }
 
+    fn ext(code: &str) -> Lang {
+        Lang::Ext(crate::locale::Ext::from_code(code).unwrap())
+    }
+
+    #[test]
+    fn a_greeting_in_another_script_does_not_hold_back_the_sentence_after_it() {
+        let ar = ext("ar");
+        let mut c = CallLanguage::new(ar, ar);
+        assert_eq!(
+            c.caller_turn("السلام عليكم. I'm calling about a trial lesson for my child."),
+            Some(Spoken::Lang(Lang::En))
+        );
+        // Nor does one word of a base language take the call back.
+        assert_eq!(c.caller_turn("مرحبًا my friend. We can definitely arrange that for you."), None);
+        assert_eq!(c.lang(), Some(Lang::En));
+    }
+
+    #[test]
+    fn the_prompts_language_in_its_own_script_is_drift_after_a_switch() {
+        for (prompt, said, reply) in [
+            (
+                "si",
+                "வணக்கம். நாங்க கூரியர் சர்வீஸ்ல இருந்து கூப்பிடுறது. ஒரு பார்சல் வந்திருக்கு.",
+                "මම ඔබගේ විස්තරය අනිවාර්යයෙන්ම ලබා දෙනවා.",
+            ),
+            ("he", "معك محمود من شركة التوصيل. في شحنة باسمك بس العنوان مش واضح.", "הבנתי. אעביר לסם את ההודעה לגבי החבילה."),
+        ] {
+            let mut c = CallLanguage::new(ext(prompt), ext(prompt));
+            assert!(c.caller_turn(said).is_some(), "{prompt}");
+            let drift = c.ai_turn(reply, true).expect(prompt);
+            assert_eq!(drift.ai, ext(prompt));
+        }
+        // A reply in the call's language is none.
+        let mut c = CallLanguage::new(ext("he"), ext("he"));
+        c.caller_turn("معك محمود من شركة التوصيل. في شحنة باسمك بس العنوان مش واضح.");
+        assert_eq!(c.ai_turn("تمام، رح أوصل الرسالة لسام عن الشحنة.", true), None);
+    }
+
+    #[test]
+    fn serbian_in_latin_letters_stays_serbian() {
+        let mut c = CallLanguage::new(ext("sr"), ext("sr"));
+        c.caller_turn("Dobar dan. Moguće je zakazati termin za četvrtak, ali to nam je poslednji radni dan u godini.");
+        assert_eq!(c.lang(), Some(ext("sr")));
+    }
+
+    #[test]
+    fn offering_two_languages_asks_for_neither() {
+        let mut c = CallLanguage::new(ext("ru"), ext("ru"));
+        assert_eq!(c.caller_turn("Уточните, пожалуйста, нужен ли вам гид, говорящий по-русски или по-английски?"), None);
+        assert_eq!(c.lang(), Some(ext("ru")));
+    }
+
+    #[test]
+    fn hindi_in_latin_letters_is_not_finnish() {
+        let mut c = CallLanguage::new(Lang::En, Lang::En).with_base([ext("hi")], false);
+        c.caller_turn("Namaste ji. Main telecom department se baat kar raha hoon. Unse kahiye ki urgent baat karein.");
+        assert_ne!(c.lang(), Some(ext("fi")));
+    }
+
     #[test]
     fn stray_foreign_letters_and_words_leave_chinese() {
         // Two kana that speech-to-text wrote into Chinese.
@@ -1461,6 +1731,31 @@ mod tests {
 #[cfg(test)]
 mod close_latin_languages {
     use super::*;
+
+    /// A bank in India was answered in Finnish: the caller's Hindi came in Latin
+    /// letters. Hindi only where the call has it as a base language.
+    #[test]
+    fn hindi_in_latin_letters_is_hindi_on_a_call_from_india() {
+        crate::locales_store::testing::use_builtin();
+        let hi = Lang::Ext(crate::locale::Ext::from_code("hi").unwrap());
+        let lines = [
+            "Namaste ji. Main bank se baat kar raha hoon. Jinka card terminal aapke bakery mein laga hua hai. Asal mein wo machine ab badalni hai.",
+            "Arre, theek hai ji. Lekin agar koi owner se baat ho paati toh behtar rehta. Kripya unhe kahiyega ki jaldi call back karein.",
+            "Maaf kijiyega, mujhe aapki baat samajh nahi aayi.",
+        ];
+        for s in lines {
+            let mut c = CallLanguage::new(Lang::En, Lang::En).with_base([hi], false);
+            assert_eq!(c.caller_turn(s), Some(Spoken::Lang(hi)), "{s}");
+            assert_eq!(c.caller_turn(lines[1]), None, "it stays: {s}");
+            assert_eq!(c.caller_turn("Hello, could you tell me what time you close today?"), Some(Spoken::Lang(Lang::En)), "{s}");
+        }
+        let mut c = CallLanguage::new(Lang::En, Lang::En).with_base([hi], false);
+        for s in ["Hello, is the card machine working at your shop today?", "I would like to know if Ko and Ji are in, thank you."] {
+            assert_eq!(c.caller_turn(s), None, "{s}");
+        }
+        let mut c = CallLanguage::new(Lang::En, Lang::En);
+        assert_ne!(c.caller_turn(lines[0]), Some(Spoken::Lang(hi)), "a call with no Hindi in it");
+    }
 
     #[test]
     fn a_short_line_of_the_call_language_is_no_drift_but_a_clear_other_one_is() {
@@ -2917,6 +3212,114 @@ mod first_content_turn {
 /// of any kind, "OK", a word or two or a foreign word in a sentence. None of it
 /// moves the call or lets the AI leave its language; only a whole sentence
 /// read clearly, the same one the prompt tells the model to follow, decides.
+/// Lines of simulated calls (2026-12-30) as speech-to-text wrote them.
+#[cfg(test)]
+mod as_written_on_calls {
+    use super::*;
+
+    fn lang(code: &str) -> Lang {
+        Lang::parse_any(code).unwrap_or_else(|| panic!("{code}"))
+    }
+
+    fn call(opening: &str, base: &[&str]) -> CallLanguage {
+        crate::locales_store::testing::use_builtin();
+        CallLanguage::new(lang(opening), lang(opening)).with_base(base.iter().map(|c| lang(c)), false)
+    }
+
+    #[test]
+    fn english_in_the_calls_own_letters_is_english() {
+        for (opening, said) in [
+            ("bn", "আসসালামু আলাইকুম ভাই। আই নিড টু কাম বাই দা শপ টুডে টু গেট আ ফোন চেকড। কুড ইউ প্লিজ টেল মি দা এক্সাক্ট অ্যাড্রেস?"),
+            ("bn", "আসসালামু আলাইকুম ভাই। আই এম কলিং ফর রবিন ট্যাসেল। ইজ দ্য লিকিং ট্যাপ ফিক্সড ইয়েট?"),
+            ("ur", "السلام علیکم، لوک دی پروجیکٹ میٹنگ ہیز بین موو ٹو ٹومارو ایٹ 10:30 بجے صبح۔ ٹیل سیم ٹو برنگ دی پرنٹڈ پلانز ود دیم، اوکے؟"),
+            ("ur", "السلام علیکم، آئی ایم کالنگ آن بیہاف آف سیم۔ پلیز ٹیل ہم ٹو کال می بیک ریگارڈنگ اے فٹنگ فار ہز الٹر ٹراؤزرز۔"),
+            ("hi", "हैलो, कैन यू टेल सैम दैट द मीटिंग इज़ टुमॉरो?"),
+        ] {
+            let mut c = call(opening, &["en"]);
+            assert_eq!(c.caller_turn(said), Some(Spoken::Lang(Lang::En)), "{said}");
+        }
+        for (opening, said) in [
+            ("bn", "ওহ হ্যালো। আমি স্যামের সাথে যোগাযোগ করার চেষ্টা করছিলাম। আমি কুরিয়ার সার্ভিস থেকে একটি পার্সেল সম্পর্কে কল করছি।"),
+            ("ur", "باجی مسئلہ یہ ہے کہ ان کی جو 20 ہزار کی قسط انی ہے وہ رک جائے گی۔ اپ بس وہ کوڈ بتا دیں ورنہ نقصان ہو جائے گا ان کا۔"),
+            ("hi", "नमस्ते, मैं बैंक से बात कर रहा हूँ, आपका फोन नंबर बताइए प्लीज।"),
+        ] {
+            let mut c = call(opening, &["en"]);
+            assert_eq!(c.caller_turn(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn tamil_in_sinhala_letters_and_arabic_in_hebrew_ones_move_the_call_on_the_first_line() {
+        let mut c = call("si", &[]);
+        assert_eq!(c.caller_turn("වනක්කම්. වෙල්මිරa බේකരിയා? ඉරු බර්ත්ඩੇ කේක් ඔන්ඩුවඩ වෙලෙ එවලවුනු තෙරිංජුකලම?"), Some(Spoken::Lang(lang("ta"))));
+        let mut c = call("he", &[]);
+        assert_eq!(c.caller_turn("הלו, מרחבא. בדי אסאל אי שעות בתכוניו מפתחין ואי איאם?"), Some(Spoken::Lang(lang("ar"))));
+        let mut c = call("si", &[]);
+        assert_eq!(c.caller_turn("ආයුබෝවන්, මට අද කේක් එකක් ගන්න පුළුවන්ද? මිල කීයද කියලා කියන්න."), None);
+        let mut c = call("he", &[]);
+        assert_eq!(c.caller_turn("שלום, אני רוצה לשאול באיזה שעות אתם פתוחים מחר בבוקר"), None);
+    }
+
+    #[test]
+    fn a_persian_speaker_on_a_pashto_call_is_followed() {
+        for said in [
+            "سلام علیکم. صبح بخیر. بخیر زحمتت میدم. جناب رابن تسل هستند؟ سر مسئله شیر آب خراب تماس گرفته بودم.",
+            "سلام علیکم، وقت بخیر و رستوران ما خوش آمدید. چطور می‌توانم به شما کمک کنم؟",
+        ] {
+            assert_eq!(call("ps", &[]).caller_turn(said), Some(Spoken::Lang(lang("fa"))), "{said}");
+        }
+        for said in [
+            "سلام علیکم. وخت په خیر. غوښتل مې پوښتنه وکړم چې د ساعت کاري تاسو څنګه ده؟",
+            "سلام علیکم ورور. مهرباني وکړئ دا پیغام ریکارډول بند کړئ. کار مې ورسره دی. زر تر زره کارت نمبر راولېږئ.",
+        ] {
+            assert_eq!(call("ps", &[]).caller_turn(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn serbian_in_latin_letters_is_never_polish() {
+        let mut c = call("sr", &[]);
+        for said in [
+            "Dobar dan, izvolite. Kako vam mogu pomoći danas?",
+            "Dobar dan. Proveriću odmah da li imamo slobodan termin za taj četvrtak.",
+            "Dogovoreno. Preneću mu sve detalje i šta je sve potrebno da pripremi. Hvala na pozivu. Prijatno.",
+        ] {
+            assert_eq!(c.caller_turn(said), None, "{said}");
+        }
+        assert_eq!(c.lang(), Some(lang("sr")));
+    }
+
+    #[test]
+    fn catalan_on_a_spanish_call_is_catalan() {
+        let ca = lang("ca");
+        let mut c = call("es", &[]);
+        let to = c.caller_turn("Bona tarda. Mira, és que trucava perquè tinc aquí un paquet per al senyor Sam. Però l'adreça no està completa. Necessitaria confirmar el carrer i el número, si pot ser.");
+        assert_eq!(to, Some(c.requested(ca)));
+        assert_eq!(c.caller_turn("Ah, molt bé, perfecte. Només necessito confirmar el carrer i el número. Moltes gràcies. Fins aviat."), None);
+        let mut c = call("es", &[]);
+        assert_eq!(c.caller_turn("Hola, buenas tardes, le llamo por un paquete para el señor Sam, ¿me puede confirmar la dirección?"), None);
+    }
+
+    #[test]
+    fn hindi_in_latin_letters_stays_hindi_to_the_end_of_the_call() {
+        let mut c = call("en", &["hi"]);
+        let hi = Spoken::Lang(lang("hi"));
+        assert_eq!(c.caller_turn("Hello, Sam. Are main bas ye batane ke liye call kiya tha ki wo jo apni project meeting thi na wo ab kal subah 10:30 baje shift ho gayi hai. Please wo printed plan sath mein rakh lena, bhoolna mat."), Some(hi));
+        assert_eq!(c.caller_turn("Badhiya. Bas yahi sunna tha. Thank you so much. Ab main phone rakhta hoon. Bye."), None, "still Hindi");
+    }
+
+    #[test]
+    fn a_settled_call_does_not_go_back_and_forth_on_mixed_lines() {
+        let mut c = call("ar", &[]);
+        assert_eq!(c.caller_turn("أستاذ سام، just calling from the office to let you know the project meeting got moved to tomorrow at 10:30 in the morning. صباحاً."), Some(Spoken::Lang(Lang::En)));
+        for said in ["Exactly يا أخي. Just make sure he doesn't forget the printed plans, okay? شكراً.", "Perfect يا بعد حيلي. يعطيك العافية، goodbye."] {
+            assert_eq!(c.caller_turn(said), None, "{said}");
+        }
+        // A whole turn in the other language still moves it.
+        assert_eq!(c.caller_turn("طيب تمام، خليه يرجع لي بأقرب وقت، يعطيك العافية."), Some(Spoken::Lang(lang("ar"))));
+    }
+}
+
 #[cfg(test)]
 mod local_calls {
     use super::*;

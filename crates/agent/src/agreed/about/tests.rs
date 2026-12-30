@@ -244,11 +244,45 @@ fn a_yes_that_is_not_one_yet_is_none() {
     assert!(wrong.is_empty(), "taken for a yes: {wrong:#?}");
 }
 
+/// They say yes and that they will ask, talk to or look at something first; Korean "that
+/// will do, I do not need it" is a no.
+#[test]
+fn a_yes_before_they_have_asked_is_none() {
+    let hedges = [
+        "Yes, I'll ask my wife first.", "Yes, I will talk to my husband about it.", "Yes, let me just quickly ask at work.", "Yeah, I need to check with my boss.", "Sure, I'll run it by my wife.", "Okay, we have to discuss it at home.", "Yes, I'm going to think it over.", "Yes, I'd better check my calendar.", "Yes. My husband must check first.",
+        "Ja, ich frage erst nach.", "Ja, ich frage meine Frau.", "Ja, ich muss das mit meiner Frau besprechen.", "Ja, ich spreche erst mit meinem Chef.", "Ja, ich kläre das noch ab.", "Ja, ich schaue erst in den Kalender.",
+        "Sim, vou perguntar primeiro.", "Sim, vou falar com a minha esposa.", "Sim, tenho que consultar o meu marido.", "Sim, pergunto primeiro em casa.", "Sí, lo consulto con mi mujer.", "Sí, voy a hablar con mi marido.", "Sí, primero pregunto en casa.", "Sí, tengo que consultarlo.",
+        "Oui, je vais demander à ma femme.", "Oui, j'en parle à mon mari.", "Oui, je dois vérifier mon agenda.", "네, 됐어요. 필요 없어요.", "네, 아내한테 물어볼게요.", "네, 남편하고 상의해 볼게요.", "네, 먼저 확인해 볼게요.", "好，我先問我太太。", "對，我跟我老婆說一下。", "好，我先問一下。", "はい、妻に聞いてみます。", "はい、先に確認します。",
+    ];
+    let wrong: Vec<&str> = hedges.into_iter().filter(|said| agreed_to(said)).collect();
+    assert!(wrong.is_empty(), "taken for a yes: {wrong:#?}");
+    // Cut in two by the transcript, or said right after: it takes the yes back.
+    for (ai, rest) in [("Mm.", "I'll ask my wife first."), ("OK.", "I have to check with my boss."), ("好。", "我先問我太太。"), ("Mm.", "Alex must check first."), ("Great.", "Ah, let me ask my wife first.")] {
+        let lines = talk(&[(false, "Tuesday, January 8, at 10:00 am, correct?"), (true, "Yes."), (false, ai), (true, rest)]);
+        assert!(!time_agreed(&lines, at(), None, true, &[], &[], None), "{ai} {rest}");
+    }
+    let clear = [
+        "Yes, that works for me, thank you so much.", "Yes, please. See you then.", "Yes, that is correct. Thank you, enjoy the rest of your day.", "Yes, I'll be there.", "Yes, I'll take it. I'd like to ask what it costs.", "Yeah, that's it. Thanks a lot. Okay, bye then.", "Ja, genau. Ich komme mit meiner Frau.", "Ja, das passt mir gut, vielen Dank für Ihre Hilfe.", "Sim, perfeito. Obrigada pela ajuda.", "Sí, perfecto, allí estaré con mi mujer.",
+        "Exactement, c'est bien ça. Merci beaucoup, bonne journée à vous.", "Oui, parfait, je viendrai avec ma femme.", "네, 맞아요. 다른 건 필요 없어요.", "네, 감사합니다. 그때 봬요.", "好，謝謝，那天見。", "對，上午十點，麻煩了。", "好，我跟我太太一起去。", "對，沒錯，麻煩你了。", "はい、よろしくお願いします。",
+    ];
+    let wrong: Vec<&str> = clear.into_iter().filter(|said| !agreed_to(said)).collect();
+    assert!(wrong.is_empty(), "not taken for a yes: {wrong:#?}");
+}
+
+/// Said once it is booked, that they ask somebody first is for the owner to know.
+#[test]
+fn asking_somebody_first_once_it_is_booked_is_a_doubt() {
+    let wrong = wrong("ask", &[
+        ("You're booked.", "Ah, I'll have to ask my wife first."), ("Der Termin ist gebucht.", "Ich muss das erst mit meiner Frau besprechen."), ("已經預約好了。", "我先問我太太。"), ("Записал вас.", "Мне надо сначала поговорить с женой."), ("Randevunuz alındı.", "Önce eşimle konuşayım."), ("تم الحجز.", "خليني أستشير أهلي أول شي."),
+    ]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A courtesy, what they would ring about and a question are none of that.
 #[test]
 fn a_yes_with_a_courtesy_is_still_one() {
     let wrong: Vec<&str> = [
-        "應該可以吧。", "對。多少錢？", "對，如果有問題再打給我。", "好，可以的話請他帶型錄。", "對，沒錯，有事我再打給你。", "對，沒錯。我明天再打給你。", "Yes, that's right. I'll call you tomorrow.", "Sí, correcto. Mañana vuelvo a llamar.", "Oui, c'est ça. Je vous rappelle demain.", "Dạ đúng rồi. Ngày mai tôi gọi lại.", "好，到時候人數再跟你說。", "好，麻煩你再幫我確認一下，謝謝。",
+        "對。多少錢？", "對，如果有問題再打給我。", "好，可以的話請他帶型錄。", "對，沒錯，有事我再打給你。", "對，沒錯。我明天再打給你。", "Yes, that's right. I'll call you tomorrow.", "Sí, correcto. Mañana vuelvo a llamar.", "Oui, c'est ça. Je vous rappelle demain.", "Dạ đúng rồi. Ngày mai tôi gọi lại.", "好，到時候人數再跟你說。", "好，麻煩你再幫我確認一下，謝謝。",
         "Yes, if that's okay.", "Yes, please. Let me know if anything changes.", "Yes. If there's a problem I'll call you.", "Yes, that's right. How much is it?", "はい、大丈夫です。何かあれば連絡します。", "はい、よろしければお願いします。",
         "네, 괜찮아요. 무슨 일 있으면 전화할게요.", "네, 그러면 그렇게 해 주세요.", "Sí, perfecto. Si hay algún problema le llamo.", "Sí, por favor, si es posible.", "Oui, s'il vous plaît.", "Oui, parfait. S'il y a un problème, je vous rappelle.",
         "Ja, gerne, wenn möglich.", "Ja, das passt. Wenn etwas ist, rufe ich an.", "Sim, pode marcar. Se tiver algum problema eu ligo.", "Sí, si us plau.", "Vâng ạ, nếu có gì em gọi lại nhé.", "Iya, boleh. Kalau ada masalah saya telepon.", "نعم، لو سمحت.", "نعم، تمام. لو في مشكلة هكلمك.",

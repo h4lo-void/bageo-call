@@ -2801,6 +2801,27 @@ impl CallStore {
             .collect()
     }
 
+    /// The call `id`, which the program was stopped in the middle of, had agreed to `appt`:
+    /// its end is seen to with that. False: there is no such call to be seen to.
+    pub async fn agreed_before_stop(&self, id: &str, appt: &crate::appointments::Appointment) -> bool {
+        let snap = {
+            let mut idx = self.index.lock().await;
+            let has = |c: &CallRecord, ev: &str| c.events.iter().any(|e| e == ev);
+            let Some(rec) = idx.calls.iter_mut().find(|c| c.id == id && has(c, INTERRUPTED_EVENT) && !has(c, INTERRUPT_TOLD_EVENT)) else {
+                return false;
+            };
+            let mut all = rec.appointment.take().map(|a| a.each()).unwrap_or_default();
+            all.retain(|a| !a.same_as(appt));
+            all.push(appt.clone());
+            let mut first = all.remove(0);
+            first.more = all;
+            rec.appointment = Some(first);
+            self.snapshot_index(&idx)
+        };
+        self.write_index_snapshot(snap).await;
+        true
+    }
+
     /// An event of a call still going on, written into the index now. A hard
     /// stop keeps what was saved; events only in memory do not. Already there:
     /// left as it is.

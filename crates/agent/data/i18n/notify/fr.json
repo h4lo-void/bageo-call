@@ -60,6 +60,7 @@
     "s_stall_topic_kw": "Démarchage / arnaque (a parlé de : {})",
     "s_stall_reply": "Prolongé d'environ {}",
     "s_nothing": "Rien",
+    "s_numbers_said": "Numéros cités au téléphone : {} (numéro appelant : {})",
     "vm_call_back_to": "Demande un rappel : {}",
     "vm_call_back_unknown": "Demande un rappel (numéro inconnu)",
     "vm_email_to": "Demande un e-mail : {}",

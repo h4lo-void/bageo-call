@@ -495,7 +495,7 @@ fn details_the_call_is_told_to_make_nothing_up() {
     assert!(script.contains("never say there is one or there is none"), "{script}");
     let waiting = still_asking_context(false, Lang::En, &["Two boxes for 55?"]);
     assert!(!waiting.contains("one or two words only (like okay"), "{waiting}");
-    assert!(waiting.contains("heard as a yes") && waiting.contains("must not go in yet"), "{waiting}");
+    assert!(waiting.contains("heard as a yes") && waiting.contains("still has to be confirmed before it counts"), "{waiting}");
     let yes = universal::owner_reply_for_live(&saved_brief(), &universal::OwnerReply::Approved);
     assert!(yes["instruction"].as_str().is_some_and(|i| i.contains("only what was agreed")), "{yes}");
     // A whole sentence that it is not decided is never cut at its first words.

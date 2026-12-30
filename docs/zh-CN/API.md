@@ -207,11 +207,15 @@ curl -s -H "Authorization: Bearer 你的密码" \
 | POST | `/calls/api/tasks/{id}/ignore` | **不同意**。Body 和回应跟同意一样。 |
 | GET | `/calls/api/tasks/{id}/event.ics` | 下载这一笔的日历文件。没有预约回 404 `no_calendar`。通知里的 `?k=` 只能打开这一个文件。 |
 | POST | `/calls/api/appointments/{id}/retry-sms` | Body 空的、`{}`，或 `{"serial"}` 换一部手机。已送出或不能送回 409 `sms_not_retryable`。 |
-| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`。`calendar`：`ok`、`readonly`、`off`、`offline`、`no_permission`、`no_calendar`、`error`。每笔有 `id`、`start`、`end`、`title`、`name`、`number`、`state` 和可做的事 `can`。 |
+| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`。`calendar`：`ok`、`readonly`、`off`、`offline`、`no_permission`、`no_calendar`、`error`。每笔有 `id`、`start`、`end`、`title`、`name`、`number`、`state` 和可做的事 `can`。Bageo 装在电脑时，预约在它自己的月历里：开着时 `calendar` 一律是 `ok`，关掉是 `off`，跟手机有没有连接无关；`event_id` 是空的、`in_calendar` 是 `false`，`can` 里的 `write_calendar` 和 `open_calendar` 一律是 `false`。 |
 | POST | `/calls/api/appointments/{id}/{action}` | `action`：`cancel`、`restore`、`move`、`write-calendar`、`notify`。Body（JSON）：`reply`、`force`、`start`（`move` 的新时间）、`way`（`notify`：`sms`、`call`、`none`）。回 `{ok, message, notice, booking}`；没做成回 `{ok:false, code, message, booking}`：`not_found` 是 404，`bad_request` 是 400，其他（`conflict`、`already_decided`、`past`、`outside_rules`、`offline`、`no_permission`、`read_only`、`no_calendar`、`changed`、`gone`、`calendar_error`、`too_many`、`too_soon`）是 409。 |
 | GET | `/calls/api/booking/closures` | 临时休息：`{ok, closures:[{id, from, to, pending}]}`，`pending` 是还没取消的预约数。 |
 | POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`，日期 `YYYY-MM-DD`。`cancel:true` 会取消那几天的预约并通知。回同上的清单；错误 400 `bad_date`、`too_many`。 |
 | DELETE | `/calls/api/booking/closures` | `{"id"}` 结束休息；已取消的不会恢复。 |
+| GET | `/calls/api/booking/own` | 你自己加的日程，只有 Bageo 装在电脑时才有（否则 404）：`{ok, events:[{id, title, start, end, all_day}]}`。时间是这台电脑的当地时间 `YYYY-MM-DDTHH:MM`，不含 `end`。结束超过 30 天的不列。这些时间不能预约，标题不会给 AI。`unreadable` 平常是 `false`；`true` 表示磁盘上的日历有部分读不回来，原内容保留在 `config` 里文件名含 `.unreadable` 的文件。在你新增、修改或删除任意一条自己的日程，或点了“我检查过了”（`/calls/api/booking/own/seen`）之前，不会直接帮来电者订定，时间先保留、等你同意。 |
+| POST | `/calls/api/booking/own` | `{"id"?,"title","start","end","all_day","force"?}`，没有 `id` 是新增，有 `id` 是修改那一笔。`all_day` 是整天。回 `{ok, event, events}`。跟预约或替来电者保留的时间重叠时回 409 `{ok:false, code:"conflict", with:[{start, end, name}]}`；`force:true` 照样保存，不动那笔预约。错误 400 `bad_time`、`too_long`（超过 31 天）、`too_many`，404 `not_found`。标题超过 80 个字会截短。 |
+| DELETE | `/calls/api/booking/own` | `{"id"}`。回 `{ok, events}`；没有这一笔回 404 `not_found`。 |
+| POST | `/calls/api/booking/own/seen` | `{}`。表示你检查过读不回来的内容了，之后恢复直接帮来电者订定。回 `{ok, unreadable: false, events}`；没有要检查的也一样回 ok。 |
 
 ## AI 代打
 

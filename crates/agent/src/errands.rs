@@ -22,6 +22,7 @@
 //! Errands are kept in `errands.json` in the data folder (the newest 500); the
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
+mod they_booked;
 pub(crate) mod universal;
 
 
@@ -72,6 +73,8 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_REPEAT = "en/errands_repeat";
     EN_ERRANDS_RECORDING = "en/errands_recording";
     EN_ERRANDS_HISTORY_NOTE = "en/errands_history_note";
+    /// [unreachable_instruction] as the owner: they have no answer themselves.
+    EN_ERRANDS_ANSWER_UNREACHABLE_OWNER = "en/errands_answer_unreachable_owner";
     EN_ERRANDS_RESUME = "en/errands_resume";
     EN_ERRANDS_ANSWER_PASSED_ON = "en/errands_answer_passed_on";
     EN_ERRANDS_ANSWER_LEAVING = "en/errands_answer_leaving";
@@ -92,7 +95,7 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_ASKING_SHORT_ASSISTANT = "en/errands_asking_short_assistant";
     EN_ERRANDS_ASKING_SHORT_OWNER = "en/errands_asking_short_owner";
     /// The owner cannot answer: as their assistant, they could not be reached;
-    /// as the owner, it cannot decide just now.
+    /// as the owner, it stays as it is for now.
     EN_ERRANDS_UNREACHED_ASSISTANT = "en/errands_unreached_assistant";
     EN_ERRANDS_UNREACHED_OWNER = "en/errands_unreached_owner";
     /// What comes after the call, said to the other side: as the assistant,
@@ -2077,6 +2080,8 @@ struct Live {
     left_while_asking: bool,
     /// The call record says the other side ended the call.
     they_hung_up: bool,
+    /// The AI never got on this call ([`ErrandStore::note_ai_missed`]).
+    ai_missed: bool,
 }
 
 /// Questions kept in [`Live::delivered`], the latest.
@@ -3263,6 +3268,12 @@ impl ErrandStore {
         self.live().entry(id.to_string()).or_default().they_hung_up = by == Some(crate::ended_by::REMOTE);
     }
 
+    /// The AI could not get on errand `id`'s call, which was hung up for that:
+    /// whether anybody had picked up is not known.
+    pub fn note_ai_missed(&self, id: &str, missed: bool) {
+        self.live().entry(id.to_string()).or_default().ai_missed = missed;
+    }
+
     fn yes_unheard(&self, id: &str, one_answer: bool) -> bool {
         let all = self.live();
         let Some(l) = all.get(id) else { return false };
@@ -3346,6 +3357,15 @@ impl CallHooks {
     /// attached before a script was built.
     pub fn script_lang(&self) -> Lang {
         self.script_lang.unwrap_or_else(locale::current)
+    }
+
+    /// The time it is now where this call goes ([`CallClock`]); None when their
+    /// clock is not known.
+    pub(crate) fn there_now(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        let number = self.store.get(&self.errand_id)?.number;
+        let home = crate::phone_region::country_of_code(&locale::country_code()).unwrap_or_default();
+        let clock = CallClock::for_number(&number, home);
+        (!clock.day_unknown).then(|| clock.theirs.map_or(clock.owner, |(t, _)| t))
     }
 
     /// What the owner types on the web console during the call (taken once).
@@ -3914,7 +3934,7 @@ impl CallHooks {
         });
         if let Some(v) = not_now {
             info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), decision = v.code(), "errand offer: the owner's reply came for an older offer");
-            return v.to_live_json();
+            return own_voice(self.as_owner(), v.to_live_json());
         }
         if approved {
             if let Some(l) = self.store.live().get_mut(&self.errand_id) {
@@ -3931,7 +3951,7 @@ impl CallHooks {
             universal::OwnerReply::None => "no answer",
         };
         info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), reply = label, "errand offer: the owner's reply");
-        universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p)
+        own_voice(self.as_owner(), universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p))
     }
 
     /// The owner's question for an offer only they can decide, in their language.
@@ -4144,6 +4164,17 @@ fn asking_lines(as_owner: bool, owner: &str) -> (String, String) {
     }
 }
 
+/// What the program answers a function with (`next`, `instruction`), as the
+/// owner in words the AI can say as them ([`universal::in_own_voice`]).
+pub fn own_voice(as_owner: bool, mut response: Value) -> Value {
+    for key in ["next", "instruction"].into_iter().filter(|_| as_owner) {
+        if let Some(Value::String(s)) = response.get_mut(key) {
+            *s = universal::in_own_voice(s);
+        }
+    }
+    response
+}
+
 /// The answer's instruction when the owner cannot answer about `asked`.
 fn unreachable_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
     let unreached = if as_owner {
@@ -4152,7 +4183,8 @@ fn unreachable_instruction(as_owner: bool, owner: &str, asked: &str) -> String {
         EN_ERRANDS_UNREACHED_ASSISTANT.fill(&[("owner", &owner)])
     };
     let call_back = by_identity(as_owner, owner, &EN_ERRANDS_CONFIRM_CALL_BACK_ASSISTANT, &EN_ERRANDS_CONFIRM_CALL_BACK_OWNER);
-    EN_ERRANDS_ANSWER_UNREACHABLE.fill(&[
+    let text = if as_owner { &EN_ERRANDS_ANSWER_UNREACHABLE_OWNER } else { &EN_ERRANDS_ANSWER_UNREACHABLE };
+    text.fill(&[
         ("owner", &owner),
         ("asked", &asked),
         ("unreached", &unreached),
@@ -4434,7 +4466,8 @@ pub fn tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
 
 /// The `check_proposal` declaration of a universal errand's Live session
 /// (plan of 2026-12-21 §4.3).
-pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
+/// `as_owner`: the AI speaks as the owner.
+pub fn check_proposal_declaration(explicit_blocking: bool, as_owner: bool) -> Value {
     let mut decl = universal::check_proposal_declaration(CHECK_PROPOSAL);
     // No list of allowed actions to name it by: the owner reads it in their question.
     if !universal::ai_may_decide() {
@@ -4447,6 +4480,13 @@ pub fn check_proposal_declaration(explicit_blocking: bool) -> Value {
         decl["description"] = json!(format!(
             "{when} Call it silently, first thing in your turn: say nothing in that turn before it, no answer and no word that you will ask or check. Not again for an offer they are being asked about, unless the other side changed or added something, nor for one they already said yes to."
         ));
+    }
+    if as_owner {
+        for at in ["/description", "/parameters/properties/action/description"] {
+            if let Some(Value::String(s)) = decl.pointer_mut(at) {
+                *s = universal::in_own_voice(s);
+            }
+        }
     }
     if explicit_blocking {
         decl["behavior"] = json!("BLOCKING");
@@ -4468,7 +4508,7 @@ pub fn universal_tool_declarations(explicit_blocking: bool, as_owner: bool) -> V
         decl[0]["functionDeclarations"][0]["description"] = json!(format!("{}{UNIVERSAL_ASK_OWNER}", d.trim_end()));
     }
     if let Some(fns) = decl[0]["functionDeclarations"].as_array_mut() {
-        fns.push(check_proposal_declaration(explicit_blocking));
+        fns.push(check_proposal_declaration(explicit_blocking, as_owner));
     }
     decl
 }
@@ -4554,12 +4594,13 @@ pub fn with_unheard(mut response: Value, unheard: bool) -> Value {
 /// `approved`: the owner has said yes to an offer on this call. That one
 /// stands, and the note must not take it back (told to agree to nothing, the
 /// AI would not confirm what the owner had agreed to).
-pub fn offer_first_client_content(approved: bool) -> String {
+pub fn offer_first_client_content(as_owner: bool, approved: bool) -> String {
     let what = if approved {
         "they named an amount of money, and an answer to it is heard only after the program has it. The offer the person you call for said yes to stands as it was: you may confirm that one. What they add to it or change (another price, a fee, an extra) is not agreed: call check_proposal with it now and speak once it has answered, or tell them that only what was agreed is wanted. Say a whole new sentence from its first word, never the rest of the one you had begun."
     } else {
-        "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
+        "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
     };
+    let what = if as_owner { universal::in_own_voice(what) } else { what.to_string() };
     crate::prompts::client_turn(&format!(
         "[System note, not said by the other person] The other side did not hear what you just began to say: {what} {}",
         CALL_LANGUAGE.get()
@@ -4605,8 +4646,9 @@ pub fn note_client_content(note: Note) -> String {
 
 /// The note before the conversation so far when an errand's connection is
 /// switched over ([`Note`]).
-pub fn history_note() -> String {
-    EN_ERRANDS_HISTORY_NOTE.get().to_string()
+pub fn history_note(as_owner: bool) -> String {
+    let note = EN_ERRANDS_HISTORY_NOTE.get();
+    if as_owner { note.replace(" for the person you call for", " yourself") } else { note.to_string() }
 }
 
 /// A question to the owner is still out: the AI settles nothing about it and
@@ -4649,6 +4691,12 @@ pub fn still_asking_context_for(as_owner: bool, lang: Lang, questions: &[&str], 
         ("get_back", &get_back),
         ("call_language", &CALL_LANGUAGE),
     ]);
+    // Said aloud as the owner, "still waiting for Alex's answer" is Alex's own voice.
+    let text = if as_owner {
+        text.replace(&format!("it is not decided yet, you are still waiting for {owner}'s answer"), "you have not made up your mind yet")
+    } else {
+        text
+    };
     serde_json::json!({
         "clientContent": {
             "turns": [{ "role": "user", "parts": [{ "text": text }] }],
@@ -4764,7 +4812,18 @@ pub fn question_out_in_turn(
 /// reply is already asked for (as for the other notes of a turn's end).
 /// `sent`: the reminders so far.
 pub fn wait_without_asking(said: &str, question_out: bool, tool_in_turn: bool, line_free: bool, sent: u32) -> bool {
-    line_free && !question_out && !tool_in_turn && sent < ASK_NOT_SENT_MAX && crate::end_call::asks_to_wait(said)
+    line_free && !question_out && !tool_in_turn && sent < ASK_NOT_SENT_MAX && (crate::end_call::asks_to_wait(said) || promises_to_check(said))
+}
+
+/// "I'll check it now and tell you" in Urdu and Hindi, which
+/// [`crate::end_call::asks_to_wait`] does not know: a shop was told so and
+/// waited, and nobody had been asked.
+fn promises_to_check(said: &str) -> bool {
+    const WORDS: [&str; 8] = ["ایک منٹ", "انتظار کریں", "ہولڈ کریں", "چیک کر کے بتات", "چیک کرکے بتات", "معلوم کر کے بتات", "चेक करके बताता", "चेक करके बताती"];
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Urdu speech-to-text says "کر" twice now and then.
+    let said = said.replace("کر کر ", "کر ");
+    WORDS.iter().any(|w| said.contains(w))
 }
 
 /// The reminder after [`wait_without_asking`]: call ask_owner, silently, and
@@ -5213,18 +5272,84 @@ pub(crate) fn universal_script(
     }
     let mut s = b.six_sentence_prompt_block_for(&identity, as_owner, persona_stay_owner);
     s.push_str(&format!("Open the call in {}.\n", spoken.unwrap_or(lang.name_en())));
+    // A language with no line of its own gets the English one, and the model
+    // then opened in English.
+    if lang != Lang::En && identity == crate::gemini_live::errand_opening_identity_line(Lang::En, as_owner, owner_ref) {
+        s.push_str(&format!("The introduction line above is written in English: say it in {}, not in English.\n", spoken.unwrap_or(lang.name_en())));
+    }
+    s.push_str("In your first turn, right after introducing yourself, say what you call for, with its day and time if the task has them, without stopping for them in between. If they cut in before you have said it, say the rest first in your next reply. A day or time the task gives is known: never say there is none or that you were not told it.\n");
+    s.push_str("Say everything in the everyday words of a local on the phone, never an English sentence translated word for word, and a time of day the way people there say it aloud, not as it is written.\n");
+    s.push_str("If they greet you or ask how you are, answer that briefly first. Do not say goodbye while they have not answered what you called for.\n");
     if b.authority.allow_voicemail {
         s.push_str("If only voicemail or a recording answers and it takes a message: leave one short message with the details you may give out, then end.\n");
     } else {
         s.push_str("If only voicemail, an answering machine or a closed-hours recording answers, in any language: say nothing to it, leave no name, number or message, and end the call.\n");
     }
     if universal::price_unknown(&b) {
-        s.push_str("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and say you will pass it on.\n");
+        let then = if as_owner { "say you will think about it" } else { "say you will pass it on" };
+        s.push_str(&format!("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and {then}.\n"));
     }
-    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated.\n");
+    s.push_str("A name or a title written in another script than the call language's: say it as that language does, with the title translated. A person's name stays that name: inflect it only as the language requires, never turn it into another.\n");
+    s.push_str(if as_owner {
+        "What you would like and how many you are is for you to say, never for the other side: do not ask them. You have nothing to look up, so never ask them to wait while you check.\n"
+    } else {
+        "The person you call for is not on this call: never ask the other side what that person would like or how many they are, and never speak of that person's yes as theirs. You have nothing to look up, so never ask them to wait while you check.\n"
+    });
+    s.push_str("Say goodbye as people end a phone call in that language, never a face-to-face or final farewell; wish a good weekend or time of day only when it is true now.\n");
     s.push('\n');
-    s.push_str(&clock_block(clock, "the person you call for"));
+    s.push_str(&clock_block(clock, if as_owner { "your own side" } else { "the person you call for" }));
+    s.push_str(&matter_weekdays(&b, clock));
     s
+}
+
+/// The weekday of each full date the call is about (in the task or a time
+/// limit), worked out here: left to the model, Monday 4 January 2027 was
+/// said as Sunday, and 30 December 2026 as Thursday.
+fn matter_weekdays(b: &universal::UniversalBrief, clock: &CallClock) -> String {
+    let mut text = b.outbound_context().task;
+    for l in &b.limits {
+        if let universal::LimitRule::Time { local, window_end, .. } = &l.kind {
+            text.push_str(&format!(" {local} {window_end}"));
+        }
+    }
+    let mut dates: Vec<chrono::NaiveDate> = text
+        .split(|c: char| !(c.is_ascii_digit() || c == '-' || c == '/'))
+        .filter_map(|w| {
+            let w = w.trim_matches(['-', '/']);
+            let year_first = w.len() >= 8 && w.find(['-', '/']) == Some(4);
+            year_first.then(|| chrono::NaiveDate::parse_from_str(&w.replace('/', "-"), "%Y-%m-%d").ok()).flatten()
+        })
+        .collect();
+    dates.sort_unstable();
+    dates.dedup();
+    // 10:30 was said as ten o'clock.
+    let mut times: Vec<&str> = Vec::new();
+    let task = b.outbound_context().task;
+    for w in task.split(|c: char| !(c.is_ascii_digit() || c == ':')) {
+        let w = w.trim_matches(':');
+        if chrono::NaiveTime::parse_from_str(w, "%H:%M").is_ok() && !times.contains(&w) {
+            times.push(w);
+        }
+    }
+    let times = if times.is_empty() {
+        String::new()
+    } else {
+        format!("\nTimes in the matter: {}. Say each in full, the minutes too.", times.join(", "))
+    };
+    if dates.is_empty() {
+        return times;
+    }
+    // A date weeks ahead was called "today" to the shop, which then offered
+    // today's times.
+    let today = clock.theirs.as_ref().map_or_else(|| clock.owner.date_naive(), |(t, _)| t.date_naive());
+    let days: Vec<String> = dates
+        .iter()
+        .map(|d| {
+            let mark = if clock.day_unknown || *d == today { "" } else { ", not today" };
+            format!("{} is a {}{mark}", d.format("%Y-%m-%d"), d.format("%A"))
+        })
+        .collect();
+    format!("\nDates in the matter: {}. Say each with exactly that weekday.{times}", days.join("; "))
 }
 
 /// The country whose habits and clock a call follows: the SIM it dials
@@ -5302,7 +5427,7 @@ fn script_plan(
     let home = crate::phone_region::country_of_code(home_code);
     let destination = crate::phone_region::errand_destination(number, sim.or(home));
     let international = destination.as_ref().map_or(number, |n| n.e164.as_str());
-    let mut plan = crate::gemini_live::plan_for_number(international, sim, setting, home_code, sims, choice, destination.as_ref());
+    let mut plan = crate::gemini_live::plan_for_number(international, sim, setting, home_code, sims, choice, destination.as_ref(), false);
     let country = destination.as_ref().map(|n| n.country);
     let explicit = plan.sim_country.as_deref().and_then(|cc| sims.get(cc)).is_some_and(|row| {
         country.is_some_and(|cc| {
@@ -6537,6 +6662,10 @@ pub async fn after_call(
         }
         return;
     };
+    let mut e = e;
+    if answered && !e.is_final() && store.cause(id).is_none() && !store.live().get(id).is_some_and(|l| l.vm_silent) {
+        keep_left_questions(store, &mut e);
+    }
     let (vm_silent, left_asking, they_hung_up, owner_answered, new_price) = {
         let live = store.live();
         let l = live.get(id);
@@ -6549,6 +6678,7 @@ pub async fn after_call(
         let new_price = l.zip(answered_seq).is_some_and(|(l, seq)| l.new_price_since(seq, &e.questions));
         (l.is_some_and(|l| l.vm_silent), l.is_some_and(|l| l.left_while_asking), l.is_some_and(|l| l.they_hung_up), owner_answered, new_price)
     };
+    let ai_missed = store.live().get(id).is_some_and(|l| l.ai_missed);
     store.end_live(id);
     if e.is_final() {
         store.persist().await;
@@ -6583,6 +6713,10 @@ pub async fn after_call(
         Some(EndCause::Queue) => {
             let said = plan::words(locale::notify_lang()).queue_long.to_string();
             (Outcome { outcome: "no_answer".into(), summary: said, ..Default::default() }, "queue_wait", plan::GrabCase::QueueTooLong)
+        }
+        None if !answered && ai_missed => {
+            let said = locale::words(locale::notify_lang()).s_ai_failed.clone();
+            (Outcome { outcome: "failed".into(), summary: said, ..Default::default() }, "failed", plan::GrabCase::NoAnswer)
         }
         None if !answered => (Outcome { outcome: "no_answer".into(), summary: w.outcomes[4].clone(), ..Default::default() }, "no_answer", plan::GrabCase::NoAnswer),
         None => {
@@ -6828,6 +6962,179 @@ async fn finish(cb: &CallbackCtx<'_>, store: &ErrandStore, id: &str, result: Out
     if let Some(e) = close(store, id, result, code, at).await {
         notify(cb, &e).await;
     }
+}
+
+/// The questions of a call the program adds itself, at most.
+const LEFT_QUESTIONS_MAX: usize = 3;
+/// A reply to a question that says less than this ([`said_weight`]) is a yes, a
+/// no or a name: the question was answered.
+const LEFT_REPLY_LEAST: usize = 16;
+
+/// What the other side asked and the AI had no answer to, for the owner to
+/// read after the call. The AI is told to hand such a question to ask_owner,
+/// and on 61 of 136 calls it said "I don't have that, I will pass it on" and
+/// called nothing. Found by where the call stood, not by the words of the
+/// reply, so it works in any language: a question of theirs after the AI has
+/// said what it calls for, with no question to the owner before they spoke
+/// again, and a reply of some length with no number in it (and, as the owner,
+/// not their name). A number in a question of the AI's own ("can you note it for
+/// the 31st at 10:30?") answers nothing, and a name does not answer for a phone
+/// number or an address asked for with it ([`DETAILS`]).
+/// `lines`: who (`callee`, `ai`, `system`) and what.
+fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>) -> Vec<String> {
+    struct Said {
+        theirs: String,
+        reply: String,
+        asked: bool,
+    }
+    let mut said: Vec<Said> = Vec::new();
+    let mut opened = false;
+    for (who, text) in lines {
+        match who {
+            "callee" if opened => match said.last_mut().filter(|s| s.reply.is_empty() && !s.asked) {
+                Some(s) => s.theirs.push_str(&format!(" {text}")),
+                None => said.push(Said { theirs: text.to_string(), reply: String::new(), asked: false }),
+            },
+            "ai" => {
+                opened = true;
+                if let Some(s) = said.last_mut() {
+                    s.reply.push_str(&format!(" {text}"));
+                }
+            }
+            "system" => {
+                if let Some(s) = said.last_mut() {
+                    s.asked |= kept.iter().any(|q| !q.text.is_empty() && text.contains(q.text.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let own_name = own_name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
+    let mut out: Vec<String> = Vec::new();
+    let mut details: Vec<&str> = Vec::new();
+    for s in said {
+        let told: String = sentences(&s.reply).into_iter().filter(|x| !x.trim_end().ends_with(['?', '？', '؟'])).collect();
+        // "Friday at two, all right?" is an answer: next to nothing beside the question.
+        let numbers = if said_weight(&told) < LEFT_REPLY_LEAST { &s.reply } else { &told };
+        let answered = said_weight(&s.reply) < LEFT_REPLY_LEAST
+            // Not the one of 「確認一下」.
+            || universal::numbers_in(numbers).iter().any(|n| *n > 2 * universal::MILLI)
+            // A phone number in groups ("0912 345 678") reads as no one number.
+            || numbers.chars().filter(|c| c.is_numeric()).count() > 5;
+        if s.asked || answered {
+            continue;
+        }
+        let named = own_name.as_ref().is_some_and(|n| s.reply.to_lowercase().contains(n.as_str()));
+        let question = one_line(&questions_in(&s.theirs, named, &mut details), QUESTION_MAX_CHARS);
+        let known = kept.iter().map(|q| q.text.as_str()).chain(out.iter().map(String::as_str)).any(|q| same_question(q, &question));
+        if !question.is_empty() && !known {
+            out.push(question);
+        }
+    }
+    out.drain(..out.len().saturating_sub(LEFT_QUESTIONS_MAX));
+    out
+}
+
+/// What a shop needs to have and the errand often does not say: a phone number, an
+/// address, a number plate. Asked for without a question mark ("please give me your
+/// address", "cho em xin số điện thoại"), in lower case, parts of words where they bend.
+const DETAILS: &[&str] = &[
+    "電話", "电话", "聯絡方式", "联系方式", "手機號", "手机号", "電話番号", "連絡先", "전화번호", "연락처", "휴대폰", "phone number", "mobile number", "contact number",
+    "número de teléfono", "número de contacto", "numéro de téléphone", "numéro de portable", "telefonnummer", "handynummer", "rückrufnummer", "número de telefone", "telemóvel", "celular",
+    "numero di telefono", "telefoonnummer", "numrin e telefonit", "numrin tuaj", "numër kontakti", "numër telefoni", "numer telefonu", "telefonní číslo", "telefónne číslo", "telefonszám", "număr de telefon", "numărul de telefon", "broj telefona", "telefonsko številko", "puhelinnumero", "telefono numer", "telefon numara",
+    "номер телефон", "телефонный номер", "номер телефону", "телефонен номер", "број телефона", "утасны дугаар", "τηλέφωνό σας", "αριθμό τηλεφώνου", "מספר טלפון", "מספר הטלפון", "رقم الهاتف", "رقم هاتف", "رقم الجوال", "رقم جوال", "رقم الموبايل", "شماره تماس", "شماره تلفن", "شماره موبایل", "فون نمبر", "موبائل نمبر", "फोन नंबर", "फ़ोन नंबर", "मोबाइल", "ফোন নম্বর", "মোবাইল নম্বর",
+    "số điện thoại", "nomor telepon", "nomor hp", "nombor telefon", "เบอร์โทร", "เบอร์ติดต่อ", "ເບີໂທ", "ဖုန်းနံပါတ်", "លេខទូរស័ព្ទ", "nambari ya simu",
+    "地址", "住所", "주소", "your address", "full address", "dirección", "votre adresse", "l'adresse", "ihre adresse", "die adresse", "endereço", "indirizzo", "uw adres", "adresa e", "adresën", "adresă", "adresu", "adresinizi", "адрес", "хаяг", "διεύθυνσ", "כתובת", "عنوانك", "العنوان", "آدرس", "ایڈریس", "एड्रेस", "ऐड्रेस", "ঠিকানা", "địa chỉ", "alamat", "ที่อยู่", "ທີ່ຢູ່", "လိပ်စာ", "អាសយដ្ឋាន", "anwani yako",
+    "車牌", "车牌", "number plate", "license plate", "matrícula", "plaque d'immatriculation", "kennzeichen", "biển số",
+];
+
+/// Which of [`DETAILS`] `sentence` names; none where it reads one out ("our address is 48
+/// Main Street") rather than asks for it.
+fn details_in(sentence: &str) -> Vec<&'static str> {
+    if sentence.chars().filter(|c| c.is_numeric()).count() > 1 {
+        return Vec::new();
+    }
+    let low = sentence.to_lowercase();
+    DETAILS.iter().copied().filter(|w| low.contains(w)).collect()
+}
+
+/// `said` in sentences, each with its mark.
+fn sentences(said: &str) -> Vec<&str> {
+    let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));
+    let mut out = Vec::new();
+    let mut from = 0;
+    let ends = said
+        .char_indices()
+        .filter(|(_, c)| matches!(c, '.' | '。' | '!' | '！' | '?' | '？' | '؟' | '।' | '۔' | '።' | '։' | '\n') || (greek && *c == ';'))
+        .map(|(i, c)| i + c.len_utf8())
+        .chain(std::iter::once(said.len()));
+    for end in ends {
+        out.push(&said[from..end]);
+        from = end;
+    }
+    out
+}
+
+/// The sentences of `said` that ask something, but whether they talk to an AI, and those
+/// that ask for a detail not in `details` yet, which are put there. `named`: the AI gave
+/// their name, so only what asks for a detail is still open.
+fn questions_in(said: &str, named: bool, details: &mut Vec<&'static str>) -> String {
+    let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));
+    let mut out = String::new();
+    for sentence in sentences(said) {
+        let sentence = sentence.trim();
+        // Armenian writes its mark inside the word that asks.
+        // Thai, Lao, Burmese and Khmer are written without one; anywhere else a
+        // sentence without it that has a question word ("when you like") asks nothing.
+        let unmarked = sentence.chars().any(|c| matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF));
+        let asks = sentence.ends_with(['?', '？', '؟'])
+            || sentence.contains(['¿', '՞'])
+            || (greek && sentence.ends_with(';'))
+            || (unmarked && crate::end_call::ends_on_question(sentence));
+        let wants = details_in(sentence);
+        let new = wants.iter().any(|w| !details.contains(w));
+        if (new || (asks && !(named && wants.is_empty()))) && sentence.chars().any(char::is_alphanumeric) && !crate::stall_script::asks_if_ai(sentence) {
+            details.extend(wants);
+            out.push_str(sentence);
+            out.push(' ');
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// [`left_unanswered`] of errand `id`'s call that has just ended, kept with
+/// the errand's questions.
+fn keep_left_questions(store: &ErrandStore, e: &mut Errand) {
+    let own_name = (e.identity == "owner").then(|| {
+        let facts = e.brief.as_ref().map(|b| &b.public_facts);
+        facts.map(|f| if f.owner_ref.trim().is_empty() { f.booking_name.clone() } else { f.owner_ref.clone() }).unwrap_or_default()
+    });
+    let left = {
+        let live = store.live();
+        let Some(l) = live.get(&e.id) else { return };
+        let open = l.open.iter().map(|o| (o.who, o.text.as_str()));
+        left_unanswered(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name.as_deref())
+    };
+    if left.is_empty() {
+        return;
+    }
+    let owner_lang = locale::notify_lang();
+    let at = now_stamp();
+    let new: Vec<Question> = left
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| Question {
+            id: format!("left{}", i + 1),
+            untranslated: crate::summary::needs_translation(&text, owner_lang),
+            text,
+            answered_by: Some("absent".to_string()),
+            asked_at: at.clone(),
+            ..Default::default()
+        })
+        .collect();
+    info!(errand = e.id.as_str(), n = new.len(), "errand: questions of theirs the AI did not pass on, kept for the owner");
+    e.questions.extend(new.iter().cloned());
+    store.update(&e.id, |x| x.questions.extend(new));
 }
 
 /// [`finish`] but the owner not told yet: the errand as it ended, None when
@@ -7531,6 +7838,7 @@ async fn read_terms(r: &TermsRead<'_>, b: &mut universal::UniversalBrief, task: 
         } else {
             universal::apply_terms(b, &t, reviewed, public_given);
         }
+        b.agreed_words = t.agreed_words.clone();
         b.note_read(&b.task.clone());
     }
     for t in &of_heard {
@@ -9315,6 +9623,13 @@ mod tests {
         after_call(&cb, &rig.store, "e-none", "rec-1", "", "", false).await;
         let e = rig.store.get("e-none").unwrap();
         assert_eq!((e.status.as_str(), e.call_code.as_str(), e.result.unwrap().outcome.as_str()), (NO_ANSWER, "no_answer", "no_answer"));
+        // They may well have picked up: it was the AI that never got on.
+        rig.on_call("e-no-ai");
+        rig.store.note_ai_missed("e-no-ai", true);
+        after_call(&cb, &rig.store, "e-no-ai", "rec-1", "", "", false).await;
+        let e = rig.store.get("e-no-ai").unwrap();
+        assert_eq!((e.status.as_str(), e.call_code.as_str()), (FAILED, "failed"));
+        assert_eq!(e.result.unwrap().summary, locale::words(locale::notify_lang()).s_ai_failed);
         let menu = rig.on_call("e-menu");
         menu.note_menu(true);
         after_call(&cb, &rig.store, "e-menu", "rec-1", "對方：查帳單請按1，轉接專人請按9", "", true).await;
@@ -11733,6 +12048,103 @@ mod tests {
     /// The same line over and over to someone who only waits: the goodbye is
     /// due at the second, the end at the next. A price or a question of theirs,
     /// a question of the AI's, or a short word starts or keeps no count.
+    /// Real calls: the shop asked, the AI said it did not have that and called
+    /// nothing. The question is kept for the owner, in any language; what was
+    /// asked, answered or no question of the matter is not.
+    #[test]
+    fn questions_the_ai_did_not_pass_on_are_kept_for_the_owner() {
+        let left = |lines: &[(&str, &str)], name: Option<&str>| left_unanswered(lines.iter().copied(), &[], name);
+        for (lang, opening, asked, reply, want) in [
+            ("sq", "Përshëndetje, ky është një asistent AI.", "Mirëdita. Për ta konfirmuar rezervimin, mund të më thoni se për cilin aktivitet bëhet fjalë dhe sa persona do të jenë?", "Nuk e kam këtë informacion. Do ta përcjell pyetjen tuaj.", "sa persona"),
+            ("sv", "Hej, det här är en AI-assistent.", "Det går bra. Vilken aktivitet gäller det och hur många blir ni?", "Jag har inte den informationen och kommer att föra vidare era frågor till Sam.", "hur många"),
+            ("tr", "Merhaba, ben bir yapay zeka asistanıyım.", "Tabii. Kaç kişi olacaksınız?", "Bu detaylara sahip değilim, bu soruyu Sam'e ileteceğim.", "Kaç kişi"),
+            ("ar", "مرحبًا، أنا مساعد ذكاء اصطناعي.", "يا هلا بك. الموعد بيكون بالصالون ولا خدمة منزلية؟", "ليس لدي هذه المعلومات حالياً، يجب علي التحقق من ذلك أولاً.", "خدمة منزلية"),
+            ("fa", "سلام، من سام هستم.", "به روی چشم. میشه لطفاً نام خانوادگی و نوع بیمه‌تون رو بفرمایید؟", "الان در دسترس ندارم و باید اول چکشون کنم.", "بیمه"),
+            ("el", "Γεια σας, είμαι ένας βοηθός.", "Φυσικά. Πόσα άτομα θα είστε;", "Δεν έχω αυτή την πληροφορία, θα τη μεταφέρω στον Σαμ.", "Πόσα άτομα"),
+            ("hy", "Բարև ձեզ, ես ԱԲ օգնական եմ։", "Շատ լավ։ Քանի՞ հոգու համար է ամրագրումը։", "Այդ տեղեկությունը չունեմ, հարցը կփոխանցեմ Սեմին։", "Քանի՞"),
+            ("ja", "AIアシスタントです。", "承知いたしました。何名様でのご利用でしょうか?", "人数は聞いておりませんので、その質問はサムに確認いたします。", "何名様"),
+            ("yue", "你好，我係 Sam。", "明白，請問係新症定舊症呢？", "我唔清楚呀，要確認一下先知道。", "新症"),
+            ("th", "สวัสดี นี่คือผู้ช่วย AI", "ได้ค่ะ ไปทั้งหมดกี่ท่านคะ?", "ดิฉันไม่มีข้อมูลส่วนนี้ค่ะ จะส่งคำถามต่อให้ค่ะ", "กี่ท่าน"),
+            ("lt", "Laba diena, aš esu asistentas.", "Supratau. Kiek žmonių dalyvaus ir kokią programą pasirinktumėte?", "Neturiu šios informacijos, todėl perduosiu šį klausimą.", "Kiek žmonių"),
+        ] {
+            // Their "how can I help you?" before the opening is no question of the matter.
+            let got = left(&[("callee", "Hello? How can I help?"), ("ai", opening), ("callee", asked), ("ai", reply)], None);
+            assert_eq!(got.len(), 1, "{lang}: {got:?}");
+            assert!(got[0].contains(want) && !got[0].contains("help"), "{lang}: {got:?}");
+        }
+        let en = ("ai", "Hello, this is Sam. I'd like to book a table for Monday at two.");
+        // Answered: a yes, a number, their own name; an AI or not is no matter.
+        for (asked, reply) in [
+            ("For Monday, right?", "Yes, please."),
+            ("What time would you like?", "I would like to come at 14:00 on Monday, please."),
+            ("Am I speaking to Sam himself?", "Yes, this is Sam speaking, thank you for asking."),
+            ("Am I talking to a real person or an AI?", "You are talking to a real person, thank you very much."),
+            ("That works. We will see you then.", "Thank you very much for your help, have a nice day."),
+            ("Rica ederim, ne zaman isterseniz yardımcı olurum.", "Teşekkür ederim, detayları öğrenince tekrar ararım."),
+            ("好的，那您先忙，有什么需要再联系我们。", "好的，非常感谢您的帮助，我们之后再联系。"),
+        ] {
+            assert!(left(&[en, ("callee", asked), ("ai", reply)], Some("Sam")).is_empty(), "{asked}");
+        }
+        // Handed to ask_owner already, in the call.
+        let kept = [Question { id: "q1".into(), text: "How many people?".into(), ..Default::default() }];
+        let lines = [en, ("callee", "Sure, how many people will you be?"), ("system", "The AI asks you: How many people?"), ("ai", "I do not have that at hand and have to check it first.")];
+        assert!(left_unanswered(lines, &kept, None).is_empty());
+        // Asked in two breaths, and again later: once each, the last three at most.
+        let no = ("ai", "I do not have that at hand and have to check it first.");
+        let lines = [en, ("callee", "Sure."), ("callee", "How many people will there be?"), no, ("callee", "How many people will there be?"), no,
+            ("callee", "What is your phone number?"), no, ("callee", "Would you sit inside or on the terrace?"), no, ("callee", "Is there any allergy we should know of?"), no];
+        let got = left(&lines, None);
+        assert_eq!(got.len(), LEFT_QUESTIONS_MAX, "{got:?}");
+        assert!(got[2].contains("allergy") && got[0].contains("phone"), "{got:?}");
+        // Nobody replied (they hung up): nothing was left to pass on by the AI.
+        assert!(left(&[en, ("callee", "How many people?")], None).is_empty());
+    }
+
+    /// Real calls as the owner: the shop asked for an address or a phone number, without
+    /// a question mark or beside the name, and the AI said "later" and asked them to note
+    /// the task's own day and hour. The owner read of none of it.
+    #[test]
+    fn details_a_shop_asked_for_are_kept_for_the_owner_without_a_question_mark() {
+        let left = |lines: &[(&str, &str)]| left_unanswered(lines.iter().copied(), &[], Some("Sam"));
+        for (lang, asked, reply, want) in [
+            ("sq", "Për çfarë problemi bëhet fjalë saktësisht? Dhe cila është adresa juaj e plotë? Më duhet gjithashtu një numër kontakti në WhatsApp.", "Kam një problem me tubacionet. Adresën dhe numrin e telefonit duhet t'i kontrolloj dhe do t'jua jap më vonë. A mund ta shënoni ndërkohë takimin për të enjten, më 31 dhjetor, në orën dhjetë e tridhjetë, për një orë?", &["adresa juaj", "numër kontakti"][..]),
+            ("hi", "फ्राइडे को 2:00 बजे का स्लॉट मिल जाएगा। कृपया मुझे अपना एड्रेस, जैसे फ्लैट नंबर और सोसाइटी का नाम बता दीजिए।", "मुझे अभी एड्रेस याद नहीं है, मैं बाद में बता दूँगा। क्या आप बाकी चीज़ें नोट कर सकते हैं?", &["एड्रेस"]),
+            ("vi", "Dạ được chứ ạ. Cho em xin thêm số điện thoại để bên em tiện liên lạc xác nhận lịch với ạ.", "Tôi sẽ kiểm tra và cung cấp thông tin đó sau. Anh chị cần thêm thông tin gì nữa không?", &["số điện thoại"]),
+            ("yue", "唔該你提供病人全名。同埋八位數字嘅聯絡電話。", "我叫Sam，聯絡電話我之後再話你知。可唔可以幫我記低我想預約一月四號下晝四點嘅時間？", &["聯絡電話"]),
+            ("ar", "تمام. أعطني رقم الجوال والعنوان من فضلك.", "ليس لدي هذه المعلومات حاليًا، سأرسلها لكم لاحقًا.", &["رقم الجوال"]),
+        ] {
+            let got = left(&[("ai", "Hello, this is Sam. A booking for Friday at two."), ("callee", asked), ("ai", reply)]);
+            assert_eq!(got.len(), 1, "{lang}: {got:?}");
+            assert!(want.iter().all(|w| got[0].contains(w)), "{lang}: {got:?}");
+        }
+        let later = ("ai", "I do not have that at hand and have to check it first.");
+        let en = ("ai", "Hello, this is Sam. A booking for Friday at two.");
+        // Asked for again: once.
+        let got = left(&[en, ("callee", "Please give me your address."), later, ("callee", "I need your address first."), later]);
+        assert_eq!(got, ["Please give me your address."]);
+        // Given, read out by them, or nothing asked at all.
+        for (asked, reply) in [
+            ("Please give me your phone number.", "Sure, it is 555 0100, you can reach me there."),
+            ("What day would you like, and when?", "Friday the 4th at 14:00, would that be all right?"),
+            ("Our full address is 48 Main Street, by the station.", "Thank you very much for your help, have a nice day."),
+            ("We have noted it. See you on Friday.", "Thank you very much for your help, have a nice day."),
+            ("May I have your name, please?", "The name for the booking is Sam, thank you very much."),
+        ] {
+            assert!(left(&[en, ("callee", asked), ("ai", reply)]).is_empty(), "{asked}");
+        }
+    }
+
+    /// "I'll check it now and tell you" in Urdu or Hindi is making them wait.
+    #[test]
+    fn a_promise_to_check_is_heard_in_urdu_and_hindi() {
+        for said in ["میں آپ کو یہ ابھی چیک کر کے بتاتا ہوں۔", "میں آپ کو یہ ابھی چیک کر کر کے بتاتا ہوں۔", "ایک منٹ، میں دیکھتا ہوں۔", "मैं अभी चेक करके बताता हूँ।"] {
+            assert!(wait_without_asking(said, false, false, true, 0), "{said}");
+        }
+        for said in ["یہ معلومات آگے پہنچا دوں گا۔", "मेरे पास यह जानकारी नहीं है।"] {
+            assert!(!wait_without_asking(said, false, false, true, 0), "{said}");
+        }
+    }
+
     #[test]
     fn the_same_line_over_and_over_is_counted() {
         let mut same = SameLine::default();
@@ -13310,7 +13722,8 @@ mod tests {
                 for p in promises {
                     assert!(!low.contains(p), "promise {p:?} in {note}");
                 }
-                assert!(low.contains("it is not decided yet and what they offered is noted"), "{note}");
+                assert!(low.contains("nothing is settled yet and, only if they offered something"), "{note}");
+                assert!(low.contains("not a set or translated formula"), "{note}");
                 assert!(low.contains("thank them"), "{note}");
                 assert!(low.contains("do not promise who will reply or call back, or when"), "{note}");
                 assert!(low.contains("do not say it is booked or refused"), "{note}");
@@ -13320,7 +13733,7 @@ mod tests {
             }
         }
         let leaving = leaving_instruction(false, "Alex", "Is 7:30 free?");
-        assert!(leaving.contains("say in one sentence that it is not decided yet and what they offered is noted, then thank them and say goodbye."));
+        assert!(leaving.contains("say in one sentence that nothing is settled yet and, only if they offered something, that you have taken it down (your own everyday words for this call, not a set or translated formula), then thank them and say goodbye."));
         assert_eq!(leaving, leaving_instruction(true, "Alex", "Is 7:30 free?"));
     }
 
@@ -13756,6 +14169,7 @@ mod tests {
             let clock = CallClock::for_number(&e.number, sim);
             let whole = universal_script(&b, lang, None, e.identity == "owner", rig.rt.persona_stay_owner, &rig.rt.owner_name, &clock);
             assert!(whole.contains(&format!("Open the call in {}", lang.name_en())), "{whole}");
+            assert!(whole.contains("Say goodbye as people end a phone call in that language"), "{whole}");
             // The day's lines after it carry clock times; the brief's part is before.
             let s = whole.split("\nOpen the call in").next().unwrap_or_default().to_string();
             assert!(s.contains(hello), "{lang:?}: {s}");
@@ -13766,6 +14180,48 @@ mod tests {
             }
             assert!(!s.contains('〇') && !s.contains("{identity}"), "{s}");
         }
+    }
+
+    #[test]
+    fn the_script_gives_the_matters_weekday_and_asks_for_the_whole_opening() {
+        let task = "Book a table for 2027-01-04 at 16:00, or 2026/12/30, under the name Sam.";
+        let mut b = universal::prepare(None, task, task, "Sam", "", "");
+        b.limits = vec![universal::Limit {
+            id: "c1".into(),
+            kind: universal::LimitRule::Time { local: "2027-01-05T10:00".into(), tz: String::new(), window_end: String::new() },
+            source: "16:00".into(),
+        }];
+        let clock = CallClock::at(chrono::DateTime::parse_from_rfc3339("2026-12-30T10:00:00+02:00").unwrap(), None);
+        let s = universal_script(&b, Lang::En, None, false, false, "Sam", &clock);
+        assert!(s.contains("2026-12-30 is a Wednesday; 2027-01-04 is a Monday, not today; 2027-01-05 is a Tuesday, not today."), "{s}");
+        assert!(s.contains("a time of day the way people there say it aloud"), "{s}");
+        assert!(s.contains("Do not say goodbye while they have not answered"), "{s}");
+        assert!(s.contains("Times in the matter: 16:00. Say each in full"), "{s}");
+        assert!(s.contains("never ask them to wait while you check"), "{s}");
+        assert!(s.contains("A person's name stays that name"), "{s}");
+        assert!(b.six_sentence_prompt_block("Hi").contains("never tell the other side that nothing is placed before they themselves agree"));
+        assert!(s.contains("say what you call for, with its day and time"), "{s}");
+        assert!(s.contains("If they cut in before you have said it, say the rest first"), "{s}");
+        assert!(!s.contains("written in English"), "{s}");
+        assert!(s.contains("make up no name, address or number"), "{s}");
+        // A language with no identity line of its own must not open in English.
+        let hy = Lang::parse_any("hy").unwrap();
+        let s = universal_script(&b, hy, None, false, false, "Sam", &clock);
+        assert!(s.contains(&format!("say it in {}, not in English.", hy.name_en())), "{s}");
+        let s = universal_script(&b, Lang::Fr, None, false, false, "Sam", &clock);
+        assert!(!s.contains("written in English"), "{s}");
+    }
+
+    #[test]
+    fn an_unreachable_owner_note_answers_them_and_keeps_a_free_time() {
+        let note = unreachable_instruction(false, "Alex", "How many people?");
+        assert!(note.contains("First answer what they just asked or said"), "{note}");
+        assert!(note.contains("make none up"), "{note}");
+        assert!(note.contains("if they have said the time in the task is free, do not ask for other times"), "{note}");
+        let asks = tool_declarations(false, false).to_string();
+        assert!(asks.contains("what is not asked here never reaches them"), "{asks}");
+        assert!(asks.contains("Never add a kind, name or choice"), "{asks}");
+        assert!(EN_ERRANDS_KICK_CLIENT_CONTENT.get().contains("for which day and time"));
     }
 
     /// Plan §10.4 P4: a universal errand only a recording answered, no message
@@ -15271,7 +15727,7 @@ mod locked_texts {
         for note in [Note::Idle, Note::Repeat, Note::Recording] {
             out.push(note_client_content(note));
         }
-        out.push([resume_client_content(), history_note()].concat());
+        out.push([resume_client_content(), history_note(false), history_note(true)].concat());
         for lang in locale::ALL {
             out.push(crate::prompts::call_language_note(lang, Lang::Ja, false));
             out.push(crate::prompts::other_call_language_note(lang));

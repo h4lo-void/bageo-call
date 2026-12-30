@@ -8,6 +8,17 @@ use super::{
     caller_lines, merge_dialogue_fragments, BLIND_FIRST_TURNS, BLIND_FIRST_UNITS, STALL_SCORE_THRESHOLD, STALL_STRONG_WEIGHT,
 };
 
+/// The caller's words end on a goodbye the closing words do not have: written in
+/// two words, with a particle after it, or a "never mind then". Asked only before
+/// a caller judged a scammer has been kept a first time, where a farewell read
+/// wrongly costs one line of the stalling.
+pub(super) fn says_bye_otherwise(heard: &str) -> bool {
+    const BYES: &[&str] = &["خدای حافظ", "farvel da", "καλή συνέχεια", "laissez tomber"];
+    let said = heard.to_lowercase();
+    let said = said.trim_end_matches(|c: char| !c.is_alphabetic());
+    BYES.iter().any(|b| said.ends_with(b))
+}
+
 /// Distinct sales/scam keywords in a caller text, strongest first (post-call
 /// summary when the summary model is unavailable).
 pub(crate) fn stall_keyword_hits(caller_text: &str) -> Vec<String> {

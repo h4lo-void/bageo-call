@@ -309,6 +309,8 @@ pub fn item_of(rel: &str) -> Option<&'static str> {
     match first {
         // Since when this phone sends reminders: an older backup may hold one.
         "config" if name == crate::reminders::SINCE_FILE => None,
+        // What the owner put into the calendar goes with the bookings, private as those.
+        "config" if name == crate::own_events::FILE_NAME => Some("tasks"),
         "config" if name.ends_with(".json") || name.ends_with(".jsonl") => Some("settings"),
         "tasks" if name.ends_with(".json") => Some("tasks"),
         // Recordings and call notes; `.pcm` is a call still being recorded.
@@ -386,6 +388,7 @@ impl Layout {
             (_, "index.json") => self.calls.join("index.json"),
             (_, "sms/messages.json") => self.sms.as_ref()?.join("messages.json"),
             ("settings" | "numbers", _) => self.config.join(rest),
+            ("tasks", _) if first == "config" => self.config.join(rest),
             ("tasks", _) => self.tasks.join(rest),
             ("calls", _) => self.calls.join(first).join(rest),
             _ => return None,
@@ -1085,6 +1088,11 @@ fn inspect_plain(mut f: File, len: u64) -> Result<Inspected, Bad> {
     })
 }
 
+/// The file of one to-do item.
+fn is_task(rel: &str) -> bool {
+    rel.starts_with("tasks/") && rel != "tasks/index.json"
+}
+
 /// The files of a backup whose number of records the preview shows.
 fn counted(rel: &str) -> bool {
     matches!(
@@ -1181,7 +1189,7 @@ fn inspect_zip(f: File) -> Result<Inspected, Bad> {
         } else {
             zip.copy_checked(&f.path, f.size, &f.sha256, &mut io::sink())?;
         }
-        if item == "tasks" && rel != "tasks/index.json" {
+        if is_task(&rel) {
             tasks += 1;
         }
         // settings.json holds settings, keys or both: told below.
@@ -3027,7 +3035,7 @@ async fn merge_records(state: &CallsState, lay: &Layout, stage: &Path, want: &[W
         sms = state.sms.merge(list);
     }
     let mut list = Vec::new();
-    for w in want.iter().filter(|w| w.item == "tasks" && w.rel != "tasks/index.json") {
+    for w in want.iter().filter(|w| is_task(&w.rel)) {
         let bytes = std::fs::read(stage_path(stage, &w.rel))?;
         let mut task = serde_json::from_slice::<crate::tasks::TaskRecord>(&bytes).with_context(|| format!("to-do item {}", w.rel))?;
         keep_restored(&mut task.voicemail_path, &restored);
@@ -3035,6 +3043,10 @@ async fn merge_records(state: &CallsState, lay: &Layout, stage: &Path, want: &[W
     }
     if !list.is_empty() {
         tasks = state.task_store.merge(list).await?;
+    }
+    for w in want.iter().filter(|w| w.item == "tasks" && w.rel.starts_with("config/")) {
+        let target = lay.target(&w.rel).context("no place for the owner's own events")?;
+        crate::own_events::merge(&target, &std::fs::read(stage_path(stage, &w.rel))?, Local::now().naive_local())?;
     }
     Ok((calls, sms, tasks))
 }
@@ -4078,6 +4090,37 @@ mod tests {
         let b = state_at(&rb);
         assert_eq!(Layout::of(&b).target("config/booking_closures.json"), Some(crate::closures::path(&rb.join("tasks"))));
         assert_eq!(item_of("config/booking_closures.json.tmp"), None);
+        let _ = std::fs::remove_dir_all(&ra);
+        let _ = std::fs::remove_dir_all(&rb);
+    }
+
+    /// The owner's own events go with the bookings: not with the settings, and beside the
+    /// ones that are there. A backup from before them restores as ever.
+    #[tokio::test]
+    async fn a_backup_takes_the_owners_own_events_with_the_bookings() {
+        use crate::own_events::{list, path, put, OwnEvent};
+        let (ra, rb) = (temp_root("own-a"), temp_root("own-b"));
+        let (a, b) = (state_at(&ra), state_at(&rb));
+        let now = Local::now().naive_local();
+        let at = |days: i64| (now + chrono::Duration::days(days)).format("%Y-%m-%dT%H:%M").to_string();
+        let event = |title: &str, days: i64| OwnEvent { id: String::new(), title: title.into(), start: at(days), end: at(days + 1), all_day: false };
+        let (fa, fb) = (path(&ra.join("tasks")), path(&rb.join("tasks")));
+        assert_eq!(Layout::of(&b).target("config/booking_own.json"), Some(fb.clone()));
+        assert_eq!((item_of("config/booking_own.json"), item_of("config/.booking_calls.json")), (Some("tasks"), None));
+        let names = |items: &[&str]| collect(&Layout::of(&a), None, items).into_iter().map(|(rel, _)| rel).collect::<Vec<_>>();
+        a.settings_store.apply_patch(&json!({"backup_include_calls": true})).unwrap();
+        let task = crate::tasks::draft_from_voicemail("call-own", "pixel-test-1", "+15555550100", "", crate::tasks::ReplyMethod::None, None, false);
+        a.task_store.create(task).await.unwrap();
+        for with in [false, true] {
+            let theirs = with.then(|| put(&fa, event("Dentist", 3), now).unwrap().unwrap());
+            assert_eq!((names(&["settings"]).contains(&"config/booking_own.json".to_string()), names(&["tasks"]).contains(&"config/booking_own.json".to_string())), (false, with));
+            let entry = run_backup(&a, Kind::Manual).await.unwrap();
+            let bytes = std::fs::read(default_dir(&ra).join(&entry.name)).unwrap();
+            let had = if with { list(&fb, now) } else { vec![put(&fb, event("Trip", 5), now).unwrap().unwrap()] };
+            let preview = preview_upload(&b, &entry.name, Bytes::from(bytes)).await.unwrap();
+            assert_eq!(apply(&b, preview["token"].as_str().unwrap(), &["tasks"]).await.unwrap()["ok"], true);
+            assert_eq!(list(&fb, now), theirs.into_iter().chain(had).collect::<Vec<_>>(), "{with}");
+        }
         let _ = std::fs::remove_dir_all(&ra);
         let _ = std::fs::remove_dir_all(&rb);
     }

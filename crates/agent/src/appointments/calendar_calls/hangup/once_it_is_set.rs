@@ -133,13 +133,13 @@ async fn m277_i_an_answer_to_something_else_is_no_doubt() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// They may not come after all: the owner asks, and no text says that it is booked.
+/// They may not come after all: the owner asks, and no text says that it is booked. What they
+/// have not decided on is in [`super::not_decided`].
 #[tokio::test]
 async fn m277_i_a_doubt_about_the_booking_is_still_one() {
     let at = next(Weekday::Tue, 10);
     let mut wrong = Vec::new();
     for (code, done, said) in [
-        ("zh-TW", "已經幫您預約好了，{when}。", "我再想想。"),
         ("zh-TW", "已經幫您預約好了，{when}。還有其他需要嗎？", "嗯，那天可能不行。"),
         ("zh-TW", "已經幫您預約好了，{when}。請問怎麼稱呼您？", "等一下，那天可能不行。"),
         ("zh-TW", "已經幫您預約好了，{when}。需要傳簡訊提醒您嗎？", "啊，那天我沒空。"),
@@ -177,7 +177,7 @@ async fn m277_l_a_yes_that_is_not_one_yet_books_nothing() {
         ("fr", "D'accord, merci.", true),
         ("zh-TW", "對，沒錯。", true),
         ("zh-TW", "對。多少錢？", true),
-        ("zh-TW", "應該可以吧。", true),
+        ("zh-TW", "應該可以吧。", false),
         ("zh-TW", "對，如果有問題再打給我，謝謝。", true),
         ("en", "Yes, please. If anything comes up I'll call you.", true),
     ] {
@@ -201,6 +201,30 @@ async fn m277_l_a_yes_that_is_not_one_yet_books_nothing() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// It takes the model's word too: only it hears whom a yes was said to. Left out once, it
+/// is told to send it, and what they agreed to is booked when they hang up all the same;
+/// not when it goes on without, nor when they only showed that they listen. What nobody
+/// listed does not stand against that word, what is known to be a doubt does.
+#[tokio::test]
+async fn a_yes_takes_the_word_of_the_model_as_well() {
+    let at = next(Weekday::Tue, 10);
+    for (said, sent, booked) in [
+        ("Yes, thank you.", vec![], true), ("Yes, thank you.", vec![false], true), ("Yes, thank you.", vec![false, false], false), ("Yes, thank you.", vec![false, true], true), ("Uh-huh.", vec![], false), ("Yeah, the roster is still at the shop.", vec![true], true), ("Yeah, I still have to look at the roster.", vec![true], false),
+    ] {
+        let c = Call::new(world("rw").await, &usual("direct"), Lang::En).await;
+        c.caller("I'd like to come in.");
+        propose(&c.s, &at, json!({ "confirmed_by_caller": false })).await;
+        c.ai(&format!("Just to confirm, you would like {}, correct?", say(&at, Lang::En)));
+        c.caller(said);
+        for yes in &sent {
+            let v = propose(&c.s, &at, json!({ "confirmed_by_caller": yes })).await;
+            assert_eq!(v["status"] == "booked", *yes && booked, "{said} {sent:?}: {v}");
+            assert!(*yes || v["tell_caller"].as_str().unwrap().contains("confirmed_by_caller = true"), "{v}");
+        }
+        c.over().await;
+        assert_eq!(c.w.events() == vec![at.clone()], booked, "{said} {sent:?}: {:?}", brief(&c.left()));
+    }
+}
 /// They have one from before the call, and speak of cancelling: the owner is told that
 /// they want that only when they may mean theirs.
 #[tokio::test]

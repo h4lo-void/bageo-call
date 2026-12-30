@@ -207,11 +207,15 @@ curl -s -H "Authorization: Bearer 你的密碼" \
 | POST | `/calls/api/tasks/{id}/ignore` | **不同意**。Body 和回應跟同意一樣。 |
 | GET | `/calls/api/tasks/{id}/event.ics` | 下載這一筆的行事曆檔。沒有預約回 404 `no_calendar`。通知裡的 `?k=` 只能開這一個檔。 |
 | POST | `/calls/api/appointments/{id}/retry-sms` | Body 空的、`{}`，或 `{"serial"}` 換一支手機。已送出或不能送回 409 `sms_not_retryable`。 |
-| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`。`calendar`：`ok`、`readonly`、`off`、`offline`、`no_permission`、`no_calendar`、`error`。每筆有 `id`、`start`、`end`、`title`、`name`、`number`、`state` 和可做的事 `can`。 |
+| GET | `/calls/api/bookings` | `{ok, calendar, next_free, bookings}`。`calendar`：`ok`、`readonly`、`off`、`offline`、`no_permission`、`no_calendar`、`error`。每筆有 `id`、`start`、`end`、`title`、`name`、`number`、`state` 和可做的事 `can`。Bageo 裝在電腦時，預約在它自己的月曆裡：開著時 `calendar` 一律是 `ok`，關掉是 `off`，跟手機有沒有連線無關；`event_id` 是空的、`in_calendar` 是 `false`，`can` 裡的 `write_calendar` 和 `open_calendar` 一律是 `false`。 |
 | POST | `/calls/api/appointments/{id}/{action}` | `action`：`cancel`、`restore`、`move`、`write-calendar`、`notify`。Body（JSON）：`reply`、`force`、`start`（`move` 的新時間）、`way`（`notify`：`sms`、`call`、`none`）。回 `{ok, message, notice, booking}`；沒做成回 `{ok:false, code, message, booking}`：`not_found` 是 404，`bad_request` 是 400，其他（`conflict`、`already_decided`、`past`、`outside_rules`、`offline`、`no_permission`、`read_only`、`no_calendar`、`changed`、`gone`、`calendar_error`、`too_many`、`too_soon`）是 409。 |
 | GET | `/calls/api/booking/closures` | 臨時休息：`{ok, closures:[{id, from, to, pending}]}`，`pending` 是還沒取消的預約數。 |
 | POST | `/calls/api/booking/closures` | `{"from","to","cancel"?}`，日期 `YYYY-MM-DD`。`cancel:true` 會取消那幾天的預約並通知。回同上的清單；錯誤 400 `bad_date`、`too_many`。 |
 | DELETE | `/calls/api/booking/closures` | `{"id"}` 結束休息；已取消的不會復原。 |
+| GET | `/calls/api/booking/own` | 你自己加的行程，只有 Bageo 裝在電腦時才有（否則 404）：`{ok, events:[{id, title, start, end, all_day}]}`。時間是這台電腦的當地時間 `YYYY-MM-DDTHH:MM`，不含 `end`。結束超過 30 天的不列。這些時間不能預約，標題不會給 AI。`unreadable` 平常是 `false`；`true` 表示磁碟上的行事曆有部分讀不回來，原內容保留在 `config` 裡檔名含 `.unreadable` 的檔案。在你新增、修改或刪除任一筆自己的行程，或按下「我檢查過了」（`/calls/api/booking/own/seen`）之前，不會直接幫來電者訂定，時間先保留、等你同意。 |
+| POST | `/calls/api/booking/own` | `{"id"?,"title","start","end","all_day","force"?}`，沒有 `id` 是新增，有 `id` 是修改那一筆。`all_day` 是整天。回 `{ok, event, events}`。跟預約或替來電者保留的時間重疊時回 409 `{ok:false, code:"conflict", with:[{start, end, name}]}`；`force:true` 照樣儲存，不動那筆預約。錯誤 400 `bad_time`、`too_long`（超過 31 天）、`too_many`，404 `not_found`。標題超過 80 個字會截短。 |
+| DELETE | `/calls/api/booking/own` | `{"id"}`。回 `{ok, events}`；沒有這一筆回 404 `not_found`。 |
+| POST | `/calls/api/booking/own/seen` | `{}`。表示你檢查過讀不回來的內容了，之後恢復直接幫來電者訂定。回 `{ok, unreadable: false, events}`；沒有要檢查的也一樣回 ok。 |
 
 ## AI 代打
 

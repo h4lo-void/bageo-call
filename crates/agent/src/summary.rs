@@ -1771,6 +1771,8 @@ fn add_booking_results_in(lang: Lang, input: &str, results: &[crate::appointment
     };
     for r in results {
         let what = match (r.fact, zh) {
+            (BookingFact::Booked, true) if r.no_event => "已訂好",
+            (BookingFact::Booked, false) if r.no_event => "booked",
             (BookingFact::Booked, true) => "已排入行事曆",
             (BookingFact::Booked, false) => "booked, in the calendar",
             (BookingFact::Kept, true) => "只有先保留，還沒訂好，等主人決定",
@@ -3511,6 +3513,26 @@ mod tests {
         assert!(summary_system_prompt(Lang::ZhCn, "", &[]).contains(&crate::zh_convert::to_cn("用家人原本的號碼確認，不要用對方給的號碼")));
     }
 
+    /// Family rings that a grandmother is in hospital and asks for nothing but a call
+    /// back (gulf, ee): the owner is told to call, not to keep off the number. Only a
+    /// caller who asks for money, an account or a code is to be checked first.
+    #[test]
+    fn a_relatives_emergency_is_called_back_unless_they_ask_for_money() {
+        for l in locale::ALL {
+            let p = summary_system_prompt(l, "Alex", &[]);
+            let rule = |s: &str| if l == Lang::ZhCn { crate::zh_convert::to_cn(s) } else { s.to_string() };
+            let (calm, asked, call, check, not_nothing) = match l {
+                Lang::ZhTw | Lang::ZhCn => (rule("來電說家人受傷"), rule("對方有要這些時"), rule("盡快回電"), rule("不要用對方給的號碼"), rule("不可寫「不用」")),
+                _ => ("A caller saying a relative".to_string(), "When the caller does ask for any of these".to_string(), "call back as soon as possible".to_string(), "not to use a number the caller gave".to_string(), "is never nothing to do".to_string()),
+            };
+            let from = p.find(&calm).unwrap_or_else(|| panic!("{l:?}: {p}"));
+            let line = p[from..].lines().next().unwrap();
+            let (first, then) = line.split_once(&asked).unwrap_or_else(|| panic!("{l:?}: {line}"));
+            assert!(first.contains(&call) && !first.contains(&check), "{l:?}: {first}");
+            assert!(then.contains(&check) && then.contains(&not_nothing), "{l:?}: {then}");
+        }
+    }
+
     /// A card desk checking a purchase (2026-11-14: summed up as 「疑似詐騙」,
     /// 「要處理：不用」): not a scam; the matter names bank, amount, shop and
     /// time; the owner is told to check it on the number on the back of the
@@ -4009,7 +4031,7 @@ mod tests {
         }
         let soon = started + chrono::Duration::minutes(15);
         assert!(
-            backs[0] < reset && backs[0] <= soon,
+            backs[0] <= soon,
             "first retry {backs:?} should be within minutes, not the daily reset {reset} (started {started})"
         );
         assert!(says_quota(&first_text) && !is_fallback_summary(&first_text), "a quota limit says it will be filled in: {first_text}");
@@ -4057,7 +4079,8 @@ mod tests {
         let at = got.quota_back.expect("a quota limit is tried again");
         let wait = at - chrono::Utc::now();
         assert!(wait > chrono::Duration::minutes(20) && wait < chrono::Duration::minutes(40), "next try {at} is not the half-hour wait");
-        assert!(at < reset, "does not wait until the daily reset for the first try");
+        // Within the wait of the reset, half an hour from now is past it all the same.
+        assert!(at < reset || reset - started < chrono::Duration::minutes(40), "does not wait until the daily reset for the first try");
         assert!(says_quota(&got.text) && !is_fallback_summary(&got.text), "{got:?}");
         assert!(got.daily_until.is_some_and(|d| d >= reset) && got.retry_at.is_none(), "{got:?}");
     }

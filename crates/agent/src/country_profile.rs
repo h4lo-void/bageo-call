@@ -193,7 +193,8 @@ pub fn chinese_dialects_heard(region: Region) -> bool {
 /// The kinds of local rule a region has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Where couriers leave a parcel.
+    /// Where couriers leave a parcel: the console shows it, no prompt has it.
+    #[cfg(test)]
     Delivery,
     /// Times and numbers said the local way, to read back.
     Readback,
@@ -220,6 +221,8 @@ struct Heads {
     stall: &'static str,
     sep: &'static str,
     end: &'static str,
+    /// Where parcels go, when the prompt does not have it from the owner ([block]).
+    parcel: &'static str,
     /// Leads the fillers after the style cell: they are an option, never a line to say.
     phrases: &'static str,
     /// Between two fillers (bageo_packs::check::PHRASE_SEP_CHARS).
@@ -229,9 +232,9 @@ struct Heads {
 }
 
 const HEADS_EN: Heads =
-    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: ".", phrases: " Occasional fillers (never every line): ", psep: " / ", stop: "." };
-const HEADS_TW: Heads = Heads { local: "【當地】", ways: "【當地習慣】", style: "【講話風格】", stall: "【當地狀況】", sep: "；", end: "。", phrases: "可偶爾穿插的口頭禪（別句句都用）：", psep: "／", stop: "。" };
-const HEADS_CN: Heads = Heads { local: "【当地】", ways: "【当地习惯】", style: "【讲话风格】", stall: "【当地状况】", sep: "；", end: "。", phrases: "可偶尔穿插的口头禅（别句句都用）：", psep: "／", stop: "。" };
+    Heads { local: "[Local] ", ways: "[Local ways] ", style: "[Talk style] ", stall: "[Local snags] ", sep: "; ", end: ".", parcel: "Parcels: name no place the owner didn't write; note it", phrases: " Occasional fillers (never every line): ", psep: " / ", stop: "." };
+const HEADS_TW: Heads = Heads { local: "【當地】", ways: "【當地習慣】", style: "【講話風格】", stall: "【當地狀況】", sep: "；", end: "。", parcel: "包裹：主人沒寫放哪就別提，記下來", phrases: "可偶爾穿插的口頭禪（別句句都用）：", psep: "／", stop: "。" };
+const HEADS_CN: Heads = Heads { local: "【当地】", ways: "【当地习惯】", style: "【讲话风格】", stall: "【当地状况】", sep: "；", end: "。", parcel: "包裹：主人没写放哪就别提，记下来", phrases: "可偶尔穿插的口头禅（别句句都用）：", psep: "／", stop: "。" };
 
 fn heads(lang: Lang) -> &'static Heads {
     match lang {
@@ -261,10 +264,11 @@ pub fn stall_overhead(lang: Lang) -> usize {
 
 /// One local fact of a region (how things are done there, said as background,
 /// never as an order or a line) in the instruction language of lang's prompts,
-/// without the paragraph's heading — e.g. the delivery line a scenario hint uses.
+/// without the paragraph's heading.
 pub fn line(region: Region, kind: Kind, lang: Lang) -> Option<String> {
     region.with(None, |d| {
         let t = match kind {
+            #[cfg(test)]
             Kind::Delivery => Some(&d.delivery),
             Kind::Readback => d.readback.as_ref(),
             Kind::Fraud => Some(&d.fraud),
@@ -276,11 +280,12 @@ pub fn line(region: Region, kind: Kind, lang: Lang) -> Option<String> {
 /// The region's paragraph for a prompt in lang ("【當地】…" / "[Local] …"), led
 /// by a line break; empty when the region has no rule. skip_delivery: the
 /// prompt says where parcels go already.
+///
+/// The places couriers use there ([Kind::Delivery]) are not in it: whatever the
+/// rules said, the AI offered the caller one of them for the owner's parcel.
 pub fn block(region: Region, lang: Lang, skip_delivery: bool) -> String {
-    let kinds = [Kind::Delivery, Kind::Readback, Kind::Fraud];
-    let lines: Vec<String> = kinds
+    let mut lines: Vec<String> = [Kind::Readback, Kind::Fraud]
         .iter()
-        .filter(|k| !(skip_delivery && **k == Kind::Delivery))
         .filter_map(|k| line(region, *k, lang))
         .map(|l| l.trim_end_matches(['。', '.', ';', '；']).to_string())
         .collect();
@@ -288,6 +293,9 @@ pub fn block(region: Region, lang: Lang, skip_delivery: bool) -> String {
         return String::new();
     }
     let h = heads(lang);
+    if !skip_delivery {
+        lines.insert(0, h.parcel.to_string());
+    }
     format!("\n{}{}{}", h.local, lines.join(h.sep), h.end)
 }
 
@@ -702,9 +710,25 @@ mod tests {
         assert!(line(r("th"), Kind::Fraud, Lang::ZhTw).unwrap().contains("詐騙"));
         // The prompt already says where parcels go: only the rest.
         let b = block(r("tw"), Lang::ZhTw, true);
-        assert!(!b.contains("管理室") && b.contains("詐騙"), "{b}");
+        assert!(!b.contains("包裹") && b.contains("詐騙"), "{b}");
         assert_eq!(delivery_key(r("tw"), Lang::ZhTw).as_deref(), Some("管理室"));
         assert_eq!(delivery_key(r("us"), Lang::En), None);
+    }
+
+    /// No place couriers use somewhere is in a call's prompt: not one was the owner's
+    /// word, and the AI offered them ("with the neighbours or at the gate").
+    #[test]
+    fn the_parcel_places_of_a_region_are_in_no_paragraph() {
+        for r in all() {
+            for lang in crate::locale::ALL {
+                let places = line(r, Kind::Delivery, lang).unwrap();
+                let places = places.trim_end_matches(['。', '.']);
+                let (open, told) = (block(r, lang, false), block(r, lang, true));
+                assert!(!open.contains(places) && !told.contains(places), "{r:?} {lang:?}: {open}");
+                assert!(open.contains(heads(lang).parcel) && !told.contains(heads(lang).parcel), "{r:?} {lang:?}: {open}");
+                assert!(open.contains(line(r, Kind::Fraud, lang).unwrap().trim_end_matches(['。', '.'])), "{r:?} {lang:?}: {open}");
+            }
+        }
     }
 
     #[test]
