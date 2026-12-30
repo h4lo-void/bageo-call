@@ -5394,6 +5394,7 @@ impl CallAppointments {
             for p in s.priors(now).await.iter().filter(|p| kept.contains(&p.task.id)) {
                 s.forget_late(&cal, p, true).await;
             }
+            s.leave_open_unwanted(&cal, &talk).await;
             self.note_doubts();
             self.plan_changes(&s, &cal, now).await;
         }
@@ -5427,7 +5428,7 @@ impl CallAppointments {
         let lines = self.lines();
         let all: Vec<NaiveDateTime> = open.iter().filter_map(|s| parse_local(s)).collect();
         let put = |start: &str| parse_local(start).and_then(|at| crate::agreed::put_at(&lines[0], at, None, &all));
-        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s) && self.is_claimed_after(s, false) && !self.is_still_undecided(s)).max_by_key(|s| put(s))?;
+        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s) && self.is_claimed_after(s, false) && !self.is_still_undecided(s) && !self.is_no_yes_to_it(s)).max_by_key(|s| put(s))?;
         if self.place_unclear(&start) {
             return None;
         }
@@ -5446,14 +5447,17 @@ impl CallAppointments {
         let own: Vec<Appointment> = self.book().slots.iter().filter(|s| s.settled() || !s.appt.time_unconfirmed).map(|s| s.appt.clone()).collect();
         let lines = self.lines();
         let all: Vec<NaiveDateTime> = own.iter().filter_map(|a| parse_local(&a.start)).chain(self.book().changes.theirs.iter().copied()).collect();
-        let (named, kept) = crate::agreed::named_off_or_kept(&lines[0], &all);
+        let named = crate::agreed::named_off(&lines[0], &all);
+        // Asking for it at first is no wish to keep it.
+        let text = self.text();
+        let kept = |s: &Slot, at: &NaiveDateTime| text.get(s.written..).is_some_and(|since| crate::agreed::named_off_or_kept(&lines_of_call(since), &all).1.contains(at));
         let words = crate::agreed::may_want(&lines[0], &all, false).unwrap_or_default().trim().to_string();
         // "Both", and the model has asked for each of three.
         let asked = self.book().slots.iter().filter(|s| s.cancel_asked).count();
         let some = crate::agreed::takes_all_off(&words).is_some_and(|n| n != 0 && n != all.len() && n != asked);
         for s in self.book().slots.iter_mut().filter(|s| s.cancel_asked) {
             let Some(at) = parse_local(&s.appt.start).filter(|at| !named.contains(at)) else { continue };
-            if kept.contains(&at) {
+            if kept(s, &at) {
                 s.cancel_asked = false;
             } else if some {
                 (s.cancel_asked, s.taken_back) = (false, words.clone());

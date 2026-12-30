@@ -45,6 +45,25 @@ impl CallAppointments {
         let b = self.book();
         b.slots.iter().any(|s| s.appt.start == start && !s.taken_back.is_empty()) && parse_local(start).is_some_and(|at| crate::agreed::undecided_since(&text, &lines_of_call(&text), at, b.talk.lang).is_some())
     }
+
+    /// The end of the call does not set the one at `start`: the model has sent that they no
+    /// longer want it, or it was told to ask them for their yes and asked them nothing.
+    /// "Yes" may then have been to letting it go, or to nothing at all, in any language.
+    pub(super) fn is_no_yes_to_it(&self, start: &str) -> bool {
+        let text = self.text();
+        let b = self.book();
+        let asked = |s: &Slot| text.get(s.written..).is_none_or(|since| lines_of_call(since).iter().any(|l| !l.caller && crate::agreed::at_once::asks_them(&l.text)));
+        b.slots.iter().any(|s| s.appt.start == start && (s.cancel_asked || (s.waits_yes && b.doubted.contains_key(start) && !asked(s))))
+    }
+
+    /// The ones set on this call that the model has sent as not wanted any more, and was told
+    /// to ask them about, with what they said last. They have spoken since each was set.
+    fn no_longer_wanted(&self) -> Vec<(Appointment, String)> {
+        let text = self.text();
+        let b = self.book();
+        let last = |s: &Slot| lines_of_call(text.get(s.written..)?).into_iter().rev().find(|l| l.caller).map(|l| l.text.trim().to_string()).filter(|w| !w.is_empty());
+        b.slots.iter().filter(|s| s.appt.status == BOOKED && s.cancel_asked).filter_map(|s| Some((s.appt.clone(), last(s)?))).collect()
+    }
 }
 
 impl ApptSession {
@@ -72,6 +91,21 @@ impl ApptSession {
         Some(LateAnswer { text, booked: None })
     }
 
+    /// The caller is gone, and the model had sent that they no longer want what was set: that
+    /// is not booked, and the owner sees that they may not come. By one who holds
+    /// [`CallAppointments::turns`], after what they did want off has been taken off.
+    pub(super) async fn leave_open_unwanted(&self, cal: &CallCalendar, talk: &Talk) {
+        let alone = self.book.has_one_only();
+        for (a, words) in self.book.no_longer_wanted() {
+            // Clear that it is off, it only waits for the phone.
+            if self.book.wants_own_off(&a.tag, alone) {
+                continue;
+            }
+            self.unset(cal, &a, words, talk).await;
+            self.book.book().slots.iter_mut().filter(|s| s.appt.start == a.start).for_each(|s| s.cancel_asked = true);
+        }
+    }
+
     /// `a`, set on this call, is kept and waits for their yes, as before they gave it.
     async fn unset(&self, cal: &CallCalendar, a: &Appointment, words: String, talk: &Talk) {
         self.delete_event(cal, a).await;
@@ -94,7 +128,8 @@ impl ApptSession {
             }
             // The AI hears of it now; nothing is to remind it of a yes they did not mean.
             (s.waits_yes, s.reminded, s.told, s.uncertain) = (true, [true; 2], false, false);
-            (s.cancel_asked, s.taken_back) = (false, words);
+            // That they asked to have it off stays with it: the end of the call does not set it.
+            s.taken_back = words;
             s.appt.clone()
         };
         cal.desk.void(&a.tag);

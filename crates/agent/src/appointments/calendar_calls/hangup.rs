@@ -13,6 +13,7 @@ mod half_yes;
 mod line_back;
 mod not_decided;
 mod once_it_is_set;
+mod unwanted;
 
 /// Shop mode off, as most calls are; a caller may change what they have.
 fn usual(accept: &str) -> RuntimeSettings {

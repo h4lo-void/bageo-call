@@ -286,7 +286,7 @@ pub fn cancel_agreed(talk: &[Line], at: NaiveDateTime, theirs: &[NaiveDateTime],
     let list = sentences(&first, at, lang);
     // "Something came up that I cannot get out of": a reason, and no "no" to this.
     let reason = |s: &Sentence| {
-        let own = [WORDS_KEEP.is_in(&fold_spaced(s.text), &fold_compact(s.text)), CANCEL_WORDS.not_off.is_in(&fold_spaced(s.text), &fold_compact(s.text))];
+        let own = [keeps_it(s.text), CANCEL_WORDS.not_off.is_in(&fold_spaced(s.text), &fold_compact(s.text))];
         !own.contains(&true) && !s.asks && !wants_cancel(s.text) && !clauses_of(s.text).next().is_some_and(bare_no) && !s.clauses.first().is_some_and(Clause::is_but) && s.text.split_whitespace().count() > 4 && !about::still_to_see(s.text) && !puts_off(s.text)
     };
     let said: String = list.iter().enumerate().filter(|(n, s)| *n == 0 || !reason(s)).map(|(_, s)| s.text).collect();

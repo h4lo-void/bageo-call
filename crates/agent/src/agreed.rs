@@ -1522,7 +1522,7 @@ fn of_something_else(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
 
 /// `turn` without what it asks about other appointments ([`OF_OTHERS`]).
 fn on_it(turn: &str) -> String {
-    let of_others = |s: &&str| is_question(s) && has(&ASKED.of_others, s) && !wants_cancel(s) && !has(&WORDS_KEEP, s);
+    let of_others = |s: &&str| is_question(s) && has(&ASKED.of_others, s) && !wants_cancel(s) && !keeps_it(s);
     turn.split_inclusive(['.', '!', '?', '。', '！', '？', '؟', '।', '…', '\n', ';', '；']).filter(|s| !of_others(s)).collect()
 }
 
@@ -1685,7 +1685,7 @@ pub fn named_off(talk: &[Line], theirs: &[NaiveDateTime]) -> Vec<NaiveDateTime> 
 /// [`named_off`], and which of them are to stay.
 pub fn named_off_or_kept(talk: &[Line], theirs: &[NaiveDateTime]) -> (Vec<NaiveDateTime>, Vec<NaiveDateTime>) {
     let named = |text: &str| -> Vec<NaiveDateTime> { theirs.iter().copied().filter(|t| names_day_and_hour(text, *t) && crate::booking::names_time(text, *t)).collect() };
-    let stays = |text: &str| has(&WORDS_KEEP, text) || CANCEL_WORDS.not_off.is_in(&fold_spaced(text), &fold_compact(text));
+    let stays = |text: &str| keeps_it(text) || CANCEL_WORDS.not_off.is_in(&fold_spaced(text), &fold_compact(text));
     let (mut off, mut kept) = (Vec::new(), Vec::new());
     for l in talk.iter().filter(|l| l.caller) {
         for s in l.text.split_inclusive(['.', '!', '?', '。', '！', '？', '؟', '।', '\n']) {
@@ -2033,7 +2033,7 @@ pub fn after_set(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> AfterS
             None => {}
         }
         // "Laissez tomber", "déjelo": by itself it gives it up.
-        if has(&WORDS_KEEP, &turn) && (!has(&ASKED.rethink, &turn) || wants_cancel(ai) || crate::booking::refuses_cancel(&turn)) {
+        if keeps_it(&turn) && (!has(&ASKED.rethink, &turn) || wants_cancel(ai) || crate::booking::refuses_cancel(&turn)) {
             return AfterSet::Stands;
         }
         match about::doubts(ai, &turn, at) {
@@ -2073,7 +2073,7 @@ pub fn undecided_since(call: &str, talk: &[Line], at: NaiveDateTime, lang: Optio
             }
         }
         // "Shall I cancel it?" "No, leave it."
-        if has(&WORDS_KEEP, &l.text) || (wants_cancel(ai) && crate::booking::refuses_cancel(&l.text)) {
+        if keeps_it(&l.text) || (wants_cancel(ai) && crate::booking::refuses_cancel(&l.text)) {
             return Some(None);
         }
         let asked = [Deal::Time { at, from: None }, Deal::Cancel(at)].into_iter().any(|deal| asks_for(ai, deal, &[]).is_some()) || tongues::names_hour(ai, at, lang);
@@ -2188,6 +2188,14 @@ const KEEPS_GLUED: &[&str] = &[
 ];
 static WORDS_KEEP: LazyLock<Lists> = LazyLock::new(|| Lists::of(KEEPS, KEEPS_GLUED));
 
+/// Not to be kept, or in Japanese left open: 「保留にして」 is no "keep it".
+const NOT_KEPT: &[&str] = &["不保留", "不要保留", "不用保留", "不必保留", "不需要保留", "別保留", "别保留", "先別幫我保留", "先别帮我保留", "唔使保留", "唔好保留", "保留に", "保留で", "保留と", "保留中"];
+
+fn keeps_it(text: &str) -> bool {
+    let left = NOT_KEPT.iter().fold(text.to_string(), |t, w| t.replace(w, " "));
+    has(&WORDS_KEEP, &left)
+}
+
 /// They speak of cancelling and give that up in the same breath: "…, oh, never mind".
 fn never_mind(turn: &str) -> bool {
     static SAID: LazyLock<Lists> =
@@ -2204,7 +2212,7 @@ fn never_mind(turn: &str) -> bool {
 pub fn may_want<'a>(talk: &'a [Line], theirs: &[NaiveDateTime], moves: bool) -> Option<&'a str> {
     for (i, l) in talk.iter().enumerate().rev().filter(|(_, l)| l.caller) {
         // "I'm not cancelling, I want another time" keeps nothing as it is.
-        if (has(&WORDS_KEEP, &l.text) || never_mind(&l.text)) && !(moves && crate::booking::asks_to_move(&l.text)) {
+        if (keeps_it(&l.text) || never_mind(&l.text)) && !(moves && crate::booking::asks_to_move(&l.text)) {
             return None;
         }
         let wants = if moves { crate::booking::asks_to_move(&l.text) } else { about::may_cancel(ai_before(talk, i), &l.text, theirs) };
@@ -2220,7 +2228,7 @@ pub fn may_want<'a>(talk: &'a [Line], theirs: &[NaiveDateTime], moves: bool) -> 
 /// there, in the question before it, or the only one.
 pub fn keeps(talk: &[Line], theirs: &[NaiveDateTime]) -> Option<Option<NaiveDateTime>> {
     // "Keep Friday for me" is another matter.
-    let says_so = |text: &str| never_mind(text) || (has(&WORDS_KEEP, text) && !names_beyond(text, theirs));
+    let says_so = |text: &str| never_mind(text) || (keeps_it(text) && !names_beyond(text, theirs));
     let (i, l) = talk.iter().enumerate().rev().filter(|(_, l)| l.caller).find(|(i, l)| {
         let asked = || talk[..*i].last().is_some_and(|q| !q.caller && lines_of(&q.text).iter().any(|q| is_question(q) && wants_cancel(q) && !has(&ASKED.aside, q) && !looks_up(q)));
         says_so(&l.text) || wants_cancel(&l.text) || (refuses_plainly(&l.text) && asked())
