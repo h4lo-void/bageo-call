@@ -7910,6 +7910,39 @@ mod tests {
         }
     }
 
+    /// What the first line back needs is in the prompt before anything else of an everyday
+    /// call: a cousin told of a fall and the hospital heard "I will pass it on" twice, one
+    /// who wanted a plumber "I will have a look at your tap", a friend "busy as always".
+    #[test]
+    fn the_first_line_back_has_what_it_needs() {
+        for assistant in [true, false] {
+            let zh = crate::prompts::with_everyday("", crate::locale::Lang::ZhTw, assistant, "王小明");
+            let at = |w: &str| zh.find(w).unwrap_or_else(|| panic!("{w}: {zh}"));
+            assert!(at("有人受傷生病：第一句就講出") < at("打來的多半"), "{zh}");
+            assert!(zh.contains("怎麼了、在哪") && zh.contains("趕快回電"), "{zh}");
+            assert_eq!(zh.contains("沒說是誰就問"), assistant, "{zh}");
+        }
+        for lang in SHOP_LANGS {
+            let mine = crate::prompts::with_everyday("", lang, false, "王小明");
+            for (tw, cn, en) in [("第一句就說打錯了，不接他的事", "第一句就说打错了，不接他的事", "say first it is the wrong number; take nothing on"), ("被問忙不忙也不說", "被问忙不忙也不说", "even if asked")] {
+                assert!([tw, cn, en].iter().any(|w| mine.contains(w)), "{lang:?} {en}: {mine}");
+            }
+        }
+    }
+
+    /// A customer with a complaint was wished a lovely day, and nobody had asked who they
+    /// were or how to reach them.
+    #[test]
+    fn a_complaint_gets_a_name_and_number_and_no_good_wishes() {
+        use crate::gemini_live::StallPrompt;
+        for lang in SHOP_LANGS {
+            let on = answers_as("assistant", Some("Sunny Cafe")).call_prompt(StallPrompt::Off, Some(lang), false);
+            assert!(["客訴道歉、問名字電話", "客诉道歉、问名字电话", "Complaint: sorry, get name, number"].iter().any(|w| on.contains(w)), "{lang:?}: {on}");
+            let only = crate::prompts::shop_only_notes(lang);
+            assert!(["客訴不說祝福話", "客诉不说祝福话", "a complaint without good wishes"].iter().any(|w| only.contains(w)), "{lang:?}: {only}");
+        }
+    }
+
     /// Answering as the owner, nothing says that a message is passed on or that
     /// the owner will be told; the assistant's words stay the assistant's.
     #[test]
