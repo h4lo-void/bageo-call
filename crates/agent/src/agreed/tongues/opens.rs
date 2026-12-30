@@ -26,7 +26,11 @@ yes: يا ريت
 light: لو ممكن, إذا ممكن, اذا ممكن, لو سمحت
 hold: لازم أسأل, لازم اسأل, أسأل زوج*, أسأل أهل*, أسأل مدير*
 maybe: مبدئيا, مبدئياً, بشكل مبدئي, مؤقتا
-open: بخبرك بكرة, أخبرك بكرة, هقولك بكرة, أرد لك خبر, برد لك خبر, أستنى الجدول, مستني الرد"),
+open: بخبرك بكرة, أخبرك بكرة, هقولك بكرة, أرد لك خبر, برد لك خبر, أستنى الجدول, مستني الرد
+maybe: تقريبا كذا, تقريبا كده, يعني تقريبا
+nums: الوحدة | الجوج, جوج | التلاتة, تلاتة | الربعة | الخمسة | الستة | السبعة | التمنية, تمنية | التسعود, تسعود | العشرة | الحداش, حداش | الطناش, طناش
+pm: دالعشية, د العشية, العشية, فالعشية
+am: دالصباح, د الصباح, فالصباح"),
     ("fa", "open: هنوز تصمیم نگرفتم, تصمیم نگرفتم, تصمیم نگرفته‌ام, فقط گوش میدادم, فقط گوش می‌دادم, مطمئن نیستم, هنوز معلوم نیست, هنوز قطعی نیست, قطعی نیست, بعدا تایید میکنم, بعداً تأیید می‌کنم, بعدا تایید می‌کنم, بعدا قطعی
 boss: رئیس, مدیر, مسئول
 light: می‌خواستم بپرسم, میخواستم بپرسم, یه سوال, یک سوال
@@ -35,7 +39,8 @@ wonders: می‌خواستم بدونم, میخواستم بدونم, می‌خ�
 idiom: یادتون نره, یادتان نرود, یادم نره, فراموش نکنید
 open: فعلا ثبت نکن*, فعلاً ثبت نکن*, هنوز ثبت نکن*, فعلا قطعیش نکن*
 light: اگر ممکنه, اگه ممکنه, اگه میشه, اگر میشه
-maybe: فعلا بله, فعلاً بله, موقتا, موقتاً, اصولا, تا حدودی"),
+maybe: فعلا بله, فعلاً بله, موقتا, موقتاً, اصولا, تا حدودی
+maybe: کم و بیش, تقریبا همین"),
     ("ur", "open: ابھی فیصلہ نہیں, فیصلہ نہیں کیا, ابھی طے نہیں, صرف سن رہا, صرف سن رہی, بس سن رہا, بس سن رہی, بعد میں کنفرم, بعد میں تصدیق, بعد میں بتا, بعد میں بتاؤں گا, بعد میں بتاؤں گی, پکا نہیں, ابھی پکا نہیں, یقین نہیں
 boss: مالک, باس, مینیجر
 ok: پکا سمجھ لیں, پکا سمجھیں, سمجھ لیں, پکا کر دیں, فائنل کر دیں
@@ -45,7 +50,8 @@ wonders: یہ بتائیے, یہ بتائیں, پوچھنا تھا کہ, جان�
 idiom: بھولیے گا نہیں, بھولنا نہیں, بھول نہ جاؤں
 open: ابھی بک نہ, ابھی پکا نہ, ابھی فائنل نہ
 light: اگر ہو سکے, اگر ممکن ہو
-maybe: فی الحال ہاں, اصولی طور پر, عارضی طور پر"),
+maybe: فی الحال ہاں, اصولی طور پر, عارضی طور پر
+maybe: کم و بیش, تقریباً ایسا"),
     ("ps", "open: لا مې پرېکړه نه ده کړې, پرېکړه نه ده, پریکړه نه ده, پرېکړه مې نه ده, یوازې اورم, یوازې مې اورېدل, وروسته به تایید, وروسته تایید, لا معلومه نه ده, ډاډه نه یم
 light: یوه پوښتنه لرم, یو پوښتنه لرم, پوښتنه لرم"),
     ("sd", "open: اڃا فيصلو نه, فيصلو نه ڪيو, رڳو ٻڌي رهيو, رڳو ٻڌي رهي, بعد ۾ ڪنفرم, بعد ۾ تصديق, پڪ ناهي, پڪ نه آهي"),
@@ -58,7 +64,8 @@ idiom: אל תשכח, אל תשכחי, שלא אשכח, לא לשכוח
 open: עוד לא לסגור, אל תסגור עדיין, אל תסגרי עדיין, בוא לא נסגור
 light: אם אפשר, אם זה אפשרי
 maybe: בעיקרון, באופן עקרוני, בינתיים כן, זמנית
-open: אגיד לך מחר, אעדכן מחר, אודיע לך, מחכה לתשובה, מחכה לסידור עבודה"),
+open: אגיד לך מחר, אעדכן מחר, אודיע לך, מחכה לתשובה, מחכה לסידור עבודה
+maybe: פחות או יותר, בערך ככה"),
     ("hi", "open: अभी तय नहीं, तय नहीं किया, तय नहीं, फैसला नहीं, फ़ैसला नहीं, बस सुन रहा, बस सुन रही, सिर्फ सुन रहा, सिर्फ सुन रही, बाद में कन्फर्म, बाद में कंफर्म, बाद में पक्का, बाद में बता*, पक्का नहीं, खुला रखिए, खुला रखें
 boss: बॉस, मालिक, मैनेजर
 light: पूछना था, एक सवाल, पूछना चाहता, पूछना चाहती
@@ -68,7 +75,8 @@ idiom: भूलिएगा मत, भूलना मत, भूल न ज�
 open: अभी बुक मत, अभी पक्का मत, अभी फाइनल मत, अभी कन्फर्म मत
 yes: यस, एग्ज़ैक्टली, परफेक्ट, करेक्ट, राइट
 light: अगर हो सके, अगर मुमकिन हो, अगर संभव हो
-maybe: फिलहाल हाँ, फ़िलहाल हाँ, फिलहाल के लिए, अस्थायी"),
+maybe: फिलहाल हाँ, फ़िलहाल हाँ, फिलहाल के लिए, अस्थायी
+maybe: लगभग ऐसा ही, मोटे तौर पर"),
     ("hi-latn", "open: tay nahi, tay nahin, decide nahi, decide nahin, bas sun raha, bas sun rahi, sirf sun raha, sirf sun rahi, baad mein confirm, baad me confirm, baad mein bata*, baad me bata*, pakka nahi, pakka nahin
 boss: boss, malik, manager
 light: poochna tha, puchna tha, ek sawal"),
@@ -81,7 +89,9 @@ light: सोध्नु थियो, एउटा प्रश्न
 wonders: सोध्न मन थियो, सोध्न खोजेको, एउटा कुरा सोध्नु
 idiom: नबिर्सनुस्, नबिर्सनुहोस्, नबिर्सियोस्
 light: सम्भव भए, मिल्छ भने
-maybe: अहिलेलाई, अस्थायी"),
+maybe: अहिलेलाई, अस्थायी
+yes: भने जस्तै
+come: भेटौं, भेटौँ, आउँछु"),
     ("bn", "open: এখনো ঠিক করিনি, এখনও ঠিক করিনি, ঠিক করিনি, সিদ্ধান্ত নিইনি, সিদ্ধান্ত নেইনি, শুধু শুনছিলাম, পরে কনফার্ম, পরে নিশ্চিত, ফোন করে কনফার্ম, পরে জানাব, পরে জানাবো, পাকা কথা, এখনো নিশ্চিত না, নিশ্চিত নই, শিওর না
 boss: মালিক, বস, ম্যানেজার
 light: একটা প্রশ্ন, জানতে চাইছিলাম, জিজ্ঞেস করতে চাই
@@ -91,7 +101,8 @@ idiom: ভুলবেন না, ভুলে যাবেন না, ভুল
 open: এখনই বুক করবেন না, এখন কনফার্ম করবেন না, এখনই কনফার্ম করবেন না
 yes: ইয়েস, এক্সাক্টলি, পারফেক্ট, কারেক্ট, রাইট
 light: যদি সম্ভব হয়, সম্ভব হলে
-maybe: আপাতত, মোটামুটি হ্যাঁ, অস্থায়ীভাবে"),
+maybe: আপাতত, মোটামুটি হ্যাঁ, অস্থায়ীভাবে
+maybe: মোটামুটি"),
     ("pa", "open: ਫ਼ੈਸਲਾ ਨਹੀਂ, ਫੈਸਲਾ ਨਹੀਂ, ਬੱਸ ਸੁਣ ਰਿਹਾ, ਬੱਸ ਸੁਣ ਰਹੀ, ਬਾਅਦ ਵਿੱਚ ਕਨਫਰਮ, ਬਾਅਦ ਵਿੱਚ ਪੱਕਾ, ਬਾਅਦ ਵਿੱਚ ਦੱਸ*, ਪੱਕਾ ਨਹੀਂ
 hold: ਪੁੱਛਣਾ ਹੈ, ਪੁੱਛਾਂਗਾ, ਪੁੱਛਾਂਗੀ, ਪੁੱਛ ਕੇ"),
     ("gu", "open: હજી નક્કી નથી, નક્કી નથી, નક્કી નથી કર્યું, ફક્ત સાંભળ*, ખાલી સાંભળ*, પછી કન્ફર્મ, પછી નક્કી, પછી જણાવ*"),
@@ -113,7 +124,8 @@ open: пока не записывайте, пока не бронируйте, 
 light: если можно, если возможно, если не сложно, если не трудно
 wonders: хотелось бы узнать, хотел бы узнать, хотела бы узнать, хотелось бы знать
 maybe: в принципе, предварительно, ориентировочно, условно, пока так
-open: завтра скажу, вам завтра скажу, потом скажу, позже скажу, дам знать, дам ответ, жду график, жду ответа, завтра отвечу, завтра сообщу"),
+open: завтра скажу, вам завтра скажу, потом скажу, позже скажу, дам знать, дам ответ, жду график, жду ответа, завтра отвечу, завтра сообщу
+maybe: более менее, более-менее, примерно так"),
     ("uk", "open: ще не вирішив, ще не вирішила, не вирішив, не вирішила, не визначився, не визначилась, не визначилася, просто слухав, просто слухала, просто слухаю, залиште відкритим, поки не точно, не точно, не впевнений, не впевнена, підтверджу пізніше, підтверджу потім, пізніше підтверджу, потім підтверджу
 boss: шеф*, керівник*, начальник*, власник*
 light: хотів запитати, хотіла запитати, хотів спитати, хотіла спитати, хочу запитати, хотів уточнити, хотіла уточнити, питання
@@ -125,7 +137,8 @@ open: поки не записуйте, поки не бронюйте, дава
 light: якщо можна, якщо можливо, якщо не важко
 wonders: хотів би дізнатися, хотіла б дізнатися, хотілося б дізнатися
 maybe: в принципі, попередньо, орієнтовно, поки так
-open: завтра скажу, потім скажу, пізніше скажу, дам знати, чекаю на графік, чекаю відповіді, завтра повідомлю"),
+open: завтра скажу, потім скажу, пізніше скажу, дам знати, чекаю на графік, чекаю відповіді, завтра повідомлю
+maybe: більш менш, більш-менш, приблизно так"),
     ("be", "open: яшчэ не вырашыў, яшчэ не вырашыла, не вырашыў, не вырашыла, проста слухаў, проста слухала, пакуль не дакладна, не ўпэўнены, не ўпэўнена, пацверджу пазней, пазней пацверджу, потым пацверджу
 boss: шэф*, начальнік*, гаспадар*
 light: хацеў спытаць, хацела спытаць, пытанне
@@ -134,7 +147,8 @@ wonders: хацеў запытаць, хацела запытаць, хачу с
 idiom: не забудзьце, каб не забыцца, не забудзь
 light: калі можна
 maybe: у прынцыпе, папярэдне, пакуль так
-open: заўтра скажу, потым скажу, дам ведаць, чакаю адказу"),
+open: заўтра скажу, потым скажу, дам ведаць, чакаю адказу
+maybe: больш менш, больш-менш"),
     ("bg", "open: още не съм решил, още не съм решила, не съм решил, не съм решила, просто слушах, само слушах, само слушам, оставете го отворено, не е сигурно, не съм сигурен, не съм сигурна, ще потвърдя по-късно, ще потвърдя после, по-късно ще потвърдя, после ще потвърдя
 boss: шеф*, собственик*, началник*, ще ти звънна, ще ви звънна, ще ти се обадя, ще ви се обадя, чакам да ми звъннеш, чакам да ми звъннете, ще го погледна
 light: исках да попитам, да ви попитам, да ви питам, да те питам, един въпрос
@@ -146,7 +160,8 @@ open: не записвайте още, още не записвайте, нек
 light: ако може, ако е възможно
 wonders: бих искал да знам, бих искала да знам
 maybe: по принцип, засега, предварително, временно
-open: утре ще ви кажа, ще ви кажа утре, после ще ви кажа, чакам отговор, чакам графика"),
+open: утре ще ви кажа, ще ви кажа утре, после ще ви кажа, чакам отговор, чакам графика
+maybe: горе долу, горе-долу, повече или по малко"),
     ("mk", "open: уште не сум решил, уште не сум решила, не сум решил, не сум решила, само слушав, само слушам, оставете го отворено, не е сигурно, не сум сигурен, не сум сигурна, ќе потврдам подоцна, подоцна ќе потврдам, после ќе потврдам
 boss: газда*, шеф*, сопственик*
 light: да ве прашам, само да ве прашам, едно прашање
@@ -155,7 +170,8 @@ wonders: сакав да прашам, сакам да прашам, сакав 
 idiom: не заборавајте, да не заборавам
 light: ако може
 maybe: во принцип, засега, привремено
-open: утре ќе ви кажам, ќе ви кажам утре, чекам одговор"),
+open: утре ќе ви кажам, ќе ви кажам утре, чекам одговор
+maybe: повеќе или помалку, отприлика"),
     ("sr", "open: још нисам одлучио, још нисам одлучила, нисам одлучио, нисам одлучила, само сам слушао, само сам слушала, само слушам, оставите отворено, није сигурно, нисам сигуран, нисам сигурна, потврдићу касније, касније ћу потврдити, потврдићу после
 boss: шеф*, газда*, власник*
 light: да вас питам, једно питање
@@ -166,7 +182,9 @@ idiom: не заборавите, да не заборавим
 open: немојте још, немојмо још
 light: ако може
 maybe: у принципу, за сада, оквирно, привремено
-open: сутра ћу вам рећи, јавићу сутра, чекам одговор, чекам распоред"),
+open: сутра ћу вам рећи, јавићу сутра, чекам одговор, чекам распоред
+idiom: нема везе, ма нема везе
+maybe: мање више, мање-више, отприлике"),
     ("mn", "open: хараахан шийдээгүй, шийдээгүй байна, шийдээгүй, зүгээр сонсож, дараа баталгаажуул*, дараа нь баталгаажуул*, дараа хэлье, дараа хэлнэ, тодорхойгүй
 boss: дарга*, эзэн*
 light: нэг асуулт, асуух юм байна
@@ -191,7 +209,8 @@ light: αν γίνεται, αν είναι δυνατόν, αν μπορείτ�
 hold: πρέπει να ρωτήσω, θα ρωτήσω, να ρωτήσω τη, να ρωτήσω τον, να ρωτήσω στη
 wonders: θα ήθελα να ξέρω, ήθελα να ξέρω
 maybe: καταρχήν, κατ αρχήν, προσωρινά, για την ώρα ναι, θεωρητικά
-open: θα σας πω αύριο, θα σας ενημερώσω, θα σε ενημερώσω, περιμένω απάντηση, περιμένω το πρόγραμμα"),
+open: θα σας πω αύριο, θα σας ενημερώσω, θα σε ενημερώσω, περιμένω απάντηση, περιμένω το πρόγραμμα
+maybe: πάνω κάτω, περίπου έτσι, λίγο πολύ"),
     ("ka", "open: ჯერ არ გადამიწყვეტია, არ გადამიწყვეტია, ვერ გადავწყვიტე, უბრალოდ ვუსმენდი, მხოლოდ ვუსმენდი, მოგვიანებით დავადასტურებ, მერე დავადასტურებ, შემდეგ დავადასტურებ, არ ვარ დარწმუნებული, ზუსტად არ ვიცი, გადავიფიქრე
 boss: უფროს*, მფლობელ*
 ok: იყოს, იყოს მაშინ, ჩამწერეთ, ზუსტად
@@ -201,7 +220,8 @@ maybe: ალბათ
 wonders: მინდა გკითხოთ, მინდოდა მეკითხა, ერთი კითხვა მაქვს
 idiom: არ დაგავიწყდეთ, არ დამავიწყდეს
 light: თუ შეიძლება, თუ შესაძლებელია
-maybe: პრინციპში, ჯერჯერობით, წინასწარ"),
+maybe: პრინციპში, ჯერჯერობით, წინასწარ
+maybe: მეტ ნაკლებად, მეტ-ნაკლებად"),
     ("hy", "open: դեռ չեմ որոշել, չեմ որոշել, միայն լսում էի, ուղղակի լսում էի, հետո կհաստատեմ, ավելի ուշ կհաստատեմ, վստահ չեմ, դեռ հստակ չէ, հստակ չէ
 boss: շեֆ*, տնօրեն*, ղեկավար*
 light: ուզում էի հարցնել, մի հարց
@@ -211,7 +231,8 @@ wonders: ուզում եմ հարցնել, մի բան հարցնեմ, հարց 
 idiom: չմոռանաք, չմոռանամ
 light: եթե հնարավոր է, եթե կարելի է
 hold: հարցնեմ, կհարցնեմ, պետք է հարցնեմ
-maybe: սկզբունքորեն, առայժմ, նախնական"),
+maybe: սկզբունքորեն, առայժմ, նախնական
+maybe: քիչ թե շատ, մոտավորապես"),
     ("am", "open: ገና አልወሰንኩም, አልወሰንኩም, እየሰማሁ ብቻ, ብቻ እየሰማሁ, በኋላ አረጋግጣለሁ, በኋላ እነግርዎታለሁ, እርግጠኛ አይደለሁም
 boss: አለቃ*
 light: አንድ ጥያቄ"),
@@ -223,7 +244,8 @@ idiom: อย่าลืม, จะได้ไม่ลืม, กันลื
 open: อย่าเพิ่งจอง, ยังไม่ต้องจอง, ยังไม่จอง, อย่าเพิ่งคอนเฟิร์ม
 light: ถ้าเป็นไปได้, ถ้าได้, ถ้าสะดวก
 maybe: เบื้องต้น, ชั่วคราว, คร่าวๆ, ตอนนี้เอาตามนี้ไปก่อน
-open: เดี๋ยวบอกอีกที, พรุ่งนี้จะบอก, รอตารางงาน, รอคำตอบ"),
+open: เดี๋ยวบอกอีกที, พรุ่งนี้จะบอก, รอตารางงาน, รอคำตอบ
+maybe: ประมาณนั้น, ราวๆ นั้น"),
     ("lo", "open: ຍັງບໍ່ໄດ້ຕັດສິນໃຈ, ຍັງບໍ່ຕັດສິນໃຈ, ຍັງບໍ່ແນ່ໃຈ, ຍັງບໍ່ແນ່, ພຽງແຕ່ຟັງ, ຢືນຢັນອີກທີ, ຈະຢືນຢັນພາຍຫຼັງ, ຢືນຢັນພາຍຫຼັງ, ຄ່ອຍຢືນຢັນ
 boss: ເຈົ້ານາຍ, ຫົວໜ້າ
 ok: ຢືນຢັນຕາມນັ້ນເລີຍ, ຢືນຢັນຕາມນັ້ນ
@@ -251,7 +273,8 @@ maybe: ထင်တယ်
 wonders: မေးချင်တာ, တစ်ခုမေးချင်, မေးစရာ
 idiom: မမေ့ပါနဲ့, မမေ့နဲ့
 light: ဖြစ်နိုင်ရင်, ရနိုင်ရင်
-maybe: လောလောဆယ်, ယာယီ"),
+maybe: လောလောဆယ်, ယာယီ
+light: ဒါဆိုရင်, ဒါဆို, ဒါဆိုလျှင်"),
     ("vi", "open: chưa quyết định, chưa quyết, vẫn chưa quyết, chỉ nghe thôi, chỉ đang nghe, để ngỏ, cứ để mở, chưa chắc, chưa chắc chắn, xác nhận sau, xác nhận lại sau, báo lại sau, gọi lại xác nhận
 boss: sếp, chủ tiệm, quản lý
 light: cho em hỏi, cho tôi hỏi, cho anh hỏi, cho chị hỏi, em muốn hỏi, tôi muốn hỏi
@@ -260,7 +283,8 @@ idiom: đừng quên, khỏi quên, để không quên
 open: khoan chốt, đừng chốt, chưa chốt, khoan đặt, đừng đặt vội
 light: nếu được, nếu có thể
 maybe: tạm thời, tạm vậy, về nguyên tắc, trên lý thuyết
-open: mai em báo, mai tôi báo, để em bàn, để tôi bàn, đang chờ lịch, chờ chồng, chờ vợ"),
+open: mai em báo, mai tôi báo, để em bàn, để tôi bàn, đang chờ lịch, chờ chồng, chờ vợ
+maybe: đại khái, tương đối"),
     ("id", "open: belum memutuskan, belum saya putuskan, belum diputuskan, cuma mendengarkan, hanya mendengarkan, cuma dengar, biarkan terbuka, belum pasti, belum yakin, nanti saya konfirmasi, saya konfirmasi nanti, saya konfirmasi lagi nanti, saya kabari lagi, nanti saya kabari
 boss: bos, atasan, pemilik
 come: nanti saya datang
@@ -271,7 +295,9 @@ idiom: jangan lupa, biar nggak lupa, biar tidak lupa, supaya tidak lupa
 open: jangan dulu, jangan dibooking dulu, jangan dipesan dulu, belum fix
 light: kalau bisa, kalau boleh, jika memungkinkan
 maybe: sementara begitu, sementara ini, untuk sementara, pada prinsipnya
-open: besok saya kabari, nanti saya kabari, saya kabari lagi, menunggu jadwal, tunggu jadwal"),
+open: besok saya kabari, nanti saya kabari, saya kabari lagi, menunggu jadwal, tunggu jadwal
+boss: tunggu kabar, tunggu kabarnya, tunggu kepastian, menunggu kabar, tunggu konfirmasi
+maybe: kurang lebih, kira kira begitu"),
     ("ms", "open: belum buat keputusan, belum putuskan, belum pasti, belum confirm, cuma dengar, hanya dengar, nanti saya confirm, nanti saya sahkan, saya confirm nanti, nanti saya beritahu
 boss: bos, majikan, pemilik
 come: nanti saya datang
@@ -283,7 +309,9 @@ open: jangan tempah dulu, jangan sahkan dulu
 maybe: saya rasa
 light: kalau boleh, jika boleh
 maybe: buat sementara, pada dasarnya, setakat ini
-open: esok saya beritahu, nanti saya beritahu, tunggu jadual"),
+open: esok saya beritahu, nanti saya beritahu, tunggu jadual
+boss: tunggu khabar, tunggu pengesahan
+maybe: lebih kurang"),
     ("jv", "open: durung mutusake, durung mutuske, durung mesthi, mung ngrungokake, mung ngrungokne, mengko tak konfirmasi, mengko tak kabari
 maybe: kadose, kayane"),
     ("fil", "open: hindi pa ako nakapagpasya, wala pa akong desisyon, hindi pa sigurado, di pa sigurado, hindi pa ako sigurado, nakikinig lang, iwan mong bukas, kumpirmahin ko mamaya, i confirm ko mamaya, ikokonpirma ko mamaya, sasabihan kita, sasabihan ko kayo, balikan kita, balikan ko kayo
@@ -296,7 +324,9 @@ open: hindi na muna, huwag na muna, huwag muna, wag muna, wag na muna, hindi mun
 maybe: sa tingin ko, sa palagay ko, siguro naman
 light: kung pwede, kung pwede po, kung maaari, kung okay lang
 maybe: sa ngayon, pansamantala, tentative
-open: sasabihan ko kayo, sasabihin ko bukas, balikan ko kayo, hinihintay ko pa"),
+open: sasabihan ko kayo, sasabihin ko bukas, balikan ko kayo, hinihintay ko pa
+maybe: parang ganun na nga, halos ganun, sigurong
+light: mas mabuti, isara, isarado, natin"),
     ("ceb", "open: wala pa ko nakadesisyon, wala pa koy desisyon, dili pa sigurado, dili pa ko sigurado, naminaw lang, i confirm ra nako unya, mokumpirma ko unya, pahibaw on tika
 maybe: murag"),
     ("it", "open: non ho ancora deciso, non ho deciso, devo ancora decidere, stavo solo ascoltando, ascoltavo solo, ascoltavo e basta, lasciamo aperto, lasciate aperto, lasci aperto, senza impegno, non è sicuro, non sono sicuro, non sono sicura, confermo dopo, confermo più tardi, confermo più avanti, poi confermo, poi le confermo, le confermo dopo, le confermerò, richiamo per confermare
@@ -308,7 +338,8 @@ idiom: non dimentichi, non dimenticare, non dimenticatevi, per non dimenticare, 
 open: non lo fissi ancora, non fissiamo ancora, non blocchi ancora, per ora non fissiamo, non chiudiamo ancora
 light: se possibile, se può, se è possibile, se non le dispiace
 maybe: in linea di massima, in linea di principio, in teoria, per ora sì, provvisoriamente, di massima
-open: le faccio sapere, ti faccio sapere, vi faccio sapere, le dico domani, aspetto la risposta, aspetto i turni"),
+open: le faccio sapere, ti faccio sapere, vi faccio sapere, le dico domani, aspetto la risposta, aspetto i turni
+maybe: più o meno, all incirca"),
     ("ca", "open: encara no ho he decidit, no ho he decidit, no he decidit, només escoltava, només estava escoltant, deixem-ho obert, deixi-ho obert, deixa-ho obert, sense compromís, no és segur, no estic segur, no estic segura, ho confirmo més tard, ja ho confirmaré, ja li confirmaré, ja t'ho confirmaré, trucaré per confirmar
 boss: el cap, la cap, l'encarregat
 yes: entesos
@@ -319,13 +350,16 @@ wonders: volia preguntar, volia saber, voldria saber, una pregunta
 idiom: no se m'oblidi, no me n'oblidi, no t'oblidis
 light: si és possible, si pot ser
 maybe: en principi, de moment sí, provisionalment
-open: li diré alguna cosa, ja li dic, demà li dic"),
+open: li diré alguna cosa, ja li dic, demà li dic
+yes: exacta, exacte, exactament, aquesta mateixa, aquest mateix, confirmat, confirmada
+maybe: més o menys"),
     ("gl", "open: aínda non decidín, non decidín, só escoitaba, só estaba escoitando, déixao aberto, sen compromiso, non é seguro, non estou seguro, non estou segura, confirmo despois, confirmo máis tarde, xa confirmarei
 boss: o xefe, a xefa
 light: quería preguntar, unha pregunta
 maybe: supoño, probablemente, creo que si
 maybe: en principio, de momento si, provisionalmente
-open: xa lle digo, mañá dígolle"),
+open: xa lle digo, mañá dígolle
+maybe: máis ou menos"),
     ("ro", "open: nu m-am hotărât, nu m-am decis, încă nu m-am decis, doar ascultam, lăsați deschis, lasă deschis, fără obligații, nu e sigur, nu sunt sigur, nu sunt sigură, confirm mai târziu, vă confirm mai târziu, o să confirm mai târziu, confirm ulterior, revin cu confirmarea, sun să confirm
 boss: șeful, șefa, patronul, patroana
 light: voiam să întreb, vreau să întreb, o întrebare
@@ -337,7 +371,8 @@ light: dacă se poate, dacă e posibil
 hold: trebuie să întreb, o să întreb, am să întreb
 wonders: aș vrea să știu, voiam să știu
 maybe: în principiu, deocamdată, provizoriu, momentan da
-open: vă spun mâine, vă anunț mâine, vă anunț, aștept răspuns, aștept programul"),
+open: vă spun mâine, vă anunț mâine, vă anunț, aștept răspuns, aștept programul
+maybe: mai mult sau mai puțin, cam așa"),
     ("nl", "open: nog niet besloten, nog niet beslist, nog geen beslissing, nog niet uit, luisterde alleen, luisterde gewoon, laat het open, open laten, openlaten, vrijblijvend, nog niet zeker, niet zeker, bevestig het later, bevestig later, later bevestigen, laat het nog weten, laat nog weten
 boss: de baas, uw baas, je baas, de eigenaar
 light: wilde vragen, wou vragen, wil ik vragen, mag ik vragen, een vraag
@@ -351,7 +386,8 @@ wonders: vroeg me af, vraag me af
 wonders: wil graag weten, zou graag willen weten
 boss: moet u dat nog bevestigen, moet je dat nog bevestigen
 maybe: in principe, voorlopig, onder voorbehoud, voor nu wel
-open: ik laat het weten, laat ik weten, zeg ik morgen, ik wacht nog op, ik wacht op mijn rooster"),
+open: ik laat het weten, laat ik weten, zeg ik morgen, ik wacht nog op, ik wacht op mijn rooster
+maybe: min of meer, ongeveer zo"),
     ("af", "open: nog nie besluit, nie besluit nie, het net geluister, luister net, los dit oop, nog nie seker, nie seker nie, bevestig later, later bevestig, laat weet later
 boss: die baas, die eienaar
 light: wou vra, wil vra, n vraag
@@ -361,7 +397,8 @@ idiom: moenie vergeet nie, moenie vergeet
 light: as dit kan
 wonders: wonder net
 maybe: in beginsel, voorlopig
-open: ek laat weet, ek laat jou weet, ek wag nog"),
+open: ek laat weet, ek laat jou weet, ek wag nog
+maybe: min of meer"),
     ("sv", "open: inte bestämt mig, inte bestämt, lyssnade bara, bara lyssnade, lämna det öppet, inte säkert, inte säker, bekräftar senare, bekräftar sen, återkommer med besked
 boss: chefen, din chef, ägaren
 light: ville fråga, undrar, en fråga
@@ -376,7 +413,8 @@ wonders: undrar om, undrade om
 wonders: vill veta, skulle vilja veta
 boss: måste du först bekräfta, behöver du bekräfta
 maybe: i princip, preliminärt, tills vidare
-open: jag återkommer, återkommer imorgon, säger till imorgon, väntar på schemat, väntar på svar"),
+open: jag återkommer, återkommer imorgon, säger till imorgon, väntar på schemat, väntar på svar
+maybe: mer eller mindre, ungefär så"),
     ("nb", "open: ikke bestemt meg, ikke bestemt, bare hørte på, bare hører på, hold det åpent, la det stå åpent, ikke sikkert, ikke sikker, bekrefter senere, bekrefter det senere, gir beskjed senere, kommer tilbake med svar
 boss: sjefen, eieren
 light: ville spørre, lurer på, et spørsmål
@@ -390,7 +428,8 @@ light: hvis det går, om mulig, hvis mulig
 wonders: lurer på, lurte på om
 wonders: vil gjerne vite, ville vite
 maybe: i utgangspunktet, foreløpig, i prinsippet
-open: gir beskjed, jeg gir beskjed, sier fra i morgen, venter på vaktlisten, venter på svar"),
+open: gir beskjed, jeg gir beskjed, sier fra i morgen, venter på vaktlisten, venter på svar
+maybe: mer eller mindre, sånn omtrent"),
     ("da", "open: ikke besluttet, ikke besluttet mig, ikke bestemt mig, lyttede bare, lytter bare, lad det stå åbent, holde det åbent, ikke sikkert, ikke sikker, bekræfter senere, bekræfter det senere, giver besked senere, vender tilbage
 boss: chefen, ejeren
 light: ville spørge, et spørgsmål
@@ -403,7 +442,8 @@ light: hvis det er muligt, hvis muligt
 wonders: ville høre om
 wonders: vil gerne vide, ville gerne vide
 maybe: i princippet, foreløbig, som udgangspunkt
-open: giver besked, jeg giver besked, siger til i morgen, venter på vagtplanen, venter på svar"),
+open: giver besked, jeg giver besked, siger til i morgen, venter på vagtplanen, venter på svar
+maybe: mere eller mindre, sådan cirka"),
     ("is", "open: ekki búinn að ákveða, ekki búin að ákveða, ekki ákveðið, var bara að hlusta, bara að hlusta, hafa það opið, ekki viss, ekki víst, staðfesti seinna, staðfesti það seinna, læt vita seinna
 boss: yfirmaður*, eigandi*
 light: vildi spyrja, ein spurning
@@ -413,7 +453,8 @@ idiom: ekki gleyma, svo ég gleymi ekki
 maybe: ætli það
 light: ef hægt er, ef það er hægt
 maybe: í grundvallaratriðum, til bráðabirgða, í bili
-open: læt þig vita, læt vita, bíð eftir svari"),
+open: læt þig vita, læt vita, bíð eftir svari
+maybe: meira og minna, meira eða minna"),
     ("fi", "open: en ole päättänyt, en ole vielä päättänyt, kuuntelin vain, vain kuuntelin, jätetään auki, jätä auki, ei ole varmaa, en ole varma, vahvistan myöhemmin, vahvistan sen myöhemmin, ilmoitan myöhemmin, palaan asiaan
 boss: pomo*, omistaja*
 light: halusin kysyä, haluaisin kysyä, yksi kysymys
@@ -426,7 +467,8 @@ light: jos mahdollista, jos sopii
 wonders: haluaisin tietää, halusin tietää
 boss: pitääkö sinun vielä varmistaa, pitääkö teidän vielä varmistaa, pitääkö se vielä varmistaa
 maybe: periaatteessa, alustavasti, toistaiseksi
-open: ilmoitan huomenna, kerron huomenna, odotan vastausta, odotan työvuoroja"),
+open: ilmoitan huomenna, kerron huomenna, odotan vastausta, odotan työvuoroja
+maybe: suunnilleen, enemmän tai vähemmän"),
     ("et", "open: pole veel otsustanud, ei ole otsustanud, pole otsustanud, lihtsalt kuulasin, kuulasin ainult, jätame lahtiseks, jätke lahtiseks, pole kindel, ei ole kindel, kinnitan hiljem, kinnitan selle hiljem, annan hiljem teada
 boss: ülemus*, šeff, omanik*
 light: tahtsin küsida, üks küsimus
@@ -438,7 +480,8 @@ light: kui võimalik, kui saab
 wonders: tahaksin teada, sooviksin teada
 boss: kas pead veel kinnitama, kas peate veel kinnitama
 maybe: põhimõtteliselt, esialgu, eeldatavasti
-open: annan teada, annan homme teada, ootan vastust, ootan graafikut"),
+open: annan teada, annan homme teada, ootan vastust, ootan graafikut
+maybe: enam vähem, enam-vähem"),
     ("hu", "open: még nem döntöttem, nem döntöttem el, nem döntöttem, csak hallgattam, csak hallgatom, hagyjuk nyitva, hagyja nyitva, nem biztos, nem vagyok biztos, később megerősítem, majd megerősítem, később visszajelzek, majd visszajelzek, később szólok
 boss: főnök*, tulajdonos*
 light: azt szeretném kérdezni, szeretném megkérdezni, meg akartam kérdezni, egy kérdés
@@ -450,7 +493,8 @@ open: még ne foglal*, egyelőre ne foglal*, még ne véglegesítsük
 light: ha lehet, ha lehetséges, ha kérhetem
 wonders: szeretném tudni, azt szeretném tudni
 maybe: elvileg, egyelőre, előzetesen, alapvetően igen
-open: holnap szólok, majd szólok, holnap megmondom, várom a beosztást, még várok"),
+open: holnap szólok, majd szólok, holnap megmondom, várom a beosztást, még várok
+maybe: többé kevésbé, nagyjából"),
     ("pl", "open: jeszcze nie zdecydowałem, jeszcze nie zdecydowałam, nie zdecydowałem, nie zdecydowałam, tylko słuchałem, tylko słuchałam, tylko słucham, zostawmy otwarte, proszę zostawić otwarte, bez zobowiązań, to nie jest pewne, nie jestem pewien, nie jestem pewna, jeszcze niepewne, potwierdzę później, później potwierdzę, potem potwierdzę, dam znać później, oddzwonię i potwierdzę
 boss: szef*, właściciel*
 ok: idealnie
@@ -464,7 +508,8 @@ light: jeśli można, jeżeli można, jeśli to możliwe
 wonders: chciałbym wiedzieć, chciałabym wiedzieć
 boss: musi pan jeszcze potwierdzić, musi pani jeszcze potwierdzić
 maybe: wstępnie, w zasadzie, na razie tak, orientacyjnie, prowizorycznie
-open: dam znać, powiem jutro, jutro powiem, odezwę się jutro, czekam na grafik, czekam na odpowiedź"),
+open: dam znać, powiem jutro, jutro powiem, odezwę się jutro, czekam na grafik, czekam na odpowiedź
+maybe: mniej więcej"),
     ("cs", "open: nerozhodl jsem se, nerozhodla jsem se, jsem se nerozhodl, jsem se nerozhodla, jen jsem poslouchal, jen jsem poslouchala, jen poslouchám, nechte to otevřené, nechme to otevřené, nezávazně, není to jisté, nejsem si jistý, nejsem si jistá, potvrdím později, později potvrdím, potvrdím to později, dám vědět později
 boss: šéf*, majitel*
 light: se chci zeptat, chtěl jsem se zeptat, chtěla jsem se zeptat, chci se zeptat, mám otázku
@@ -479,7 +524,8 @@ light: jestli můžete, jestli to jde, pokud možno, pokud je to možné
 wonders: chtěl bych vědět, chtěla bych vědět, rád bych věděl, ráda bych věděla
 boss: musíte to ještě potvrdit, musí to ještě potvrdit
 maybe: v zásadě, předběžně, zatím ano, zatím jo, prozatím
-open: dám vědět, dám vám vědět, zítra vám řeknu, čekám na rozpis, čekám na odpověď"),
+open: dám vědět, dám vám vědět, zítra vám řeknu, čekám na rozpis, čekám na odpověď
+maybe: víceméně, víc méně, více méně, přibližně tak"),
     ("sk", "open: som sa nerozhodol, som sa nerozhodla, nerozhodol som sa, nerozhodla som sa, len som počúval, len som počúvala, len počúvam, nechajte to otvorené, nechajme to otvorené, nezáväzne, nie je to isté, nie som si istý, nie som si istá, potvrdím neskôr, neskôr potvrdím, potvrdím to neskôr, dám vedieť neskôr
 boss: šéf*, majiteľ*
 light: sa chcem opýtať, chcel som sa opýtať, chcela som sa opýtať, chcem sa opýtať, mám otázku
@@ -492,7 +538,8 @@ cancel: rušíme, ruším, zrušíme
 light: ak môžete, ak sa dá, ak je to možné
 wonders: chcel by som vedieť, chcela by som vedieť, rád by som vedel
 maybe: v zásade, predbežne, zatiaľ áno, nateraz
-open: dám vedieť, dám vám vedieť, zajtra vám poviem, čakám na rozpis, čakám na odpoveď"),
+open: dám vedieť, dám vám vedieť, zajtra vám poviem, čakám na rozpis, čakám na odpoveď
+maybe: viac menej, viacmenej, približne tak"),
     ("sl", "open: še nisem odločen, še nisem odločena, nisem se odločil, nisem se odločila, se še nisem odločil, se še nisem odločila, samo poslušal sem, samo poslušala sem, samo poslušam, pustite odprto, ni še sigurno, nisem prepričan, nisem prepričana, potrdim kasneje, potrdil bom kasneje, potrdila bom kasneje, kasneje potrdim
 boss: šef*, lastnik*
 light: da vas vprašam, sem hotel vprašati, sem hotela vprašati, me zanima, eno vprašanje
@@ -503,7 +550,9 @@ idiom: ne pozabite, da ne pozabim
 light: če je mogoče, če se da
 wonders: rad bi vedel, rada bi vedela
 maybe: načeloma, zaenkrat, okvirno, začasno
-open: jutri povem, vam sporočim jutri, čakam na urnik, čakam odgovor"),
+open: jutri povem, vam sporočim jutri, čakam na urnik, čakam odgovor
+idiom: nič hudega, ni panike
+maybe: bolj ali manj, približno tako"),
     ("hr", "open: još nisam odlučio, još nisam odlučila, nisam odlučio, nisam odlučila, samo sam slušao, samo sam slušala, samo slušam, ostavite otvoreno, nije sigurno, nisam siguran, nisam sigurna, potvrdit ću kasnije, kasnije ću potvrditi, potvrdiću kasnije, javit ću naknadno
 boss: šef*, gazda*, vlasnik*
 light: da vas pitam, htio bih pitati, htjela bih pitati, volio znati, voljela znati, jedno pitanje
@@ -516,7 +565,9 @@ light: ako može, ako je moguće
 ok: može, važi, može važi
 wonders: volio bih znati, voljela bih znati, bih volio znati, bih voljela znati
 maybe: u principu, u načelu, za sada, zasad, okvirno, privremeno
-open: sutra ću vam reći, javim sutra, javit ću sutra, čekam odgovor, čekam raspored"),
+open: sutra ću vam reći, javim sutra, javit ću sutra, čekam odgovor, čekam raspored
+idiom: nema veze, ma nema veze
+maybe: manje više, manje-više, otprilike tako"),
     ("sq", "open: nuk kam vendosur, ende nuk kam vendosur, s'kam vendosur, vetëm po dëgjoja, thjesht po dëgjoja, lëreni të hapur, nuk është e sigurt, nuk jam i sigurt, nuk jam e sigurt, e konfirmoj më vonë, do ta konfirmoj më vonë, konfirmoj më vonë
 boss: shefi, shefin, pronari, pronarin
 light: doja të pyesja, një pyetje
@@ -525,7 +576,8 @@ wonders: ta pyes diçka, ju pyes diçka, të pyes diçka, doja të pyes, desha t
 idiom: mos harro, mos harroni, të mos harroj
 light: nëse mundeni, nëse është e mundur, po të mundeni
 maybe: në parim, përkohësisht, për momentin po
-open: ju njoftoj, ju them nesër, pres përgjigje"),
+open: ju njoftoj, ju them nesër, pres përgjigje
+maybe: pak a shumë"),
     ("lt", "open: dar neapsisprendžiau, neapsisprendžiau, dar nenusprendžiau, nenusprendžiau, tik klausiausi, tik klausau, palikime atvirą, palikite atvirą, dar neaišku, nesu tikras, nesu tikra, patvirtinsiu vėliau, vėliau patvirtinsiu, pranešiu vėliau
 boss: vadov*, šef*, savinink*
 light: norėjau paklausti, vienas klausimas
@@ -535,7 +587,8 @@ idiom: nepamirškite, nepamiršk, kad nepamirščiau
 light: jei galima, jei įmanoma
 wonders: norėčiau sužinoti, norėjau sužinoti
 maybe: iš principo, preliminariai, kol kas taip
-open: pranešiu, pasakysiu rytoj, laukiu atsakymo, laukiu grafiko"),
+open: pranešiu, pasakysiu rytoj, laukiu atsakymo, laukiu grafiko
+maybe: daugmaž, maždaug taip"),
     ("lv", "open: vēl neesmu izlēmis, vēl neesmu izlēmusi, neesmu izlēmis, neesmu izlēmusi, tikai klausījos, tikai klausos, atstājiet atvērtu, nav droši, neesmu drošs, neesmu droša, apstiprināšu vēlāk, vēlāk apstiprināšu, paziņošu vēlāk
 boss: priekšniek*, šef*, īpašniek*
 light: gribēju pajautāt, viens jautājums
@@ -545,7 +598,8 @@ idiom: neaizmirstiet, neaizmirsti, lai neaizmirstu
 light: ja iespējams, ja var
 wonders: gribētu zināt, gribēju zināt
 maybe: principā, provizoriski, pagaidām jā
-open: došu ziņu, pateikšu rīt, gaidu atbildi, gaidu grafiku"),
+open: došu ziņu, pateikšu rīt, gaidu atbildi, gaidu grafiku
+maybe: vairāk vai mazāk, apmēram tā"),
     ("tr", "open: henüz karar vermedim, daha karar vermedim, karar vermedim, sadece dinliyordum, sadece dinliyorum, açık bırakın, açık kalsın, kesin değil, henüz kesin değil, emin değilim, sonra teyit, sonra teyit ederim, daha sonra teyit, sonra onaylarım, sonra haber veririm
 boss: patron*, müdür*, şef*
 yes: tam olarak
@@ -558,7 +612,8 @@ open: henüz ayırtmayın, şimdilik ayırtmayın, henüz kesinleştirmeyin, şi
 light: mümkünse, eğer mümkünse, zahmet olmazsa
 wonders: bilmek istiyorum
 maybe: büyük ihtimalle, prensipte, şimdilik, geçici olarak
-open: haber veririm, haber vereceğim, yarın söylerim, cevap bekliyorum, vardiyamı bekliyorum"),
+open: haber veririm, haber vereceğim, yarın söylerim, cevap bekliyorum, vardiyamı bekliyorum
+maybe: aşağı yukarı, üç aşağı beş yukarı"),
     ("az", "open: hələ qərar verməmişəm, qərar verməmişəm, sadəcə dinləyirdim, sadəcə qulaq asırdım, açıq qalsın, dəqiq deyil, hələ dəqiq deyil, əmin deyiləm, sonra təsdiqləyərəm, sonra təsdiq edərəm, sonra xəbər verərəm
 boss: müdir*, rəis*, sahib*
 idiom: problem deyil
@@ -568,7 +623,8 @@ wonders: soruşmaq istəyirəm, soruşmaq istəyirdim, bir sualım var
 idiom: unutmayın, unutmayım
 light: mümkünsə
 maybe: böyük ehtimalla, prinsipcə, hələlik
-open: xəbər verərəm, sabah deyərəm, cavab gözləyirəm"),
+open: xəbər verərəm, sabah deyərəm, cavab gözləyirəm
+maybe: təxminən elə, az çox"),
     ("eu", "open: ez dut erabaki, oraindik ez dut erabaki, entzuten bakarrik, entzuten ari nintzen, zabalik utzi, ez da segurua, ez nago ziur, gero baieztatuko dut, geroago baieztatuko dut, gero esango dizut
 boss: nagusia, jabea
 light: galdera bat, galdetu nahi nuen
@@ -580,5 +636,6 @@ maybe: nadhani, huenda
 wonders: nilitaka kuuliza, nataka kuuliza, nina swali
 idiom: usisahau, nisisahau
 light: kama inawezekana, ikiwezekana
-maybe: kwa sasa, kwa muda"),
+maybe: kwa sasa, kwa muda
+maybe: takriban"),
 ];

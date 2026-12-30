@@ -1244,8 +1244,10 @@ impl Tongue {
         // "I'll wait for you to confirm it" leaves a cancellation as it is.
         let waits = |t: &&Tok| to == To::Cancel && t.text.contains("подт");
         let held = (0..list.len()).any(|i| list[i].clauses.iter().flatten().filter(|t| t.is(Kind::Hold)).any(|t| !waits(&t)) && !asks_us(i));
+        // "Thanks for now."
+        let maybe = list.iter().flat_map(|s| &s.clauses).any(|c| c.iter().any(|t| t.is(Kind::Maybe)) && !c.iter().any(|t| t.is(Kind::Bye)));
         let first_of = |list: &[(bool, &'static str)]| list.iter().find(|(is, _)| *is).map(|(_, why)| *why);
-        let found = first_of(&[(wrong, "another change"), (held, "somebody first"), (has(Kind::Open), "undecided"), (has(Kind::Maybe), "maybe")]);
+        let found = first_of(&[(wrong, "another change"), (held, "somebody first"), (has(Kind::Open), "undecided"), (maybe, "maybe")]);
         if found.is_some() {
             return found;
         }

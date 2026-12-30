@@ -545,6 +545,8 @@ fn a_day_without_an_hour_is_known_as_that() {
     for said in ["سلام، وقت بخیر. یه شلوار آورده بودم برای تغییرات. می‌خواستم ببینم جمعه اول ژانویه تشریف دارید که بیام برای پرو؟ جمعه باز هستین؟", "Добрый день, можно записаться на пятницу?", "Buongiorno, siete aperti venerdì 1 gennaio?", "Merhaba, cuma günü açık mısınız?"] {
         assert_eq!(day_without_hour(said, at, None), Some(true), "{said}");
     }
+    let four = "بغيت هذا الاثنين الجاي، إن شاء الله، مع الربعة دالعشية، واش ممكن؟";
+    assert_ne!(day_without_hour(four, on(2027, 1, 4, 16, 0), lang("ar")), Some(true), "{four}");
     for said in ["سلام، جمعه اول ژانویه ساعت ده صبح باز هستین؟", "Добрый день, можно записаться на пятницу в десять?", "Buongiorno, siete aperti venerdì 1 gennaio alle dieci?", "Merhaba, cuma günü saat onda açık mısınız?", "Добрый день, можно записаться на пятницу утром?", "Добрый день, можно записаться?"] {
         assert_ne!(day_without_hour(said, at, None), Some(true), "{said}");
     }

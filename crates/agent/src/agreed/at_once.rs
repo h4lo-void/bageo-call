@@ -36,6 +36,18 @@ const OF_COMING: &[&str] = &[
     "posso", "quero", "vou", "consigo", "marque", "certeza", "ainda",
 ];
 
+/// They take it, or ask to be put down for it: "let's do tomorrow at two", "book it, please".
+const TAKES_IT: &[&str] = &[
+    "let's do", "let's grab", "let's go with", "let's say", "let's make it", "i'll take", "i'll go with", "we'll take", "make it", "me quedo con", "nos quedamos con", "pues el", "mejor el", "prefiero el", "quedamos", "on va dire", "disons", "je prends", "va pour", "on dit", "plutôt", "nehme ich", "nehmen wir", "sagen wir", "dann lieber", "dann bitte", "fico com", "ficamos com", "vamos de", "vamos com", "então fica",
+];
+const TAKES_IT_GLUED: &[&str] = &["那就", "就約", "就訂", "就選", "選", "就要", "好了", "咁就", "にします", "でお願い", "がいいです", "로할게", "로부탁", "로해", "으로할게", "으로부탁", "으로해"];
+const BOOK_IT: &[&str] = &[
+    "book it", "book that", "confirm it", "put me down", "i'd like to confirm", "i want to confirm", "confirmarla", "confirmarlo", "confírmela", "confírmelo", "confírmala", "resérvela", "resérvelo", "resérvamela", "anótela", "anótelo", "apúnteme", "apúntame", "réservez le", "réservez moi", "notez le", "notez moi", "confirmez le", "je le prends", "buchen sie", "tragen sie mich", "tragen sie es", "notieren sie", "bestätigen sie", "pode marcar", "pode confirmar", "pode reservar", "marque para",
+];
+const BOOK_IT_GLUED: &[&str] = &["幫我約", "幫我訂", "幫我登記", "幫我預約", "幫我留", "予約してください", "入れてください", "予約をお願い", "예약해주세요", "잡아주세요", "예약부탁"];
+
+static TAKES: LazyLock<(Lists, Lists)> = LazyLock::new(|| (Lists::of(TAKES_IT, TAKES_IT_GLUED), Lists::of(BOOK_IT, BOOK_IT_GLUED)));
+
 /// What the digits before an "h", an "Uhr" or a 時 say: "14 horas", "15h30".
 fn on_the_clock(text: &str, at: NaiveDateTime) -> bool {
     const HOURS: &[&str] = &["heures", "heure", "horas", "hora", "uhr", "hs", "h", "時", "點", "点", "시"];
@@ -106,7 +118,7 @@ fn asks_about(talk: &[Line], i: usize, at: NaiveDateTime, from: Option<NaiveDate
         has(&ASKED.other, own) || has(&ASKED.aside, own) || (looks_up(own) && !looks_and_asks(q))
     };
     // "I'll check with the boss. Just to be sure, that was ten, right?"
-    let first_word = |s: &&str| about::needs_the_owner(s) || tongues::takes_a_word(talk, s, lang);
+    let first_word = |s: &&str| about::needs_the_owner(s) || about::waits_for_owner(s) || tongues::takes_a_word(talk, s, lang);
     let Some(n) = at_n else {
         let known: Vec<NaiveDateTime> = std::iter::once(at).chain(from).collect();
         let q = last.filter(|q| checked && cancels(lines[*q]) == off && !aside(lines[*q]))?;
@@ -163,7 +175,7 @@ pub struct Claim<'a> {
     pub lang: Option<Lang>,
 }
 
-/// They agreed to it, or so the model says ([`self`]).
+/// They agreed to it. Only to be asked when the model says so.
 pub fn time_agreed(talk: &[Line], claim: &Claim) -> bool {
     let Claim { at, from, checked, theirs, lang, .. } = *claim;
     let talk = &halves(talk);
@@ -197,7 +209,9 @@ pub fn time_agreed(talk: &[Line], claim: &Claim) -> bool {
         n += 1;
         n == 1 || s.asks || !s.clauses.iter().any(Clause::says_no) || !of_something(s, at)
     });
-    let mut yes = begins(&list) || shape::read(ai, &text, at, to, several, lang).comes;
+    // "What good news. I'd like to confirm it, please."
+    let books_it = list.iter().take(2).any(|s| !s.asks && has(&TAKES.1, s.text));
+    let mut yes = begins(&list) || books_it || shape::read(ai, &text, at, to, several, lang).comes;
     let mut hour = says_hour(&list, at);
     // Read in full in a language that is not read here.
     let mut against = false;
@@ -219,7 +233,7 @@ fn says_hour(list: &[Sentence], at: NaiveDateTime) -> bool {
     let says = |c: &Clause| (crate::booking::names_time(&c.text, at) || on_the_clock(&c.text, at) || c.begins_with_hour(at)) && !c.says_no();
     // "So Monday the 4th at eleven, then? Perfect."
     let answers_itself = |i: usize| list.get(i + 1).is_some_and(|s| begins(std::slice::from_ref(s)));
-    list.iter().enumerate().any(|(i, s)| s.clauses.iter().any(|c| says(c) && if s.asks { answers_itself(i) } else { yes() || has(&ASKED.sets, s.text) || c.is_only_time(true) }))
+    list.iter().enumerate().any(|(i, s)| s.clauses.iter().any(|c| says(c) && if s.asks { answers_itself(i) } else { yes() || has(&ASKED.sets, s.text) || has(&TAKES.0, s.text) || c.is_only_time(true) }))
 }
 
 /// Whether `s`, which comes after their answer, has a "not" in it that is about something else:
@@ -241,7 +255,7 @@ fn stands_against(text: &str, list: &[Sentence], at: NaiveDateTime, from: Option
     let (now, another) = stand(list, at, &beside);
     // "Then change it to five", when another did not work.
     let changes = from.is_none() && (wants_cancel(text) || (speaks_of_moving(text) && !says_hour(list, at)));
-    now == Stand::No || another || changes || puts_off(&stated(text)) || about::undecided(text, at, lang) || about::needs_the_owner(text) || has(&HIM, text)
+    now == Stand::No || another || changes || puts_off(&stated(text)) || about::undecided(&stated(text), at, lang) || about::says_undecided(text) || about::needs_the_owner(text) || has(&HIM, text)
 }
 
 /// The same for cancelling the one at `at`. `theirs`: the appointments they have.

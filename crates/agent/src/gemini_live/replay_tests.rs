@@ -9673,6 +9673,34 @@ async fn replay_calendar_left_open_is_told_once() {
     }
 }
 
+/// Sent back for their yes, the AI says that it is noted: it is told to ask, once, before
+/// the caller has to say anything. Not when it did ask.
+#[tokio::test]
+async fn replay_calendar_noted_instead_of_asked_is_told_to_ask() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let start = crate::appointments::calendar_calls::on(2, 10);
+    let notes = |fake: &Fake| fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains("without asking the caller for it")).count();
+    for (said, told) in [("I've noted that and passed it on. Anything else?", 1), ("Is that day at ten in the morning right?", 0)] {
+        reset_refused_flags();
+        let w = crate::appointments::calendar_calls::world("rw").await;
+        let mut s = asked_back(&start);
+        s.extend([said_yes(&start), Step::Await("toolResponse", 2), Step::Send(out_text(said)), Step::Send(model_audio(400)), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        // Written down as on any call: their yes is to nothing the AI asked.
+        let call = Call::start(Opts { persona: true, appointments: Some(w.call("direct").await), transcript: Some(Arc::default()), ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        call.say(caller_turn(600));
+        answer_after(&call, 800).await;
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 1_150 * 32).await);
+        tokio::time::sleep(Duration::from_millis(3_000)).await;
+        let answer = answer_of(&fake, 1);
+        assert!(answer.to_string().contains("ask_first"), "{answer}");
+        assert_eq!(notes(&fake), told, "{said}");
+        let (r, force) = call.hang_up().await;
+        report("calendar_noted", &fake, &r, force);
+    }
+}
+
 /// end_call with a time left open: put off once, and the next one ends the
 /// call, whether or not the model saw to the booking.
 #[tokio::test]
