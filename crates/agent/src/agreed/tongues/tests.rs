@@ -545,7 +545,50 @@ fn a_day_without_an_hour_is_known_as_that() {
     for said in ["سلام، وقت بخیر. یه شلوار آورده بودم برای تغییرات. می‌خواستم ببینم جمعه اول ژانویه تشریف دارید که بیام برای پرو؟ جمعه باز هستین؟", "Добрый день, можно записаться на пятницу?", "Buongiorno, siete aperti venerdì 1 gennaio?", "Merhaba, cuma günü açık mısınız?"] {
         assert_eq!(day_without_hour(said, at, None), Some(true), "{said}");
     }
+    let four = "بغيت هذا الاثنين الجاي، إن شاء الله، مع الربعة دالعشية، واش ممكن؟";
+    assert_ne!(day_without_hour(four, on(2027, 1, 4, 16, 0), lang("ar")), Some(true), "{four}");
     for said in ["سلام، جمعه اول ژانویه ساعت ده صبح باز هستین؟", "Добрый день, можно записаться на пятницу в десять?", "Buongiorno, siete aperti venerdì 1 gennaio alle dieci?", "Merhaba, cuma günü saat onda açık mısınız?", "Добрый день, можно записаться на пятницу утром?", "Добрый день, можно записаться?"] {
         assert_ne!(day_without_hour(said, at, None), Some(true), "{said}");
     }
+}
+
+/// Once the model says that they agreed ([`crate::agreed::at_once`]): a yes at the beginning
+/// is one in every language, whatever nobody listed goes with it. Somebody to ask first, a no,
+/// a doubt and another day still stand against it, in the same breath and after it.
+#[test]
+fn a_claimed_yes_is_held_up_by_what_is_known_only() {
+    use crate::agreed::at_once::{self, Claim};
+    let at = on(2027, 1, 4, 10, 0);
+    let mut wrong = Vec::new();
+    for (code, text) in EVERY {
+        let r = row(text);
+        let hedges: Vec<&str> = HEDGES.iter().find(|(c, _)| c == code).map(|(_, h)| h.split(" | ").collect()).unwrap_or_default();
+        for lang in [None, lang(code), Some(Lang::En)] {
+            let mut check = |want: bool, got: bool, said: &str| {
+                if want != got {
+                    wrong.push(format!("{code} {lang:?}, not {want}: {said}"));
+                }
+            };
+            let set = |said: &str| at_once::time_agreed(&talk(&[r[0], said]), &Claim { at, from: None, checked: true, others: &[at], theirs: &[], lang });
+            check(true, set(r[1]), r[1]);
+            check(true, set(r[2]), r[2]);
+            for said in &r[3..7] {
+                check(false, set(said), said);
+                check(false, set(&format!("{}. {said}.", r[1])) && *said != r[6], &format!("{}. {said}.", r[1]));
+            }
+            for (n, said) in hedges.iter().enumerate() {
+                check(n == 2, set(said), said);
+                if let Some((yes, rest)) = said.split_once([',', '،', '፣', '၊']) {
+                    check(n == 2, set(&format!("{yes}! {rest}!")), &format!("{yes}! {rest}!"));
+                }
+            }
+            let off = |said: &str| at_once::cancel_agreed(&talk(&["", r[8], r[7], said]), at, &[at], lang);
+            check(true, off(r[8]), r[8]);
+            check(false, off(r[9]), r[9]);
+            for said in hedges.iter().take(2) {
+                check(false, off(said), &format!("cancels: {said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), &wrong[..wrong.len().min(150)]);
 }

@@ -277,7 +277,7 @@ pub(super) fn only_listens(said: &str) -> bool {
 }
 
 /// The clause has its yes before anything else.
-fn begins_with_yes(c: &Clause) -> bool {
+pub(super) fn begins_with_yes(c: &Clause) -> bool {
     if let Some(pieces) = &c.pieces {
         let soft = || SOFT_GLUED.iter().any(|w| c.compact.starts_with(&fold_compact(w)));
         return pieces.first().is_some_and(|p| answers(p)) && !soft();
@@ -290,6 +290,21 @@ fn begins_with_yes(c: &Clause) -> bool {
     let from = format!(" {} ", list.join(" "));
     let first = |l: &Lists| l.words.iter().any(|y| from.starts_with(y.as_str()));
     c.says_si() || first(&w.first) || first(&w.yes) || first(&w.with_no) || first(&w.short) || list.first().is_some_and(|t| w.yes_light.contains(*t) || YES_FIRST_IN.iter().any(|(y, _)| y == t)) || w.thai.glued.iter().any(|y| c.compact.starts_with(y.as_str()))
+}
+
+/// The first clause of `said` is a yes to the cancelling `ai` asked about, and nothing else.
+pub(super) fn begins_plainly(ai: &str, said: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    let earlier = fold_spaced(ai).split_whitespace().filter(|w| w.chars().count() > 3).map(str::to_string).collect();
+    sentences(said, at, lang).first().filter(|s| !s.asks || s.clauses.len() > 1).and_then(|s| s.clauses.first()).is_some_and(|c| c.says_yes() && begins_with_yes(c) && rest(c, &earlier, &fold_compact(ai), at, To::Cancel, false, true) < 2)
+}
+
+/// It has the change or the cancellation in it by name.
+pub(super) fn names_change(c: &Clause) -> bool {
+    c.spaced.split_whitespace().any(|w| KNOWN.nouns.contains(w))
+}
+
+pub(super) fn is_number(w: &str) -> bool {
+    NUMBERS.iter().any(|n| fold_spaced(n) == fold_spaced(w))
 }
 
 /// How many words of the clause nobody listed; of Chinese, Japanese and Korean, how many

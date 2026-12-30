@@ -10513,9 +10513,16 @@ pub async fn run_session(
             // the one they answer is here.
             let quiet = last_tool_at.is_none_or(|t| last_caller_eou_at.is_some_and(|end| t < end));
             let open = wrong.or_else(|| appt.as_ref().filter(|_| quiet).and_then(|a| a.book.open_matter(crate::appointments::Reminder::Pause).map(|matter| (a, matter))));
+            // Sent back for their yes, and the AI said that it is noted instead of asking.
+            let not_asked = open.is_none();
+            let open = open.or_else(|| appt.as_ref().and_then(|a| a.book.not_asked_for().map(|matter| (a, matter))));
             if let Some((a, matter)) = open {
                 let talk = talk_now(audio_chunks_out, chunks_at_last_caller_eou, local_eou_sent, activity_open, &call_language);
-                let note = if is_wrong { a.said_done_note(&matter, &talk) } else { a.matter_note(&matter, &talk) };
+                let note = match (is_wrong, not_asked) {
+                    (true, _) => a.said_done_note(&matter, &talk),
+                    (_, true) => a.ask_now_note(&matter, &talk),
+                    _ => a.matter_note(&matter, &talk),
+                };
                 let payload = in_spoken_language(crate::prompts::client_turn(&note), Some(call_language.spoken()));
                 match send_text_before_deadline(
                     &mut sink,
@@ -10536,7 +10543,7 @@ pub async fn run_session(
                         reply_clock.disarm();
                         repeat_guard.clear();
                         last_activity_at = tokio::time::Instant::now();
-                        info!("Gemini Live appointment {}: the AI is told serial={serial}", if is_wrong { "said to be changed and is not" } else { "kept but not booked" });
+                        info!("Gemini Live appointment {}: the AI is told serial={serial}", if is_wrong { "said to be changed and is not" } else if not_asked { "not asked for" } else { "kept but not booked" });
                     }
                     Err(e) => {
                         said_done_seen = usize::MAX;

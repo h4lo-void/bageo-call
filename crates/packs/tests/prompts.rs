@@ -262,6 +262,7 @@ fn the_builtin_files_read_and_their_locked_keys_exist() {
                 "appointments_cal_earlier_changed",
                 "appointments_cal_earlier_gone",
                 "appointments_cal_unfinished_note",
+                "appointments_cal_ask_now_note",
                 "appointments_cal_end_first",
                 "appointments_end_ask_first",
                 "everyday_block",
