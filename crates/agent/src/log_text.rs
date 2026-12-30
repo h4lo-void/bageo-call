@@ -13,7 +13,9 @@
 //! preview, so with the switch off the count is the preview's, not the whole turn's.
 
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
+
+use crate::errands::private_facts::{cover, Fact};
 
 /// Words from a call (the caller's, the AI's, a message, a summary) bound for a log line.
 pub struct Said<'a>(pub &'a str);
@@ -43,6 +45,29 @@ pub fn announce() {
     }
 }
 
+type Kept = Vec<(String, Vec<Fact>)>;
+
+/// What the owner gave for one errand's call alone, by errand: never in the log,
+/// with the switch on either.
+fn kept_out() -> &'static RwLock<Kept> {
+    static KEPT: RwLock<Kept> = RwLock::new(Vec::new());
+    &KEPT
+}
+
+/// Errand `id` has `facts` from now on; none: it is over.
+pub fn keep_out(id: &str, facts: &[Fact]) {
+    let mut kept = kept_out().write().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|(i, _)| i != id);
+    if !facts.is_empty() {
+        kept.push((id.to_string(), facts.to_vec()));
+    }
+}
+
+fn covered(text: &str) -> String {
+    let kept = kept_out().read().unwrap_or_else(|e| e.into_inner());
+    kept.iter().fold(text.to_string(), |t, (_, facts)| cover(&t, facts))
+}
+
 fn flag_on(value: Option<&str>) -> bool {
     value.is_some_and(|v| {
         let v = v.trim();
@@ -53,8 +78,8 @@ fn flag_on(value: Option<&str>) -> bool {
 /// The words as written (or quoted, for `{:?}`) when `show` is set, else their length in characters.
 fn write_said(f: &mut fmt::Formatter<'_>, text: &str, show: bool, quoted: bool) -> fmt::Result {
     match (show, quoted) {
-        (true, true) => fmt::Debug::fmt(text, f),
-        (true, false) => f.write_str(text),
+        (true, true) => fmt::Debug::fmt(covered(text).as_str(), f),
+        (true, false) => f.write_str(&covered(text)),
         (false, _) => write!(f, "<{} chars>", text.chars().count()),
     }
 }
@@ -104,6 +129,16 @@ mod tests {
             assert_eq!(shown(text, true, false), text);
             assert_eq!(shown(text, true, true), format!("{text:?}"));
         }
+    }
+
+    #[test]
+    fn what_was_given_for_one_call_is_not_logged_with_the_switch_on() {
+        let facts = [Fact { kind: crate::errands::private_facts::Kind::Address, value: "ulica Zmyślona 4".into() }];
+        keep_out("log-1", &facts);
+        let on = shown("Proszę na ulicę Zmyśloną, ulica Zmyślona 4.", true, false);
+        keep_out("log-1", &[]);
+        assert!(!on.contains("Zmyślona 4") && on.contains("Proszę"), "{on}");
+        assert_eq!(shown("ulica Zmyślona 4", true, false), "ulica Zmyślona 4", "over: nothing is kept");
     }
 
     #[test]

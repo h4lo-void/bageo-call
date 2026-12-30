@@ -11998,6 +11998,8 @@ function errandCard(e) {
   }
   if (active) card.append(erLiveBox(e));
   if (!erOpen(e)) {
+    const late = erLateQ(e);
+    if (late) card.append(late);
     const res = erResult(e);
     if (res) card.append(res);
     const asked = erAsked(e);
@@ -12330,6 +12332,21 @@ function erResult(e) {
   }
   if (erFollow.has(e.id)) sec.append(erFollowForm(e));
   return sec;
+}
+// The other side left before the owner answered: the answer still counts for the result.
+function erLateQ(e) {
+  const q = (Array.isArray(e.questions) ? e.questions : []).find((x) => x.still_open);
+  if (!q) return null;
+  const answer = async (text, btn) => { if (await erSay(e.id, text, q.id, btn)) loadErrands(); };
+  const inp = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_q_ph"), "aria-label": t("er_q_ph"), dir: "auto" });
+  const send = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
+  const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => String(o || "").trim());
+  return h("div", { class: "er-q" },
+    h("div", { class: "row" }, h("span", { class: "grow er-q-h", text: t("er_q_title") })),
+    q.untranslated ? h("div", { class: "tag warn er-q-raw", text: t("er_q_raw") }) : null,
+    h("b", { text: String(q.text || ""), dir: "auto" }),
+    opts.length ? h("div", { class: "btns" }, opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o), dir: "auto", onclick: (ev) => answer(String(o), ev.currentTarget) }))) : null,
+    h("form", { class: "er-say", onsubmit: (ev) => { ev.preventDefault(); const v = inp.value.trim(); if (v) answer(v, send); } }, inp, send));
 }
 function erAsked(e) {
   // A question the AI asked again before an answer came is shown once, as the newer one.

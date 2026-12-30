@@ -10691,17 +10691,19 @@ fn ai_talk_tg_summary_with(
             Some(Some(masked)) => (masked, true),
             _ => (String::new(), false),
         };
+        // An address given for an errand's call alone is in no record of it.
+        let kept = |text: &str| if errand_call { errands::for_record(&errand_store, callback_task.as_deref(), text) } else { text.to_string() };
         let notes = calls::CallNotes {
             summary: body.clone(),
-            dialogue,
+            dialogue: kept(&dialogue),
             model_dialogue,
             model_checked,
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
-            dialogue_unheard: unheard,
+            dialogue_unheard: unheard.iter().map(|t| kept(t)).collect(),
             dialogue_starts_ms: starts,
-            owner_notes,
-            recording_text: remote_tx.clone(),
+            owner_notes: owner_notes.into_iter().map(|n| live_feed::OwnerNote { text: kept(&n.text), ..n }).collect(),
+            recording_text: kept(&remote_tx),
             end_hint: end_hint.clone(),
             source: note_source.to_string(),
             summary_retry_at: quota_back.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::{json, Value};
 
+use crate::errands::private_facts::Masker;
 use crate::locale::Lang;
 
 // The words are in the prompt book (data/prompts/<language>.json); these are their handles.
@@ -1570,22 +1571,22 @@ pub fn request_body(task: &str, l: &Local, known: &Known, lang: Lang) -> Value {
 /// The task with a birthday, an address, an id number and a phone taken out,
 /// so a model request does not carry them. A reservation time and party size stay.
 /// A date is removed only if it is next to a birth word, including after 是, and stays in "birthday
-/// dinner" or "慶生". An address runs to the end of the sentence. A short
-/// number, a date, and a clock are not a phone.
+/// dinner" or "慶生". An address goes alone, with a mark in its place
+/// ([crate::errands::private_facts]): what stands before and after it is the errand.
+/// A short number, a date, and a clock are not a phone.
 pub(crate) fn redact_for_model(task: &str) -> String {
+    redact_with(&mut Masker::default(), task)
+}
+
+/// [redact_for_model] for one of the texts of an errand: `private` has the
+/// addresses and the dates of birth taken out of them.
+fn redact_with(private: &mut Masker, task: &str) -> String {
     let task = mask_phones(task);
     let task = mask_ids(&task);
-    let task = mask_keyed(&task, BIRTH_KEYS, birth_span);
-    let task = mask_keyed(&task, ADDR_KEYS, address_span);
+    let task = private.mask(&task);
     mask_keyed(&task, ID_KEYS, id_span)
 }
 
-const BIRTH_KEYS: &[&str] = &[
-    "生日", "出生日期", "出生", "birthday", "date of birth", "dob", "生年月日", "誕生日", "생일", "생년월일", "fecha de nacimiento", "date de naissance", "geburtstag", "data de nascimento", "ngày sinh", "tanggal lahir",
-];
-const ADDR_KEYS: &[&str] = &[
-    "地址", "住址", "住在", "送到", "address", "住所", "주소", "dirección", "adresse", "endereço", "عنوان", "адрес", "ที่อยู่", "पता", "địa chỉ", "alamat",
-];
 const ID_KEYS: &[&str] = &[
     "證件號", "证件号", "證件", "证件", "身分證", "身份证", "護照", "护照", "護照號碼", "护照号码", "駕照", "驾照", "駕駛執照", "驾驶证", "passport", "driver license", "driving licence", "driving license", "id number", "マイナンバー", "주민등록",
 ];
@@ -1635,6 +1636,11 @@ fn looks_like_phone(chars: &[char], start: usize, end: usize, groups: &[usize]) 
         return false;
     }
     if groups_have_year(chars, start, end) {
+        return false;
+    }
+    // A parcel's number: SF0012345678, 1234-5678-9012.
+    let letters: String = chars[..start].iter().rev().take_while(|c| c.is_ascii_alphabetic()).collect();
+    if groups == [4, 4, 4] || ((1..=3).contains(&letters.len()) && letters.chars().all(|c| c.is_ascii_uppercase()) && letters != "LET") {
         return false;
     }
     let starts_plus = chars[start] == '+';
@@ -1728,7 +1734,7 @@ fn mask_keyed(s: &str, keys: &[&str], span: fn(&str, usize, usize) -> Option<(us
 /// Earliest key first. A longer key at the same start wins (`出生日期` over
 /// `出生`). An ASCII key, including `dob`, is a whole word, so it does not
 /// match inside `Dobson's`.
-fn key_hits(s: &str, keys: &[&str]) -> Vec<(usize, usize)> {
+pub(crate) fn key_hits(s: &str, keys: &[&str]) -> Vec<(usize, usize)> {
     let lower = s.to_ascii_lowercase();
     let mut hits = Vec::new();
     for key in keys {
@@ -1775,28 +1781,6 @@ fn word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '\'' || c == '\u{2019}'
 }
 
-fn birth_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
-    let after = date_tail_len(&s[end..]);
-    let before = date_head_len(&s[..at]);
-    if after == 0 && before == 0 {
-        return None;
-    }
-    Some((at - before, end + after))
-}
-
-fn address_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
-    let skipped = skip_connectors(&s[end..]);
-    let body = &s[end + skipped..];
-    let take = address_len(body);
-    if take == 0 {
-        return None;
-    }
-    if loose_addr(&s[at..end]) && !looks_like_address(&body[..take]) {
-        return None;
-    }
-    Some((at, end + skipped + take))
-}
-
 fn id_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
     let skipped = skip_connectors(&s[end..]);
     let token = id_token_len(&s[end + skipped..]);
@@ -1804,32 +1788,6 @@ fn id_span(s: &str, at: usize, end: usize) -> Option<(usize, usize)> {
         return None;
     }
     Some((at, end + skipped + token))
-}
-
-fn loose_addr(key: &str) -> bool {
-    matches!(key, "住在" | "送到")
-}
-
-/// `住在` / `送到` name an address only when a number or a place unit follows.
-/// `送到餐廳` is the task, not a street.
-fn looks_like_address(s: &str) -> bool {
-    if s.chars().any(|c| c.is_ascii_digit() || ('０'..='９').contains(&c)) {
-        return true;
-    }
-    let lower = s.to_ascii_lowercase();
-    const UNITS: &[&str] = &["路", "街", "號", "号", "巷", "弄", "樓", "楼", "室", "區", "区", "市", "縣", "县", "段", "street", "road", "avenue", "lane", "floor", "apt", "blvd"];
-    UNITS.iter().any(|u| if u.is_ascii() { lower.contains(u) } else { s.contains(u) })
-}
-
-fn address_len(body: &str) -> usize {
-    let mut n = 0;
-    for (i, c) in body.chars().enumerate() {
-        if matches!(c, '。' | '！' | '？' | '.' | '!' | '?' | '\n' | ';' | '；') || i >= 96 {
-            break;
-        }
-        n += c.len_utf8();
-    }
-    n
 }
 
 fn id_token_len(body: &str) -> usize {
@@ -1853,7 +1811,7 @@ fn id_token_len(body: &str) -> usize {
 }
 
 /// Connectors between a keyword and the value it names: 是／為／：／number／號碼／no.
-fn skip_connectors(s: &str) -> usize {
+pub(crate) fn skip_connectors(s: &str) -> usize {
     let mut n = 0;
     loop {
         let rest = &s[n..];
@@ -1890,14 +1848,8 @@ fn starts_word(lower: &str, raw: &str, w: &str) -> bool {
     }
 }
 
-fn date_tail_len(after: &str) -> usize {
-    let skipped = skip_connectors(after);
-    let take = date_body_len(&after[skipped..]);
-    if take == 0 { 0 } else { skipped + take }
-}
-
 /// A date sitting immediately before the birth word (`1990年1月15日出生`).
-fn date_head_len(before: &str) -> usize {
+pub(crate) fn date_head_len(before: &str) -> usize {
     let trimmed = before.trim_end();
     let ws = before.len() - trimmed.len();
     let floor = floor_char(trimmed, trimmed.len().saturating_sub(48));
@@ -1929,7 +1881,7 @@ const MONTHS: &[&str] = &[
 /// Digits, 年月日, and a month name. A space continues only into another date
 /// token, never into an ordinary English word (`birthday dinner`). A clock
 /// (`7pm`) is not a date: a year, 年月日, or a month name has to be there.
-fn date_body_len(body: &str) -> usize {
+pub(crate) fn date_body_len(body: &str) -> usize {
     let lower = body.to_ascii_lowercase();
     let chars: Vec<(usize, char)> = body.char_indices().collect();
     let mut ci = 0;
@@ -2369,10 +2321,25 @@ pub fn universal_brief(
     owner_ref: &str,
     answers: &BTreeMap<String, String>,
 ) -> crate::errands::universal::UniversalBrief {
-    let masked = redact_for_model(task.trim());
+    universal_brief_apart(task, base, contact, owner_ref, answers, "").0
+}
+
+/// [universal_brief], and the addresses and dates of birth its texts have marks
+/// for: for the errand's own call only. `reply`: what the owner wrote back to a
+/// chat's card, whose masked words are the answer `note`.
+pub fn universal_brief_apart(
+    task: &str,
+    base: Option<crate::errands::universal::UniversalBrief>,
+    contact: &crate::settings_store::SimErrandContact,
+    owner_ref: &str,
+    answers: &BTreeMap<String, String>,
+    reply: &str,
+) -> (crate::errands::universal::UniversalBrief, Vec<crate::errands::private_facts::Fact>) {
+    let mut private = Masker::default();
+    let masked = redact_with(&mut private, task.trim());
     let base = base.map(|mut b| {
-        b.public_task = redact_for_model(&b.public_task);
-        b.public_task_call_lang = redact_for_model(&b.public_task_call_lang);
+        b.public_task = redact_with(&mut private, &b.public_task);
+        b.public_task_call_lang = redact_with(&mut private, &b.public_task_call_lang);
         b
     });
     let given = |k: &str| answers.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
@@ -2385,14 +2352,18 @@ pub fn universal_brief(
         if matches!(key, "name" | "phone") {
             continue;
         }
-        if let Some(v) = given(key) {
-            let v = redact_for_model(v);
+        let v = match key {
+            "note" if !reply.trim().is_empty() => Some(reply),
+            key => given(key),
+        };
+        if let Some(v) = v {
+            let v = if key == "address" { private.address(&mask_ids(&mask_phones(v))) } else { redact_with(&mut private, v) };
             if !b.public_facts.extra.iter().any(|(k, _)| k == label) {
                 b.public_facts.extra.push((label.to_string(), v));
             }
         }
     }
-    b
+    (b, private.facts)
 }
 
 /// How long the read of the owner's terms may take where the owner does not

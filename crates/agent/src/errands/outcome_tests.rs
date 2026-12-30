@@ -338,6 +338,75 @@ async fn universal_errand_owner_reply_for_an_older_offer_is_not_a_yes() {
     assert!(!said["answer"].as_str().unwrap_or("50").contains("50"), "the limit cut: {said}");
 }
 
+/// The other side quoted, put it down and hung up in one breath while the offer was
+/// with the owner. Their yes a moment later makes it a done order; their no, one to
+/// call off; before the result is written or after it.
+#[tokio::test]
+async fn an_answer_after_they_left_still_counts_for_the_result() {
+    for (i, (said, quote, yes, after)) in [
+        ("總共830元，已經幫您訂好了，再見！", "已經幫您訂好了", true, false),
+        ("That's 51 dollars, I've put the order in for you. Goodbye.", "I've put the order in", true, false),
+        ("Das macht 24 Euro, die Bestellung ist notiert. Auf Wiederhören.", "die Bestellung ist notiert", true, false),
+        ("Son 45 euros, el pedido ya está hecho. Adiós.", "el pedido ya está hecho", true, true),
+        ("全部で4500円、ご注文を承りました。失礼します。", "ご注文を承りました", false, false),
+        ("Fanno 30 euro, ordine confermato. Arrivederci.", "ordine confermato", false, true),
+    ].into_iter().enumerate() {
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": quote}, "accepted": true});
+        let base = stand_in(Replies { summary: reply, review: "{}".into(), review_after: Duration::ZERO, review_finish: "stop" }, seen.clone()).await;
+        let mut rig = Rig::new();
+        rig.eff.summary_api_base = base;
+        rig.eff.summary_api_key = "stand-in".into();
+        rig.eff.summary_model = "stand-in-model".into();
+        rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+        let id = format!("late-{i}");
+        let brief = universal::UniversalBrief { revision: 1, task: "訂一份".into(), public_task: "訂一份".into(), asks_first: true, ..Default::default() };
+        rig.store.insert(Errand { id: id.clone(), number: crate::phone_region::routing_example("tw"), task: "訂一份".into(), identity: "assistant".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief), ..Default::default() });
+        let hooks = rig.store.attach_call(&id, &format!("rec-{i}"));
+        let args = json!({"action": "order", "total": 51, "quantity": 1, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+        let Some((universal::ProposalVerdict::AskOwner(ask), p)) = hooks.check_proposal(&args).await else { panic!("asked") };
+        let q = hooks.proposal_question(&ask, &p).unwrap();
+        let ticket = hooks.ask_send(&q.ask_args(), Duration::from_secs(40)).unwrap_or_else(|r| panic!("{r}"));
+        hooks.note_offer(&ticket, &q, &p);
+        let waiting = tokio::spawn({
+            let hooks = hooks.clone();
+            async move { hooks.ask_wait(ticket).await }
+        });
+        tokio::task::yield_now().await;
+        hooks.end_questions();
+        waiting.await.unwrap();
+        let open = rig.store.get(&id).unwrap().questions[0].clone();
+        assert!(open.still_open && open.answered_by.as_deref() != Some("owner"), "{open:?}");
+        assert_eq!(rig.store.live_view(&id, 0).unwrap()["question"]["id"], json!(open.id), "the page still has it");
+        let answer = if yes { &open.options[0] } else { &open.options[1] };
+        let dialogue = format!("接聽：您好，想訂一份。\n對方：{said}");
+        let env = rig.env();
+        let record = format!("rec-{i}");
+        if after {
+            after_call(&env.cb(), &rig.store, &id, &record, &dialogue, "", true).await;
+            let e = rig.store.get(&id).unwrap();
+            assert!(e.status == DONE && e.result.as_ref().is_some_and(|r| r.outcome != "done"), "not theirs to decide for the owner: {e:?}");
+            assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Ok(()), "{said}");
+            assert!(rig.store.next_due().is_some());
+            due(&env).await;
+        } else {
+            let cb = env.cb();
+            tokio::join!(after_call(&cb, &rig.store, &id, &record, &dialogue, "", true), async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Ok(()), "{said}");
+            });
+        }
+        let e = rig.store.get(&id).unwrap();
+        let r = e.result.clone().unwrap();
+        assert_eq!(r.outcome, if yes { "done" } else { "need_owner" }, "{said}: {r:?}");
+        assert_eq!(e.brief.unwrap().commit_guard.owner_approved, yes);
+        let q = &e.questions[0];
+        assert!(!q.still_open && q.answered_by.as_deref() == Some("owner") && !e.quote_left, "{q:?}");
+        assert!(seen.lock().unwrap().last().unwrap().contains("only after the other side had ended the call"));
+        assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Err("not_on_call"), "once");
+    }
+}
+
 /// The owner said yes to 900; the shop put bags on top and noted down 980.
 /// The result says what was answered, what they want to add, the price now
 /// and that it is open, never that it is placed at 980, in the model's words

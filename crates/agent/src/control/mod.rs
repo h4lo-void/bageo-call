@@ -809,6 +809,8 @@ impl Controller {
                 let mut body = body;
                 let note = crate::preflight::redact_for_model(text);
                 body["answers"] = json!({ "note": note });
+                // As written, for the errand's own call: an address the reply gives.
+                body[errands::CARD_REPLY] = json!(text);
                 // A scheduled call never goes ahead on a reply: its card comes
                 // again with the answer in it, for the owner's yes.
                 if body.get("scheduled_at").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()) {
@@ -828,6 +830,7 @@ impl Controller {
                     let mut body = body;
                     let note = crate::preflight::redact_for_model(text);
                     body["answers"] = json!({ "note": note });
+                    body[errands::CARD_REPLY] = json!(text);
                     return Some(self.card_again(chat, confirm::ANY_SENDER, body, &note, w));
                 }
             }
@@ -865,7 +868,11 @@ impl Controller {
             let mut parts = rest.splitn(3, ':');
             let (errand, qid) = (parts.next()?, parts.next()?);
             let i: usize = parts.next()?.parse().ok()?;
-            let open = self.open_question(chat).filter(|q| q.errand == errand && q.id == qid);
+            let open = self.open_question(chat).filter(|q| q.errand == errand && q.id == qid).or_else(|| {
+                // The other side left before the answer: it still counts for the result.
+                let options = errands::late_question(&self.state.errands, errand, qid)?;
+                Some(OpenQuestion { errand: errand.to_string(), id: qid.to_string(), options, until: Instant::now() + QUESTION_GRACE })
+            });
             // By its place: the label the chat got may have a private value masked.
             let o = match open.as_ref().and_then(|q| errands::question_option(&self.state.errands, &q.errand, &q.id, i).or_else(|| q.options.get(i).cloned())) {
                 Some(text) => self.answer_with(chat, open, &text),
@@ -1723,6 +1730,7 @@ impl Controller {
             return error_outcome(code);
         }
         body["task"] = json!(task);
+        body[errands::FROM_OUTSIDE] = json!(true);
         let (planned, planned_told) = if when.is_empty() {
             (String::new(), String::new())
         } else {

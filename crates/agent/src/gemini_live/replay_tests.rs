@@ -7689,6 +7689,42 @@ async fn replay_a_number_read_back_is_said_again_by_the_ai() {
     }
 }
 
+/// delivery-pl-01: they say the address back as another street or number and the AI
+/// lets it pass: it is to say the right one now. Not when they had it right.
+#[tokio::test]
+async fn replay_an_address_said_back_wrong_is_put_right_at_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, address, opening, theirs, reply, wrong) in [
+        ("pl", "ulica Leśna 4", "Dzień dobry, tu asystent AI. Zamawiam pięć worków pelletu na ulicę Leśna 4.", "Aha, na ulicę Wiślaną! Dobrze, zapisuję.", "Bardzo dziękuję za pomoc.", true),
+        ("zh", "幸福路100號", "您好，我是 AI 助理，想叫五桶水，送到幸福路100號。", "好，幸福路10號，明天下午送。", "好的，麻煩您了。", true),
+        ("de", "Lindenweg 3", "Guten Tag, hier ist ein KI-Assistent. Zwei Kisten Wasser in den Lindenweg 3, bitte.", "Gut, Birkenstraße 3, morgen Vormittag.", "Ja, vielen Dank dafür.", true),
+        ("es", "calle Flores 45", "Hola, soy un asistente de IA. Quería tres garrafones para la calle Flores 45.", "Muy bien, calle Flores 54, mañana.", "Muchas gracias por todo.", true),
+        ("en", "12 Elm Street", "Hello, this is an AI assistant. Two pizzas to 12 Elm Street, please.", "Okay, 12 Oak Street, tomorrow at six.", "Great, thank you very much.", true),
+        ("en", "12 Elm Street", "Hello, this is an AI assistant. Two pizzas to 12 Elm Street, please.", "Okay, 12 Elm Street, tomorrow at six.", "Great, thank you very much.", false),
+    ] {
+        reset_refused_flags();
+        let id = "said-back";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        store.replay_address(id, address);
+        let mut s = clinic_steps(opening, theirs, reply, false);
+        s.push(Step::Pause(5_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        let told = |fake: &Fake| fake.of(0, "clientContent").iter().filter(|v| cc_text(v).contains(&format!("say the right one, slowly and whole: «{address}»"))).count();
+        let from = tokio::time::Instant::now();
+        while told(&fake) == 0 && from.elapsed() < Duration::from_secs(4) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let n = told(&fake);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(id, &fake, &r, force);
+        assert_eq!(n, usize::from(wrong), "{lang}: {theirs}");
+    }
+}
+
 fn owner_answer_notes(fake: &Fake, answer: &str) -> usize {
     fake.of(0, "clientContent").iter().filter(|v| cc_text(v).contains(&format!("«{answer}»"))).count()
 }
@@ -9701,9 +9737,94 @@ async fn replay_offer_edges_a_price_in_words_that_come_late_stops_the_reply() {
     assert!(bytes <= before + GATE_OPENING_BYTES / 2 && !words.contains("沒問題"), "{bytes} {words}");
 }
 
-/// The shop names its price and says goodbye; the model hands the offer over.
-/// Nobody is left to wait 40 s for the owner: the call hears at once that
-/// there is no answer, says so and closes.
+/// delivery-zh-TW-02 and eleven more: the shop names its price and says goodbye in
+/// one breath, the owner answers seconds later. They are asked to stay, the yes
+/// reaches them, and the call does not close on it.
+#[tokio::test]
+async fn replay_an_offer_at_their_goodbye_waits_a_few_seconds_for_the_owners_yes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (i, said) in [
+        "總共是八百三十元，明天早上九點後幫您送達，再見！",
+        "Fine, two boxes, that's 51 dollars. Goodbye.",
+        "Perfetto, allora segno due scatole per un totale di 30 euro. Grazie mille, arrivederci.",
+        "Dann zwei Kisten, das macht 24 Euro. Auf Wiederhören.",
+        "Son dos cajas, 45 euros en total. Hasta luego, adiós.",
+        "では二箱で4500円ですね。ありがとうございました、さようなら。",
+    ].into_iter().enumerate() {
+        reset_refused_flags();
+        let id = format!("bye-yes-{i}");
+        let (root, store) = cookie_errand(&id, false);
+        store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+        let mut s = opened();
+        s.extend(short_turn(COOKIES_OPENING));
+        s.push(Step::Pause(100));
+        s.push(Step::Send(in_text(said)));
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("One moment please, I am getting the answer right now."));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, &id));
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "{said}");
+        let told = tool_answer(&fake, 0);
+        // As long as the owner took on the real calls.
+        tokio::time::sleep(Duration::from_millis(3_500)).await;
+        let q = store.get(&id).map(|e| e.questions).unwrap_or_default().pop().expect("a question");
+        assert!(q.answered_by.is_none(), "still with the owner: {said} {q:?}");
+        let before = client_texts(&fake, 0).len();
+        crate::errands::say(&store, &id, &q.options[0], Some(&q.id)).unwrap();
+        let heard = wait_until(|| client_texts(&fake, 0)[before..].join("\n").contains("agreed to this exact offer")).await;
+        // The goodbye clock would have closed it by now.
+        tokio::time::sleep(Duration::from_millis(3_000)).await;
+        let open = !call.task.is_finished();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(&id, &fake, &r, force);
+        assert_eq!(told["response"]["decision"], "ask_owner", "{told}");
+        assert!(told["response"]["they_are_leaving"].as_str().is_some_and(|t| t.contains("stay on the line")), "{told}");
+        assert!(heard && open, "{said}: heard {heard} open {open}");
+        assert!(store.get(&id).and_then(|e| e.brief).is_some_and(|b| b.commit_guard.owner_approved));
+    }
+}
+
+/// The other side says goodbye while a question is with the owner: they are asked
+/// to stay once, the line is kept [`crate::errands::LEAVING_HOLD`] and no longer,
+/// and the question stays open for the owner after it.
+#[tokio::test]
+async fn replay_a_goodbye_while_the_owner_is_asked_keeps_the_line_a_few_seconds() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "bye-waiting";
+    let (root, store) = reach_errand(id, true);
+    let mut s = opened_then_ask("q1", "Two boxes for 55 dollars?");
+    s.extend(short_turn("I am asking her right now."));
+    s.push(Step::Pause(1_500));
+    s.push(Step::Send(in_text("Alright then, thank you, goodbye!")));
+    s.push(Step::Pause(30_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let stay = |fake: &Fake| client_texts(fake, 0).iter().filter(|t| t.contains("stay on the line a few seconds")).count();
+    assert!(wait_until(|| stay(&fake) == 1).await, "they are asked to stay: {:?}", client_texts(&fake, 0));
+    let from = tokio::time::Instant::now();
+    let ended = |store: &crate::errands::ErrandStore| store.get(id).unwrap().questions[0].answered_by.is_some();
+    while !ended(&store) && from.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let held = from.elapsed();
+    let q = store.get(id).unwrap().questions[0].clone();
+    let times = stay(&fake);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(held >= Duration::from_secs(7) && held <= crate::errands::LEAVING_HOLD + Duration::from_secs(2), "{held:?}");
+    assert_eq!(times, 1, "asked once");
+    assert!(q.still_open && q.answered_by.as_deref() == Some("absent"), "{q:?}");
+    assert_eq!(crate::errands::say(&store, id, "Yes", Some(&q.id)), Ok(()), "their answer still counts");
+}
+
+/// The shop names its price and says goodbye; the model hands the offer over, and
+/// the owner does not answer. Nobody waits 40 s: the call hears within seconds
+/// that there is no answer, says so and closes.
 #[tokio::test]
 async fn replay_offer_edges_an_offer_handed_over_at_their_goodbye_does_not_wait_for_the_owner() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -9716,20 +9837,28 @@ async fn replay_offer_edges_an_offer_handed_over_at_their_goodbye_does_not_wait_
     s.push(Step::Send(in_text("兩盒900塊，那就這樣說定囉，謝謝，拜拜！")));
     s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
     s.push(Step::Await("toolResponse", 1));
-    s.extend(short_turn("還沒決定，請先不要登記，我會再跟您聯絡。"));
-    s.push(Step::Pause(1_000));
+    s.extend(short_turn("麻煩您稍等幾秒，我馬上確認。"));
+    s.push(Step::Pause(12_000));
+    s.extend(short_turn("還沒決定，請先不要登記，謝謝您。"));
+    s.push(Step::Pause(20_000));
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(errand_opts(&store, id));
-    let sent = tokio::time::Instant::now();
-    let answered = wait_until(|| fake.count(0, "toolResponse") == 1 || sent.elapsed() > Duration::from_secs(5)).await && fake.count(0, "toolResponse") == 1;
+    let answered = wait_until(|| fake.count(0, "toolResponse") == 1).await;
+    let from = tokio::time::Instant::now();
     let answer = tool_answer(&fake, 0);
+    let none = |fake: &Fake| client_texts(fake, 0).join("\n").contains("neither a yes nor a no");
+    while !none(&fake) && from.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let held = from.elapsed();
+    let (r, force) = call.end_within(Duration::from_secs(20)).await;
     let q = store.get(id).map(|e| e.questions).unwrap_or_default();
-    let (r, force) = call.hang_up().await;
     let _ = std::fs::remove_dir_all(&root);
     report(id, &fake, &r, force);
-    assert!(answered, "answered at once");
-    assert_eq!(answer["response"]["decision"], "owner_unanswered", "{answer}");
-    assert!(answer["response"]["sent"].is_null() && q.len() == 1, "{answer} {q:?}");
+    assert!(answered && answer["response"]["they_are_leaving"].is_string(), "asked to stay: {answer}");
+    assert!(held <= crate::errands::LEAVING_HOLD + Duration::from_secs(2), "{held:?}");
+    assert!(force && reason(&r) == "goodbye", "the call closes itself");
+    assert!(q.len() == 1 && q[0].still_open, "the owner may still answer: {q:?}");
 }
 
 /// The model hands the same offer over twice: the owner gets one question,
