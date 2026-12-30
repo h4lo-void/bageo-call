@@ -42,7 +42,7 @@ const TAKES_IT: &[&str] = &[
 ];
 const TAKES_IT_GLUED: &[&str] = &["那就", "就約", "就訂", "就選", "選", "就要", "好了", "咁就", "にします", "でお願い", "がいいです", "로할게", "로부탁", "로해", "으로할게", "으로부탁", "으로해"];
 const BOOK_IT: &[&str] = &[
-    "book it", "book that", "confirm it", "put me down", "i'd like to confirm", "i want to confirm", "confirmarla", "confirmarlo", "confírmela", "confírmelo", "confírmala", "resérvela", "resérvelo", "resérvamela", "anótela", "anótelo", "apúnteme", "apúntame", "réservez le", "réservez moi", "notez le", "notez moi", "confirmez le", "je le prends", "buchen sie", "tragen sie mich", "tragen sie es", "notieren sie", "bestätigen sie", "pode marcar", "pode confirmar", "pode reservar", "marque para",
+    "book it", "book that", "confirm it", "put me down", "i'd like to confirm", "i want to confirm", "confirmarla", "confirmarlo", "confírmela", "confírmelo", "confírmala", "resérvela", "resérvelo", "resérvamela", "anótela", "anótelo", "apúnteme", "apúntame", "réservez le", "réservez moi", "notez le", "notez moi", "confirmez le", "je le prends", "buchen sie", "tragen sie mich", "tragen sie es", "notieren sie", "bestätigen sie", "confirma para", "confirma pra", "pode marcar", "pode confirmar", "pode reservar", "marque para",
 ];
 const BOOK_IT_GLUED: &[&str] = &["幫我約", "幫我訂", "幫我登記", "幫我預約", "幫我留", "予約してください", "入れてください", "予約をお願い", "예약해주세요", "잡아주세요", "예약부탁"];
 
@@ -193,6 +193,13 @@ pub fn time_agreed(talk: &[Line], claim: &Claim) -> bool {
     if talk[i + 1..].iter().any(went_on) || from.is_some_and(|from| !is_the_one(talk, i, from, theirs, Some(at))) {
         return false;
     }
+    // They had put it off, and all the AI did since was to say it back: "I'll keep it for you,
+    // and you can confirm it then." "All right."
+    let asks = lines_of(&talk[i].text).iter().any(|s| invites(s) || tongues::asks_in(talk, s, lang));
+    let put_off = || (1..i).any(|n| talk[n].caller && names(ai_before(talk, n), at) && about::still_to_see(&talk[n].text));
+    if !asks && put_off() {
+        return false;
+    }
     let Some((first, later)) = replies(talk, i) else {
         return false;
     };
@@ -222,6 +229,8 @@ pub fn time_agreed(talk: &[Line], claim: &Claim) -> bool {
     if here {
         against |= stands_against(&text, &list, at, from, lang);
     }
+    // Whether they put it as a question or not: "I'll ring you to confirm, all right?"
+    against |= tongues::settles_later(&first);
     let stands = if elsewhere.as_ref().is_some_and(|h| !h.core) { tongues::still_stands(talk, &later, at, &known, to, lang) } else { kept(&later, at, lang) };
     !against && stands && (hour || (yes && !several && !more))
 }

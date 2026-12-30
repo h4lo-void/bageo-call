@@ -37,6 +37,14 @@ impl CallAppointments {
     pub fn is_undecided(&self) -> bool {
         self.last_undecided().is_some()
     }
+
+    /// The one at `start` was taken back for that, and they said no yes to it since: the end
+    /// of the call does not set it again for the yes before.
+    pub(super) fn is_still_undecided(&self, start: &str) -> bool {
+        let text = self.text();
+        let b = self.book();
+        b.slots.iter().any(|s| s.appt.start == start && !s.taken_back.is_empty()) && parse_local(start).is_some_and(|at| crate::agreed::undecided_since(&text, &lines_of_call(&text), at, b.talk.lang).is_some())
+    }
 }
 
 impl ApptSession {

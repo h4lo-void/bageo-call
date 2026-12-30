@@ -181,7 +181,7 @@ const ANSWERS: &[(After, &[&str])] = &[
     (
         After::Reply,
         &[
-            "好", "對", "是", "係", "啱", "ok", "okay", "沒問題", "沒有問題", "沒錯", "冇問題", "當然", "確定", "確認", "就這樣", "就這個", "就那個", "就約", "就訂", "就定", "就好", "麻煩你", "麻煩您", "麻煩你們", "麻煩了", "拜託你", "拜託您", "拜託了", "了解", "承知",
+            "好", "對", "是", "係", "啱", "ok", "okay", "無問題", "沒問題", "沒有問題", "沒錯", "冇問題", "當然", "確定", "確認", "就這樣", "就這個", "就那個", "就約", "就訂", "就定", "就好", "麻煩你", "麻煩您", "麻煩你們", "麻煩了", "拜託你", "拜託您", "拜託了", "了解", "承知",
             "かしこまり", "分かりました", "わかりました", "分かった", "わかった", "お願いします", "お願いいたします", "お願い致します", "お願いね", "お願い", "頼む", "頼みます", "いい", "いいよ", "大丈夫", "オッケー", "オーケー", "そう", "そうそう", "合ってます", "合っています",
             "合ってる", "もちろん", "ぜひ", "問題ない", "問題ありません", "間違いない", "間違いありません", "その通り", "で結構", "構いません", "かまいません", "都合いい", "都合がいい", "行けます", "いけます", "伺います", "それでよろしく", "空いてます", "空いています",
         ],
@@ -203,7 +203,7 @@ const NO_ANSWER: &[&str] = &["對了", "我很好", "我好", "そうですね",
 const LATER: &[&str] = &[
     "not sure", "we'll see", "we will see", "maybe", "perhaps", "might", "probably", "let me check", "let me see", "let me think", "think about it", "have to check", "need to check", "i don't know", "i'll see", "it depends", "call you back", "call back later", "get back to you",
     "lo pienso", "pensarlo", "no lo sé", "no sé", "quizás", "quizá", "tal vez", "a lo mejor", "depende", "déjame ver", "tengo que mirar", "tengo que consultar", "réfléchir", "je réfléchis", "j'y réfléchis", "je réfléchirai", "j'y réfléchirai", "pas sûr", "pas sûre", "peut-être", "je ne sais pas", "je sais pas", "je vais voir",
-    "je verrai", "ça dépend", "je dois vérifier", "je vérifie", "vielleicht", "überlegen", "überlege", "nicht sicher", "weiß nicht", "mal sehen", "mal schauen", "kommt drauf an", "eventuell", "muss erst", "vou pensar", "vou ver", "não sei", "talvez",
+    "je verrai", "ça dépend", "je dois vérifier", "je vérifie", "vielleicht", "überlegen", "überlege", "nicht sicher", "weiß nicht", "mal sehen", "mal schauen", "kommt drauf an", "kommt darauf an", "hängt davon ab", "noch nicht sagen", "dipende", "zależy", "záleží", "зависит", "залежить", "riippuu", "depinde", "beror på", "afhænger", "εξαρτάται", "eventuell", "muss erst", "vou pensar", "vou ver", "não sei", "talvez",
     "não tenho certeza", "deixa eu ver", "tenho que ver", "preciso ver", "forse", "non lo so", "может быть", "не знаю", "để xem", "chưa biết", "mungkin", "belki", "bilmiyorum", "ربما", "शायद", "글쎄요", "글쎄", "아마", "나중에",
     "suy nghĩ", "nghĩ lại", "nghĩ đã", "xem lại", "kiểm tra lại", "pikir", "pikir-pikir", "pikir dulu", "nanti dulu", "cek dulu", "fikir", "fikir dulu", "semak balik", "أفكر", "سأفكر", "هفكر", "بفكر", "أشوف", "nadenken", "nadenk",
 ];
@@ -225,9 +225,9 @@ const WAIT_GLUED: &[&str] = &[
 const WAIT_VI: &[&str] = &["đợi chút", "đợi tí", "đợi đã", "đợi một", "đợi em", "đợi anh", "chờ chút", "chờ tí", "chờ đã", "chờ một"];
 /// They will wait to hear, or see you later: nothing is held up.
 const NO_WAIT: &[&str] = &[
-    "en ce moment", "no se me olvide", "no se me vaya a olvidar", "буду ждать", "буду чекати", "буду чакаць", "can't wait", "cannot wait", "i'll see you", "i will see you", "we'll see you", "i'll wait", "i will wait", "we'll wait", "wait for", "wait to hear", "a la espera", "en espera", "à l'attente", "j'attends", "j'attendrai", "ich warte", "warte auf", "noch warten", "rückmeldung warten", "im moment", "à ce moment", "ce moment là", "saya tunggu", "ditunggu", "at the moment", "por el momento", "pour le moment", "no momento",
+    "cùng xem lại", "en ce moment", "no se me olvide", "no se me vaya a olvidar", "буду ждать", "буду чекати", "буду чакаць", "can't wait", "cannot wait", "i'll see you", "i will see you", "we'll see you", "i'll wait", "i will wait", "we'll wait", "wait for", "wait to hear", "a la espera", "en espera", "à l'attente", "j'attends", "j'attendrai", "ich warte", "warte auf", "noch warten", "rückmeldung warten", "im moment", "à ce moment", "ce moment là", "saya tunggu", "ditunggu", "at the moment", "por el momento", "pour le moment", "no momento",
 ];
-const NO_WAIT_GLUED: &[&str] = &["เดี๋ยววัน", "확인해주셔서", "확인해주세요", "확인해주시", "확인해줘", "확인해주십", "等一下見", "等下見", "一會見", "待會見", "等我可以", "等我對返", "お待ちしており", "お待ちしてい", "待っています", "待ってます", "待ってるね", "เดี๋ยวเจอ"];
+const NO_WAIT_GLUED: &[&str] = &["เดี๋ยววัน", "나중에확인문자", "나중에문자", "확인해주셔서", "확인해주세요", "확인해주시", "확인해줘", "확인해주십", "等一下見", "等下見", "一會見", "待會見", "等我可以", "等我對返", "お待ちしており", "お待ちしてい", "待っています", "待ってます", "待ってるね", "เดี๋ยวเจอ"];
 
 /// No, or not then: they are busy, away, have something else on. It outweighs a
 /// yes before it, and a yes after it has to name the time.
@@ -2057,10 +2057,20 @@ pub fn after_set(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> AfterS
 /// when that is that they have not decided on it: they only listened, it is to stay open,
 /// they will say later. None: nothing like it, or they said yes to it again after that.
 pub fn undecided_since(call: &str, talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> Option<String> {
+    let elsewhere = tongues::is_heard_on(call, lang);
+    let says = |ai: &str, turn: &str| about::is_left_open(ai, &on_it(turn), at, elsewhere) || tongues::undecided(call, turn, lang);
     talk.iter().enumerate().rev().filter(|(_, l)| l.caller).find_map(|(i, l)| {
         let ai = ai_before(talk, i);
-        if about::is_left_open(ai, &on_it(&l.text), at) || tongues::undecided(call, &l.text, lang) {
+        if says(ai, &l.text) {
             return Some(Some(l.text.trim().to_string()));
+        }
+        // The AI spoke over it: "I have not really" … "decided yet".
+        let begun = talk[..i].iter().rposition(|l| l.caller).map(|n| (n, talk[n].text.trim())).filter(|(_, text)| text.ends_with(char::is_alphabetic));
+        if let Some((n, begun)) = begun {
+            let whole = format!("{begun} {}", l.text.trim());
+            if says(ai_before(talk, n), &whole) {
+                return Some(Some(whole));
+            }
         }
         // "Shall I cancel it?" "No, leave it."
         if has(&WORDS_KEEP, &l.text) || (wants_cancel(ai) && crate::booking::refuses_cancel(&l.text)) {
