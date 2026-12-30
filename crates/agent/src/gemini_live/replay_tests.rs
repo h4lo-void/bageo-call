@@ -6631,6 +6631,66 @@ async fn replay_l2_no_wait_note_sent_when_ai_asks_to_wait() {
     assert!(!force);
 }
 
+/// A shop's call with no function: the AI hears that it can only take notes once it has
+/// answered, and is told once to put right what it said is done. Not on another call, nor
+/// when it only took the wish down.
+#[tokio::test]
+async fn replay_shop_what_was_not_done_is_put_right_on_the_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let sent = |fake: &Fake, marks: [&str; 2]| fake.of(0, "clientContent").iter().filter(|v| marks.iter().any(|m| cc_text(v).contains(m))).count();
+    let only_notes = ["you can only take notes", "這通電話你只能記下來"];
+    let put_right = ["Nothing was done on this call", "這通電話什麼都沒處理"];
+    let claim = "Potwierdzam, zapisałem zmianę na czternaście porcji.";
+    for (shop, said, corrected) in [(true, claim, 1), (true, "Zanotowałem, że chce pan czternaście porcji.", 0), (false, claim, 0)] {
+        reset_refused_flags();
+        let mut s = opened();
+        s.extend([
+            Step::Await("realtimeInput.activityEnd", 1),
+            Step::Send(in_text("Poproszę czternaście porcji zamiast dziesięciu.")),
+            Step::Send(model_audio(200)),
+            Step::Send(out_text(said)),
+            Step::Send(turn_complete()),
+            Step::Pause(4_000),
+        ]);
+        if corrected > 0 {
+            s.extend([Step::Send(model_audio(200)), Step::Send(out_text("Przepraszam, to jest tylko zanotowane, zdecyduje restauracja.")), Step::Send(turn_complete())]);
+        }
+        let fake = Fake::start(vec![s]).await;
+        let mut stall = stall_cfg(None, false);
+        stall.shop = shop;
+        stall.review_without_keywords = false;
+        let call = Call::start(Opts { persona: true, stall: Some(stall), ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+        call.say(caller_turn(600));
+        if corrected > 0 {
+            assert!(wait_until(|| sent(&fake, put_right) == 1).await, "shop={shop} {said}");
+            let note = fake.of(0, "clientContent").into_iter().find(|v| put_right.iter().any(|m| cc_text(v).contains(m))).unwrap();
+            assert_eq!(note["clientContent"]["turnComplete"], true, "it is to say it now: {note}");
+        }
+        tokio::time::sleep(Duration::from_millis(5_500)).await;
+        assert_eq!(sent(&fake, put_right), corrected, "shop={shop} {said}");
+        assert_eq!(sent(&fake, only_notes), usize::from(shop), "shop={shop} {said}");
+        let (r, force) = call.hang_up().await;
+        report("shop_put_right", &fake, &r, force);
+    }
+}
+
+/// A caller who stays on the line for an answer that cannot come: the AI hears again,
+/// every few turns, that it can only take notes, and not with every turn.
+#[test]
+fn a_shop_is_told_again_that_it_only_takes_notes_every_few_turns() {
+    use super::{shop_note_due, SHOP_NOTES_MAX, SHOP_NOTE_EVERY};
+    let (mut told, mut at) = ((0, 0), Vec::new());
+    for turn in 2..40 {
+        if shop_note_due(told, turn) {
+            told = (told.0 + 1, turn);
+            at.push(turn);
+        }
+    }
+    assert_eq!(at, [2, 2 + SHOP_NOTE_EVERY, 2 + 2 * SHOP_NOTE_EVERY]);
+    assert_eq!(told.0, SHOP_NOTES_MAX);
+}
+
 /// L2: errand AI makes the other side wait without calling `ask_owner`:
 /// `on_turn_complete` sends `ask_not_sent_context`.
 #[tokio::test]

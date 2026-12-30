@@ -111,6 +111,7 @@ mod reply_latency;
 mod said_at;
 mod services;
 mod settings_store;
+mod shop_claims;
 mod sms_hook;
 mod sms_store;
 mod scam_db;

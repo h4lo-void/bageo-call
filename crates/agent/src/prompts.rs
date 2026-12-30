@@ -591,6 +591,10 @@ crate::prompt_book::prompt_texts! {
     EN_LANGUAGE_SWITCH_OTHER_NOTE = "en/prompts_language_switch_other_note";
     ZH_NO_WAIT_NOTE = "zh-TW/prompts_no_wait_note";
     EN_NO_WAIT_NOTE = "en/prompts_no_wait_note";
+    ZH_SHOP_ONLY_NOTES = "zh-TW/shop_only_notes";
+    EN_SHOP_ONLY_NOTES = "en/shop_only_notes";
+    ZH_SHOP_SAID_DONE = "zh-TW/shop_said_done";
+    EN_SHOP_SAID_DONE = "en/shop_said_done";
     ZH_LEGACY_PERSONA_V2 = "zh-TW/prompts_legacy_persona_v2";
     EN_EXT_LANGUAGE_LINE = "en/prompts_ext_language_line";
     EN_RENDER_1 = "en/render_1";
@@ -2212,6 +2216,23 @@ pub fn no_wait_note_with(pack_lang: Lang, calendar: bool) -> String {
     } else {
         if calendar { &EN_NO_WAIT_NOTE_CAL } else { &EN_NO_WAIT_NOTE }.get().to_string()
     }
+}
+
+/// On a shop's call that has no function for it: what the AI can do is take notes. Said
+/// in the prompt alone, it was forgotten a few turns on. A direction only.
+pub fn shop_only_notes(pack_lang: Lang) -> String {
+    shop_call_note(pack_lang, &ZH_SHOP_ONLY_NOTES, &EN_SHOP_ONLY_NOTES)
+}
+
+/// The AI told a shop's caller that something is done or how it stands
+/// ([`crate::shop_claims::says_done`]) and nothing was done on the call: it is to put
+/// that right now.
+pub fn shop_said_done(pack_lang: Lang) -> String {
+    shop_call_note(pack_lang, &ZH_SHOP_SAID_DONE, &EN_SHOP_SAID_DONE)
+}
+
+fn shop_call_note(pack_lang: Lang, zh: &Text, en: &Text) -> String {
+    if zh_ins(pack_lang) { zh_text(pack_lang, zh.get().to_string()) } else { en.get().to_string() }
 }
 
 /// What a call's system prompt is built from.
@@ -5490,20 +5511,20 @@ mod tests {
         assert_eq!(Dialect::of("CH", "de-CH"), Some(Dialect::SwissGerman));
         assert_eq!(Dialect::of("ch", "fr"), None);
         assert_eq!(Dialect::of("tw", "zh-TW"), None);
-        // Taiwan's parcel rule comes from the region block once (the generic
-        // built-in prompt has no parcel rule of its own); an owner prompt that
-        // already mentions 管理室 suppresses the duplicate from the region block.
+        // Where couriers leave parcels in Taiwan is not told: the owner has not said it
+        // (the generic built-in prompt has no place either). An owner prompt that
+        // mentions 管理室 keeps it, and gets no rule on parcels from the region block.
         let built = build(&ctx(Lang::ZhTw, false, StallPrompt::Off));
         assert_eq!(built.matches("管理室").count(), 0, "{built}");
         let p = scope_to_region(&built, Lang::ZhTw, Scope { region: Some(r("tw")), carrier_note: false, ..Default::default() });
-        assert_eq!(p.matches("管理室").count(), 1, "{p}");
+        assert_eq!((p.matches("管理室").count(), p.matches("主人沒寫放哪就別提").count()), (0, 1), "{p}");
         // Taiwan's scam line, as the pack writes it.
         let fraud = crate::country_profile::line(r("tw"), crate::country_profile::Kind::Fraud, Lang::ZhTw).unwrap();
         assert!(p.contains("【當地】") && p.contains(fraud.trim_end_matches('。')) && fraud.contains("詐騙"), "{p}");
         let mut custom = ctx(Lang::ZhTw, false, StallPrompt::Off);
         custom.custom = "我是{owner}，快遞請放管理室。";
         let custom_scoped = scope_to_region(&build(&custom), Lang::ZhTw, Scope { region: Some(r("tw")), carrier_note: false, ..Default::default() });
-        assert_eq!(custom_scoped.matches("管理室").count(), 1, "{custom_scoped}");
+        assert_eq!((custom_scoped.matches("管理室").count(), custom_scoped.matches("主人沒寫放哪就別提").count()), (1, 0), "{custom_scoped}");
         // The persona's short "follow any language" line never stays: the full
         // note takes its place, and with the setting off it goes (Bageo switches).
         assert!(!built.contains(&*ZH_FOLLOW_LANGUAGE.get()) && !p.contains(&*ZH_FOLLOW_LANGUAGE.get()), "{built}");
@@ -5856,24 +5877,19 @@ mod tests {
         let a = about(|a| a.parcel = "Leave it with the Guard".into());
         assert_eq!(about_block(Lang::En, false, "Alex", &a, "Parcels: leave it with the guard at the gate."), "");
         assert!(about_block(Lang::En, false, "Alex", &a, "Open 9 to 6.").contains("Leave it with the Guard"));
-        let mut seen = 0;
         for (code, lang) in [("us", Lang::En), ("jp", Lang::Ja), ("de", Lang::De), ("fr", Lang::Fr), ("es", Lang::Es), ("br", Lang::Pt)] {
             let region = r(code);
             let delivery = crate::country_profile::line(region, crate::country_profile::Kind::Delivery, lang).expect("delivery line");
             let delivery = delivery.trim_end_matches(['。', '.', ';', '；']).to_string();
             let mut c = ctx(lang, false, StallPrompt::Off);
             let plain = scope_to_region(&build(&c), lang, Scope { region: Some(region), owner: "Alex", ..Default::default() });
-            // A prompt that names the parcel place already skips the region's line anyway.
-            if !plain.contains(&delivery) {
-                continue;
-            }
-            seen += 1;
+            // Nobody asked the owner about the region's places: they are never in it.
+            assert!(!plain.contains(&delivery) && plain.contains("name no place the owner didn't write"), "{code}: {plain}");
             c.about = Some(Box::leak(Box::new(a.clone())));
             let own = scope_to_region(&build(&c), lang, Scope { region: Some(region), owner: "Alex", ..Default::default() });
-            assert!(!own.contains(&delivery), "{code}: the owner's parcel place wins");
+            assert!(!own.contains(&delivery) && !own.contains("name no place the owner didn't write"), "{code}: the owner's parcel place wins");
             assert!(own.contains("Leave it with the Guard"), "{code}");
         }
-        assert!(seen >= 3, "only {seen} regions showed their parcel line");
     }
 
     #[test]
@@ -7030,15 +7046,15 @@ mod calendar_tests {
     fn the_scheduling_cue_of_a_calendar_call_looks_first() {
         for lang in langs() {
             for s in Scenario::ALL {
-                assert_eq!(cue_with(s, lang, None, false, true), cue(s, lang, None, false), "{lang:?} {s:?}");
-                let (off, on) = (cue(s, lang, None, true), cue_with(s, lang, None, true, true));
+                assert_eq!(cue_with(s, lang, false, true, false), cue(s, lang, None, false), "{lang:?} {s:?}");
+                let (off, on) = (cue(s, lang, None, true), cue_with(s, lang, true, true, false));
                 assert_eq!(off == on, s != Scenario::ScheduleInvite, "{lang:?} {s:?}");
                 assert!(on.map_or(0, |c| c.chars().count()) <= MAX_CUE_CHARS, "{lang:?} {s:?}");
             }
         }
-        let mut r = Router::new(Lang::ZhTw, None, true).with_calendar(true);
+        let mut r = Router::new(Lang::ZhTw, true).with_calendar(true);
         r.on_local(Scenario::ScheduleInvite, false);
         let (_, text) = r.take_pending(false, None, false).unwrap();
-        assert_eq!(Some(text), cue_with(Scenario::ScheduleInvite, Lang::ZhTw, None, true, true));
+        assert_eq!(Some(text), cue_with(Scenario::ScheduleInvite, Lang::ZhTw, true, true, false));
     }
 }
