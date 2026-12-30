@@ -12428,7 +12428,7 @@ mod tests {
             let clock = CallClock::for_number_at(clock_at("2026-12-15T00:30:00+08:00"), &number, "ca");
             let body = prompt_at(s.lang, "Table for two, 19:30", &clock);
             assert!(body.contains(&format!("Open the call in {}.", locale::phrases(lang).name_en)), "{}", lang.code());
-            assert!(body.contains("19:30") && body.contains("only what only they know"), "{}", lang.code());
+            assert!(body.contains("19:30") && body.contains("What only the person you call for knows"), "{}", lang.code());
             eprintln!("LANGUAGE|{}|{}|{}|{}", lang.code(), lang.name_en(), lang.rtl(), crate::country_profile::stt_in(plan.region, lang));
         }
     }
