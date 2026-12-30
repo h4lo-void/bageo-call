@@ -284,7 +284,7 @@ fn moving_and_cancelling_take_more_in_every_language() {
 }
 
 /// A yes, and in the same breath: I will talk to my wife first | I have to ask at work |
-/// something nobody could have listed: my dog is ill.
+/// something nobody listed: my dog is ill.
 const HEDGES: &[(&str, &str)] = &[
     ("ar", "نعم، خليني أستشير أهلي | نعم، لازم أسأل في الشغل | نعم، كلبي مريض"), ("fa", "بله، اول با خانمم حرف بزنم | بله، باید از رئیسم بپرسم | بله، سگم مریضه"), ("ur", "ہاں، میں پہلے بیوی سے بات کروں گا | ہاں، دفتر میں پوچھنا ہے | ہاں، میرا کتا بیمار ہے"),
     ("ps", "هو، لومړی له مېرمنې سره خبرې وکړم | هو، باید له مشر څخه وپوښتم | هو، زما سپی ناروغ دی"), ("sd", "ها، پهريان زال سان ڳالهايان | ها، آفيس ۾ پڇندس | ها، منهنجو ڪتو بيمار آهي"), ("he", "כן, אני צריך לדבר עם אשתי | כן, אני שואל בעבודה קודם | כן, הכלב שלי חולה"),
@@ -296,16 +296,16 @@ const HEDGES: &[(&str, &str)] = &[
     ("be", "Так, я спачатку пагавару з жонкай | Так, трэба спытаць на працы | Так, у мяне сабака хварэе"), ("bg", "Да, първо ще говоря с жена ми | Искам да питам жена си първо | Да, кучето ми е болно"), ("mk", "Да, прво ќе зборувам со жена ми | Да, морам да прашам на работа | Да, кучето ми е болно"),
     ("sr", "Да, прво ћу да попричам са женом | Да, морам да питам на послу | Да, пас ми је болестан"), ("mn", "Тийм, эхлээд эхнэртэйгээ ярилцъя | Тийм, ажил дээрээ асууна | Тийм, миний нохой өвдчихсөн"), ("kk", "Иә, алдымен әйеліммен сөйлесейін | Иә, жұмыста сұраймын | Иә, менің итім ауырып тұр"),
     ("el", "Ναι, θα το συζητήσω με τη γυναίκα μου | Ναι, πρέπει να ρωτήσω στη δουλειά | Ναι, ο σκύλος μου είναι άρρωστος"), ("ka", "კი, ჯერ ცოლს დაველაპარაკები | კი, სამსახურში უნდა ვკითხო | კი, ჩემი ძაღლი ავადაა"), ("hy", "Այո, նախ կնոջս հետ խոսեմ | Այո, աշխատավայրում հարցնեմ | Այո, շունս հիվանդ է"),
-    ("am", "አዎ፣ መጀመሪያ ከባለቤቴ ጋር ልነጋገር | አዎ፣ ሥራ ቦታ መጠየቅ አለብኝ | አዎ፣ ውሻዬ ታሟል"), ("th", "ใช่ค่ะ ผมต้องคุยกับภรรยาก่อน | ใช่ค่ะ ต้องถามที่ทำงานก่อน | ใช่ค่ะ หมาผมป่วย"), ("lo", "ແມ່ນແລ້ວ ຕ້ອງລົມກັບເມຍກ່ອນ | ແມ່ນແລ້ວ ຕ້ອງຖາມບ່ອນເຮັດວຽກ | ແມ່ນແລ້ວ ໝາຂ້ອຍບໍ່ສະບາຍ"),
+    ("am", "አዎ፣ መጀመሪያ ከባለቤቴ ጋር ልነጋገር | አዎ፣ ሥራ ቦታ መጠየቅ አለብኝ | አዎ፣ ውሻዬ ታሟል"), ("th", "ใช่ค่ะ ผมต้องคุยกับภรรยาก่อน | ใช่ค่ะ ต้องถามที่ทำงานก่อน | ใช่ค่ะ หมาผมป่วย"), ("lo", "ແມ່ນແລ້ວ ຕ້ອງລົມກັບເມຍກ່ອນ | ແມ່ນແລ້ວ ຕ້ອງຖາມບ່ອນເຮັດວຽກ | ແມ່ນແລ້ວ ໝາຂ້ອຍເຈັບ"),
     ("km", "បាទ ខ្ញុំនិយាយជាមួយប្រពន្ធសិន | បាទ ត្រូវសួរកន្លែងធ្វើការ | បាទ ឆ្កែខ្ញុំឈឺ"), ("my", "ဟုတ်ကဲ့၊ အရင် မိန်းမကို ပြောကြည့်မယ် | ဟုတ်ကဲ့၊ ရုံးမှာ မေးရဦးမယ် | ဟုတ်ကဲ့၊ ကျွန်တော့် ခွေး နေမကောင်း"), ("vi", "Vâng, để tôi hỏi vợ trước đã | Vâng, tôi phải bàn với sếp | Vâng, con chó nhà tôi ốm rồi"),
-    ("id", "Ya, saya bicara dulu dengan istri | Ya, saya harus tanyakan ke kantor dulu | Ya, saya konfirmasi dulu ke istri"), ("ms", "Ya, saya bincang dulu dengan isteri | Ya, kena tanya pejabat dulu | Ya, anjing saya demam panas"), ("jv", "Nggih, kula rembugan rumiyin kaliyan semah | Nggih, kedah tangled kantor | Nggih, segawon kula sakit"),
+    ("id", "Ya, saya bicara dulu dengan istri | Ya, saya harus tanyakan ke kantor dulu | Ya, anjing saya sakit"), ("ms", "Ya, saya bincang dulu dengan isteri | Ya, kena tanya pejabat dulu | Ya, anjing saya demam panas"), ("jv", "Nggih, kula rembugan rumiyin kaliyan semah | Nggih, kedah tangled kantor | Nggih, segawon kula sakit"),
     ("fil", "Opo, kakausapin ko muna ang asawa ko | Opo, itatanong ko sa trabaho | Opo, may sakit ang aso ko"), ("ceb", "Oo, makig-istorya sa ko sa akong asawa | Oo, mangutana ko sa trabaho | Oo, nasakit akong iro"), ("it", "Sì, prima parlo con mia moglie | Sì, devo chiedere al lavoro | Sì, il mio cane è malato"),
     ("ca", "Sí, primer he de parlar amb la meva dona | Sí, ho consultaré a la feina | Sí, el meu gos està malalt"), ("gl", "Si, primeiro teño que falar con miña muller | Si, consultarei no traballo | Si, o meu can está enfermo"), ("ro", "Da, vorbesc întâi cu soția | Da, trebuie să întreb la serviciu | Da, câinele meu e bolnav"),
     ("nl", "Ja, ik overleg eerst met mijn vrouw | Ja, ik moet het op mijn werk navragen | Ja, mijn hond ligt ziek thuis"), ("af", "Ja, ek praat eers met my vrou | Ja, ek moet by die werk uitvind | Ja, my hond het siek geword"), ("sv", "Ja, jag pratar med min fru först | Ja, jag måste höra med jobbet | Ja, min hund har blivit sjuk"),
     ("nb", "Ja, jeg snakker med kona først | Ja, jeg må høre med jobben | Ja, hunden min har blitt syk"), ("da", "Ja, jeg snakker lige med min kone først | Ja, jeg skal høre med arbejdet | Ja, min hund er blevet syg"), ("is", "Já, ég tala fyrst við konuna mína | Já, ég þarf að spyrja í vinnunni | Já, hundurinn minn er veikur"),
     ("fi", "Joo, puhun ensin vaimon kanssa | Joo, pitää kysyä töistä | Joo, koirani sairastui eilen"), ("et", "Jah, ma räägin enne naisega | Jah, pean töölt küsima ja kontrollida | Jah, mu koer jäi haigeks"), ("hu", "Igen, előbb megbeszélem a feleségemmel | Igen, meg kell kérdeznem a munkahelyemen | Igen, beteg lett a kutyám"),
     ("pl", "Tak, najpierw porozmawiam z żoną | Tak, muszę zapytać w pracy | Tak, pies mi zachorował"), ("cs", "Ano, nejdřív to proberu s manželkou | Ano, musím se zeptat v práci | Ano, onemocněl mi pes"), ("sk", "Áno, najprv to preberiem s manželkou | Áno, musím sa opýtať v práci | Áno, ochorel mi pes"),
-    ("sl", "Ja, najprej se pogovorim z ženo | Ja, moram vprašati v službi | Ja, zbolel mi je pes"), ("hr", "Da, prvo ću popričati sa ženom | Želim da pitam ženu | Da, razbolio mi se pas"), ("sq", "Po, flas me gruan së pari | Po, do pyes në punë | Po, qeni im u sëmur"),
+    ("sl", "Ja, najprej se pogovorim z ženo | Ja, moram vprašati v službi | Ja, zbolel mi je pes"), ("hr", "Da, prvo ću popričati sa ženom | Želim da pitam ženu | Da, auto mi je na servisu"), ("sq", "Po, flas me gruan së pari | Po, do pyes në punë | Po, qeni im u sëmur"),
     ("lt", "Taip, pirmiausia pakalbėsiu su žmona | Taip, turiu paklausti darbe | Taip, mano šuo susirgo"), ("lv", "Jā, vispirms aprunāšos ar sievu | Jā, man jāpajautā darbā | Jā, mans suns saslima"), ("tr", "Evet, eşimle konuşayım önce | Evet, işyerine soracağım | Evet, köpeğim hastalandı"),
     ("az", "Bəli, əvvəlcə həyat yoldaşımla danışım | Bəli, işdə soruşmalıyam | Bəli, itim xəstələnib"), ("eu", "Bai, lehenengo emaztearekin hitz egingo dut | Bai, lanean galdetuko dut | Bai, nire txakurra gaixotu da"), ("sw", "Ndiyo, niongee na mke wangu kwanza | Ndiyo, nitauliza kazini | Ndiyo, mbwa wangu anaumwa"),
 ];
@@ -332,7 +332,9 @@ fn a_yes_with_something_else_after_it_is_none_yet() {
                 };
                 let set = |lines: &[&str]| time_agreed(&talk(lines), at, None, &[], &[], lang);
                 check(false, set(&[r[0], said]), "sets");
-                check(false, set(&[r[0], said, r[0], said]), "sets the second time");
+                // Asking somebody first is no yes however often it is said; what nobody listed
+                // does not stand against a second yes.
+                check(n == 2, set(&[r[0], said, r[0], said]), "sets the second time");
                 check(false, time_agreed(&talk(&[r[0], said]), at, Some(from), &[], &[from], lang), "moves");
                 check(false, cancel_agreed(&talk(&["", r[8], r[7], said]), at, lang), "cancels");
                 if let Some((yes, rest)) = said.split_once([',', '،', '፣', '၊']).or_else(|| said.split_once(' ')).filter(|(yes, _)| !yes.contains(' ')) {

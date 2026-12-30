@@ -11808,11 +11808,12 @@ pub async fn run_session(
                                             Some(step) => step.ends_call,
                                             // Not on the shop's opening (「お忙しいところ失礼いたします」).
                                             None => {
-                                                // "I still need to change the time, bye" after our own
-                                                // goodbye: the AI answers that first.
+                                                // "The invoice needs another name, bye" after our own
+                                                // goodbye: whatever it is, the AI answers it first, and
+                                                // once: after that a goodbye is one ([`errand_is_over`]).
                                                 let after_ours = goodbye_pending && !bye_from_caller;
-                                                let wants_more = after_ours && crate::closing::has_more_before_goodbye(&caller_turn_text) && crate::agreed::still_wants(&caller_turn_text);
-                                                let closes = closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)) && !wants_more;
+                                                let says_more = after_ours && errand_byes == 0 && crate::closing::has_more_before_goodbye(&caller_turn_text);
+                                                let closes = closing_sm.errand_caller_closes(&heard, caller_wraps_up(&heard)) && !says_more;
                                                 let answers = !closes && after_ours && crate::closing::answers_goodbye(&caller_turn_text);
                                                 if answers {
                                                     errand_byes = errand_byes.max(1);

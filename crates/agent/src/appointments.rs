@@ -2929,10 +2929,13 @@ struct Book {
     /// how often.
     doubted: HashMap<String, usize>,
     /// The start times the model said the caller agreed to, and the ones it said they agreed
-    /// to cancel. Only with that are their words read as in
-    /// [`crate::agreed::time_agreed_elsewhere`].
+    /// to cancel. It hears whom they are talking to and whether they only listen, which their
+    /// words do not show ("mum, is ten all right? Fine, then"): without it no yes counts
+    /// ([`CallAppointments::is_claimed`]).
     claimed: HashSet<String>,
     claimed_off: HashSet<String>,
+    /// How often it sent one without that though their words agree (true: to cancel it).
+    unclaimed: HashMap<(String, bool), usize>,
     /// Start times sent back because the caller had named the day and no hour.
     hourless: HashSet<String>,
     /// The time their words agreed to last. Asked something else about it after
@@ -4228,8 +4231,39 @@ impl CallAppointments {
         self.transcript.get().is_some()
     }
 
+    /// The model said that they agreed to `start` (`off`: to cancel it).
+    fn is_claimed(&self, start: &str, off: bool) -> bool {
+        let b = self.book();
+        if off { &b.claimed_off } else { &b.claimed }.contains(start)
+    }
+
+    /// The same once the call is over: a model that left it out does not keep them from what
+    /// they agreed to. It counts when the AI told them that it is done, and else when their
+    /// answer had nothing else in it, the AI never asked again, and the model did not send it
+    /// without a yes over and over though it was told to send one.
+    fn is_claimed_after(&self, start: &str, off: bool) -> bool {
+        if self.is_claimed(start, off) {
+            return true;
+        }
+        let lines = self.lines();
+        let (lang, unclaimed) = {
+            let b = self.book();
+            (b.talk.lang, b.unclaimed.get(&(start.to_string(), off)).copied().unwrap_or_default())
+        };
+        parse_local(start).is_some_and(|at| {
+            let told = || if off { told_changed(&lines[0], Told::Off, lang) } else { crate::agreed::told_done(&lines[0], Told::Set(at)) || told_changed(&lines[0], Told::Moved(at), lang) };
+            told() || (unclaimed < 2 && crate::agreed::is_plain_answer(&lines[0], at, off, lang))
+        })
+    }
+
+    /// The model sent `start` without a yes, and the words of the call have one.
+    fn note_unclaimed(&self, start: &str, off: bool) {
+        *self.book().unclaimed.entry((start.to_string(), off)).or_default() += 1;
+        info!("appointment start={start} has a yes in the call and none from the model");
+    }
     /// By the call itself, not by what the model says of it: the AI put `start` to
-    /// the caller and they said yes, or they settled on it by themselves.
+    /// the caller and they said yes, or they settled on it by themselves. To set it by that
+    /// takes [`Self::is_claimed`] as well.
     fn words_agree(&self, start: &str) -> bool {
         let from = self.book().changes.requests.iter().find(|r| r.appt.start == start).map(|r| r.appt.change_from.clone());
         self.words_settle(start, from.as_deref())
@@ -5251,7 +5285,7 @@ impl CallAppointments {
         let lines = self.lines();
         let all: Vec<NaiveDateTime> = open.iter().filter_map(|s| parse_local(s)).collect();
         let put = |start: &str| parse_local(start).and_then(|at| crate::agreed::put_at(&lines[0], at, None, &all));
-        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s)).max_by_key(|s| put(s))?;
+        let start = open.into_iter().filter(|s| !self.changes_to(s) && self.words_agree(s) && self.is_claimed_after(s, false)).max_by_key(|s| put(s))?;
         if self.place_unclear(&start) {
             return None;
         }
@@ -5369,9 +5403,9 @@ impl CallAppointments {
             return;
         }
         let theirs: Vec<NaiveDateTime> = list.iter().filter_map(|p| parse_local(&p.appt.start)).collect();
-        let mut planned: Vec<Plan> = list.iter().filter(|p| self.words_cancel(&p.appt.start, &theirs)).map(|p| Plan { task: p.task.id.clone(), to: None, stood: self.stood(p) }).collect();
+        let mut planned: Vec<Plan> = list.iter().filter(|p| self.words_cancel(&p.appt.start, &theirs) && self.is_claimed_after(&p.appt.start, true)).map(|p| Plan { task: p.task.id.clone(), to: None, stood: self.stood(p) }).collect();
         let moves: Vec<Appointment> = self.book().changes.requests.iter().filter(|r| r.appt.time_unconfirmed && !planned.iter().any(|p| p.task == r.task)).map(|r| r.appt.clone()).collect();
-        for a in moves.iter().filter(|a| self.words_settle(&a.start, Some(&a.change_from))) {
+        for a in moves.iter().filter(|a| self.words_settle(&a.start, Some(&a.change_from)) && self.is_claimed_after(&a.start, false)) {
             let task = self.book().changes.requests.iter().find(|r| r.appt.start == a.start).map(|r| r.task.clone());
             let prior = task.and_then(|task| list.iter().find(|p| p.task.id == task));
             planned.extend(prior.map(|p| Plan { task: p.task.id.clone(), to: Some(a.start.clone()), stood: self.stood(p) }));
@@ -8177,7 +8211,12 @@ impl ApptSession {
         let mut said_yes = args.get("confirmed_by_caller").and_then(Value::as_bool) == Some(true);
         let mut confirmed = said_yes && self.book.agreed(&stamp(span.start), talk).await;
         if !said_yes && self.book.words_agree(&stamp(span.start)) {
-            (said_yes, confirmed) = (true, true);
+            // Said so before, and left out now.
+            if self.book.is_claimed(&stamp(span.start), false) {
+                (said_yes, confirmed) = (true, true);
+            } else {
+                self.book.note_unclaimed(&stamp(span.start), false);
+            }
         }
         let mut p = Proposal {
             start: stamp(span.start),
@@ -9353,6 +9392,10 @@ impl ApptSession {
                     self.book.book().claimed_off.insert(prior.appt.start.clone());
                 }
                 let said = self.book.settled_in_words(talk, || self.book.words_cancel(&prior.appt.start, &theirs)).await;
+                if said && !self.book.is_claimed(&prior.appt.start, true) {
+                    self.book.note_unclaimed(&prior.appt.start, true);
+                }
+                let said = said && self.book.is_claimed(&prior.appt.start, true);
                 Box::pin(self.cancel_prior(cal, prior, said, yes, sure, dropped, talk)).await
             }
             "reschedule" => {
@@ -9798,6 +9841,10 @@ impl ApptSession {
             self.book.book().claimed.insert(to.clone());
         }
         let in_words = self.book.settled_in_words(talk, || self.book.words_settle(&to, Some(&prior.appt.start))).await;
+        if in_words && !self.book.is_claimed(&to, false) {
+            self.book.note_unclaimed(&to, false);
+        }
+        let in_words = in_words && self.book.is_claimed(&to, false);
         // A yes to a time alone is none to giving up the one they have.
         let meant = self.book.move_is_meant(prior, &to, talk);
         let in_words = in_words && meant;

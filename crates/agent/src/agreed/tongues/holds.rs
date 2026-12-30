@@ -80,7 +80,7 @@ bye: អរគុណ, អរគុណច្រើន, សូមអរគុណ, 
     ("my", "hold: မေးမယ်, မေးပြီး, မေးရ, မေးလိုက်, ပြောပြီး, ပြောရ, ပြောကြည့်, တိုင်ပင်, ဆွေးနွေး, အရင်, စစ်ကြည့်, စစ်ပြီး, ပြန်ပြော, ပြန်ဆက်
 bye: ကျေးဇူးတင်ပါတယ်, ကျေးဇူးအများကြီးတင်ပါတယ်, ကျေးဇူးပါ, ကျေးဇူးပဲ, ကျေးဇူး, တွေ့မယ်, တွေ့ကြမယ်, နှုတ်ဆက်ပါတယ်, ဘိုင်, မင်္ဂလာပါ, သာယာသော"),
     ("vi", "hold: hỏi, để hỏi, bàn với, bàn lại, nói chuyện với, trao đổi, hỏi vợ, hỏi chồng, trước đã, đã nhé, xem đã, báo lại, tham khảo
-bye: cảm ơn, cám ơn, cảm ơn nhiều, tạm biệt, chào anh, chào chị, chào em, hẹn gặp lại, gặp lại, bye, chúc, ngày tốt lành, vui vẻ"),
+bye: cảm ơn, cám ơn, cảm ơn nhiều, xin phép, cúp máy, tạm biệt, chào anh, chào chị, chào em, hẹn gặp lại, gặp lại, bye, chúc, ngày tốt lành, vui vẻ"),
     ("id", "hold: bicara dulu, ngobrol dulu, bicara dengan, diskusi, diskusikan, bahas, rundingkan, konsultasi, dulu, tanyakan, menanyakan, konfirmasi dulu, saya cek, saya konfirmasi, kabari lagi
 bye: terima kasih, makasih, terima kasih banyak, makasih banyak, trims, sampai jumpa, sampai ketemu, sampai nanti, dadah, bye, selamat siang, selamat pagi, selamat sore, selamat malam, salam, semoga, harinya, menyenangkan"),
     ("ms", "hold: bincang, berbincang, bincang dulu, cakap dengan, tanya, dulu, runding, berunding, saya semak, saya tanya, maklumkan, beritahu semula, periksa
@@ -106,7 +106,7 @@ bye: dankie, baie dankie, dankie tog, totsiens, tot siens, tot dan, lekker dag, 
     ("sv", "hold: prata med, pratar med, snacka med, snackar med, stämmer av, stämma av, diskutera, diskuterar, rådgöra, först, kollar med, kolla med, höra med, hör med, meddelar, dubbelkollar
 bye: allt väl, allt bra, tack, tack så mycket, tusen tack, tack för hjälpen, tack ska du ha, hej då, hejdå, hej, vi ses, ses, ha det bra, ha det, ha en bra dag, ha en trevlig dag, trevlig dag, bra dag, adjö, vi hörs"),
     ("nb", "hold: snakke med, snakker med, prate med, prater med, diskutere, diskuterer, rådføre, først, høre med, hører med, avklare, gir beskjed, dobbeltsjekke
-bye: takk, tusen takk, mange takk, takk skal du ha, takk for hjelpen, ha det, ha det bra, hadet, ha en fin dag, ha en god dag, fin dag, god dag, vi sees, sees, snakkes, morna, hei hei"),
+bye: takk, tusen takk, mange takk, takk skal du ha, takk for hjelpen, helt, ha det, ha det bra, hadet, ha en fin dag, ha en god dag, fin dag, god dag, vi sees, sees, snakkes, morna, hei hei"),
     ("da", "hold: snakke med, snakker med, tale med, taler med, drøfte, drøfter, vende det, vender det, først, høre med, hører med, giver besked, dobbelttjekke
 bye: tak, mange tak, tusind tak, tak skal du have, tak for hjælpen, farvel, hej hej, hej, ha en god dag, hav en god dag, god dag, fortsat god dag, vi ses, ses, vi tales ved"),
     ("is", "hold: tala við, tala fyrst, ræða, ræða við, ráðfæra, fyrst, spyr, spyrja, tékka, athuga, læt vita, læt þig vita, kanna
@@ -118,7 +118,7 @@ bye: aitäh, suur aitäh, tänan, tänan väga, suur tänu, aitäh teile, nägem
     ("hu", "hold: megbeszél*, beszélek, beszélni, beszélnem, egyeztet*, megkérd*, kérdezem, kérdeznem, először, előbb, előtte, utánanéz*, leellenőriz*, konzultál*, szólok
 bye: ez minden, mindent elintéztünk, köszönöm, köszönöm szépen, nagyon köszönöm, köszi, köszönjük, viszlát, viszontlátásra, viszonthallásra, viszont hallásra, szép napot, további szép napot, jó napot, minden jót, szia, sziasztok, találkozunk, akkor hétfőn"),
     ("pl", "hold: porozmawiam, porozmawiać, pogadam, skonsultuję, skonsultować, omówię, omówić, naradzę, spytam, zapytać, spytać, najpierw, uzgodnię, uzgodnić, upewnię, dam znać, dowiem
-bye: dziękuję, dziękuję bardzo, bardzo dziękuję, dzięki, dziękuję ślicznie, do widzenia, do zobaczenia, do usłyszenia, miłego dnia, dobrego dnia, wszystkiego dobrego, pa, pozdrawiam, na razie, do poniedziałku, do jutra, miłego wieczoru"),
+bye: dziękuję, dziękuję bardzo, bardzo dziękuję, dzięki, dziękuję ślicznie, do widzenia, do zobaczenia, do usłyszenia, miłego dnia, dobrego dnia, wszystkiego dobrego, pa, pozdrawiam, na razie, nawzajem, jeszcze raz, za pomoc, do poniedziałku, do jutra, miłego wieczoru"),
     ("cs", "hold: promluvím, promluvit, poradím, poradit, proberu, probrat, domluvím se, domluvit se, zeptat, nejdřív, nejdříve, nejprve, napřed, ověřím, ověřit, zjistím, dám vědět, prodiskutuji, prodiskutuju
 bye: děkuji, děkuju, děkuji moc, moc děkuji, díky, díky moc, mockrát děkuji, děkuji za vyřízení, na shledanou, nashledanou, na viděnou, hezký den, pěkný den, krásný den, mějte se, ahoj, čau, uvidíme se, naslyšenou, hezký večer"),
     ("sk", "hold: porozprávam, porozprávať, poradím, poradiť, preberiem, prebrať, dohodnem sa, dohodnúť sa, opýtať, spýtam, spýtať, najprv, najskôr, overím, overiť, zistím, dám vedieť, prediskutujem

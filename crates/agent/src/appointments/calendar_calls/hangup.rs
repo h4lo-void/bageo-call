@@ -139,8 +139,8 @@ fn cancelled_and_gone(at: &str) -> Vec<(Lang, String, String, &'static str)> {
     ]
 }
 
-/// The AI had asked in full and they said yes: off, whether the model ever called
-/// the function or was only on its first call for it.
+/// The AI had asked in full and they said yes: off, whether the model never called the
+/// function, or did and left out that they had agreed. On the call that takes its word too.
 #[tokio::test]
 async fn a_yes_to_cancelling_and_gone_is_done() {
     let at = next(Weekday::Tue, 10);
@@ -151,7 +151,7 @@ async fn a_yes_to_cancelling_and_gone_is_done() {
             c.goes(&[&wish, &question, yes]);
             if called {
                 let v = changes::manage(&c.s, "cancel", json!({})).await;
-                if v["status"] != "cancelled" {
+                if v["status"] != "confirm_first" || !v["tell_caller"].as_str().unwrap().contains("confirmed_by_caller = true") {
                     wrong.push(format!("{yes}: the first call says {}", v["status"]));
                 }
             }
