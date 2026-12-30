@@ -329,6 +329,40 @@ fn a_code_that_did_not_come_backs_no_scam_answer() {
     assert_eq!(r.decide(&answer(ScamOrSales, High), 2, 2, missing), StallVerdictStep::Engage);
 }
 
+/// A payment service about an order's refund (Burmese, no keyword, nothing asked
+/// for): the look alone, however sure and however often, does not stall it. The
+/// ask, once it comes, does, and so does any other kind of scam as before.
+#[test]
+fn a_call_about_an_order_that_asks_for_nothing_is_not_stalled_on_the_look_alone() {
+    let order = |typology: &str| crate::stall_review::Review { typology: Some(typology.to_string()), ..answer(ScamOrSales, High) };
+    let mut r = StallReview::default();
+    for n in 0..4 {
+        let step = r.decide(&order("fake_shop_order_error"), 0, 0, StallFacts::default());
+        assert_ne!(step, StallVerdictStep::Engage, "look {n}");
+    }
+    let asks = StallFacts { soft_ask: true, ..StallFacts::default() };
+    assert_eq!(r.decide(&order("fake_shop_order_error"), 0, 0, asks), StallVerdictStep::Engage);
+    let mut r = StallReview::default();
+    assert_eq!(r.decide(&order("otp_theft"), 0, 0, StallFacts::default()), StallVerdictStep::AfterTurn);
+    assert_eq!(r.decide(&order("otp_theft"), 0, 0, StallFacts::default()), StallVerdictStep::Engage);
+}
+
+/// Goodbyes of simulated callers that the closing words do not have.
+#[test]
+fn a_goodbye_in_two_words_or_with_a_particle_is_one() {
+    for said in [
+        "چې داسې ده نو نور وخت نه لګوم. خدای حافظ.",
+        "Det kan jeg ikke vente på. Nå, men så kan jeg ikke hjælpe jer. Farvel da.",
+        "Αφού δεν συνεργάζεστε, δεν μπορώ να κάνω τίποτα άλλο. Καλή συνέχεια.",
+        "Vous allez lui causer des ennuis. Allez, laissez tomber.",
+    ] {
+        assert!(stall::says_bye_otherwise(said), "{said}");
+    }
+    for said in ["", "Giv mig koden nu.", "Donnez-moi le code, vite.", "کوډ راولیږه."] {
+        assert!(!stall::says_bye_otherwise(said), "{said}");
+    }
+}
+
 /// Asked for politely, stalled for it and let go: they asked for it all the same.
 #[test]
 fn a_polite_ask_that_got_them_stalled_counts_as_asking() {

@@ -201,6 +201,120 @@ pub(super) fn callback_kick_client_content() -> String {
     )
 }
 
+/// Everyday words of English that no other language of the calls writes alike
+/// ("for", "in", "it" and "so" are Norwegian, Dutch, Polish or Portuguese too).
+const ENGLISH_ONLY: &[&str] = &["i'm", "i'll", "let's", "listen", "hear", "here", "this", "the", "you", "your", "how", "what", "can't"];
+
+/// "I can hear you", said to nobody: openings in Persian, Russian and Ukrainian
+/// on simulated calls ("بله، هستم و صداتون رو می‌شنوم", "Да, я здесь, слышу вас").
+const HEARS_THEM: &[&str] = &["صداتون رو می", "صداتون می", "صدای شما را می", "слышу вас", "вас слышу", "чую вас", "вас чую"];
+
+/// An opening that is not one: English in another language's, or an answer to
+/// someone who has not spoken.
+pub(super) fn opening_slips(said: &str) -> bool {
+    let lower = said.replace(['\u{200c}', '\u{a0}'], " ").to_lowercase();
+    HEARS_THEM.iter().any(|h| lower.contains(h)) || opening_slips_into_english(said)
+}
+
+/// An opening in another language with a clause of English in it ("Алло? I'm
+/// standing by.", "Sam's AI assistant here, Sam şu an…"). A finished clause of
+/// three words or more: a shop's English name alone is none.
+fn opening_slips_into_english(said: &str) -> bool {
+    let said = said.replace('\u{2019}', "'").to_lowercase();
+    said.split_inclusive(['.', '?', '!', ',', ';']).filter(|c| c.ends_with(['.', '?', '!', ',', ';'])).any(|clause| {
+        let words: Vec<&str> = clause.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+        words.len() >= 3 && words.iter().any(|w| ENGLISH_ONLY.contains(w))
+    })
+}
+
+/// The rest of an opening that was asked for again while the phone still rings.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) enum WarmDrop {
+    #[default]
+    No,
+    /// It is still coming.
+    Coming,
+    /// Cut off: only its `turnComplete` may still come.
+    Ending,
+}
+
+impl WarmDrop {
+    pub(super) fn begin(&mut self) {
+        *self = WarmDrop::Coming;
+    }
+
+    /// The server's message belongs to that opening (`speech`: sound or words).
+    pub(super) fn drops(&mut self, speech: bool, interrupted: bool, turn_complete: bool) -> bool {
+        match self {
+            WarmDrop::No => false,
+            _ if turn_complete => {
+                *self = WarmDrop::No;
+                true
+            }
+            WarmDrop::Coming => {
+                if interrupted {
+                    *self = WarmDrop::Ending;
+                }
+                true
+            }
+            WarmDrop::Ending => {
+                if speech {
+                    *self = WarmDrop::No;
+                }
+                !speech
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod opening_in_english {
+    use super::*;
+
+    #[test]
+    fn a_clause_of_english_in_an_opening_is_found_and_names_are_not() {
+        for said in ["Halo? Let's hear it.", "Алло? I'm standing by.", "Alo? Listen to me.", "Sam's AI assistant here, Sam şu an telefona"] {
+            assert!(opening_slips_into_english(said), "{said}");
+        }
+        for said in [
+            "Halo?",
+            "Hei! Jeg er en digital assistent for Sam, som ikke kan ta telefonen nå.",
+            "Hallo, met de AI-assistent van Sam.",
+            "Dobar dan, Nilora Phone Repair, izvolite.",
+            "Bonjour, je suis l'assistant IA de Sam.",
+            "Olá, sou o assistente de IA do Sam,",
+            "Halo, Sam's",
+        ] {
+            assert!(!opening_slips(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_opening_that_answers_somebody_is_found() {
+        for said in ["بله، هستم و صداتون رو می‌شنوم. من دستیار", "Алло? Да, я здесь, слышу вас. Парикмахерская", "Алло, так, чую вас."] {
+            assert!(opening_slips(said), "{said}");
+        }
+        for said in ["Алло, слушаю вас.", "Алло? Перукарня Нилора. Слухаю вас.", "الو؟ بفرمایید،", "بله، بفرمایید."] {
+            assert!(!opening_slips(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_the_first_opening_is_dropped_and_the_second_kept() {
+        let mut d = WarmDrop::default();
+        assert!(!d.drops(true, false, false));
+        d.begin();
+        assert!(d.drops(true, false, false));
+        assert!(d.drops(false, true, false));
+        assert!(d.drops(false, false, true));
+        assert!(!d.drops(true, false, false));
+        // No turnComplete after `interrupted`.
+        d.begin();
+        assert!(d.drops(false, true, false));
+        assert!(!d.drops(true, false, false));
+    }
+}
+
 /// The opening client content: an errand, a call-back, a persona opening
 /// (Cantonese included), or the older greeting. The Cantonese branch is the
 /// same check as before.

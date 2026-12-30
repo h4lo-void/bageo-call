@@ -6006,6 +6006,255 @@ async fn replay_e24_first_foreign_sentence_switches() {
     assert!(!force);
 }
 
+/// The notes of `mark` on connection `conn` that ask for a reply at once.
+fn asks_at_once(fake: &Fake, conn: usize, mark: &str) -> usize {
+    fake.of(conn, "clientContent")
+        .iter()
+        .filter(|v| cc_text(v).contains(mark) && v.pointer("/clientContent/turnComplete") == Some(&json!(true)))
+        .count()
+}
+
+const REDO_MARK: &str = "Your reply was stopped because it was not in that language";
+const LET_GO_MARK: &str = "you had not begun to keep them on it";
+
+/// The caller's first whole sentence moves the call and the model has begun to
+/// answer it in the old language: that reply is stopped and asked for in theirs,
+/// once, and the reply that follows is heard.
+#[tokio::test]
+async fn replay_redo_a_reply_in_the_old_language_is_asked_for_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(JA_SENTENCE)));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("I understand this")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Await("clientContent", 2));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(interrupted()));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text(JA_AI)));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(lang_opts(en_plan(&[])));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| asks_at_once(&fake, 0, REDO_MARK) == 1).await, "the reply is asked for again: {:?}", notes_with(&fake, SWITCH_MARK));
+    let at_cut = call.downlink.load(Ordering::Relaxed);
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > at_cut).await, "the new reply is heard");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let notes = notes_with(&fake, SWITCH_MARK);
+    let drift = notes_with(&fake, DRIFT_MARK);
+    let (r, force) = call.hang_up().await;
+    report("redo_language", &fake, &r, force);
+    assert_eq!(notes.len(), 1, "told once: {notes:?}");
+    assert!(notes[0].contains("Japanese"), "{notes:?}");
+    assert!(drift.is_empty(), "{drift:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// The model answered in the caller's language by itself: nothing is stopped, the
+/// change is noted in the pause after it.
+#[tokio::test]
+async fn replay_redo_a_reply_already_in_the_callers_language_goes_out() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    said_and_answered(&mut s, 1, JA_SENTENCE, JA_AI);
+    s.push(Step::Pause(300));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(lang_opts(en_plan(&[])));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| !notes_with(&fake, SWITCH_MARK).is_empty()).await, "the change is noted");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let asked = asks_at_once(&fake, 0, REDO_MARK);
+    let (r, force) = call.hang_up().await;
+    report("redo_not_needed", &fake, &r, force);
+    assert_eq!(asked, 0);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// A call that turns to stalling while the AI gives its ordinary reply; then the
+/// caller says goodbye, `kept_first`: after one line of the stalling.
+async fn stalled_then_goodbye(kept_first: bool) -> (Fake, Call, Arc<AtomicBool>) {
+    let mut first = opened();
+    first.push(Step::Await("realtimeInput.activityEnd", 1));
+    first.push(Step::Send(in_text("Please read me the verification code we just sent you.")));
+    first.push(Step::Send(model_audio(200)));
+    first.push(Step::Send(out_text("I can't share any codes, but I will tell Sam.")));
+    first.push(Step::Send(turn_complete()));
+    let mut second = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+    let mut n = 1;
+    if kept_first {
+        said_and_answered(&mut second, n, "I need that code now or the account is frozen.", "Oh no, which code do you mean?");
+        n += 1;
+    }
+    second.push(Step::Await("realtimeInput.activityEnd", n));
+    second.push(Step::Send(in_text("Then I cannot help you any more. Goodbye.")));
+    second.push(Step::Send(model_audio(200)));
+    second.push(Step::Send(out_text("Wait, hold on,")));
+    second.push(Step::Pause(400));
+    second.push(Step::Send(interrupted()));
+    second.push(Step::Send(turn_complete()));
+    second.push(Step::Send(model_audio(200)));
+    second.push(Step::Send(out_text("Alright, goodbye.")));
+    second.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![first, second]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let engaged = stall.engaged.clone();
+    let call = Call::start(Opts { stall: Some(stall), ..lang_opts(en_plan(&[])) });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| fake.connections() == 2 && fake.count(1, "setup") == 1).await, "stalling switched");
+    assert!(engaged.load(Ordering::Relaxed));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let before = fake.sent();
+    call.say(caller_turn(600));
+    if kept_first {
+        assert!(wait_until(|| fake.sent() >= before + 4).await, "a line of the stalling");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        call.say(caller_turn(600));
+    }
+    (fake, call, engaged)
+}
+
+/// The caller leaves before the AI has said one line to keep them: the line that
+/// would hold them is stopped, a goodbye is asked for, and the call ends.
+#[tokio::test]
+async fn replay_let_go_a_caller_who_leaves_before_the_stalling_began() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let (fake, call, engaged) = stalled_then_goodbye(false).await;
+    assert!(wait_until(|| asks_at_once(&fake, 1, LET_GO_MARK) == 1).await, "a goodbye is asked for: {:?}", fake.of(1, "clientContent"));
+    let at_cut = call.downlink.load(Ordering::Relaxed);
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > at_cut).await, "the goodbye is heard");
+    fast_clock();
+    let (r, force) = call.end_within(Duration::from_secs(20)).await;
+    report("let_go", &fake, &r, force);
+    assert!(!engaged.load(Ordering::Relaxed), "not kept: {r:?}");
+    assert_eq!(r.unwrap(), SessionEndReason::Goodbye);
+}
+
+/// They leave while the AI still gives the ordinary reply the stalling was
+/// decided in: the switch to its prompt is called off, and nothing is cut.
+#[tokio::test]
+async fn replay_let_go_before_the_switch_to_the_stalling_calls_it_off() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let mut s = opened();
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text("Please read me the verification code we just sent you.")));
+    s.push(Step::Send(model_audio(200)));
+    s.push(Step::Send(out_text("I can't share any codes,")));
+    s.push(Step::Pause(400));
+    s.push(Step::Send(in_text("Then I cannot help you any more. Goodbye.")));
+    s.push(Step::Pause(200));
+    s.push(Step::Send(out_text(" but I will tell Sam. Goodbye.")));
+    s.push(Step::Send(turn_complete()));
+    let fake = Fake::start(vec![s, vec![Step::Await("setup", 1), Step::Send(setup_complete())]]).await;
+    let mut stall = stall_cfg(None, false);
+    stall.play_along = true;
+    let (engaged, judgement) = (stall.engaged.clone(), stall.judgement.clone());
+    let call = Call::start(Opts { stall: Some(stall), ..lang_opts(en_plan(&[])) });
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| engaged.load(Ordering::Relaxed)).await, "judged");
+    assert!(wait_until(|| !engaged.load(Ordering::Relaxed)).await, "let go");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let (connections, asked) = (fake.connections(), asks_at_once(&fake, 0, LET_GO_MARK));
+    let (r, force) = call.hang_up().await;
+    report("let_go_before_switch", &fake, &r, force);
+    assert_eq!((connections, asked), (1, 0));
+    assert!(judgement.lock().unwrap().is_some(), "the call stays marked");
+}
+
+/// Once the AI has kept them, a goodbye is answered as before: held.
+#[tokio::test]
+async fn replay_let_go_not_once_the_stalling_has_begun() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let (fake, call, engaged) = stalled_then_goodbye(true).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let asked = asks_at_once(&fake, 1, LET_GO_MARK);
+    let still = engaged.load(Ordering::Relaxed);
+    let (r, force) = call.hang_up().await;
+    report("let_go_kept", &fake, &r, force);
+    assert_eq!(asked, 0);
+    assert!(still, "still kept");
+}
+
+/// While the phone rings, an opening with English in it on a call that opens in
+/// another language is asked for again, and only the second one is played.
+#[tokio::test]
+async fn replay_redo_an_opening_with_english_in_it_before_pickup() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    crate::locales_store::testing::use_builtin();
+    let s = vec![
+        Step::Await("setup", 1),
+        Step::Send(setup_complete()),
+        Step::Await("clientContent", 1),
+        Step::Send(model_audio(400)),
+        Step::Send(out_text("¿Hola? Let's hear it.")),
+        Step::Await("clientContent", 2),
+        Step::Send(model_audio(400)),
+        Step::Send(interrupted()),
+        Step::Send(turn_complete()),
+        Step::Send(model_audio(200)),
+        Step::Send(out_text("¿Hola?")),
+        Step::Send(turn_complete()),
+    ];
+    let fake = Fake::start(vec![s]).await;
+    let plan = CallLangPlan { opening: Some(crate::locale::Lang::Es), prompt_lang: Some(crate::locale::Lang::Es), ..CallLangPlan::default() };
+    let call = Call::start(Opts { audio_open: false, ..lang_opts(plan) });
+    assert!(wait_until(|| fake.sent() >= 9).await, "both openings were sent");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    call.open_audio();
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "the opening plays");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (kicks, played) = (fake.count(0, "clientContent"), call.downlink.load(Ordering::Relaxed));
+    let (r, force) = call.hang_up().await;
+    report("redo_opening", &fake, &r, force);
+    assert_eq!(kicks, 2);
+    assert!(played <= 200 * 32 + 640, "only the second one: {played}");
+}
+
+/// The part of the day goes with the session's prompt, and again when it changes
+/// during the call.
+#[tokio::test]
+async fn replay_the_part_of_the_day_is_told_and_told_again_when_it_changes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    hour::testing::set(Some(23));
+    let fake = Fake::start(vec![opened()]).await;
+    let call = Call::start(lang_opts(en_plan(&[])));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let quiet = notes_with(&fake, "[Right now]");
+    hour::testing::set(Some(5));
+    let told = wait_until(|| !notes_with(&fake, "It is morning").is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let notes = notes_with(&fake, "[Right now]");
+    hour::testing::set(None);
+    let setup = fake.of(0, "setup").remove(0);
+    let (r, force) = call.hang_up().await;
+    report("part_of_day", &fake, &r, force);
+    let part = setup.pointer("/setup/systemInstruction/parts/1/text").and_then(Value::as_str).unwrap_or_default();
+    assert!(part.contains("It is night") && part.contains("no wish for a nice day"), "{setup}");
+    assert!(quiet.is_empty(), "{quiet:?}");
+    assert!(told && notes.len() == 1, "{notes:?}");
+}
+
 /// E24: a base language switches on one sentence, including after the call has
 /// already settled in another language.
 #[tokio::test]
