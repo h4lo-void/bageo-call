@@ -4059,7 +4059,8 @@ mod tests {
         let at = got.quota_back.expect("a quota limit is tried again");
         let wait = at - chrono::Utc::now();
         assert!(wait > chrono::Duration::minutes(20) && wait < chrono::Duration::minutes(40), "next try {at} is not the half-hour wait");
-        assert!(at < reset, "does not wait until the daily reset for the first try");
+        // Within the wait of the reset, half an hour from now is past it all the same.
+        assert!(at < reset || reset - started < chrono::Duration::minutes(40), "does not wait until the daily reset for the first try");
         assert!(says_quota(&got.text) && !is_fallback_summary(&got.text), "{got:?}");
         assert!(got.daily_until.is_some_and(|d| d >= reset) && got.retry_at.is_none(), "{got:?}");
     }
