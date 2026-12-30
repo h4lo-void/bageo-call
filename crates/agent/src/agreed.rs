@@ -23,6 +23,7 @@ use crate::locale::Lang;
 use crate::urgency::{fold_compact, fold_spaced};
 
 mod about;
+pub mod at_once;
 mod shape;
 mod tongues;
 
@@ -58,14 +59,14 @@ const YES: &[&str] = &[
     // en
     "perfect", "sounds good", "sounds great", "sounds fine", "of course", "go ahead", "please do", "book it", "book that", "book me in", "see you then", "that's it", "that's the one", "works for me",
     "works for us", "works for him", "works for her", "good for me", "fine by me", "fine with me", "ok with me", "i can make it", "i can do that", "i'll be there", "i'll take it", "i'll take that", "let's do it",
-    "let's do that", "let's go with that", "that'll work", "that will work", "that works", "count me in", "can lah", "spot on", "bang on",
+    "let's do that", "let's go with that", "that'll work", "that will work", "that works", "count me in", "can lah", "spot on", "bang on", "that's the one", "that is the one", "you got it", "you've got it", "exactly right", "go for it",
     // es
-    "perfecto", "de acuerdo", "está bien", "me va bien", "me viene bien", "me sirve", "me queda bien", "me parece bien", "me parece perfecto", "por supuesto", "así es", "eso es", "claro que sí", "ahí estaré", "allí estaré",
+    "perfecto", "de acuerdo", "está bien", "me va bien", "me viene bien", "me sirve", "me queda bien", "me parece bien", "me parece perfecto", "por supuesto", "así es", "eso es", "claro que sí", "ahí estaré", "allí estaré", "eso mismo", "tal cual", "me queda súper", "me queda perfecto", "me viene bárbaro", "me viene genial",
     // fr
     "d'accord", "parfait", "ça marche", "ça me va", "ça me convient", "c'est bon", "bien sûr", "c'est ça", "c'est bien ça", "avec plaisir", "ça roule", "c'est noté", "tout à fait", "je confirme", "volontiers", "je serai là", "ça m'ira", "ça m'irait", "ça nous va",
     // de
     "in ordnung", "einverstanden", "passt mir", "das passt", "passt gut", "alles klar", "geht klar", "klingt gut", "hört sich gut an", "so machen wir", "machen wir so", "perfekt", "abgemacht", "auf jeden fall", "sehr gerne",
-    "das stimmt", "ich bestätige", "natürlich", "selbstverständlich", "bin dabei", "das geht",
+    "das stimmt", "ich bestätige", "natürlich", "selbstverständlich", "bin dabei", "das geht", "passt genau", "passt perfekt", "passt super", "passt wunderbar", "passt mir wunderbar", "passt prima", "genau so", "ganz genau", "ganz richtig", "stimmt genau", "stimmt so",
     // pt
     "isso mesmo", "pode sim", "tudo bem", "muito bem", "pode marcar", "pode agendar", "pode confirmar", "perfeito", "combinado", "está bem", "tá bem", "tá bom", "está bom", "está ótimo", "com certeza", "de acordo", "tudo certo", "fica bom", "fica ótimo",
     "claro que sim", "serve para mim", "para mim serve", "confirmo", "estarei lá", "serve perfeitamente", "confirma sim",
@@ -180,7 +181,7 @@ const ANSWERS: &[(After, &[&str])] = &[
     (
         After::Reply,
         &[
-            "好", "對", "是", "係", "啱", "ok", "okay", "沒問題", "沒有問題", "沒錯", "冇問題", "當然", "確定", "就這樣", "就這個", "就那個", "就約", "就訂", "就定", "就好", "麻煩你", "麻煩您", "麻煩你們", "麻煩了", "拜託你", "拜託您", "拜託了", "了解", "承知",
+            "好", "對", "是", "係", "啱", "ok", "okay", "沒問題", "沒有問題", "沒錯", "冇問題", "當然", "確定", "確認", "就這樣", "就這個", "就那個", "就約", "就訂", "就定", "就好", "麻煩你", "麻煩您", "麻煩你們", "麻煩了", "拜託你", "拜託您", "拜託了", "了解", "承知",
             "かしこまり", "分かりました", "わかりました", "分かった", "わかった", "お願いします", "お願いいたします", "お願い致します", "お願いね", "お願い", "頼む", "頼みます", "いい", "いいよ", "大丈夫", "オッケー", "オーケー", "そう", "そうそう", "合ってます", "合っています",
             "合ってる", "もちろん", "ぜひ", "問題ない", "問題ありません", "間違いない", "間違いありません", "その通り", "で結構", "構いません", "かまいません", "都合いい", "都合がいい", "行けます", "いけます", "伺います", "それでよろしく", "空いてます", "空いています",
         ],
@@ -200,7 +201,7 @@ const NO_ANSWER: &[&str] = &["對了", "我很好", "我好", "そうですね",
 
 /// They will see, or do not know yet: no yes, whatever else is in it.
 const LATER: &[&str] = &[
-    "not sure", "maybe", "perhaps", "might", "probably", "let me check", "let me see", "let me think", "think about it", "have to check", "need to check", "i don't know", "i'll see", "it depends", "call you back", "call back later", "get back to you",
+    "not sure", "we'll see", "we will see", "maybe", "perhaps", "might", "probably", "let me check", "let me see", "let me think", "think about it", "have to check", "need to check", "i don't know", "i'll see", "it depends", "call you back", "call back later", "get back to you",
     "lo pienso", "pensarlo", "no lo sé", "no sé", "quizás", "quizá", "tal vez", "a lo mejor", "depende", "déjame ver", "tengo que mirar", "tengo que consultar", "réfléchir", "je réfléchis", "j'y réfléchis", "je réfléchirai", "j'y réfléchirai", "pas sûr", "pas sûre", "peut-être", "je ne sais pas", "je sais pas", "je vais voir",
     "je verrai", "ça dépend", "je dois vérifier", "je vérifie", "vielleicht", "überlegen", "überlege", "nicht sicher", "weiß nicht", "mal sehen", "mal schauen", "kommt drauf an", "eventuell", "muss erst", "vou pensar", "vou ver", "não sei", "talvez",
     "não tenho certeza", "deixa eu ver", "tenho que ver", "preciso ver", "forse", "non lo so", "может быть", "не знаю", "để xem", "chưa biết", "mungkin", "belki", "bilmiyorum", "ربما", "शायद", "글쎄요", "글쎄", "아마", "나중에",
@@ -224,9 +225,9 @@ const WAIT_GLUED: &[&str] = &[
 const WAIT_VI: &[&str] = &["đợi chút", "đợi tí", "đợi đã", "đợi một", "đợi em", "đợi anh", "chờ chút", "chờ tí", "chờ đã", "chờ một"];
 /// They will wait to hear, or see you later: nothing is held up.
 const NO_WAIT: &[&str] = &[
-    "en ce moment", "can't wait", "cannot wait", "i'll wait", "i will wait", "we'll wait", "wait for", "wait to hear", "a la espera", "en espera", "à l'attente", "j'attends", "j'attendrai", "ich warte", "warte auf", "noch warten", "rückmeldung warten", "im moment", "à ce moment", "ce moment là", "saya tunggu", "ditunggu", "at the moment", "por el momento", "pour le moment", "no momento",
+    "en ce moment", "no se me olvide", "no se me vaya a olvidar", "буду ждать", "буду чекати", "буду чакаць", "can't wait", "cannot wait", "i'll see you", "i will see you", "we'll see you", "i'll wait", "i will wait", "we'll wait", "wait for", "wait to hear", "a la espera", "en espera", "à l'attente", "j'attends", "j'attendrai", "ich warte", "warte auf", "noch warten", "rückmeldung warten", "im moment", "à ce moment", "ce moment là", "saya tunggu", "ditunggu", "at the moment", "por el momento", "pour le moment", "no momento",
 ];
-const NO_WAIT_GLUED: &[&str] = &["等一下見", "等下見", "一會見", "待會見", "等我可以", "等我對返", "お待ちしており", "お待ちしてい", "待っています", "待ってます", "待ってるね", "เดี๋ยวเจอ"];
+const NO_WAIT_GLUED: &[&str] = &["เดี๋ยววัน", "확인해주셔서", "확인해주세요", "확인해주시", "확인해줘", "확인해주십", "等一下見", "等下見", "一會見", "待會見", "等我可以", "等我對返", "お待ちしており", "お待ちしてい", "待っています", "待ってます", "待ってるね", "เดี๋ยวเจอ"];
 
 /// No, or not then: they are busy, away, have something else on. It outweighs a
 /// yes before it, and a yes after it has to name the time.
@@ -280,9 +281,9 @@ const NO_PLACE: &[&str] = &[
 const NO_FIRST_GLUED: &[&str] = &["いや", "いえ", "不", "唔"];
 
 /// What has a no in it and is none: taken out first.
-const NO_NO: &[&str] = &["no sábado", "no domingo", "no dia", "no horário", "no mesmo", "no próximo", "no fim", "no nosso", "no meu", "no período", "no início", "안 바빠요", "안 바빠"];
+const NO_NO: &[&str] = &["no sábado", "no domingo", "no dia", "no horário", "no mesmo", "no próximo", "no fim", "no nosso", "no meu", "no período", "no início", "no se me olvide", "no me olvide", "no olvidarme", "no olvidarlo", "don't forget", "not forget", "won't forget", "ne pas oublier", "n'oublie pas", "n'oubliez pas", "nicht vergesse", "nicht vergessen", "não me esqueça", "não me esquecer", "não esquecer", "não se esqueça", "não esqueça", "잊지 않게", "잊지 않도록", "잊지 말고", "잊지 마세요", "안 바빠요", "안 바빠"];
 const NO_NO_GLUED: &[&str] = &[
-    "不好意思", "不客氣", "不用客氣", "不用謝", "不錯", "不見不散", "いえいえ", "不過", "不然", "幫忙", "不忙", "有沒有空", "有沒有時間", "沒有事", "有事再", "有事我再", "有事情再", "有事情我再", "有事打", "如果有事", "有事要聯絡", "有事情要聯絡", "有事聯絡", "沒有約", "有約好", "不會", "不要緊", "不介意", "不用擔心", "唔該", "唔緊要", "唔好意思", "唔使客氣", "お忙し", "忙しくな", "予定が空い", "ご無理",
+    "不好意思", "不客氣", "不用客氣", "不用謝", "不要忘記", "不會忘記", "不要忘了", "才不會忘", "以免忘記", "趕時間", "시간없으니까빨리", "시간이없으니까빨리", "시간이없어서빨리", "바쁘니까빨리", "別忘了", "別忘記", "忘れないで", "忘れないように", "不錯", "不見不散", "いえいえ", "不過", "不然", "幫忙", "不忙", "有沒有空", "有沒有時間", "沒有事", "有事再", "有事我再", "有事情再", "有事情我再", "有事打", "如果有事", "有事要聯絡", "有事情要聯絡", "有事聯絡", "沒有約", "有約好", "不會", "不要緊", "不介意", "不用擔心", "唔該", "唔緊要", "唔好意思", "唔使客氣", "お忙し", "忙しくな", "予定が空い", "ご無理",
 ];
 
 /// "Yes, but …": what comes after it is a condition.
@@ -335,7 +336,7 @@ const ASKS_GLUED: &[&str] = &["好不好", "可不可以", "行不行", "對不�
 const IF_DONE: &[&str] = &[
     "all set", "is it settled", "it settled then", "is it done", "is that done", "really done", "is it booked", "locked in", "is it confirmed", "is it cancelled", "is it canceled", "really cancelled", "really canceled",
     "está hecho", "queda hecho", "queda confirmada", "queda cancelada", "está cancelada", "está confirmada", "c'est fait", "c'est confirmé", "c'est annulé", "bien annulé", "ist das erledigt", "ist er abgesagt", "ist das fest", "está feito", "está confirmado",
-    "está cancelado", "está cancelada", "está marcado", "sudah enggak ada", "sudah nggak ada", "sudah tidak ada", "sudah dipindah", "sudah diganti", "sudah dibatalkan", "sudah fix",
+    "está cancelado", "está cancelada", "está marcado", "sudah enggak ada", "sudah nggak ada", "sudah tidak ada", "sudah dipindah", "sudah diganti", "sudah dibatalkan", "sudah fix", "it's cancelled", "it's canceled", "it is cancelled", "it is canceled", "has been cancelled", "has been canceled", "was cancelled", "quedó cancelada", "quedó cancelado", "queda cancelado", "está cancelado", "está anulada", "quedó anulada", "est annulé", "est annulée", "est bien annulé", "est bien annulée", "ist abgesagt", "abgesagt ist", "ist storniert", "storniert ist", "foi cancelado", "foi cancelada", "ficou cancelado", "ficou cancelada",
 ];
 const IF_DONE_GLUED: &[&str] = &[
     "已經取消", "真的取消了", "取消了嗎", "取消好了嗎", "辦好", "約好了嗎", "訂好了嗎", "改好了嗎", "確定是", "確定改", "確定了嗎", "完成了嗎", "算是敲定", "キャンセルした", "キャンセルされ", "キャンセルでき", "取り消された", "確定ということ", "確定ですか", "完了し", "変更されて", "취소된", "취소됐",
@@ -1746,8 +1747,30 @@ pub fn time_agreed(talk: &[Line], at: NaiveDateTime, from: Option<NaiveDateTime>
     said_yes(talk, at, from, known, others, theirs, lang) || (from.is_none() && known && restated(talk, at, lang))
 }
 
-/// `talk` with "às 10 e meia" as "às 10:30": digits and a word are not read together.
+/// `talk` with the times that are not read as they were written: "às 10 e meia" is "às 10:30".
 fn halves(talk: &[Line]) -> Vec<Line> {
+    // "Halb elf Uhr", "halb eins", and January and February as Austria has them.
+    let as_read = |text: &str| {
+        let words: Vec<&str> = text.split(' ').collect();
+        let hour = |i: usize| i > 1 && words[i - 2].eq_ignore_ascii_case("halb") && words[i].to_lowercase().starts_with("uhr");
+        let kept: Vec<&str> = words.iter().enumerate().filter(|(i, _)| !hour(*i)).map(|(_, w)| *w).collect();
+        let text = kept.join(" ");
+        // "Half past 10".
+        let mut out = String::new();
+        let mut rest = text.as_str();
+        while let Some(i) = rest.to_ascii_lowercase().find("half past ") {
+            let after = &rest[i + 10..];
+            let hour: String = after.chars().take_while(char::is_ascii_digit).collect();
+            out.push_str(&rest[..if hour.is_empty() { i + 10 } else { i }]);
+            rest = after;
+            if !hour.is_empty() {
+                out.push_str(&format!("{hour}:30"));
+                rest = after[hour.len()..].strip_prefix(":00").unwrap_or(&after[hour.len()..]);
+            }
+        }
+        out.push_str(rest);
+        out.replace("halb eins", "12:30").replace("Halb eins", "12:30").replace("Jänner", "Januar").replace("Feber", "Februar")
+    };
     let half = |text: &str| {
         let mut parts = text.split(" e meia");
         let mut out = parts.next().unwrap_or_default().to_string();
@@ -1757,7 +1780,7 @@ fn halves(talk: &[Line]) -> Vec<Line> {
         }
         out
     };
-    talk.iter().map(|l| Line { caller: l.caller, text: half(&l.text) }).collect()
+    talk.iter().map(|l| Line { caller: l.caller, text: half(&as_read(&l.text)) }).collect()
 }
 
 /// Asked about `at` before, or offered it just now, they say the day and the hour of it

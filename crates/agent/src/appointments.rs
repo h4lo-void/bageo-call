@@ -201,6 +201,7 @@ crate::prompt_book::prompt_texts! {
     /// The caller named a day and no hour, and the model sent one.
     EN_APPOINTMENTS_CAL_TELL_NO_HOUR = "en/appointments_cal_tell_no_hour";
     EN_APPOINTMENTS_CAL_UNFINISHED_NOTE = "en/appointments_cal_unfinished_note";
+    EN_APPOINTMENTS_CAL_ASK_NOW_NOTE = "en/appointments_cal_ask_now_note";
     /// What the AI is told when it goes on with a call whose line had dropped, and one line
     /// for each time that came up before that ([`ApptSession::line_back_note`]).
     EN_APPOINTMENTS_CAL_LINE_BACK_NOTE = "en/appointments_cal_line_back_note";
@@ -3773,6 +3774,13 @@ impl Book {
         self.doubted.get(start).is_some_and(|n| *n > DOUBTS_MAX)
     }
 
+    /// The calendar was asked about one time last, and it was `start` and free.
+    fn was_free_last(&self, start: &str) -> bool {
+        use crate::summary::BookingFact as Fact;
+        let last = self.looked.iter().rev().find(|(fact, _)| *fact != Fact::Offered);
+        last.is_some_and(|(fact, times)| *fact == Fact::WasFree && times.iter().any(|(at, _)| at == start))
+    }
+
     /// `s` only waits for a yes, and the caller has spoken since they were asked.
     fn left_open(&self, s: &Slot) -> bool {
         s.waits_yes && self.asked.get(&s.appt.start).is_some_and(|ai| self.talk.answered_since(*ai))
@@ -4290,6 +4298,8 @@ impl CallAppointments {
         };
         let from = from.and_then(parse_local);
         let lines = self.lines();
+        let talk = self.book().talk;
+        let answered = self.answered(start, &talk);
         let b = self.book();
         let known = b.slots.iter().any(|s| s.appt.start == start) || b.changes.requests.iter().any(|r| r.appt.start == start);
         let theirs = &b.changes.theirs;
@@ -4299,6 +4309,10 @@ impl CallAppointments {
         (lines.iter().all(|l| crate::agreed::time_agreed(l, at, from, known, &others, theirs, b.talk.lang)) && !objects())
             || crate::agreed::time_settled(&lines[0], at, from, theirs, b.talk.lang)
             || (b.claimed.contains(start) && lines.iter().all(|l| crate::agreed::time_agreed_elsewhere(l, at, from, &others, theirs, b.talk.lang)))
+            || (b.claimed.contains(start) && {
+                let claim = crate::agreed::at_once::Claim { at, from, checked: answered && b.was_free_last(start), others: &others, theirs, lang: b.talk.lang };
+                lines.iter().all(|l| crate::agreed::at_once::time_agreed(l, &claim))
+            })
     }
 
     /// A time that is set on this call is only given up for `start` when the caller
@@ -4449,7 +4463,7 @@ impl CallAppointments {
             (b.talk.lang, b.claimed_off.contains(start))
         };
         let lines = self.lines();
-        (lines.iter().all(|l| crate::agreed::cancel_agreed(l, at, theirs, lang)) && !crate::agreed::objects_elsewhere(&lines[0], at, theirs, lang)) || (claimed && lines.iter().all(|l| crate::agreed::cancel_agreed_elsewhere(l, at, lang)))
+        (lines.iter().all(|l| crate::agreed::cancel_agreed(l, at, theirs, lang)) && !crate::agreed::objects_elsewhere(&lines[0], at, theirs, lang)) || (claimed && lines.iter().all(|l| crate::agreed::cancel_agreed_elsewhere(l, at, lang) || crate::agreed::at_once::cancel_agreed(l, at, theirs, lang)))
     }
 
     /// The caller has just spoken, and their words are not written down yet.
@@ -4625,6 +4639,29 @@ impl CallAppointments {
         }
         let open = |a: &&Ask| !a.failed && !a.reminded[what as usize] && !a.to.as_ref().is_some_and(|to| b.let_be(to)) && a.ai.is_some_and(|ai| b.talk.answered_since(ai));
         b.changes.asks.iter().find(open).map(|a| OpenMatter::Change { task: a.task.clone(), start: a.start.clone(), to: a.to.clone() })
+    }
+
+    /// A time or a change that waits for the caller's yes, and the AI, told to ask them for it,
+    /// has said something else: that it is noted, or passed on. Once for each, like
+    /// [`Self::open_matter`].
+    pub fn not_asked_for(&self) -> Option<OpenMatter> {
+        if !self.is_written_down() {
+            return None;
+        }
+        let text = self.text();
+        let asked = |since: &str| lines_of_call(since).last().is_none_or(|l| l.caller || crate::agreed::at_once::asks_them(&l.text));
+        let b = self.book();
+        if b.discarded {
+            return None;
+        }
+        let told = Reminder::Pause as usize;
+        let kept = b.slots.iter().rev().find(|s| s.waits_yes && !s.reminded[told] && !b.let_be(&s.appt.start));
+        if let Some(s) = kept {
+            return (!asked(text.get(s.written..)?)).then(|| OpenMatter::Kept(s.appt.start.clone()));
+        }
+        // Only one whose yes was looked for and not found.
+        let a = b.changes.asks.iter().rev().find(|a| (a.doubts > 0 || a.to.as_ref().is_some_and(|to| b.doubted.contains_key(to))) && !a.failed && !a.reminded[told] && !a.to.as_ref().is_some_and(|to| b.let_be(to)))?;
+        (!asked(&text)).then(|| OpenMatter::Change { task: a.task.clone(), start: a.start.clone(), to: a.to.clone() })
     }
 
     /// A change the AI has just told the caller is done, and it is not. Once for each: it is
@@ -9277,6 +9314,13 @@ impl ApptSession {
     /// ([`CallAppointments::unfinished`]).
     pub fn unfinished_note(&self, start: &str, talk: &Talk) -> String {
         EN_APPOINTMENTS_CAL_UNFINISHED_NOTE.fill(&[("when", &say_stamp(start, self.say_lang(talk))), ("start", &start)])
+    }
+
+    /// The note for what the AI was to ask the caller about and did not
+    /// ([`CallAppointments::not_asked_for`]).
+    pub fn ask_now_note(&self, matter: &OpenMatter, talk: &Talk) -> String {
+        let OpenMatter::Kept(start) = matter else { return self.matter_note(matter, talk) };
+        EN_APPOINTMENTS_CAL_ASK_NOW_NOTE.fill(&[("when", &say_stamp(start, self.say_lang(talk))), ("start", start)])
     }
 
     /// The note for a change the AI has told the caller is done ([`CallAppointments::said_done`]).

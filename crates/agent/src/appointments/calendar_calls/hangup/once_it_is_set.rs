@@ -203,12 +203,13 @@ async fn m277_l_a_yes_that_is_not_one_yet_books_nothing() {
 
 /// It takes the model's word too: only it hears whom a yes was said to. Left out once, it
 /// is told to send it, and what they agreed to is booked when they hang up all the same;
-/// not when it goes on without, nor when they only showed that they listen.
+/// not when it goes on without, nor when they only showed that they listen. What nobody
+/// listed does not stand against that word, what is known to be a doubt does.
 #[tokio::test]
 async fn a_yes_takes_the_word_of_the_model_as_well() {
     let at = next(Weekday::Tue, 10);
     for (said, sent, booked) in [
-        ("Yes, thank you.", vec![], true), ("Yes, thank you.", vec![false], true), ("Yes, thank you.", vec![false, false], false), ("Yes, thank you.", vec![false, true], true), ("Uh-huh.", vec![], false), ("Yeah, the roster is still at the shop.", vec![true], false),
+        ("Yes, thank you.", vec![], true), ("Yes, thank you.", vec![false], true), ("Yes, thank you.", vec![false, false], false), ("Yes, thank you.", vec![false, true], true), ("Uh-huh.", vec![], false), ("Yeah, the roster is still at the shop.", vec![true], true), ("Yeah, I still have to look at the roster.", vec![true], false),
     ] {
         let c = Call::new(world("rw").await, &usual("direct"), Lang::En).await;
         c.caller("I'd like to come in.");

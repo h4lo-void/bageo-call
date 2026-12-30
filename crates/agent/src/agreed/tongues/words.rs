@@ -559,7 +559,7 @@ ok: εντάξει, οκ, οκέι, ωραία, τέλεια, καλά, μια �
 no: όχι, δεν, μην, μη, ποτέ, αδύνατον, αδύνατο, μετάνιωσα, άλλαξα γνώμη, ούτε, χωρίς
 unsure: αλλά, όμως, ίσως, μπορεί, αν, εάν, περιμένετε, περίμενε, μισό λεπτό, ένα λεπτό, μια στιγμή, να το σκεφτώ, θα το σκεφτώ, να δω, θα δω, να ρωτήσω, θα ρωτήσω, αργότερα, μετά, άλλη, άλλο, άλλη ώρα, δεν ξέρω, θα ξαναπάρω
 cancel: ακυρώ*, ακύρω*, ακυρω*
-move: αλλαγή, αλλάξ*, αλλάζ*, μεταφέρ*, μετακιν*, μεταφορά
+move: αλλαγή, αλλάξ*, αλλάζ*, μεταφέρ*, μετακιν*
 ask: τι, πότε, πόσο, πόσα, ποιος, γιατί, πώς, πού, μήπως, έτσι δεν είναι
 light: παρακαλώ, αυτό, αυτή, την, τη, το, τον, τα, μου, με, εγώ, εμείς, εσείς, σας, ευχαριστώ, πολύ, στις, στη, στην, στο, και, για, είναι, κλείστε, κλείσε, ραντεβού, κράτηση, ώρα, τότε, όλα, ιανουαρίου, αύριο, μεθαύριο, γεια, θα, έρθω, είμαι, εκεί, να, θέλω, λοιπόν, βάλτε
 idiom: κανένα πρόβλημα, δεν υπάρχει πρόβλημα, γιατί όχι, δεν πειράζει, δεν έχω πρόβλημα
@@ -630,7 +630,7 @@ half: ครึ่ง, สามสิบ
 quarter: สิบห้า
 odd: ทุ่ม, ตี, นาที
 clock: โมง, โมงเช้า, นาฬิกา, เวลา
-fixed: บ่ายโมง=13:00, เที่ยงวัน=12:00, หนึ่งทุ่ม=19:00, สองทุ่ม=20:00, สามทุ่ม=21:00, สี่ทุ่ม=22:00
+fixed: บ่ายโมง=13:00, เที่ยงวัน=12:00, เที่ยง=12:00, เที่ยงตรง=12:00, เที่ยงครึ่ง=12:30, หนึ่งทุ่ม=19:00, สองทุ่ม=20:00, สามทุ่ม=21:00, สี่ทุ่ม=22:00
 am: เช้า, ตอนเช้า, ช่วงเช้า, ก่อนเที่ยง
 pm: บ่าย, ตอนบ่าย, เย็น, ตอนเย็น, ค่ำ
 yes: ใช่, ใช่ครับ, ใช่ค่ะ, ใช่เลย, ถูกต้อง, ถูกต้องครับ, ถูกต้องค่ะ, ถูกแล้ว, ตกลง, ตกลงครับ, ตกลงค่ะ, แน่นอน, ใช่แล้ว, เยส, ยืนยัน, ยืนยันครับ, ยืนยันค่ะ
@@ -650,7 +650,7 @@ half: ເຄິ່ງ, ສາມສິບ
 quarter: ສິບຫ້າ
 odd: ທຸ່ມ, ນາທີ
 clock: ໂມງ, ເວລາ, ໂມງເຊົ້າ
-fixed: ບ່າຍໂມງ=13:00, ທ່ຽງ=12:00, ໜຶ່ງທຸ່ມ=19:00, ສອງທຸ່ມ=20:00
+fixed: ບ່າຍໂມງ=13:00, ທ່ຽງ=12:00, ທ່ຽງເຄິ່ງ=12:30, ໜຶ່ງທຸ່ມ=19:00, ສອງທຸ່ມ=20:00
 am: ເຊົ້າ, ຕອນເຊົ້າ
 pm: ບ່າຍ, ຕອນບ່າຍ, ແລງ, ຕອນແລງ, ຄ່ຳ
 yes: ແມ່ນ, ແມ່ນແລ້ວ, ແມ່ນເຈົ້າ, ຖືກຕ້ອງ, ຖືກຕ້ອງແລ້ວ, ຕົກລົງ, ຕົກລົງເຈົ້າ, ແນ່ນອນ, ແມ່ນແລ້ວເຈົ້າ, ຢືນຢັນ, ຖືກແລ້ວ
@@ -1068,7 +1068,7 @@ pm: délután, este, délben
 yes: igen, persze, természetesen, pontosan, így van, helyes, egyetértek, megerősítem, biztosan, abszolút, igen igen, hogyne, ja, igen kérem, úgy van, rendben van
 ok: jó, jól, rendben, oké, ok, okés, tökéletes, remek, nagyszerű, megfelel, nekem jó, nagyon jó, kiváló, szuper, jó lesz, stimmel
 no: nem, ne, soha, sem, se, nincs, lehetetlen, nélkül, foglalt vagyok, elfoglalt, meggondoltam, mégsem
-unsure: de, talán, lehet, ha, várjon, várj, egy pillanat, pillanat, gondolkod*, átgondol*, meggondol*, megnézem, ellenőriz*, megkérdez*, később, utána szólok, más, másik, nem tudom, visszahív*, vagy, inkább
+unsure: de, talán, lehet, ha, várjon, várj, egy pillanat, pillanat, gondolkod*, átgondol*, meggondol*, megnézem, ellenőriz*, megkérdez*, később, utána szólok, más, másik, nem tudom, visszahív*, vagy
 cancel: mondja le, mondd le, lemond*, töröl*, törl*, visszamond*
 move: áttesz*, átte*, módosít*, változtat*, áthelyez*, elhalaszt*, halassz*, átrak*
 ask: mi, mikor, mennyi, hány, ki, miért, hogyan, hol, ugye, igaz, nem igaz

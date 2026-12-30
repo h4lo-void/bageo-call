@@ -645,7 +645,7 @@ pub(super) fn doubts(ai: &str, turn: &str, at: NaiveDateTime) -> Option<bool> {
 
 /// They look at their own calendar or ask somebody first, or know only later.
 const STILL_TO_SEE: &[&str] = &[
-    "depending on", "depends on", "según", "selon", "je nach", "depèn", "tùy vào", "còn tùy", "tergantung", "حسب", "على حسب", "double check", "let me look", "let me confirm", "let me ask", "i'll check", "i will check", "i'll have to check", "check my", "check with my", "i need to ask", "i have to ask", "i'll confirm later", "once i know", "when i know", "once i'm sure", "when i'm sure", "as soon as i know",
+    "depending on", "depends on", "según", "selon", "je nach", "depèn", "tùy vào", "còn tùy", "tergantung", "حسب", "على حسب", "double check", "let me look", "let me confirm", "let me ask", "i'll check", "i will check", "i'll have to check", "have to look", "need to look", "got to look", "gotta look", "must look", "have to see", "need to see", "have to wait for", "need to wait for", "must wait for", "have to sort", "need to sort", "have to find", "need to find", "waiting to hear", "waiting for my", "tengo que esperar", "tengo que ver", "tengo que mirar", "estoy esperando", "espero a que", "dois attendre", "j'attends que", "dois voir", "muss warten", "muss sehen", "muss schauen", "warte noch", "tenho que esperar", "tenho que ver", "estou esperando", "estou à espera", "need to know if", "need to know whether", "have to know if", "necesito saber si", "besoin de savoir si", "preciso saber se", "check my", "check with my", "i need to ask", "i have to ask", "i'll confirm later", "once i know", "when i know", "once i'm sure", "when i'm sure", "as soon as i know",
     "déjeme confirmar", "déjeme revisar", "déjeme mirar", "déjeme consultar", "déjame revisar", "déjame confirmar", "tengo que confirmar", "tengo que preguntar", "tengo que revisar", "lo confirmo luego", "le confirmo luego", "se lo confirmo luego", "le confirmo más tarde", "revisar mi", "reviso mi", "cuando lo sepa", "cuando esté seguro", "cuando esté segura",
     "je dois confirmer", "je dois demander", "je dois regarder", "il faut que je", "je confirme plus tard", "je vous confirme plus tard", "je vous redis", "je regarde mon", "que je regarde mon", "quand je serai sûr", "quand je serai sûre", "dès que je sais",
     "ich muss noch", "muss das noch", "ich schaue noch", "schaue noch mal", "ich prüfe", "ich frage noch", "muss ich noch", "wenn ich es weiß", "sobald ich es weiß", "sobald ich weiß", "wenn ich sicher bin", "vou confirmar", "deixa eu confirmar", "deixa eu checar", "preciso confirmar", "preciso checar", "preciso perguntar", "tenho que confirmar", "tenho que perguntar",
@@ -660,13 +660,13 @@ const STILL_TO_SEE_GLUED: &[&str] = &[
 /// They have not decided, only listened, want it left open or say when they will know; and
 /// a yes with that is hope. The other languages: [`super::tongues`].
 const UNDECIDED: &[&str] = &[
-    "undecided", "haven't made up my mind", "not made up my mind", "was listening", "keep it open", "leave it open", "leave that open", "keep my options open", "don't want to commit", "not ready to commit", "without committing", "don't book it yet", "don't book yet", "not sure yet", "not certain yet", "decide later", "still deciding", "still thinking", "think about it", "think it over",
+    "undecided", "haven't made up my mind", "weighing it", "weighing up", "on the fence", "in two minds", "clear it with", "run it past", "run this past", "confirm that with you later", "confirm it with you later", "tell you tomorrow", "tell you later", "let you know tomorrow", "answer you tomorrow", "get back to you", "not made up my mind", "was listening", "keep it open", "leave it open", "leave that open", "keep my options open", "don't want to commit", "not ready to commit", "without committing", "don't book it yet", "don't book yet", "let's not settle", "let's not lock", "don't lock it in", "not lock it in", "don't finalize", "let's not finalize", "not finalize it", "not sure yet", "not certain yet", "decide later", "still deciding", "still thinking", "think about it", "think it over",
     "sleep on it", "confirm later", "confirm it later", "confirm with you later", "confirm nearer", "confirm closer", "let you know for sure", "let you know later", "let you know if i can", "let you know whether", "call back to confirm", "call you to confirm", "call again to confirm", "ring back to confirm", "scratch that", "i take that back", "hold off on",
-    "aún no decido", "todavía no decido", "sin decidir", "solo estaba escuchando", "solo estoy escuchando", "déjelo abierto", "déjalo abierto", "dejarlo abierto", "sin compromiso", "sin comprometerme", "no quiero comprometerme", "no es definitivo", "aún no es seguro", "todavía no es seguro", "confirmo después", "confirmo luego", "confirmo más tarde", "confirmo mañana", "luego te confirmo",
+    "aún no decido", "todavía no decido", "le diré algo", "te diré algo", "ya le digo", "ya te digo", "le digo mañana", "le digo algo", "le contesto mañana", "te contesto mañana", "que lo mire", "que lo consulte", "que lo piense", "que lo hable", "sin decidir", "solo estaba escuchando", "solo estoy escuchando", "déjelo abierto", "déjalo abierto", "dejarlo abierto", "sin compromiso", "sin comprometerme", "no lo cerremos", "no cerremos", "no lo cierre todavía", "no lo cierres todavía", "todavía no lo cierre", "todavía no lo cierres", "aún no lo cierre", "no quiero comprometerme", "no es definitivo", "aún no es seguro", "todavía no es seguro", "confirmo después", "confirmo luego", "confirmo más tarde", "confirmo mañana", "luego te confirmo",
     "luego le confirmo", "después te confirmo", "después le confirmo", "ya te confirmo", "ya le confirmo", "te confirmaré", "le confirmaré", "se lo confirmaré", "llamo para confirmar", "llamaré para confirmar",
-    "j'écoutais", "laisser ouvert", "laissez ouvert", "laisser en suspens", "sans m'engager", "sans engagement", "pas encore sûr", "pas encore sûre", "je vous confirmerai", "je te confirmerai", "je confirmerai", "je vous confirme demain", "pour confirmer plus tard", "je rappellerai pour confirmer", "je vous rappelle pour confirmer",
-    "höre nur zu", "offen lassen", "offenlassen", "lassen sie es offen", "noch offen", "unverbindlich", "nicht festlegen", "noch nicht fest", "noch nicht sicher", "bestätige es später", "bestätige später", "bestätige ich später", "sage noch bescheid", "gebe noch bescheid", "sage ihnen noch bescheid", "gebe ihnen noch bescheid", "melde mich zur bestätigung",
-    "só a ouvir", "só estava a ouvir", "só estava ouvindo", "estava só ouvindo", "deixar em aberto", "deixa em aberto", "deixe em aberto", "sem compromisso", "não quero me comprometer", "sem me comprometer", "ainda não é certo", "ainda não está certo", "não está decidido", "depois confirmo", "depois te confirmo", "depois lhe confirmo", "mais tarde confirmo", "ligo para confirmar", "ligo pra confirmar",
+    "j'écoutais", "laisser ouvert", "que j'en discute", "que j'en parle", "que je demande", "que je vérifie", "vous redirai", "te redirai", "vous redis", "vous dirai demain", "vous dis demain", "attends la réponse", "attends une réponse", "attends mon planning", "laissez ouvert", "laisser en suspens", "sans m'engager", "ne bloquez pas", "on ne bloque pas", "ne fixons rien", "ne fixons pas", "sans engagement", "pas encore sûr", "pas encore sûre", "je vous confirmerai", "je te confirmerai", "je confirmerai", "je vous confirme demain", "pour confirmer plus tard", "je rappellerai pour confirmer", "je vous rappelle pour confirmer",
+    "höre nur zu", "offen lassen", "gebe ihnen morgen bescheid", "sage ihnen morgen bescheid", "ihnen morgen bescheid", "ihnen später bescheid", "dir morgen bescheid", "warte noch auf", "warte auf den dienstplan", "warte auf meinen", "offenlassen", "noch nicht festmachen", "nicht festmachen", "noch nicht eintragen", "noch nicht buchen", "lassen sie es offen", "noch offen", "unverbindlich", "nicht festlegen", "noch nicht fest", "noch nicht sicher", "bestätige es später", "bestätige später", "bestätige ich später", "sage noch bescheid", "gebe noch bescheid", "sage ihnen noch bescheid", "gebe ihnen noch bescheid", "melde mich zur bestätigung",
+    "só a ouvir", "só estava a ouvir", "depois eu te aviso", "depois te aviso", "depois lhe digo", "amanhã eu aviso", "amanhã te aviso", "amanhã lhe digo", "estou à espera da", "estou esperando a", "só estava ouvindo", "estava só ouvindo", "deixar em aberto", "deixa em aberto", "não feche ainda", "não fecha ainda", "não vamos fechar", "não marque ainda", "não marca ainda", "deixe em aberto", "sem compromisso", "não quero me comprometer", "sem me comprometer", "ainda não é certo", "ainda não está certo", "não está decidido", "depois confirmo", "depois te confirmo", "depois lhe confirmo", "mais tarde confirmo", "ligo para confirmar", "ligo pra confirmar",
 ];
 /// "Not" and, a few words on, "decided": in whatever words they put it. What stands right after
 /// that may be what they have not decided on: "what colour I want", 「要剪多短」.
@@ -691,16 +691,17 @@ const CONSIDERS_GLUED: &[&str] = &["還在考慮", "正在考慮", "在考慮", 
 
 /// It is only hoped, or not known: no yes, and nothing against one that is set.
 const HOPED: &[&str] = &[
-    "hopefully", "presumably", "in theory", "with any luck", "fingers crossed", "all being well", "touch wood", "no estoy seguro", "no estoy segura", "ojalá", "en teoría", "si todo va bien", "pas certain", "pas certaine", "en théorie", "j'espère", "si tout va bien", "hoffentlich", "i guess", "i suppose", "i think so", "should be fine", "should be alright", "should be okay", "nothing firm", "can't say yet", "stays open", "stay open", "only when", "only if", "supongo", "me imagino que", "creo que sí", "sin cerrar", "je suppose", "j'imagine", "je pense que oui", "en attente", "müsste eigentlich", "müsste gehen", "ich denke schon", "erst mal offen", "nichts festes", "acho que sim", "acho que dá", "acho que deve", "suponho", "imagino que", "por enquanto", "deixa aberto", "theoretisch", "wenn alles gut geht", "tomara", "em teoria", "se tudo der certo",
+    "hopefully", "presumably", "in principle", "tentatively", "provisionally", "loosely", "pencil it", "for the time being", "as things stand", "a hundred percent", "100 percent", "hundred percent sure", "believe that could", "believe it could", "believe that should", "that could work", "that might work", "should be doable", "in theory", "with any luck", "fingers crossed", "all being well", "touch wood", "no estoy seguro", "no estoy segura", "en principio", "de momento sí", "por ahora sí", "provisionalmente", "de forma provisional", "tentativamente", "ojalá", "en teoría", "si todo va bien", "pas certain", "pas certaine", "a priori", "en principe", "normalement oui", "provisoirement", "sous réserve", "pour l'instant oui", "en théorie", "j'espère", "si tout va bien", "hoffentlich", "im prinzip", "prinzipiell", "grundsätzlich", "unter vorbehalt", "vorläufig", "erst mal ja", "erstmal ja", "voraussichtlich", "i guess", "i suppose", "i think so", "should be fine", "should be alright", "should be okay", "should be ok", "should be all right", "should be good", "should work", "i think it should", "i think that should", "i think it's okay", "i think it's fine", "i think it'll be", "nothing firm", "can't say yet", "stays open", "stay open", "only when", "only if", "supongo", "me imagino que", "creo que sí", "creo que está", "creo que estaría", "creo que podría", "me parece que sí", "debería estar bien", "sin cerrar", "je suppose", "j'imagine", "je pense que oui", "je pense que c'est bon", "je pense que ça ira", "je crois que oui", "ça devrait aller", "en attente", "müsste eigentlich", "müsste gehen", "ich denke schon", "müsste passen", "müsste klappen", "sollte passen", "sollte gehen", "sollte klappen", "dürfte passen", "ich glaube schon", "erst mal offen", "nichts festes", "acho que sim", "acho que dá", "acho que deve", "acho que está", "acho que pode", "deve dar", "suponho", "imagino que", "por enquanto", "deixa aberto", "theoretisch", "wenn alles gut geht", "tomara", "em teoria", "em princípio", "a princípio", "provisoriamente", "por enquanto sim", "à partida", "se tudo der certo",
 ];
-const HOPED_GLUED: &[&str] = &["應該都得", "應該差不多", "應該得", "沒問題的話", "順利的話", "理論上", "落實", "應該可以吧", "應該行吧", "應該是可以", "說不準", "說不定", "先放著", "先放一邊", "先擱著", "定死", "才知道", "才算數", "おそらく", "何とも言え", "とりあえず置い", "미정", "일단그대로", "아마", "해야알"];
+const HOPED_GLUED: &[&str] = &["暫定", "暫時這樣", "先暫時", "原則上", "基本上可以", "喬一下", "喬看看", "喬時間", "一応それで", "一応お願い", "一応大丈夫", "仮でお願い", "まだ仮", "仮押さえ", "とりあえずそれで", "とりあえずお願い", "일단은요", "일단그렇게", "일단은그렇게", "우선은", "잠정", "임시로", "應該都得", "應該差不多", "應該得", "沒問題的話", "順利的話", "理論上", "落實", "應該可以吧", "應該行吧", "應該是可以", "我想應該", "大概可以", "大丈夫だと思", "いいと思", "說不準", "說不定", "先放著", "先放一邊", "先擱著", "定死", "才知道", "才算數", "おそらく", "何とも言え", "とりあえず置い", "미정", "일단그대로", "아마", "해야알"];
 /// To a word on the appointment itself this puts it off.
 const SOME_OTHER_TIME_GLUED: &[&str] = &["之後再說", "以後再說", "到時候再說", "到時再說", "晚點再說"];
 const UNDECIDED_GLUED: &[&str] = &[
-    "還沒想好", "還不確定", "未諗好", "諗下先", "諗吓先", "諗多陣", "我諗下", "只是在聽", "只是聽聽", "聽聽而已", "隨便問問", "只是問問", "先保留彈性", "先開著", "先空著", "先別定", "先不定", "不急著定", "不用特意留", "不用特別留", "不用先留", "唔使特別留", "唔使留", "先不麻煩你", "再跟你確認", "再跟您確認", "再和你確認", "再和您確認", "再向你確認", "再同你確認", "到時候確認", "到時再確認", "到時候再確認", "到時確認",
+    "給你答覆", "給您答覆", "再答覆", "明天跟你說", "明天跟您說", "晚點跟你說", "晚點跟您說", "明天回你", "明天回覆", "排班出來", "班表出來", "お返事します", "お返事いたします", "返事します", "返事させて", "シフトが出", "말씀드릴게요", "알려드릴게요", "답드릴게요", "나와봐야",
+    "還沒想好", "還不確定", "未諗好", "諗下先", "諗吓先", "諗多陣", "我諗下", "只是在聽", "只是聽聽", "聽聽而已", "隨便問問", "只是問問", "先保留彈性", "先開著", "先空著", "先別定", "先不定", "先不要定", "先不要確定", "先不要敲定", "不急著定", "不用特意留", "不用特別留", "不用先留", "唔使特別留", "唔使留", "先不麻煩你", "再跟你確認", "再跟您確認", "再和你確認", "再和您確認", "再向你確認", "再同你確認", "到時候確認", "到時再確認", "到時候再確認", "到時確認",
     "再打電話確認", "再打來確認", "再來確認", "確認行程", "覆實", "再覆你", "再覆返", "覆返你", "再回覆", "到時候看", "到時候再看", "到時再睇", "再睇下", "睇下先", "睇下嗰陣", "我睇下", "睇情況", "睇返", "看情況", "等我睇", "要睇下", "遲啲再", "遲些再", "過後再", "再想想", "再想一下", "想一想再", "再考慮",
-    "まだ決め", "まだ決ま", "決めてな", "決めかね", "決まってな", "聞いていただけ", "聞いてただけ", "聞いているだけ", "保留にし", "保留で", "まだ迷って", "はっきり決め", "まだはっきり", "未定", "改めて確認", "後で確認", "あとで確認", "後日確認", "改めてご連絡", "改めて連絡", "分かり次第", "わかり次第",
-    "아직결정", "결정을못", "결정못", "못정했", "안정했", "정하지못", "정하지않", "확정된건아니", "확정된게아니", "확정은아니", "확실하지않", "확실하게결정", "듣고만있", "그냥듣고", "열어두", "보류해", "보류할", "나중에확인", "더생각", "생각해보고", "생각좀", "없었던걸로",
+    "まだ決め", "まだ決ま", "まだ確定しない", "まだ押さえない", "まだ予約しない", "決めてな", "決めかね", "決まってな", "聞いていただけ", "聞いてただけ", "聞いているだけ", "保留にし", "保留で", "まだ迷って", "はっきり決め", "まだはっきり", "未定", "改めて確認", "後で確認", "あとで確認", "後日確認", "改めてご連絡", "改めて連絡", "分かり次第", "わかり次第",
+    "아직결정", "아직잡지", "아직예약하지", "아직확정하지", "확정하지말", "결정을못", "결정못", "못정했", "안정했", "정하지못", "정하지않", "확정된건아니", "확정된게아니", "확정은아니", "확실하지않", "확실하게결정", "듣고만있", "그냥듣고", "열어두", "보류해", "보류할", "나중에확인", "더생각", "생각해보고", "생각좀", "없었던걸로",
 ];
 /// Whether the owner is all right with it: whose yes it takes, and what they are to say.
 const OWNERS: &[&str] = &[
@@ -739,7 +740,7 @@ const NOT_NEEDED_ELSE_KO: &[&str] = &["다른건필요없", "다른거는필요�
 
 /// It is this side that they ask.
 const ASKS_US: &[&str] = &[
-    "i wanted to ask", "i want to ask you", "let me ask you", "can i ask you", "may i ask", "i have to ask you", "i must ask you", "just wanted to ask", "quería preguntar", "quería preguntarle", "quería preguntarte", "quisiera preguntar", "le quería preguntar", "me gustaría preguntar", "je voulais demander", "je voulais vous demander", "je voulais te demander", "je peux vous demander", "ich wollte noch fragen", "ich wollte fragen", "ich wollte nur fragen", "wollte ich noch fragen", "darf ich fragen", "darf ich noch fragen", "ich möchte noch fragen", "queria perguntar", "gostava de perguntar", "gostaria de perguntar", "posso perguntar",
+    "i wanted to ask", "i want to ask you", "i also wanted to ask", "i wanted to know", "i'd like to know", "i was wondering", "just to double check", "just double checking", "just to check", "just to confirm", "wanted to check", "let me ask you", "can i ask you", "may i ask", "i have to ask you", "i must ask you", "just wanted to ask", "quería preguntar", "quería preguntarle", "quería saber", "quisiera saber", "me gustaría saber", "necesito saber si debo", "necesito saber si tengo que", "necesito saber si hay que", "necesito saber cómo", "necesito saber cuánto", "solo para confirmar", "quería preguntarte", "quisiera preguntar", "le quería preguntar", "me gustaría preguntar", "je voulais demander", "je voulais vous demander", "je voulais savoir", "je voudrais savoir", "j'aimerais savoir", "je voulais aussi savoir", "je voulais aussi demander", "je voulais aussi vous demander", "juste pour vérifier", "je voulais te demander", "je peux vous demander", "ich wollte noch fragen", "ich wollte fragen", "ich wollte auch fragen", "ich wollte auch noch fragen", "ich wollte sie noch fragen", "ich wollte sie fragen", "wollte auch fragen", "wollte noch fragen", "wollte ich fragen", "wollte ich auch noch fragen", "ich wollte noch wissen", "ich wollte wissen", "ich würde gern wissen", "ich würde gerne wissen", "nur zur sicherheit", "ich wollte nur fragen", "wollte ich noch fragen", "darf ich fragen", "darf ich noch fragen", "ich möchte noch fragen", "queria perguntar", "gostava de perguntar", "queria saber", "gostava de saber", "gostaria de saber", "preciso saber se tenho", "preciso saber se devo", "preciso saber quanto", "só para confirmar", "gostaria de perguntar", "posso perguntar",
 ];
 /// The same with nobody named after it.
 const ASKS_US_LAST: &[&str] = &["i have to ask", "i need to ask", "i must ask", "let me ask", "i'll ask", "i want to ask", "tengo que preguntar", "je dois demander", "muss ich fragen", "tenho que perguntar", "preciso perguntar"];
@@ -764,7 +765,7 @@ const SOON_GLUED: &[&str] = &["晚一點", "晚點", "待會", "等一下", "之
 
 /// "If …" that is a courtesy.
 const COURTESY: &[&str] = &[
-    "if possible", "if that's ok", "if that's okay", "if that's fine", "if that's alright", "if you don't mind", "if you can", "if you could", "if i may", "if you like", "if you want", "if it's not too much", "if it's no trouble", "if so", "if not", "si es posible", "si no le importa", "si puede", "si le parece", "si quiere", "si no es molestia", "si possible", "si ça ne vous dérange", "si vous voulez", "s'il vous plaît", "s'il te plaît",
+    "if possible", "if that's ok", "be great if", "be good if", "be lovely if", "genial si", "wäre super wenn", "wäre toll wenn", "wäre schön wenn", "wäre nett wenn", "serait bien si", "serait super si", "serait gentil si", "seria ótimo se", "seria bom se", "if that's okay", "if that's fine", "if that's alright", "if you don't mind", "if you can", "if you could", "if i may", "if you like", "if you want", "if it's not too much", "if it's no trouble", "if so", "if not", "si es posible", "si no le importa", "si puede", "si le parece", "si quiere", "si no es molestia", "si possible", "si ça ne vous dérange", "si vous voulez", "s'il vous plaît", "s'il te plaît",
     "wenn möglich", "wenn es geht", "wenn sie möchten", "se possível", "se não se importar", "se puder", "se quiser", "si és possible", "si li sembla", "si us plau", "nếu được", "nếu có thể", "kalau bisa", "kalau boleh", "jika bisa", "jika memungkinkan", "لو سمحت", "لو سمحتي", "لو ممكن", "لو تكرمت", "إذا ممكن",
 ];
 const COURTESY_GLUED: &[&str] = &[
@@ -823,6 +824,12 @@ fn but_asking_us(clause: &str) -> String {
     ASKS_US_LAST.iter().map(|w| fold_spaced(w)).find_map(|w| spaced.strip_suffix(w.as_str()).map(|rest| format!("{rest} "))).unwrap_or(spaced)
 }
 
+/// Without "still", "first" and the like, which stand anywhere in "I have to ask".
+fn without_first(spaced: &str) -> String {
+    const FIRST: &[&str] = &["still", "first", "just", "quickly", "also", "really", "probably", "noch", "erst", "zuerst", "schnell", "kurz", "auch", "aber", "todavia", "aun", "primero", "antes", "encore", "d", "abord", "aussi", "ainda", "primeiro", "tambem"];
+    format!(" {} ", spaced.split_whitespace().filter(|w| !FIRST.contains(w)).collect::<Vec<_>>().join(" "))
+}
+
 /// Without what is asked of the AI: "have a look for me".
 pub(super) fn without_requests(spaced: &str, compact: &str) -> (String, String) {
     NOT_SURE_YET.for_me.cut(spaced, compact)
@@ -832,6 +839,8 @@ pub(super) fn without_requests(spaced: &str, compact: &str) -> (String, String) 
 pub(super) fn still_to_see(turn: &str) -> bool {
     // "Please check it for me" asks the AI to.
     let spaced: String = split(turn).into_iter().map(but_asking_us).collect();
+    // "I still have to look at the roster."
+    let spaced = format!("{spaced} {}", without_first(&spaced));
     let (spaced, compact) = without_requests(&spaced, &fold_compact(turn));
     NOT_SURE_YET.still_to_see.is_in(&spaced, &compact) || has(&NOT_SURE_YET.undecided, turn) || has(&NOT_SURE_YET.hoped, turn) || not_decided(turn) || split(turn).iter().any(|c| asks_first(c) || intends_to_ask(c))
 }
@@ -843,10 +852,11 @@ fn not_decided(turn: &str) -> bool {
     let in_words = |clause: &str| {
         let spaced = fold_spaced(clause);
         let list: Vec<&str> = spaced.split_whitespace().collect();
+        let not = |w: &str| NOT_YET_DONE.iter().any(|x| fold_spaced(x).trim() == w) || matches!(w, "haven" | "hasn" | "isn" | "didn" | "wasn" | "don");
         let near = |first: &[&str], then: &[&str], within: usize| {
-            (0..list.len()).filter(|i| one_of(first, list[*i])).any(|i| (i + 1..list.len().min(i + 1 + within)).filter(|n| one_of(then, list[*n])).any(|n| !list.get(n + 1).is_some_and(|w| one_of(DECIDED_ON, w))))
+            (0..list.len()).filter(|i| if first.is_empty() { not(list[*i]) } else { one_of(first, list[*i]) }).any(|i| (i + 1..list.len().min(i + 1 + within)).filter(|n| one_of(then, list[*n])).any(|n| !list.get(n + 1).is_some_and(|w| one_of(DECIDED_ON, w))))
         };
-        near(NOT_YET_DONE, DECIDED, 5) || near(ONLY, ASKING, 3)
+        near(&[], DECIDED, 5) || near(ONLY, ASKING, 3)
     };
     let glued = |clause: &str| {
         let compact = fold_compact(clause);
@@ -865,15 +875,37 @@ fn not_decided(turn: &str) -> bool {
     split(turn).iter().any(|c| if is_glued(c) { glued(c) } else { in_words(c) })
 }
 
+/// The AI asks when.
+static WHEN_ASKED: LazyLock<Lists> = LazyLock::new(|| {
+    Lists::of(
+        &["when", "what time", "which day", "wann", "welche uhrzeit", "um wie viel uhr", "welchen tag", "cuándo", "qué hora", "qué día", "quand", "quelle heure", "quel jour", "quando", "que horas", "que dia"],
+        &["什麼時候", "幾點", "哪一天", "哪天", "いつ", "何時", "언제", "몇시"],
+    )
+});
+
 /// `turn`, said after `ai` once the one at `at` was set, says in so many words that they have
 /// not made up their mind on it. Not what answers a question of its own, nor "the rest
 /// another time" to "anything else?".
 pub(super) fn is_left_open(ai: &str, turn: &str, at: NaiveDateTime) -> bool {
     let put = before(ai, at).put;
-    if matches!(put, Put::Thing | Put::Extra) || (put == Put::More && has(&ASKED.other, turn)) {
+    // "And when would you like to come?" "Let's leave that open."
+    if (matches!(put, Put::Thing | Put::Extra) && !has(&WHEN_ASKED, ai)) || (put == Put::More && has(&ASKED.other, turn)) {
         return false;
     }
     has(&NOT_SURE_YET.undecided, turn) || not_decided(turn) || (put != Put::More && has(&NOT_SURE_YET.another_time, turn))
+}
+
+/// The AI hands it on and says nothing of an answer to wait for: "I'll pass that on".
+pub(super) fn only_passes_on(sentence: &str) -> bool {
+    const HANDS_ON: &[&str] = &["pass it on", "pass that on", "pass this on", "pass on", "pass along", "let him know", "let her know", "let sam know", "transmitiré", "avisaré", "comunicaré", "transmets", "transmettrai", "transmettre", "préviendrai", "ausrichten", "ausrichte", "richte aus", "weitergeben", "gebe weiter", "weiterleiten", "avisarei", "transmitirei", "sampaikan", "chuyển lời"];
+    const HANDS_ON_GLUED: &[&str] = &["轉達", "轉告", "伝え", "전달"];
+    const THEN: &[&str] = &["request", "demande", "solicitud", "anfrage", "pedido", "once", "until", "back to you", "waits", "melden", "sobald", "dès que", "cuando", "assim que", "quando"];
+    static LISTS: LazyLock<(Lists, Lists)> = LazyLock::new(|| (Lists::of(HANDS_ON, HANDS_ON_GLUED), Lists::of(THEN, &["再跟", "再回覆", "再通知", "需求", "ご要望", "折り返し", "요청", "다시"])));
+    has(&LISTS.0, sentence) && !has(&LISTS.1, sentence) && !has(&NOT_SURE_YET.says_yes, sentence)
+}
+
+pub(super) fn cannot_come(text: &str) -> bool {
+    has(&ABOUT.not_coming, text) || has(&ABOUT.cannot, text)
 }
 
 /// "Does the boss still have to agree?": it waits for the owner.
@@ -888,7 +920,7 @@ fn intends_to_ask(clause: &str) -> bool {
     let spaced = but_asking_us(clause);
     let near = |rest: &str| n.asks_about.iter().filter_map(|w| rest.find(w.as_str())).any(|i| rest[..i].split_whitespace().count() <= 5);
     // The space between them is part of both.
-    n.intends.iter().any(|w| spaced.match_indices(w.as_str()).any(|(i, _)| near(&spaced[i + w.len() - 1..])))
+    [without_first(&spaced), spaced].iter().any(|spaced| n.intends.iter().any(|w| spaced.match_indices(w.as_str()).any(|(i, _)| near(&spaced[i + w.len() - 1..]))))
 }
 
 fn is_not_needed(turn: &str) -> bool {
@@ -943,14 +975,21 @@ fn condition(clause: &str) -> Option<(String, String, String)> {
 fn on_condition(turn: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     let yes = |text: &str| Clause::new(text, at, lang).says_yes();
     let own = |text: &str| !own_words(text, &[], at).is_empty();
-    sentences(turn, at, lang).iter().filter(|s| !s.asks).any(|s| {
+    let list = sentences(turn, at, lang);
+    let asks_us = |i: usize| list.get(i).is_some_and(|s| but_asking_us(s.text) != fold_spaced(s.text));
+    list.iter().enumerate().filter(|(_, s)| !s.asks).any(|(n, s)| {
+        // "I need to know if I have to pay now. If in cash or by card."
+        if asks_us(n) || n.checked_sub(1).is_some_and(asks_us) {
+            return false;
+        }
         let clauses = split(s.text);
         clauses.iter().enumerate().any(|(i, c)| {
             let Some((head, body, tail)) = condition(c) else {
                 return false;
             };
             // "Let me know if …"
-            if has(&NOT_SURE_YET.courtesy, c) || has(&NOT_SURE_YET.matters, c) || has(&ABOUT.rings_again, c) || !own(&body) || own(&head) {
+            let whole = || format!("{} {c}", i.checked_sub(1).map_or("", |b| clauses[b]));
+            if has(&NOT_SURE_YET.courtesy, c) || has(&NOT_SURE_YET.courtesy, &whole()) || has(&NOT_SURE_YET.matters, c) || has(&ABOUT.rings_again, c) || !own(&body) || own(&head) {
                 return false;
             }
             if !tail.is_empty() {
