@@ -792,7 +792,6 @@ fn has_party(low: &str, c: &[char]) -> bool {
 }
 
 /// Whether the words give a number of people, in any of the ways above.
-#[cfg(test)]
 pub fn names_party(text: &str) -> bool {
     let low = fold(text);
     let c: Vec<char> = low.chars().collect();

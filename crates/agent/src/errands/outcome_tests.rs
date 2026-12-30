@@ -544,6 +544,109 @@ fn an_amount_is_never_a_blank_in_the_result() {
     }
 }
 
+/// Days, times, people and phone numbers that the model put in braces (six of
+/// fifteen simulated errands: "a slot on — at —") are written as they are, with
+/// a price on the call or without one, and never turned into the price.
+#[test]
+fn a_day_or_a_time_in_braces_is_no_amount() {
+    let quote = json!([{"line": 2, "quote": "900 TWD", "total": 900, "currency": "TWD", "includes_all_fees": true}]);
+    for (lang, text) in [
+        ("en", "The salon is closed on {2027-01-01}. They have a slot on {January 2nd} at {10:00 AM} for {2} people."),
+        ("en", "They open at {10:30} all day, call them back at {+1 202 555 0143}."),
+        ("es", "La clínica no pudo reservar para el {4 de enero} a las {16:00} para {2} personas."),
+        ("pt", "O restaurante tem mesa no dia {4 de janeiro} às {15h30}."),
+        ("fr", "Le salon propose le {2 janvier} à {14h}."),
+        ("de", "Frei ist am {2.1.2027} um {10.30} Uhr."),
+        ("ru", "Салон свободен {02.01.2027} в {10:00}."),
+        ("ar", "الموعد المتاح {2027-01-02} الساعة {٤:٣٠}."),
+        ("zh-TW", "店家說{1月4日}{下午3點}有位，共{4}位，電話{0912-000-719}。"),
+        ("ja", "{1月4日}の{15:30}は空いています。{2}名です。"),
+        ("ko", "{1월 4일} {오후 3시}에 자리가 있습니다."),
+    ] {
+        let b = universal::UniversalBrief { revision: 1, task: "x".into(), ..Default::default() };
+        let plain = text.replace(['{', '}'], "");
+        for (call, quotes) in [("對方：Hello.\n對方：Please hold.", json!([])), ("對方：Hello.\n對方：900 TWD in all.", quote.clone())] {
+            let r = read_result(&b, lang, &[], call, json!({"outcome": "need_owner", "summary": text, "details": text, "accepted": false, "quotes": quotes, "unanswered": [text]}));
+            assert_eq!((r.summary.as_str(), r.details.as_str(), r.unanswered_by_owner[0].as_str()), (plain.as_str(), plain.as_str(), plain.as_str()), "{lang}");
+        }
+    }
+    let p = universal::result_prompt("English", "now");
+    assert!(p.contains("Only money goes in braces") && p.contains("a phone number are written as they are"), "{p}");
+}
+
+/// An amount nobody named is in no text for the owner, as a number or as a
+/// blank: what hangs on it goes, and the rest reads on without it.
+#[test]
+fn an_amount_nobody_named_goes_with_its_clause() {
+    let call = "對方：Hello, we have a table at four.\n對方：Your name, please?";
+    let b = universal::UniversalBrief { revision: 1, task: "Book a table".into(), ..Default::default() };
+    for (lang, text, want) in [
+        ("en", "They have a table at 4. The price is {amount}. However, they need your name.", "They have a table at 4. They need your name."),
+        ("en", "They have a table at 4, {60} each. They need your name.", "They have a table at 4. They need your name."),
+        ("en", "They have a table at 4 ({USD 45}).", "They have a table at 4."),
+        ("es", "Tienen mesa a las 4. Cuesta {12.50} por persona. Sin embargo, piden tu nombre.", "Tienen mesa a las 4. Piden tu nombre."),
+        ("fr", "Ils ont une table à 4 h. Le prix est de {amount}. Cependant, il faut votre nom.", "Ils ont une table à 4 h. Il faut votre nom."),
+        ("de", "Um 4 Uhr ist ein Tisch frei. Er kostet {6000}. Allerdings brauchen sie deinen Namen.", "Um 4 Uhr ist ein Tisch frei. Dabei brauchen sie deinen Namen."),
+        ("pt", "Há mesa às 4. Custa {amount}. No entanto, pedem o seu nome.", "Há mesa às 4. Pedem o seu nome."),
+        ("zh-TW", "四點有位。總價 {amount}。但是對方要你的名字。", "四點有位。對方要你的名字。"),
+        ("zh-TW", "四點有位，每人 {6000} 元。", "四點有位。"),
+        ("ja", "4時に席があります。料金は{amount}です。ただし、お名前が必要です。", "4時に席があります。お名前が必要です。"),
+        ("ko", "4시에 자리가 있습니다. 가격은 {amount}입니다. 하지만 이름이 필요합니다.", "4시에 자리가 있습니다. 이름이 필요합니다."),
+        ("ru", "В 4 есть столик. Цена {6000}. Однако им нужно ваше имя.", "В 4 есть столик. Им нужно ваше имя."),
+    ] {
+        let r = read_result(&b, lang, &[], call, json!({"outcome": "need_owner", "summary": text, "details": text, "accepted": false, "quotes": []}));
+        assert_eq!((r.summary.as_str(), r.details.as_str()), (want, want), "{lang}: {text}");
+    }
+    for text in ["They ask {amount} for the table.", "They ask {6000} for it.", "It is {USD 45.00} and they wait."] {
+        let r = read_result(&b, "en", &[], call, json!({"outcome": "need_owner", "summary": text, "details": text, "accepted": false, "quotes": [],
+            "commitments": [{"line": 1, "quote": "x", "text": text, "kind": "other"}]}));
+        assert_eq!((r.summary.as_str(), r.details.as_str()), ("<need_owner>: Book a table.", ""), "{text}");
+    }
+    // With a price on the call, one that was not said is still never written.
+    let priced = "對方：900 TWD in all.";
+    let quote = json!([{"line": 1, "quote": "900 TWD", "total": 900, "currency": "TWD", "includes_all_fees": true}]);
+    let r = read_result(&b, "en", &[], priced, json!({"outcome": "need_owner", "summary": "They ask {6000} at {10:30}, {700 each}.", "accepted": false, "quotes": quote}));
+    assert_eq!(r.summary, "They ask TWD 900.00 at 10:30, TWD 900.00.");
+    // A small one is no day or hour by itself.
+    let r = read_result(&b, "en", &[], priced, json!({"outcome": "need_owner", "summary": "They ask {30 each}, {25} for the table and {12.50} for the drinks.", "accepted": false, "quotes": quote}));
+    assert!(!["30", "25", "12.50"].iter().any(|n| r.summary.contains(n)), "{}", r.summary);
+}
+
+/// The shop says that it is booked, the owner has agreed to nothing (bt, al-xk):
+/// it still waits for the owner, who reads that the shop holds it and that it
+/// has to be cancelled if they do not want it.
+#[test]
+fn a_booking_the_shop_says_it_holds_is_told_to_the_owner() {
+    for (lang, said, summary, claim, rest, asks) in [
+        ("en", "Your appointment is confirmed, Sam la.", "They offered 16:00 and need your number.", "The salon has booked you for 16:00.", "However, they need your number.", ["You have not agreed", "cancel"]),
+        ("en", "Rezervimi është konfirmuar për të enjten.", "They offered 16:00 and need your number.", "The plumber has registered it.", "However, they need your address.", ["You have not agreed", "cancel"]),
+        ("zh-TW", "好，已經幫您登記好了。", "店家說四點可以。", "店家已登記四點。", "但是還要你的電話。", ["你還沒同意", "取消"]),
+        ("ja", "かしこまりました、ご予約を承りました。", "4時が空いています。", "お店は4時で予約しました。", "ただし、電話番号が必要です。", ["承諾していません", "取り消し"]),
+        ("ko", "네, 네 시로 예약해 드렸습니다.", "네 시가 가능합니다.", "가게가 네 시로 예약했습니다.", "하지만 전화번호가 필요합니다.", ["동의하지 않았습니다", "취소"]),
+        ("es", "Listo, su cita queda confirmada.", "Ofrecen las 16:00.", "La peluquería ha reservado las 16:00.", "Sin embargo, piden tu número.", ["no lo has aceptado", "cancelarlo"]),
+        ("fr", "Votre rendez-vous est confirmé.", "Ils proposent 16 h.", "Le salon a réservé 16 h.", "Cependant, ils demandent votre numéro.", ["pas encore accepté", "annuler"]),
+        ("de", "Gut, ich habe Sie eingetragen.", "Sie bieten 16 Uhr an.", "Der Salon hat 16 Uhr eingetragen.", "Allerdings brauchen sie deine Nummer.", ["noch nicht zugestimmt", "absagen"]),
+        ("pt", "Pronto, ficou marcado.", "Eles oferecem 16h.", "O salão reservou 16h.", "No entanto, pedem o seu número.", ["ainda não aceitou", "cancelar"]),
+    ] {
+        let b = universal::UniversalBrief { revision: 1, task: "haircut".into(), public_task: "haircut".into(), ..Default::default() };
+        let gap = if matches!(lang, "zh-TW" | "ja") { "" } else { " " };
+        let details = format!("{claim}{gap}{rest}");
+        let reply = |summary: &str, details: &str| json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": summary, "details": details, "accepted": false, "quotes": []});
+        let call = format!("接聽：Four o'clock?\n對方：{said}\n接聽：It is not decided yet.");
+        let r = read_result(&b, lang, &[], &call, reply(summary, &details));
+        assert_eq!((r.outcome.as_str(), r.details.as_str()), ("need_owner", details.as_str()), "{lang}");
+        assert!(r.summary.starts_with(summary) && r.summary.contains(claim) && asks.iter().all(|a| r.summary.contains(a)) && r.event.is_none(), "{lang}: {}", r.summary);
+        // The model does not say it anywhere: the shop's own words.
+        let r = read_result(&b, lang, &[], &call, reply(summary, rest));
+        assert!(r.summary.contains(said) && asks.iter().all(|a| r.summary.contains(a)), "{lang}: {}", r.summary);
+        // The shop said no such thing: it is not written, and nothing begins with "however".
+        let r = read_result(&b, lang, &[], "對方：Four o'clock is free.", reply(summary, &details));
+        assert_eq!(r.summary, summary, "{lang}");
+        let joint = rest.split([' ', '，', '、', ',']).next().unwrap();
+        assert!(!r.details.contains(claim) && !r.details.is_empty() && !r.details.starts_with(if lang == "zh-TW" { "但" } else { joint }), "{lang}: {}", r.details);
+    }
+}
+
 /// The two Chinese calls that passed a message on and came out as "you decide"
 /// (late_zh): there the AI had put what the restaurant said to the owner, who
 /// did not answer; in the English and Japanese ones it had not. The result's

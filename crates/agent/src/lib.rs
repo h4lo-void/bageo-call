@@ -10118,6 +10118,7 @@ fn ai_talk_tg_summary_with(
     let errand_store = state.errands.clone();
     // A call-back nobody answered ends the AI's way too: no "AI failed".
     let ai_failed = record_had_ai_fail_hangup(&record.events) && !ai_callback;
+    let ai_missed_errand = errand_call && ai_never_got_on(&record.events);
     // What was agreed to before the line dropped stands, whoever answered after that.
     let ai_missed = ai_failed && ai_missed(record);
     // The caller heard the not-available message first, and why the AI failed when
@@ -10876,6 +10877,7 @@ fn ai_talk_tg_summary_with(
             };
             if errand_call {
                 errand_store.note_ended_by(task_id, ended_by.as_deref());
+                errand_store.note_ai_missed(task_id, ai_missed_errand);
                 errands::after_call(&ctx, &errand_store, task_id, &call_id, &live_full, &notes.summary, callee_answered).await;
                 if let Some(summary) = errands::record_summary(&errand_store, task_id, &call_id, &notes.summary) {
                     let kept = calls
@@ -12121,6 +12123,13 @@ async fn errand_run(state: &AppState, due: bool) {
 /// Persona mode gave up on the AI and hung up (`persona_ai_unavailable_hangup`).
 fn record_had_ai_fail_hangup(events: &[String]) -> bool {
     events.iter().any(|e| e == "persona_ai_fail_hangup")
+}
+
+/// The AI gave the call up before it was on it. One that waited for somebody to pick up
+/// and heard nobody ends the same way, but with "nothing of it was played" noted first.
+fn ai_never_got_on(events: &[String]) -> bool {
+    let at = |name: &str| events.iter().position(|e| e == name);
+    at("persona_ai_fail_hangup").is_some_and(|failed| at("gemini_zero_delivery_to_voicemail").is_none_or(|waited| failed < waited))
 }
 
 /// Whether call teardown must invoke [`spawn_ai_talk_tg_summary`] (which also completes
@@ -15063,6 +15072,17 @@ mod call_control_tests {
         assert!(p.take_for_hello("pixel-10341", "+886912345678").is_some());
         p.mark("pixel-10341", "0912345678");
         assert!(p.take_for_hello("pixel-10341", " ").is_some());
+    }
+
+    #[test]
+    fn an_errand_the_ai_never_got_on_is_no_missing_answer() {
+        let ev = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        // As recorded: not ready in five seconds, hung up, its session ended after that.
+        assert!(ai_never_got_on(&ev(&["active", "ai_callback", "ai_errand", "ringing", "persona_ai_fail_hangup", "gemini_zero_delivery_to_voicemail", "ended"])));
+        assert!(ai_never_got_on(&ev(&["ai_errand", "gemini_fail_to_voicemail", "persona_ai_fail_hangup"])));
+        // It was ready, and nobody picked up.
+        assert!(!ai_never_got_on(&ev(&["ai_errand", "gemini_zero_delivery_to_voicemail", "persona_ai_fail_hangup"])));
+        assert!(!ai_never_got_on(&ev(&["ai_errand", "gemini_zero_delivery_to_voicemail", "ended"])));
     }
 
     #[test]
