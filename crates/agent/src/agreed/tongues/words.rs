@@ -122,7 +122,7 @@ yes: כן, בטח, בהחלט, נכון, בדיוק, כמובן, מסכים, מ�
 ok: בסדר, בסדר גמור, מעולה, מצוין, מושלם, טוב, אוקיי, אוקי, או קיי, סבבה, מתאים, מתאים לי, יופי, אחלה, נהדר, מאה אחוז
 no: לא, אין, אל, בלי, אינני, לעולם
 unsure: אבל, אולי, אם, רגע, חכה, חכי, שנייה, תמתין, אחשוב, לחשוב, לבדוק, אבדוק, אחר כך, אחר, אחרת, מאוחר יותר, לשאול, אשאל, זמן אחר, יום אחר, שיניתי את דעתי
-cancel: לבטל, תבטל, תבטלי, בטל, בטלי, ביטול, מבטל, מבטלת, תבטלו, מבטלים
+cancel: לבטל, ביטלת, ביטלתם, שיבוטל, תבטל, תבטלי, בטל, בטלי, ביטול, מבטל, מבטלת, תבטלו, מבטלים
 move: להזיז, לשנות, לדחות, להקדים, להעביר, תזיז, תזיזי, תשנה, תשני, שינוי
 ask: האם, מה, מתי, כמה, איך, למה, מי, איפה
 light: תודה, תודה רבה, רבה, זה, את, על, יום, שעה, השעה הזו, הזו, הזה, אז, נסגור, תסגור, תקבע, תקבעי, לקבוע, קבענו, תור, התור, בבקשה, לי, אני, אנחנו, שלי, של, גם, ינואר, מחר, מחרתיים, להתראות, ביי, אפשר, תאשר, תאשרי, הפגישה, פגישה, יהיה, מאוד, נתראה
@@ -792,7 +792,7 @@ yes: oo, opo, oho, oo nga, oo naman, tama, tama po, opo tama, siyempre, syempre,
 ok: sige, sige po, okay, ok, okey, ayos, ayos lang, pwede, puwede, maganda, perfect, okay po, pwede po, go, oks
 no: hindi, wag, huwag, ayaw, ayoko, di, dili, wala, hindi po, no, not, don't, wag na, bawal
 unsure: pero, kaso, baka, siguro, kung, kapag, teka, sandali, saglit, hintay, iisipin, pag iisipan, isipin, titingnan, tingnan, mamaya, tatanungin, tanungin, iba, ibang, ewan, but, maybe, wait, if, tatawag na lang
-cancel: kanselahin, ikansela, kansela, cancel, i cancel, ipakansela, icancel, pa cancel, kinakansela
+cancel: kanselahin, ikansela, ikakansela, ikakanselo, kakanselahin, kansela, cancel, ipapa cancel, i ka cancel, i cancel, ipakansela, icancel, pa cancel, kinakansela
 move: ilipat, lipat, palitan, baguhin, ibahin, i move, move, i reschedule, reschedule, change, i change
 ask: ba, ano, kailan, ilan, magkano, sino, bakit, paano, saan, di ba, diba, hindi ba, tama ba
 light: po, na, nga, lang, naman, salamat, maraming, thank, you, thanks, please, paki, pakiusap, yun, iyon, yan, iyan, ito, ang, ng, sa, ko, ako, akin, aking, kami, namin, kayo, para, araw, oras, iskedyul, schedule, appointment, booking, reserbasyon, enero, january, bukas, sa makalawa, at, tapos, din, rin, muna, i book, book, pa book, i confirm, confirm, kumpirmado, kita kits, paalam, darating, pupunta, that, the, it, is, for, at, ganun, talaga, kasi, gusto
@@ -909,11 +909,11 @@ yes: ja, jawel, jazeker, zeker, klopt, dat klopt, precies, inderdaad, akkoord, n
 ok: goed, prima, oké, ok, okay, perfect, uitstekend, is goed, dat is goed, dat past, past, komt goed uit, fijn, top, mooi, dat kan, helemaal goed, in orde, schikt
 no: nee, niet, geen, nooit, onmogelijk, zonder, bezet, bedacht, neen, niks
 unsure: maar, misschien, als, wacht, moment, even wachten, momentje, denken, nadenken, denk, kijken, nakijken, even kijken, vragen, later, ander, andere, weet niet, bel terug, bel u terug, liever, anders, of
-cancel: annul*, afzeg*, zeg af, afgezegd, cancel*, annuleer maar, annuleert u maar, zegt u maar af, zeg maar af
+cancel: annul*, afzeg*, af te zeggen, zeg af, afgezegd, cancel*, annuleer maar, annuleert u maar, zegt u maar af, zeg maar af
 move: verzet*, verplaats*, wijzig*, verander*, verschui*, omzet*
 ask: wat, wanneer, hoeveel, wie, waarom, hoe, waar, toch, hè, kunt u, kan ik
 light: dank, bedankt, dankjewel, dankuwel, u, wel, je, alstublieft, alsjeblieft, die, dat, deze, dit, de, het, een, ik, mij, me, wij, we, mijn, voor mij, op, om, en, is, in, van, te, boek, boeken, reserveer, reservering, afspraak, zet, maar op, dag, tijd, tijdstip, dan, alles, januari, morgen, overmorgen, tot, dag dag, doei, ben, er, kom, heel, erg, wil, zou, kunt, bevestig, bevestigen, hem, haar, noteer, maak, hoor, zo, doe, dan maar, niets te danken
-idiom: geen probleem, geen enkel probleem, waarom niet, maakt niet uit, geen bezwaar, doe maar, zet maar, boek maar, is goed hoor
+idiom: geen probleem, geen enkel probleem, doe dat maar, doe het maar, waarom niet, maakt niet uit, geen bezwaar, doe maar, zet maar, boek maar, is goed hoor
 off: is geannuleerd, heb geannuleerd, heb de afspraak geannuleerd, is afgezegd, heb hem geannuleerd, heb het geannuleerd, geannuleerd voor u
 moved: is verzet, is verplaatst, heb verzet, heb verplaatst, heb de afspraak verzet, heb hem verzet, is gewijzigd"),
     ("af", "days: maandag* | dinsdag* | woensdag* | donderdag* | vrydag* | saterdag* | sondag*
@@ -1029,7 +1029,7 @@ yes: kyllä, joo, juu, joo joo, totta kai, tottakai, ehdottomasti, juuri niin, t
 ok: hyvä, hyvin, okei, ok, sopii, se sopii, käy, se käy, täydellistä, hienoa, mainiota, loistavaa, selvä, sopii hyvin, käy hyvin, kelpaa, mahtavaa, se on hyvä
 no: ei, en, älä, älkää, emme, et, eikä, enkä, ettei, mahdotonta, ilman, varattu mulla, peruin mieleni, kiireinen, etten
 unsure: mutta, ehkä, jos, odota, odottakaa, hetki, hetkinen, hetkonen, mietin, miettiä, mietitään, katson, tarkistan, kysyn, myöhemmin, toinen aika, toiseen aikaan, muu, joku muu, en tiedä, soitan takaisin, palaan, vai, tai
-cancel: peru, perua, peruuta, peruuttaa, perukaa, peruuttakaa, perutaan, peruutetaan, peruutus*, perutte, perun, perunko, peruisin, peruisinko, peruutan, peruutanko
+cancel: peru, perua, perumaan, peruuta, peruutet*, peruutam*, peruuttaa, perukaa, peruuttakaa, perutaan, peruutetaan, peruutus*, perutte, perun, perunko, peruisin, peruisinko, peruutan, peruutanko
 move: siirr*, siirt*, muuta*, muutt*, vaihda*, vaihta*
 ask: mitä, milloin, paljonko, kuka, miksi, miten, missä, niinkö, eikö niin, eikö, vai mitä, montako, voinko, sopiiko, käykö
 light: kiitos, paljon, kiitoksia, olkaa hyvä, ole hyvä, se, sen, tämä, tuo, siihen, minä, mä, mulle, minulle, minun, mun, me, meille, ja, on, varaa, varaus, varauksen, varatkaa, aika, ajan, aikaan, päivä, sitten, silloin, kaikki, tammikuuta, tammikuun, huomenna, ylihuomenna, hei hei, moi moi, nähdään, näkemiin, tulen, olen, oikein hyvä, erittäin, haluan, voisitko, vahvista, merkitse, sama, niin, no

@@ -5501,16 +5501,23 @@ impl CallAppointments {
         left.into_iter().map(|a| a.task).collect()
     }
 
-    /// They asked for another time of `task`, and have not spoken of cancelling since: what
+    /// They asked for another time of `task`, and have not spoken of cancelling it since: what
     /// they said of that before is over.
     fn moved_on(&self, task: &str) -> bool {
-        let Some(at) = self.book().changes.request_of(task).map(|r| r.at) else {
+        let Some((at, to, from)) = self.book().changes.request_of(task).map(|r| (r.at, parse_local(&r.appt.start), parse_local(&r.appt.change_from))) else {
             return false;
         };
         let text = self.text();
-        let from = text.get(..at).map_or(0, |before| before.rfind('\n').map_or(0, |i| i + 1));
-        let theirs = self.book().changes.theirs.clone();
-        crate::agreed::may_want(&lines_of_call(&text[from..]), &theirs, false).is_none()
+        let since = text.get(..at).map_or(0, |before| before.rfind('\n').map_or(0, |i| i + 1));
+        let (theirs, lang) = {
+            let b = self.book();
+            (b.changes.theirs.clone(), b.talk.lang)
+        };
+        let mut lines = lines_of_call(&text[since..]);
+        if let (Some(to), Some(from)) = (to, from) {
+            lines.retain(|l| !l.caller || !crate::agreed::cancels_the_old_one(&l.text, to, from, lang));
+        }
+        crate::agreed::may_want(&lines, &theirs, false).is_none()
     }
 
     /// What the caller asked for is about an appointment from before the call.
@@ -5773,6 +5780,7 @@ impl CallAppointments {
         } else {
             self.take_left_open(&s, &list, said, now).await;
         }
+        self.take_chosen(&s, &list, said, now).await;
         self.note_beside(match self.relation(&list, said, None) {
             Relation::Own => Vec::new(),
             Relation::Change(theirs) | Relation::Unclear(theirs) => theirs,
@@ -5811,6 +5819,35 @@ impl CallAppointments {
             }
         }
         s.take_down_left(at, replaces, true, true, prior, list, now).await;
+    }
+
+    /// Another time did not work, they took one of those the calendar offered instead and were
+    /// gone, and the model had not sent it: it is kept like one that was told free, unconfirmed,
+    /// for the owner to see to. Nothing else came of the call.
+    async fn take_chosen(&self, s: &ApptSession, list: &[Prior], said: &str, now: NaiveDateTime) {
+        use crate::summary::BookingFact as Fact;
+        let (offered, lang) = {
+            let b = self.book();
+            if b.discarded || !b.slots.is_empty() || !b.changes.requests.is_empty() || !b.changes.done.is_empty() || !b.changes.asks.is_empty() {
+                return;
+            }
+            let gone = |start: &str| b.withdrawn.iter().chain(&b.refused).any(|(s, _)| s == start);
+            let mut offered: Vec<NaiveDateTime> = b.looked.iter().filter(|(fact, _)| *fact == Fact::Offered).flat_map(|(_, times)| times).filter(|(start, _)| !gone(start)).filter_map(|(start, _)| parse_local(start)).collect();
+            offered.sort_unstable();
+            offered.dedup();
+            (offered, b.talk.lang)
+        };
+        let [all, sure] = self.lines().map(|l| crate::agreed::at_once::chosen(&l, &offered, lang));
+        let Some(at) = all.filter(|at| sure == Some(*at)) else {
+            return;
+        };
+        let change = self.change_meant(list, said);
+        let prior = match change.as_slice() {
+            [] => None,
+            [one] => list.iter().find(|p| p.appt.start == *one),
+            _ => return,
+        };
+        s.take_down_left(at, false, true, true, prior, list, now).await;
     }
 
     /// [`Self::take_left_open`] with shop mode off. Kept is only a time the caller

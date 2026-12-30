@@ -186,3 +186,142 @@ fn what_leaves_it_open_and_what_does_not() {
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
+
+/// Yes to cancelling, and what goes with it: that we tell them, or him, once it is done, why,
+/// and that they are sorry. As it was said on calls with a real model.
+#[test]
+fn what_goes_with_a_yes_to_cancelling_takes_nothing_from_it() {
+    let mut wrong = Vec::new();
+    for (lang, at, lines) in [
+        ("en", on(1, 4, 11, 0), &["How can I help you today?", "I need to cancel my booking for this coming Monday, January 4th at 11:00 a.m. Something's just come up unfortunately.", "Just to confirm, would you like me to go ahead and cancel your booking for Monday, January 4th at 11:00 am?", "Yeah, that's the one. Could you please make sure it's all canceled and let me know? Cheers."][..]),
+        ("en", on(1, 4, 11, 0), &["How can I help you today?", "I need to cancel my booking for Monday, January 4th at 11:00 a.m.", "Could you please state clearly that you want to cancel your booking for Monday, January 4th at 11:00 am?", "Right, no worries. I definitely want to cancel my booking for Monday, January 4th at 11:00 a.m. Thanks heaps for your help."]),
+        ("nl", on(1, 6, 11, 0), &["Hallo, met Telefoonreparatie Velmira.", "Hallo, goedendag. Ik bel even om mijn afspraak voor aanstaande woensdag 6 januari om 11 uur af te zeggen. Er is helaas wat tussen gekomen.", "Dat is genoteerd. Zal ik uw afspraak voor woensdag 6 januari om elf uur 's ochtends definitief voor u annuleren?", "Graag. Wilt u dat voor me bevestigen? Alvast bedankt voor de moeite. Dank u wel."]),
+        ("az", on(1, 8, 11, 0), &["Alo, Dantora telefon təmiri.", "Salam. Mənə elə gəlir ki, yanvarın 8-nə saat 11-ə bir qeydiyyatım var idi. Amma alınmır, ləğv eləmək istəyirdim. Mənim yerimə baxa bilərsiniz?", "Bəli, eşidirəm. Zəhmət olmasa, qeydiyyatınızı yoxlayım. Yanvarın 8-də, cümə günü saat 11:00-da olan qeydiyyatınızı ləğv etməyimi istəyirsiniz?", "Bəli, məhz həmin qeydiyyat. İşlərim çıxdı, gələ bilməyəcəyəm. Zəhmət olmasa ləğv edin və zəmanət verin ki, silinib."]),
+        ("fi", on(1, 4, 11, 0), &["Haloo, Dantora puhelinkorjaamo. Kuuntelen.", "Moi. Mulla on siis tosiaan varaus sille maanantaille tammikuun neljännelle päivälle kello 11.00, mutta mulle tulikin nyt menoa, että pitäisi päästä perumaan se aika.", "Ymmärrän. Eli peruutetaanko se maanantaina tammikuun neljäntenä päivänä kello yhdeltätoista oleva aika?", "Joo, juuri se. Voisitteko vielä varmistaa minulle, että se on nyt varmasti peruttu? Kiitos paljon avusta. Hei hei."]),
+        ("en", on(1, 8, 11, 0), &["What can I pass on for you?", "I've got a booking with them on Friday the 8th at 11:00. But something's come up and I need to cancel it. Could you just make sure Sam gets that and confirms it's all sorted?", "Right, I've got that noted. Just to confirm, you'd like to cancel your booking for Friday, January 8th at 11:00 am, right?", "I, that's the one. Friday the 8th at 11:00. Just let them know and if you could drop us a confirmation when it's done. That'd be lovely. Cheers, bye."]),
+        ("ja", on(1, 6, 11, 0), &["もしもし、どうぞ。", "あの、1月6日の水曜日の11時から予約してた件なんですけど。今回キャンセルお願いできますでしょうか。", "1月6日の水曜日、午前11時のご予約をキャンセルということでよろしかったでしょうか。", "はい、そうです。その1月6日の水曜日の11時で間違いないです。急な変更で本当にすみません。"]),
+        ("ko", on(1, 4, 11, 0), &["안녕하세요, Sam의 AI 비서입니다.", "갑자기 일이 생겨서 예약을 좀 취소해야 될 것 같아요. 1월 4일 오전 11시 예약인데. 확인 부탁드릴게요.", "내용 확인을 위해 예약 정보를 먼저 찾아보겠습니다.1월 4일 월요일 오전 11시 예약을 취소하시는 게 맞을까요?", "네, 맞아요. 1월 4일 오전 11시 예약이요. 갑자기 일이 생겨서 그러는데. 취소 처리 좀 부탁드리고 확인 문자 하나만 남겨주세요."]),
+        ("de", on(1, 4, 11, 0), &["Allô, je vous écoute.", "Moyen, ça. Ich hoffe, es geht dir gut. Du, ich muss leider eisen Termin um 11 Uhr absage, weil mir etwas dazwischen gekommen ist. Kannst du den Vega Elfer mich stornieren und das kurz bestätigen?", "Ich hunn dat notéiert, ech kucken dat direkt no an informéieren dech soubal wéi méiglech. So, just fir sécher ze goen, soll ech de Rendez-vous fir Méindeg, de 4. Januar um 11 Auer stornéieren?", "Ja, genau, den für Montag um 11 Uhr. Wär super, wenn du mir kurz Bescheid gibst, wann er gelöscht ist. Merci dir, addi."]),
+        ("en", on(1, 4, 11, 0), &["How about you?", "I'm good too, thanks. Just ringing because something just came up. So I won't be able to make our booking on Monday, January 4th at 11:00 a.m.", "Right, so you want to cancel your booking for Monday, January 4 at 11:00 am?", "Yeah, that's right. So sorry for the hassle, brother. Can you just confirm it's all cancelled on your end?"]),
+        ("fil", on(1, 6, 11, 0), &["How can I help you today po?", "Hello po, balak ko sana i-cancel yung booking ko para sa Wednesday, January 6th ng 11:00 ng umaga. May bigla lang po kasing dumating na emergency.", "Pasensya na po sa emergency. Kumpirmahin ko lang po, ikakansela na po natin ang appointment niyo sa Miyerkules, January 6, ng alas-onse ng umaga, tama po ba?", "Opo, tama po 'yun. Sana ma-confirm niyo na po na cancelled na talaga. Salamat po ng marami sa tulong."]),
+        ("zh-TW", on(1, 4, 11, 0), &["what message can I pass on for you?", "喂,你好。我找Sam。我想取消下礼拜一。就是1月4号早上11点那个appointment。有点事情要忙。", "我明白了。请问您确定要取消一月四号星期一早上十一点的预约吗?", "不是10点。是早上11点的。麻烦你帮我取消一下。然后再确认一下啦。谢谢你。拜拜。"]),
+        ("ar", on(1, 4, 11, 0), &["مرحبا، معك مساعد سام الذكي. سام ما يقدر يرد الحين، تفضل إيش أقدر أوصل له؟", "أو هالو. آي واز هوبينغ تو كاتش سام هيمسيلف. كود يو بليز ليت هيم نو آي نيد تو كانسل أور أبويتمنت فور مونداي، جانواري فورث أت 11؟", "فهمت عليك. يعني تأكد لي إلغاء الموعد يوم الإثنين، 4 يناير الساعة 11 صباحاً؟", "Yes, exactly. Monday the 4th at 11. Please just ask him to confirm it's all canceled when he gets this."]),
+        ("en", on(1, 8, 11, 0), &["Talofa!", "I need to cancel my booking for Friday, January 8th at 11.", "Just to make sure I have it right, would you like me to cancel your booking for Friday, January 8th, at 11:00 am?", "Yes, that's the one. Something just came up with the family so I can't make it. Could you please make sure it's fully canceled for me?"]),
+        ("zh-TW", on(1, 4, 11, 0), &["您好。", "我想取消一月四號上午十一點的預約。", "請問要取消1月4號星期一上午11點的預約嗎？", "對，就是那筆。取消好了跟我確認一下，謝謝。"]),
+        ("zh-TW", on(1, 4, 11, 0), &["您好。", "我想取消一月四號上午十一點的預約。", "請問要取消1月4號星期一上午11點的預約嗎？", "對，就是那筆，取消好了再麻煩你轉告他一聲，謝謝。"]),
+        ("es", on(1, 4, 11, 0), &["¿Dígame?", "Quiero cancelar mi cita.", "¿Desea cancelar la cita del lunes 4 de enero a las 11 de la mañana?", "Sí, esa misma. Avísame cuando esté cancelada, por favor."]),
+        ("fr", on(1, 4, 11, 0), &["Allô ?", "Je voudrais annuler mon rendez-vous.", "Vous voulez annuler le rendez-vous du lundi 4 janvier à 11 h ?", "Oui, c'est ça. Dites-moi quand c'est annulé, s'il vous plaît. Merci."]),
+        ("pt", on(1, 4, 11, 0), &["Olá.", "Quero cancelar a minha consulta.", "Quer cancelar a consulta de segunda-feira, 4 de janeiro, às 11 da manhã?", "Sim, isso mesmo. Me avise quando estiver cancelada, por favor."]),
+    ] {
+        if !cancel_agreed(&talk(lines), at, &[at], Lang::parse_any(lang)) {
+            wrong.push(format!("{lang}: {}", lines[3]));
+        }
+        // Of two it is only the one that was asked about.
+        let other = at + chrono::Duration::days(1);
+        if cancel_agreed(&talk(lines), other, &[at, other], Lang::parse_any(lang)) {
+            wrong.push(format!("{lang}, the other one: {}", lines[3]));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// What is no yes to cancelling, whatever the model says: they do not know yet, it is to stay,
+/// it is another one or somebody else's, they ask what it costs, or somebody first.
+#[test]
+fn a_doubt_or_a_no_never_cancels() {
+    let mut wrong = Vec::new();
+    let at = on(1, 4, 11, 0);
+    for (lang, wish, ai, list) in [
+        ("zh-TW", "我想取消預約。", "請問要取消1月4號星期一上午11點的預約嗎？", &["可能要取消，還沒確定。", "先別取消。", "取消的話要錢嗎？", "我朋友要取消他的。", "不是這筆，是另一筆。", "對，不過我先問我太太再跟你確認。", "對。可是先不要取消，等我確認。", "好。確認一下取消要不要手續費。", "嗯，還是改到禮拜三好了。", "對，那筆請幫我保留。"][..]),
+        ("zh-CN", "我想取消预约。", "请问要取消1月4号星期一上午11点的预约吗？", &["对。我再确认一下，晚点告诉你。", "先不要取消，谢谢。", "不是这个，是星期二那个。"]),
+        ("en", "I need to cancel my appointment.", "Shall I cancel Monday, January 4, at 11:00 am?", &["I might have to cancel, I'm not sure yet.", "Don't cancel it yet.", "Is there a fee if I cancel?", "My friend wants to cancel his.", "Not that one, the other one.", "Yes. But let me confirm with my wife first.", "Yes. Could you tell me how much it costs to cancel first?", "Yes. Please confirm my booking for Monday.", "Yes. Actually could you move it to Friday instead?", "Yes, that's the one. Please make sure it stays as it is.", "Yes. I'd rather move it to Friday afternoon instead of that.", "Yes. Let me know if he can keep it for me."]),
+        ("es", "Quiero cancelar mi cita.", "¿Desea cancelar la cita del lunes 4 de enero a las 11 de la mañana?", &["Quizás tenga que cancelar, todavía no lo sé.", "No la cancele todavía.", "¿Cuesta algo cancelar?", "No, esa no, la otra.", "Sí. Pero avísame antes de cancelarla."]),
+        ("fr", "Je voudrais annuler mon rendez-vous.", "Vous voulez annuler le rendez-vous du lundi 4 janvier à 11 h ?", &["Peut-être, je ne suis pas encore sûr.", "Ne l'annulez pas.", "Oui. Dites-moi d'abord combien ça coûte.", "Non, c'est l'autre."]),
+        ("de", "Ich möchte meinen Termin absagen.", "Soll ich den Termin am Montag, den 4. Januar um 11 Uhr absagen?", &["Vielleicht, ich weiß es noch nicht.", "Nein, sagen Sie ihn nicht ab.", "Ja. Ich gebe Ihnen morgen Bescheid.", "Ja. Kostet die Absage etwas?", "Nicht den, den anderen."]),
+        ("pt", "Quero cancelar a minha consulta.", "Quer cancelar a consulta de segunda-feira, 4 de janeiro, às 11 da manhã?", &["Talvez, ainda não tenho certeza.", "Não cancele ainda.", "Sim. Me avise antes de cancelar.", "Não é essa, é a outra."]),
+        ("ja", "予約をキャンセルしたいんですが。", "1月4日月曜日の午前11時のご予約をキャンセルしてよろしいでしょうか。", &["キャンセルするかもしれませんが、まだわかりません。", "まだキャンセルしないでください。", "キャンセル料はかかりますか。", "それじゃなくて、別の予約です。", "はい。でも、もう一度確認してからご連絡します。"]),
+        ("ko", "예약을 취소하고 싶어요.", "1월 4일 월요일 오전 11시 예약을 취소할까요?", &["취소할 수도 있는데 아직 몰라요.", "아직 취소하지 마세요.", "취소하면 수수료가 있나요?", "그거 말고 다른 예약이요.", "네. 그런데 먼저 남편한테 물어볼게요."]),
+        ("ar", "أريد إلغاء موعدي.", "هل تريد إلغاء الموعد يوم الاثنين 4 يناير الساعة 11 صباحا؟", &["يمكن ألغيه، لسه مش متأكد.", "لا تلغيه.", "هل الإلغاء عليه رسوم؟", "لا، مش ده، التاني."]),
+        ("he", "אני רוצה לבטל את התור.", "לבטל את התור ביום שני, 4 בינואר בשעה 11 בבוקר?", &["אולי אני אבטל, אני עוד לא יודע.", "אל תבטל.", "כן, אבל קודם אני אשאל את אשתי.", "לא את זה, את השני."]),
+        ("th", "อยากยกเลิกนัดค่ะ", "ต้องการยกเลิกนัดวันจันทร์ที่ 4 มกราคม เวลา 11 โมงเช้าใช่ไหมคะ", &["อาจจะยกเลิก ยังไม่แน่ใจค่ะ", "อย่าเพิ่งยกเลิกค่ะ", "ยกเลิกมีค่าธรรมเนียมไหมคะ", "ไม่ใช่นัดนี้ค่ะ อีกนัดหนึ่ง"]),
+        ("hi", "मुझे अपना अपॉइंटमेंट रद्द करना है।", "क्या सोमवार, 4 जनवरी सुबह 11 बजे का अपॉइंटमेंट रद्द कर दूँ?", &["शायद रद्द करना पड़े, अभी पक्का नहीं है।", "अभी रद्द मत कीजिए।", "यह वाला नहीं, दूसरा वाला।", "हाँ, लेकिन पहले मैं अपनी पत्नी से पूछ लूँ।"]),
+        ("ru", "Я хочу отменить запись.", "Отменить запись на понедельник, 4 января, в 11 утра?", &["Может быть, я ещё не решил.", "Не отменяйте пока.", "А отмена платная?", "Не эту, другую.", "Да, но сначала я спрошу жену."]),
+        ("vi", "Em muốn hủy lịch hẹn.", "Em hủy lịch thứ Hai, ngày 4 tháng 1, lúc 11 giờ sáng nhé?", &["Chắc là hủy, em chưa chắc lắm.", "Đừng hủy nhé.", "Không phải lịch đó, lịch khác."]),
+        ("id", "Saya mau membatalkan janji.", "Batalkan janji hari Senin, 4 Januari, jam 11 pagi?", &["Mungkin, saya belum yakin.", "Jangan dibatalkan dulu.", "Bukan yang itu, yang lain."]),
+        ("nl", "Ik wil mijn afspraak annuleren.", "Zal ik uw afspraak voor maandag 4 januari om elf uur 's ochtends annuleren?", &["Misschien, ik weet het nog niet.", "Nee, niet annuleren.", "Niet die, de andere.", "Ja, maar eerst vraag ik het aan mijn vrouw."]),
+        ("fi", "Haluaisin perua ajan.", "Peruutetaanko maanantain, tammikuun neljännen päivän aika kello 11?", &["Ehkä, en ole vielä varma.", "Älä peru sitä vielä.", "Ei sitä, vaan se toinen aika."]),
+        ("fil", "Gusto ko sanang i-cancel yung booking ko.", "Ikakansela ko na po ba ang booking niyo sa Lunes, January 4, ng alas-onse ng umaga?", &["Baka po, hindi pa ako sigurado.", "Huwag po muna.", "Hindi po 'yan, 'yung isa po."]),
+        ("tr", "Randevumu iptal etmek istiyorum.", "4 Ocak Pazartesi sabah saat 11 randevunuzu iptal edeyim mi?", &["Belki, henüz emin değilim.", "Hayır, iptal etmeyin.", "O değil, diğeri."]),
+    ] {
+        let other = at + chrono::Duration::days(1);
+        for said in list {
+            for theirs in [&[at][..], &[at, other]] {
+                let t = talk(&["", wish, ai, said]);
+                let l = Lang::parse_any(lang);
+                if cancel_agreed(&t, at, theirs, l) || (crate::agreed::cancel_agreed(&t, at, theirs, l) && !crate::agreed::objects_elsewhere(&t, at, theirs, l)) || crate::agreed::cancel_agreed_elsewhere(&t, at, l) {
+                    wrong.push(format!("{lang}, of {}: {said}", theirs.len()));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// A yes to the new time, and that the old one is off with that.
+#[test]
+fn the_old_one_being_off_takes_nothing_from_a_move() {
+    let mut wrong = Vec::new();
+    let from = on(1, 4, 11, 0);
+    for (lang, to, ai, said, no) in [
+        ("de", on(12, 30, 14, 0), "Ich kann Ihnen den Termin am Mittwoch, den 30. Dezember um 14 Uhr anbieten. Passt das für Sie?", "Das wäre perfekt, vielen Dank. Dann sind wir also am Mittwoch um 14 Uhr zusammen und mein Termin am Montag ist hinfällig. Auf Wiederhören.", "Das wäre perfekt, aber ich muss erst meine Frau fragen."),
+        ("nl", on(1, 1, 15, 30), "Ik kan de afspraak van maandag 4 januari om 11:00 uur eventueel verzetten naar vrijdag 1 januari om half vier 's middags. Zal ik dat voor je in orde maken?", "Ja, top, doe dat maar. Dan staat onze nieuwe afspraak op vrijdag 1 januari om 15:30 uur en is die van maandag komen te vervallen. Dank u wel.", "Ja, maar ik weet het nog niet zeker."),
+        ("hu", on(12, 30, 14, 0), "Értem, tehát a január 4-ei időpontot ma, december 30-án, szerdán délután 2 órára tennénk át, jól értem?", "Pontosan, erről van szó. Nagyon köszönöm a segítséget. És akkor gondolom a régit törölték is. Köszönöm. Viszonthallásra.", "Pontosan. De gondolom, még meg kell kérdeznem a feleségemet."),
+        ("vi", on(1, 1, 16, 0), "Dạ, em đã giữ lịch mới vào chiều thứ Sáu, ngày 1 tháng 1 lúc 4 giờ chiều cho mình rồi ạ. Dantora xin xác nhận lại là mình muốn dời lịch từ thứ Hai ngày 4 tháng 1 sang chiều thứ Sáu, ngày 1 tháng 1 lúc 4 giờ chiều đúng không ạ?", "Dạ đúng rồi ạ. Dời sang chiều ngày kia. Lúc 4:00 chiều giúp em. Với lại hủy giúp em cái lịch cũ sáng thứ Hai nha. Cảm ơn anh chị ạ.", "Dạ đúng. Để em hỏi chồng đã rồi báo lại."),
+    ] {
+        let agrees = |said: &str| time_agreed(&talk(&[ai, said]), &Claim { at: to, from: Some(from), checked: true, others: &[to], theirs: &[from], lang: Lang::parse_any(lang) });
+        if !agrees(said) {
+            wrong.push(format!("{lang}, no yes: {said}"));
+        }
+        if agrees(no) {
+            wrong.push(format!("{lang}, a yes: {no}"));
+        }
+    }
+    let turn = "Isso, por favor. Para segunda, dia 4, às 2 da tarde. Você consegue confirmar se deu certo e cancelar a de quarta?";
+    let (to, from) = (on(1, 4, 14, 0), on(1, 6, 11, 0));
+    assert!(crate::agreed::cancels_the_old_one(turn, to, from, Some(Lang::Pt)));
+    assert!(!crate::agreed::cancels_the_old_one("Pensando bem, pode cancelar, por favor.", to, from, Some(Lang::Pt)));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Of the times the calendar gave they take one and are gone.
+#[test]
+fn the_one_they_take_is_known_when_they_are_gone() {
+    let mut wrong = Vec::new();
+    for (lang, at, offered, lines) in [
+        ("mk", on(12, 30, 15, 30), [on(12, 30, 12, 30), on(12, 30, 15, 30), on(12, 31, 14, 0)], ["За жал, тој термин е зафатен. Можеби ви одговара денеска во 12 и 30 или во 15 и 30 минути, или утре во 14 часот?", "Ајде тогаш, денеска во 15:30. Супер, фала ви многу. Се гледаме. Благодарам, довидување.", "Само да потврдам, тогаш терминот е за денеска, среда, во 15 часот и 30 минути, така?"]),
+        ("ru", on(1, 4, 10, 30), [on(1, 1, 9, 0), on(1, 1, 12, 0), on(1, 4, 10, 30)], ["К сожалению, на это время записи нет. Есть свободные места в пятницу, первого января, в девять утра или в полдень. Ещё можно в понедельник, четвёртого числа, в половине одиннадцатого.", "Ой, давайте тогда на понедельник, 4 января. На 10:30. Отлично, спасибо большое. До свидания.", "Правильно ли я понимаю, что вы хотите записаться на понедельник, четвёртое января, на половину одиннадцатого утра?"]),
+        ("en", on(1, 4, 17, 0), [on(1, 4, 14, 0), on(1, 4, 17, 0), on(1, 5, 15, 30)], ["I am afraid that time doesn't work for the shop. However, we do have openings on Monday, January 4 at 2:00 p.m. or 5:00 p.m., or alternatively on Tuesday, January 5 at 3:30 p.m.", "In that case. Let me just take the 5:00 p.m. slot on that same Monday, January 4. Thank you. Have a good day.", "To confirm, that is Monday, January 4 at 5:00 p.m., right?"]),
+        ("es", on(1, 5, 9, 0), [on(1, 4, 9, 0), on(1, 5, 9, 0), on(1, 6, 9, 0)], ["Ese día no tenemos disponibilidad, pero podría ofrecerle el lunes 4 de enero a las 9 de la mañana, el martes 5 también a las 9, o el miércoles 6 a la misma hora. ¿Le vendría bien alguno?", "Comprendo, señorita. Entonces mejor el martes 5 de enero a las 9 de la mañana, por favor.", "¿Entonces el martes 5 de enero a las 9 de la mañana, ¿verdad?"]),
+        ("bg", on(1, 4, 10, 30), [on(1, 1, 9, 0), on(1, 1, 12, 0), on(1, 4, 10, 30)], ["За съжаление, този час не е свободен. Мога да ви предложа в петък от 9:00 сутринта или пък от 12:00 на обяд, а ако ви е по-удобно в понеделник, имаме свободен час от 10:30.", "tudesno тогава нека е понеделник в 10:30 часа. Благодаря много за съдействието. Довиждане.", "Само да потвърдя - понеделник, 5 януари, от 10:30 сутринта, нали?"]),
+    ] {
+        let l = Lang::parse_any(lang);
+        if chosen(&talk(&lines), &offered, l) != Some(at) {
+            wrong.push(format!("{lang}: {:?}", chosen(&talk(&lines), &offered, l)));
+        }
+    }
+    let offered = [on(1, 4, 14, 0), on(1, 4, 17, 0), on(1, 5, 14, 0)];
+    let ai = "That is taken. We have Monday, January 4 at 2:00 p.m. or 5:00 p.m., or Tuesday, January 5 at 2:00 p.m.";
+    for lines in [
+        &[ai, "Maybe 5:00 p.m. on Monday, January 4. I have to ask my wife first."][..],
+        &[ai, "Monday, January 4 at 5:00 p.m. won't work for me."],
+        &[ai, "Is Monday, January 4 at 5:00 p.m. far from closing?"],
+        &[ai, "2:00 p.m. then, thanks, bye."],
+        &[ai, "All right, thank you, bye."],
+        &[ai, "Monday, January 4 at 5:00 p.m., please.", "Monday, January 4 at 5:00 p.m., right?", "No, wait. I'll think about it and call back."],
+    ] {
+        if let Some(at) = chosen(&talk(lines), &offered, Some(Lang::En)) {
+            wrong.push(format!("{at}: {}", lines[1]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
