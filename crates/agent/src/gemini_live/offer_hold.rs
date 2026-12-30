@@ -43,6 +43,10 @@
 //! knows what it answered. A price in words that come after a reply has begun
 //! to go out stops it there ([`Heard::Cut`]).
 //!
+//! A turn the program asked for only to have a function called
+//! ([`OfferHold::call_wanted`]) is not heard either unless the call comes: the
+//! model spoke first when told to ask the owner. Nothing is asked again then.
+//!
 //! A dropped reply ends with the server's `interrupted`, `generationComplete`
 //! or `turnComplete` ([`OfferHold::rest_of_dropped`]): what comes after is
 //! the next reply and is never taken for the rest of it. The owner's decision
@@ -74,6 +78,9 @@ const DROP_MAX: Duration = Duration::from_secs(1);
 
 /// How long the line stays open for the answer to a note after their goodbye.
 const TOLD_MAX: Duration = Duration::from_secs(3);
+
+/// How long the turn after [`OfferHold::call_wanted`] is taken for the one asked for.
+const WANTED_MAX: Duration = Duration::from_secs(8);
 
 /// Characters kept from a fragment that names an extra charge but not yet an
 /// amount, so the next fragment can complete it ("另外加 80" / "元可以嗎").
@@ -118,6 +125,9 @@ pub enum Rest {
     No,
     /// Of the dropped reply: not heard, not handled.
     Dropped,
+    /// The end of a turn that was to call a function and did not: nothing of
+    /// it was heard, and nothing more comes of it.
+    NoCall,
     /// The dropped reply was cut off, or the end of one that had begun to go
     /// out: the session clears up after the turn.
     CutOff,
@@ -126,6 +136,8 @@ pub enum Rest {
 /// A reply being dropped: its audio is still coming, or only its end is.
 #[derive(Clone, Copy)]
 enum Dropping {
+    /// All of it, however long, unless it calls a function.
+    NoCall,
     Coming(Instant),
     Ending(Instant),
 }
@@ -177,6 +189,9 @@ pub struct OfferHold {
     owed: bool,
     again: u8,
     dropping: Option<Dropping>,
+    /// The next turn is to call a function, and is heard only from there: since
+    /// when, and their turns then.
+    wanted: Option<(Instant, u64)>,
     /// The reply being dropped had begun to go out.
     dropping_seen: bool,
     /// `words` is only the tail of a fragment that named an extra charge and
@@ -205,6 +220,8 @@ impl OfferHold {
 
     /// Words of theirs.
     pub fn their_words(&mut self, said: &str, now: Now, at: Instant) -> Heard {
+        // What the model says next answers these.
+        self.wanted = None;
         if !self.on {
             return Heard::Nothing;
         }
@@ -294,8 +311,19 @@ impl OfferHold {
         money || (number && !approved)
     }
 
+    /// The model was told to call a function before it says anything.
+    pub fn call_wanted(&mut self, their_turns: u64, at: Instant) {
+        self.wanted = Some((at, their_turns));
+    }
+
     /// The model's turn begins with audio in `message`: true, it is held.
     pub fn first_audio(&mut self, message: &str, now: Now, at: Instant) -> bool {
+        if let Some((since, turns)) = self.wanted.take() {
+            if turns == now.their_turns && !now.no_reply_to_them && at.duration_since(since) < WANTED_MAX {
+                (self.dropping, self.dropping_seen) = (Some(Dropping::NoCall), false);
+                return true;
+            }
+        }
         if !self.on || self.looked || self.held.is_some() {
             return false;
         }
@@ -384,6 +412,11 @@ impl OfferHold {
     /// the AI's words in it (`speech`), or one of the three ends of a turn.
     pub fn rest_of_dropped(&mut self, speech: bool, generation_complete: bool, turn_complete: bool, interrupted: bool, at: Instant) -> Rest {
         let (coming, since) = match self.dropping {
+            Some(Dropping::NoCall) if interrupted || generation_complete || turn_complete => {
+                self.dropping = (!turn_complete).then_some(Dropping::Ending(at));
+                return if interrupted { Rest::CutOff } else { Rest::NoCall };
+            }
+            Some(Dropping::NoCall) => return if speech { Rest::Dropped } else { Rest::No },
             Some(Dropping::Coming(since)) => (true, since),
             Some(Dropping::Ending(since)) => (false, since),
             None => return Rest::No,
@@ -446,8 +479,9 @@ impl OfferHold {
         self.looked = false;
         self.passed = false;
         self.told = None;
-        self.dropping = None;
-        self.held.take().map_or(0, |h| h.messages.len())
+        self.wanted = None;
+        let unheard = matches!(self.dropping.take(), Some(Dropping::NoCall));
+        self.held.take().map_or(usize::from(unheard), |h| h.messages.len())
     }
 
     /// The owner's decision has come: an asking the model has not answered is
@@ -478,6 +512,7 @@ impl OfferHold {
         self.passed = false;
         self.told = None;
         self.dropping = None;
+        self.wanted = None;
     }
 
     /// The model's turn is over (`heard`: some of it was), or they cut in: how
@@ -496,6 +531,7 @@ impl OfferHold {
             }
         }
         self.ai_said.clear();
+        self.wanted = None;
         self.looked = false;
         self.passed = false;
         if self.kept_tail {
@@ -538,6 +574,41 @@ mod tests {
     /// Their words, in before the reply.
     fn hear(h: &mut OfferHold, said: &str) {
         assert_eq!(h.their_words(said, Now::default(), Instant::now()), Heard::Nothing, "{said}");
+    }
+
+    /// Told to ask the owner, the model speaks first or instead: none of it is
+    /// heard, however long, and a function call opens the line again. Their next
+    /// words, or a turn long after, are answered as ever; so on a call that holds nothing.
+    #[test]
+    fn a_turn_asked_for_a_function_call_is_heard_only_with_one() {
+        for on in [Some(TASK), None] {
+            let t0 = Instant::now();
+            let new = || {
+                let mut h = OfferHold::new(on);
+                h.call_wanted(3, t0);
+                h
+            };
+            let mut h = new();
+            assert!(h.first_audio("a", turn(3), t0));
+            let late = t0 + DROP_MAX * 6;
+            assert_eq!(h.rest_of_dropped(true, false, false, false, late), Rest::Dropped, "to its end");
+            assert_eq!(h.rest_of_dropped(false, true, false, false, late), Rest::NoCall);
+            assert_eq!(h.rest_of_dropped(false, false, true, false, late), Rest::Dropped);
+            assert_eq!(h.rest_of_dropped(true, false, false, false, late), Rest::No, "the next reply");
+            let mut h = new();
+            assert!(h.first_audio("a", turn(3), t0));
+            assert_eq!(h.function_called(3, false, &[], false), 1, "told nothing was heard");
+            assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No);
+            let mut h = new();
+            assert_eq!(h.function_called(3, false, &[], false), 0, "called first: nothing was said");
+            assert!(!h.first_audio("a", Now { no_reply_to_them: true, ..turn(3) }, t0));
+            let mut h = new();
+            h.their_words("Hello?", turn(3), t0);
+            assert!(!h.first_audio("a", Now { no_reply_to_them: true, ..turn(4) }, t0), "an answer to them");
+            let mut h = new();
+            assert!(h.first_audio("a", turn(3), t0));
+            assert_eq!(h.rest_of_dropped(false, false, false, true, t0), Rest::CutOff, "they cut in");
+        }
     }
 
     /// The model hands an offer over.

@@ -989,6 +989,8 @@ pub fn names_phone_in(text: &str, region: Option<&crate::place_habits::Region>) 
 use crate::core_pack::words::preflight::NAME_TITLES;
 /// A title before a name ([NAME_TITLES]); not "a family of five", "familia de 4" (people).
 fn titled_name(low: &str) -> bool {
+    // "A family doctor" is no family's name.
+    let low = &DEPARTMENT_WORDS.iter().filter(|w| w.contains(' ')).fold(low.to_string(), |s, w| s.replace(w, " "));
     let words: Vec<&str> = low.split(|ch: char| !(ch.is_alphanumeric() || ch == '.')).filter(|w| !w.is_empty()).collect();
     let count = |w: &str| NUMBER_WORDS.contains(&w) || w.chars().all(|x| x.is_ascii_digit());
     let people = |i: usize| words.get(i + 1).is_some_and(|n| ["of", "de", "da", "do", "von", "van"].contains(n)) && words.get(i + 2).is_some_and(|n| count(n));
@@ -1190,6 +1192,14 @@ fn classify_words(low: &str, c: &[char]) -> Kind {
     {
         return Kind::Restaurant;
     }
+    // A department and an hour, with no word of booking ("掛明天三點的小兒科"), unless it only asks.
+    if kind == Kind::Contact
+        && has_any_word(low, *DEPARTMENT_WORDS)
+        && clock_in(low, c)
+        && !crate::place_habits::lexicon().inquiry.iter().any(|w| has_word(low, w))
+    {
+        return Kind::Appointment;
+    }
     kind
 }
 
@@ -1283,6 +1293,11 @@ pub fn own_words_name_a_kind(task: &str) -> bool {
 // Words of a doctor's, a hairdresser's and a repair appointment: which kind
 // of business an appointment is ([crate::place_habits::TYPES]).
 use crate::core_pack::words::preflight::CLINIC_WORDS;
+// A kind of doctor or department named: a clinic, and what the visit is for.
+use crate::core_pack::words::preflight::DEPARTMENT_WORDS;
+// Someone other than the owner the errand may be for: read whatever the language, so a word
+// that is another one elsewhere ("son", "kind", "mama", "아들" in "받아들") is there only with whose it is.
+use crate::core_pack::words::preflight::SOMEONE_ELSE;
 use crate::core_pack::words::preflight::BEAUTY_WORDS;
 use crate::core_pack::words::preflight::REPAIR_WORDS;
 
@@ -1294,7 +1309,7 @@ fn place_of(low: &str, kind: Kind) -> &'static str {
         Kind::Order => "takeout",
         Kind::Change => "change",
         Kind::Contact => "contact",
-        Kind::Appointment if contains_any(low, *CLINIC_WORDS) => "clinic",
+        Kind::Appointment if contains_any(low, *CLINIC_WORDS) || has_any_word(low, *DEPARTMENT_WORDS) => "clinic",
         Kind::Appointment if contains_any(low, *BEAUTY_WORDS) => "beauty",
         Kind::Appointment if contains_any(low, *REPAIR_WORDS) => "repair",
         Kind::Appointment => "",
@@ -1375,7 +1390,7 @@ pub fn local_with(task: &str, known: &Known) -> Local {
             if !time_ok {
                 miss.push("time");
             }
-            if !contains_any(&low, *SERVICE_WORDS) {
+            if !contains_any(&low, *SERVICE_WORDS) && !has_any_word(&low, *DEPARTMENT_WORDS) {
                 miss.push("item");
             }
             contact_gaps(&mut miss, known, place, phone, name);
@@ -2299,7 +2314,15 @@ pub async fn check_keys(http: &Client, base: &str, keys: &[String], task: &str, 
         return unchecked(l, ladder, "local");
     }
     match tokio::time::timeout(limit, ask_model_keys(http, base, keys, task, &l, known, lang, limit)).await {
-        Ok(Some(a)) => {
+        Ok(Some(mut a)) => {
+            // The words name the department or give the number: not asked again.
+            if registers(a.place) {
+                let low = fold(task);
+                let c: Vec<char> = low.chars().collect();
+                let item = has_any_word(&low, *DEPARTMENT_WORDS);
+                let phone = phone_in(&c, seven_digit_place(known.region.as_deref()));
+                a.missing.retain(|k| !(*k == "item" && item) && !(*k == "phone" && phone));
+            }
             let kind = Kind::of_place(a.place);
             let ladder = if kind == l.kind { ladder } else { ladder_of(task, kind) };
             verdict(task, known, lang, (kind, a.place, a.missing), ladder, &a.note, "model", t0)
@@ -2512,6 +2535,13 @@ pub fn universal_gaps(task: &str, b: &crate::errands::universal::UniversalBrief)
     let low = fold(task);
     let c: Vec<char> = low.chars().collect();
     let books = !matches!(classify_words(&low, &c), Kind::Contact);
+    gaps_when(books, task, b)
+}
+
+/// [universal_gaps] where `books` says whether the call books something.
+fn gaps_when(books: bool, task: &str, b: &crate::errands::universal::UniversalBrief) -> Vec<&'static str> {
+    let low = fold(task);
+    let c: Vec<char> = low.chars().collect();
     let phone = !b.public_facts.callback_number.trim().is_empty() || phone_in(&c, false);
     let name = !b.public_facts.booking_name.trim().is_empty() || !b.public_facts.owner_ref.trim().is_empty() || name_in(task, &low);
     let mut miss = Vec::new();
@@ -2527,7 +2557,39 @@ pub fn universal_gaps(task: &str, b: &crate::errands::universal::UniversalBrief)
 /// The questions of the older look, less what the brief already gives (the
 /// contact set for the SIM is never asked again, §10.7 #2), with the
 /// universal look's own ([universal_gaps]) and at most [MISSING_MAX].
+/// A place that registers the owner ([registers]) is read from the words.
 pub fn with_universal_gaps(missing: &[&'static str], task: &str, b: &crate::errands::universal::UniversalBrief) -> Vec<&'static str> {
+    let l = local(task);
+    with_universal_gaps_at(missing, task, b, if l.unsure { "" } else { l.place })
+}
+
+/// Places that write nobody down without a name and a number.
+fn registers(place: &str) -> bool {
+    matches!(place, "clinic" | "beauty" | "repair" | "pet")
+}
+
+/// The words speak of someone other than the owner the errand may be for
+/// ([SOMEONE_ELSE]) and give no name.
+pub fn for_someone_unnamed(task: &str) -> bool {
+    let low = fold(task);
+    has_any_word(&low, *SOMEONE_ELSE) && !name_in(task, &low)
+}
+
+/// A request in words the look does not read, with an hour or a word of booking
+/// in it: a name and a number are asked even when no model answered.
+fn books_unread(task: &str, low: &str, c: &[char]) -> bool {
+    let l = local(task);
+    l.unsure && (l.kind != Kind::Contact || clock_in(low, c))
+}
+
+/// [with_universal_gaps] for a call to a `place` already known. Where the owner is
+/// registered the name and the number are always among the questions when nothing
+/// gives them, before other times and the rest: a clinic turned two calls away for
+/// want of the patient's name, which had been the fourth of three questions.
+pub fn with_universal_gaps_at(missing: &[&'static str], task: &str, b: &crate::errands::universal::UniversalBrief, place: &str) -> Vec<&'static str> {
+    let low = fold(task);
+    let c: Vec<char> = low.chars().collect();
+    let registers = registers(place) || (place.is_empty() && (classify_words(&low, &c) == Kind::Appointment || books_unread(task, &low, &c)));
     let has_name = !b.public_facts.booking_name.trim().is_empty();
     let has_phone = !b.public_facts.callback_number.trim().is_empty();
     let mut out: Vec<&'static str> = missing
@@ -2535,12 +2597,45 @@ pub fn with_universal_gaps(missing: &[&'static str], task: &str, b: &crate::erra
         .copied()
         .filter(|k| !(*k == "name" && has_name) && !(*k == "phone" && has_phone) && !(*k == "contact" && (has_name || has_phone)))
         .collect();
-    for k in universal_gaps(task, b) {
-        if !out.contains(&k) && !(k == "phone" && out.contains(&"contact")) {
+    if !registers {
+        for k in universal_gaps(task, b) {
+            if !out.contains(&k) && !(k == "phone" && out.contains(&"contact")) {
+                out.push(k);
+            }
+        }
+        out.truncate(MISSING_MAX);
+        return out;
+    }
+    // Who it is for asks for the name too: not beside the name, nor when it is
+    // known and the words speak of nobody else.
+    let named = has_name || !b.public_facts.owner_ref.trim().is_empty();
+    let known = named && !has_any_word(&low, *SOMEONE_ELSE);
+    out.retain(|k| *k != "contact" && !(known && matches!(*k, "name" | "for_whom")));
+    for k in gaps_when(true, task, b) {
+        if !out.contains(&k) && !(k == "name" && out.contains(&"for_whom")) {
             out.push(k);
         }
     }
-    out.truncate(MISSING_MAX);
+    // A child or a parent is not registered under the owner's name.
+    if matches!(place, "clinic" | "beauty") && for_someone_unnamed(task) && !out.contains(&"for_whom") {
+        out.push("for_whom");
+    }
+    if out.contains(&"for_whom") {
+        out.retain(|k| *k != "name");
+    }
+    let must = |k: &str| matches!(k, "name" | "for_whom" | "phone");
+    out.sort_by_key(|k| match *k {
+        "time" => 0,
+        "item" => 1,
+        "name" | "for_whom" => 2,
+        "phone" => 3,
+        "backup" => 5,
+        _ => 4,
+    });
+    while out.len() > MISSING_MAX {
+        let Some(i) = out.iter().rposition(|k| !must(k)) else { break };
+        out.remove(i);
+    }
     out
 }
 
@@ -3656,6 +3751,127 @@ mod tests {
         assert!(optional_for(task, &Known::default(), "restaurant", &[], &[]).is_empty());
     }
 
+    /// Real calls to a clinic: with no name set, the owner was asked for a phone
+    /// number, what it is for and other times, never the patient's name, and
+    /// both calls came to nothing. Name and number are asked in every language,
+    /// whether the model answers or not, and what the words or the settings say is not.
+    #[tokio::test]
+    async fn a_clinic_is_never_called_without_asking_for_a_missing_name_and_number() {
+        let contact = |name: &str, number: &str| crate::settings_store::SimErrandContact { booking_name: name.into(), callback_number: number.into() };
+        let clinics = [
+            ("tw", "幫我打給診所，掛明天下午三點的家醫科。"),
+            ("cn", "帮我打给诊所，挂明天下午三点的家医科。"),
+            ("us", "Call the clinic and book me a family doctor for tomorrow at 3 pm."),
+            ("jp", "クリニックに電話して、明日の午後3時に内科の予約を取って。"),
+            ("kr", "병원에 전화해서 내일 오후 3시에 내과 예약해 줘."),
+            ("es", "Llama a la clínica y pide cita con el médico de familia para mañana a las 3 de la tarde."),
+            ("fr", "Appelle le cabinet médical et prends rendez-vous avec le médecin généraliste demain à 15h."),
+            ("de", "Ruf in der Arztpraxis an und mach für morgen um 15 Uhr einen Termin beim Hausarzt."),
+            ("br", "Ligue para a clínica e marque uma consulta com o clínico geral para amanhã às 15h."),
+        ];
+        let answer = gemini_json(r#"{"type":"clinic","missing":["item","for_whom","visit_type"],"note":""}"#);
+        for (country, task) in clinics {
+            for source in ["timeout", "model"] {
+                let (delay, limit) = if source == "model" { (10, MODEL_TIMEOUT) } else { (700, Duration::from_millis(120)) };
+                let base = stand_in(200, delay, answer.clone()).await;
+                for (name, number) in [("", ""), ("Alex Lee", "+1 555 0100")] {
+                    let known = Known { owner_named: !name.is_empty(), region: crate::place_habits::for_country(country) };
+                    assert!(known.region.is_some(), "{country}");
+                    let v = check(&Client::new(), &base, "key", task, &known, Lang::En, limit).await;
+                    assert_eq!((v.source, v.place.as_str()), (source, "clinic"), "{task}");
+                    let brief = universal_brief(task, None, &contact(name, number), name, &BTreeMap::new());
+                    let asked = with_universal_gaps_at(&v.missing, task, &brief, &v.place);
+                    assert!(!asked.contains(&"item") && asked.len() <= MISSING_MAX, "{source} {task}: the department is said: {asked:?}");
+                    let who = asked.iter().any(|k| matches!(*k, "name" | "for_whom"));
+                    let phone = asked.contains(&"phone");
+                    assert_eq!((who, phone), (name.is_empty(), name.is_empty()), "{source} {task}: {asked:?}");
+                    if let (Some(b), Some(p)) = (asked.iter().position(|k| *k == "backup"), asked.iter().position(|k| *k == "phone")) {
+                        assert!(p < b, "{task}: {asked:?}");
+                    }
+                    // The same on a chat's card, where no model is asked.
+                    if name.is_empty() {
+                        let chat = with_universal_gaps(&chat_gaps(task, &known), task, &brief);
+                        assert!(chat.contains(&"name") && chat.contains(&"phone"), "{task}: {chat:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_place_that_registers_people_needs_is_not_crowded_out() {
+        let contact = |name: &str, number: &str| crate::settings_store::SimErrandContact { booking_name: name.into(), callback_number: number.into() };
+        let asked = |task: &str, missing: &[&'static str], name: &str, number: &str, place: &str| {
+            let brief = universal_brief(task, None, &contact(name, number), "", &BTreeMap::new());
+            with_universal_gaps_at(missing, task, &brief, place)
+        };
+        let cards = |task: &str| {
+            let l = local(task);
+            asked(task, &l.missing, "", "", l.place)
+        };
+        assert_eq!(cards("幫我預約明天下午三點剪頭髮"), ["name", "phone", "backup"]);
+        assert_eq!(cards("Get my car a repair appointment tomorrow at 10 am"), ["name", "phone", "backup"]);
+        assert_eq!(cards("Book a haircut"), ["time", "name", "phone"]);
+        assert_eq!(cards("Mach einen Termin beim Friseur, morgen um 15 Uhr"), ["item", "name", "phone"]);
+        // A table is asked about as before.
+        assert_eq!(cards("Book a table for 4 tomorrow at 7 pm"), ["phone", "name"]);
+        assert_eq!(cards("訂餐廳 7 點半，不行就 8 點半"), ["party", "phone", "name"]);
+        // Said in the words: not asked. "A family doctor" names nobody.
+        assert!(cards("幫我掛號，明天下午三點家醫科，王小明，電話0912345678").is_empty());
+        assert!(!names_name("Book me a family doctor") && names_name("Book a table for the Miller family, familia Gómez"));
+        // Real requests taken for a personal call: a department and an hour, no word of booking.
+        for task in ["幫我兒子掛明天下午三點的小兒科。", "幫我打給眼科，掛明天下午三點。"] {
+            assert_eq!(place_type_of(task), "clinic", "{task}");
+            let asked = cards(task);
+            assert!(asked.contains(&"phone") && asked.iter().any(|k| matches!(*k, "name" | "for_whom")), "{task}: {asked:?}");
+        }
+        assert_eq!(cards("帮我打给牙科诊所，预约明天下午三点看牙。"), ["name", "phone", "backup"]);
+        assert_eq!(cards("Llama a la clínica y pide cita con el médico general para mañana a las 3 de la tarde."), ["name", "phone", "backup"]);
+        // No model answered, in languages the look does not read: name and number all the same.
+        for task in ["Bel de dierenarts en maak morgen om 15 uur een afspraak voor mijn kat.", "Zadzwoń do dentysty i umów mnie na jutro na 15:00.", "Запиши меня к врачу на завтра на 15:00.", "Chiama l'oculista e prenota una visita per domani alle 15."] {
+            assert!(local(task).unsure, "{task}");
+            assert_eq!(asked(task, &[], "", "", ""), ["name", "phone"], "{task}");
+            assert!(asked(task, &[], "Jan de Vries", "0612345678", "").is_empty(), "{task}");
+        }
+        assert!(asked("Скажи маме, что я приду поздно", &[], "", "", "").is_empty(), "a personal call");
+        // For somebody else, the owner's own name does not stand for theirs.
+        let son = "Ruf beim Kinderarzt an und mach für meinen Sohn morgen um 15 Uhr einen Termin.";
+        assert_eq!(asked(son, &[], "Max Mustermann", "01701234567", "clinic"), ["for_whom"]);
+        let mom = "Call the clinic and book my mom a dentist appointment tomorrow at 3 pm";
+        assert_eq!(asked(mom, &["for_whom", "visit_type"], "Alex Lee", "+1 555 0100", "clinic"), ["for_whom", "visit_type"]);
+        let own = "Call the clinic and book a dentist appointment tomorrow at 3 pm";
+        assert_eq!(asked(own, &["for_whom", "visit_type"], "Alex Lee", "+1 555 0100", "clinic"), ["visit_type"]);
+    }
+
+    #[test]
+    fn a_word_for_family_in_one_language_is_nobody_in_another() {
+        for task in [
+            "Ask the clinic what kind of doctor is in tomorrow at 3 pm",
+            "Appelle le dentiste et son assistante, rendez-vous demain à 15h",
+            "Reserva en la clínica para mañana, son las 3 de la tarde",
+            "Pide cita para una ecografía de mama mañana a las 3",
+            "Prends rendez-vous chez le médecin, son cabinet ouvre à 9h",
+            "幫我預約新娘化妝，明天下午三點",
+            "예약을 받아들이는지 치과에 물어봐 줘, 내일 오후 3시",
+            "잃어버린 예약을 찾아내서 치과에 전화해 줘",
+        ] {
+            assert!(!for_someone_unnamed(task), "{task}");
+        }
+        for task in [
+            "Book my son a dentist appointment tomorrow at 3 pm",
+            "Mach einen Termin für mein Kind morgen um 15 Uhr",
+            "Ruf beim Kinderarzt an und mach für meinen Sohn morgen um 15 Uhr einen Termin.",
+            "Prends rendez-vous pour mon fils demain à 15h",
+            "Pide cita para mi hijo mañana a las 3",
+            "Marca consulta para o meu pai amanhã às 15h",
+            "幫我兒子掛明天下午三點的小兒科。",
+            "明日の午後3時に娘の診察を予約して",
+            "우리 아들 내일 오후 3시에 소아과 예약해 줘",
+        ] {
+            assert!(for_someone_unnamed(task), "{task}");
+        }
+    }
+
     #[test]
     fn kids_are_asked_about_only_when_the_request_has_children() {
         for (task, kids) in [
@@ -4046,7 +4262,7 @@ mod moved_words {
         "hairdresser", "barber", "salon", "dentist", "doctor", "clinic", "checkup", "check-up", "massage", "repair", "予約", "美容院", "美容室", "散髪",
         "カット", "診察", "病院", "歯医者", "예약", "미용실", "병원", "진료", "치과", "수리", "cita", "peluquería", "médico", "dentista", "corte de pelo",
         "reparación", "rendez-vous", "coiffeur", "médecin", "dentiste", "réparation", "termin", "friseur", "arzt", "zahnarzt", "reparatur", "consulta",
-        "cabeleireiro", "conserto",
+        "cabeleireiro", "conserto", "門診", "门诊",
     ];
     const SERVICE_WORDS: &[&str] = &[
         "剪", "燙", "烫", "染", "護髮", "洗牙", "洗頭", "洗头", "檢查", "检查", "維修", "维修", "修", "換", "换", "保養", "保养", "按摩", "美甲", "症", "痛", "咳",
@@ -4158,6 +4374,37 @@ mod moved_words {
     const CLINIC_WORDS: &[&str] = &[
         "診所", "诊所", "看診", "看诊", "看醫生", "看医生", "掛號", "挂号", "約診", "约诊", "牙醫", "牙医", "洗牙", "醫院", "医院", "dentist", "doctor", "clinic",
         "checkup", "check-up", "病院", "歯医者", "診察", "병원", "진료", "치과", "médico", "dentista", "médecin", "dentiste", "arzt", "zahnarzt", "consulta",
+        "門診", "门诊", "クリニック", "의원", "clínica", "clinique", "cabinet médical", "arztpraxis", "hospital", "hôpital", "krankenhaus",
+    ];
+    const DEPARTMENT_WORDS: &[&str] = &[
+        "家醫科", "家医科", "家庭醫學", "家庭医学", "內科", "内科", "外科", "牙科", "牙醫", "牙医", "眼科", "皮膚科", "皮肤科", "兒科", "儿科", "耳鼻喉", "婦科", "妇科",
+        "婦產科", "妇产科", "骨科", "泌尿科", "神經科", "神经科", "精神科", "身心科", "心臟科", "心脏科", "復健科", "康复科", "中醫", "中医",
+        "小児科", "歯科", "歯医者", "耳鼻科", "耳鼻咽喉科", "産婦人科", "婦人科", "泌尿器科",
+        "내과", "외과", "치과", "피부과", "안과", "이비인후과", "소아과", "산부인과", "정신과", "비뇨기과", "가정의학과", "한의원",
+        "family doctor", "family medicine", "general practitioner", "gp", "internal medicine", "dentist", "dental", "dermatologist", "dermatology", "pediatrician",
+        "paediatrician", "eye doctor", "ophthalmologist", "optometrist", "cardiologist", "orthopedist", "gynecologist", "gynaecologist", "psychiatrist",
+        "psychologist", "physiotherapist", "physical therapy",
+        "cabinet dentaire", "médico general", "médico de familia", "médico de cabecera", "medicina general", "medicina familiar", "dentista", "dermatólogo", "dermatóloga", "pediatra", "oftalmólogo",
+        "oftalmóloga", "ginecólogo", "ginecóloga", "cardiólogo", "cardióloga", "traumatólogo", "psicólogo", "psicóloga", "fisioterapeuta",
+        "généraliste", "médecin de famille", "médecin traitant", "dentiste", "dermatologue", "dermato", "pédiatre", "ophtalmologue", "ophtalmo", "gynécologue",
+        "cardiologue", "kiné", "orl",
+        "hausarzt", "hausärztin", "allgemeinmedizin", "zahnarzt", "zahnärztin", "hautarzt", "hautärztin", "kinderarzt", "kinderärztin", "augenarzt", "augenärztin",
+        "frauenarzt", "frauenärztin", "internist", "orthopäde", "hno",
+        "clínico geral", "médico de família", "dermatologista", "oftalmologista", "ginecologista", "cardiologista", "ortopedista",
+    ];
+    const SOMEONE_ELSE: &[&str] = &[
+        "媽媽", "妈妈", "爸爸", "母親", "母亲", "父親", "父亲", "太太", "老婆", "老公", "兒子", "儿子", "女兒", "女儿", "小孩", "孩子", "寶寶", "宝宝", "奶奶", "爺爺", "爷爷",
+        "外婆", "外公", "阿嬤", "我阿公", "幫阿公", "哥哥", "姊姊", "姐姐", "弟弟", "妹妹", "朋友", "同事",
+        "mom", "mum", "mother", "dad", "father", "wife", "husband", "my son", "our son", "his son", "her son", "daughter", "my kid", "our kid", "child", "baby", "grandma",
+        "grandmother", "grandpa", "grandfather", "brother", "sister", "friend",
+        "お母さん", "お父さん", "母の", "父の", "妻の", "夫の", "息子", "娘の", "娘を", "娘が", "子ども", "子供", "祖母", "祖父", "友達", "友人",
+        "엄마", "아빠", "어머니", "아버지", "제 아내", "내 아내", "우리 아내", "남편", "제 아들", "내 아들", "우리 아들", "제 딸", "내 딸", "우리 딸", "우리 아이", "할머니", "할아버지", "친구",
+        "madre", "padre", "mamá", "papá", "esposa", "esposo", "marido", "hijo", "hija", "abuela", "abuelo", "hermano", "hermana", "amigo", "amiga", "niño", "niña",
+        "mère", "père", "maman", "mon papa", "ma femme", "mon mari", "mon fils", "notre fils", "ma fille", "notre fille", "grand-mère", "grand-père", "frère", "sœur",
+        "mon ami", "mon amie", "un ami", "une amie", "enfant",
+        "mutter", "vater", "meine mama", "meiner mama", "meine frau", "meiner frau", "mein mann", "meinen mann", "meinem mann", "sohn", "tochter", "meine oma", "meiner oma",
+        "mein opa", "meinen opa", "meinem opa", "bruder", "schwester", "freund", "freundin", "mein kind", "meinem kind", "unser kind", "unserem kind",
+        "mãe", "meu pai", "nosso pai", "filho", "filha", "avó", "avô", "irmão", "irmã", "criança",
     ];
     const BEAUTY_WORDS: &[&str] = &[
         "剪髮", "剪发", "剪頭髮", "剪头发", "燙髮", "烫发", "染髮", "染发", "護髮", "护发", "美髮", "美发", "理髮", "理发", "按摩", "美甲", "美睫", "haircut", "hair cut",
@@ -4364,7 +4611,7 @@ mod moved_words {
             }
         };
     }
-    same_as_the_pack!(KID_WORDS, PM, MORNING, AT_WORDS, SEVEN_DIGIT_COUNTRIES, PHONE_LEADS, CODE_LEADS, PARTY_UNITS, NOT_PEOPLE_AFTER, PARTY_BEFORE, PARTY_WORDS, PARTY_LEADS, FOR_TWO_THINGS, AFTER_LEAD, NUMBER_WORDS, PARTY_PHRASES, ALONE_WORDS, NOT_A_DEAL_AFTER, DAY_PARTS, HOW_LONG, GROUP_WORDS, DAY_WORDS, SHORT_MONTHS, CLOCK_NUMBERS, CLOCK_PARTS, CLOCK_PARTS_BEFORE, NOON_WORDS, KO_HOURS, NOT_ALONE, NAME_TITLES, SURNAMES, KO_SURNAMES, NOT_NAMES_JA, NOT_NAMES, PLACE_LEADS, NAME_PARTICLES, UNITS, WORDS, KO_UNITS, OTHER_LATIN_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, TABLE_IF_TIMED, EATING_WORDS, BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, SERVICE_WORDS, NAME_WORDS, ASKS_TIME_WORDS, PICKUP_WORDS, SUBSTITUTE_WORDS, BACKUP_WORDS, PLACE_WORDS, PET_WORDS, CLINIC_WORDS, BEAUTY_WORDS, REPAIR_WORDS, NOTE_HEAD, SELDOM_BY_PHONE, OWNER_ID, UNCHECKED, QUESTIONS, OPTIONAL_QUESTIONS, NAME_ANY, REF_ANY, PARTY_ANY, CARD_HEAD, CARD_TAIL, CARD_TAIL_SCHEDULED, DETAIL_LABELS);
+    same_as_the_pack!(KID_WORDS, PM, MORNING, AT_WORDS, SEVEN_DIGIT_COUNTRIES, PHONE_LEADS, CODE_LEADS, PARTY_UNITS, NOT_PEOPLE_AFTER, PARTY_BEFORE, PARTY_WORDS, PARTY_LEADS, FOR_TWO_THINGS, AFTER_LEAD, NUMBER_WORDS, PARTY_PHRASES, ALONE_WORDS, NOT_A_DEAL_AFTER, DAY_PARTS, HOW_LONG, GROUP_WORDS, DAY_WORDS, SHORT_MONTHS, CLOCK_NUMBERS, CLOCK_PARTS, CLOCK_PARTS_BEFORE, NOON_WORDS, KO_HOURS, NOT_ALONE, NAME_TITLES, SURNAMES, KO_SURNAMES, NOT_NAMES_JA, NOT_NAMES, PLACE_LEADS, NAME_PARTICLES, UNITS, WORDS, KO_UNITS, OTHER_LATIN_WORDS, CHANGE_WORDS, RESTAURANT_WORDS, TABLE_IF_TIMED, EATING_WORDS, BOOK_WORDS, ORDER_WORDS, APPOINTMENT_WORDS, SERVICE_WORDS, NAME_WORDS, ASKS_TIME_WORDS, PICKUP_WORDS, SUBSTITUTE_WORDS, BACKUP_WORDS, PLACE_WORDS, PET_WORDS, CLINIC_WORDS, DEPARTMENT_WORDS, SOMEONE_ELSE, BEAUTY_WORDS, REPAIR_WORDS, NOTE_HEAD, SELDOM_BY_PHONE, OWNER_ID, UNCHECKED, QUESTIONS, OPTIONAL_QUESTIONS, NAME_ANY, REF_ANY, PARTY_ANY, CARD_HEAD, CARD_TAIL, CARD_TAIL_SCHEDULED, DETAIL_LABELS);
 }
 
 #[cfg(test)]

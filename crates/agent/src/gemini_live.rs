@@ -10958,6 +10958,11 @@ pub async fn run_session(
                                 } else if rest == offer_hold::Rest::Dropped {
                                     // The rest of a reply the model was told is not heard, to its end.
                                     continue;
+                                } else if rest == offer_hold::Rest::NoCall {
+                                    // Told to ask the owner, it saw nothing to ask: the line is as it was.
+                                    model_turn_pending = false;
+                                    info!("Gemini Live errand: told to pass a question on, no function call serial={serial} — dropped, never heard");
+                                    continue;
                                 } else if rest == offer_hold::Rest::CutOff {
                                     // Cut off: the turn is over for the session too (below).
                                 } else if flag("/serverContent/interrupted") {
@@ -13457,6 +13462,9 @@ pub async fn run_session(
                                         calendar: appt.as_ref().is_some_and(|a| a.looks_at_calendar()),
                                         wait_notes: &mut wait_notes,
                                         ask_not_sent_notes: &mut ask_not_sent_notes,
+                                        offer_hold: &mut offer_hold,
+                                        errand_as_owner,
+                                        local_eou_sent,
                                         errand_ai_opened: &mut errand_ai_opened,
                                         turn_base_bytes: &mut turn_base_bytes,
                                         out_leak_turn: &mut out_leak_turn,
@@ -14718,6 +14726,9 @@ struct TurnCompleteCtx<'a> {
     calendar: bool,
     wait_notes: &'a mut u32,
     ask_not_sent_notes: &'a mut u32,
+    offer_hold: &'a mut offer_hold::OfferHold,
+    errand_as_owner: bool,
+    local_eou_sent: u64,
     errand_ai_opened: &'a mut bool,
     turn_base_bytes: &'a mut u64,
     out_leak_turn: &'a mut bool,
@@ -15234,6 +15245,57 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             Err(e) => warn!("Persona no-wait note send failed serial={serial}: {e:#}"),
         }
     }
+    // An errand: they asked what only the owner knows, the AI said it does not
+    // have it and called nothing (on half of the real calls), and the owner can
+    // be asked: it is told to ask now. That turn is heard from the function call
+    // on, for a model told so spoke first; with an answer of the owner's in hand
+    // it may simply give that.
+    let question_out = crate::errands::question_out_in_turn(ctx.ask_waiting_nonempty, ctx.ask_answer_in, ctx.turn_began_at);
+    let tool_in_turn = ctx.last_tool_turn.is_some_and(|t| t + 1 >= ctx.turns_done);
+    let line_free = !ctx.activity_open && !*ctx.goodbye_pending && !*ctx.model_turn_pending;
+    let heard = ctx.errand.filter(|_| ctx.turn_began_at.is_some() && !ctx.wrap_up_sent && !ctx.ivr_active && line_free);
+    // They read the number back and heard a yes alone: it is said again now.
+    let read_back = heard.and_then(|e| e.to_read_back());
+    if let Some(number) = &read_back {
+        match send_text_before_deadline(
+            ctx.sink,
+            crate::errands::read_back_client_content(number),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini errand read-back note send",
+        )
+        .await
+        {
+            Ok(()) => {
+                *ctx.model_turn_pending = true;
+                ctx.reply_clock.disarm();
+                ctx.repeat_guard.clear();
+                info!("errand_read_back_note turn={} serial={serial}", ctx.turns_done);
+            }
+            Err(e) => warn!("Errand read-back note send failed serial={serial}: {e:#}"),
+        }
+    }
+    let pass_on = heard.filter(|_| read_back.is_none() && !question_out && !tool_in_turn).and_then(|e| e.to_pass_on());
+    if let Some(p) = &pass_on {
+        match send_text_before_deadline(
+            ctx.sink,
+            crate::errands::pass_on_client_content(ctx.errand_as_owner, ctx.errand_lang, p),
+            tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
+            "gemini errand pass-on note send",
+        )
+        .await
+        {
+            Ok(()) => {
+                *ctx.model_turn_pending = true;
+                ctx.reply_clock.disarm();
+                ctx.repeat_guard.clear();
+                if p.answers.is_empty() {
+                    ctx.offer_hold.call_wanted(ctx.local_eou_sent, tokio::time::Instant::now());
+                }
+                info!("errand_pass_on_note turn={} answers={} serial={serial}", ctx.turns_done, p.answers.len());
+            }
+            Err(e) => warn!("Errand pass-on note send failed serial={serial}: {e:#}"),
+        }
+    }
     // An errand: the AI made the other side wait (said it was asking,
     // or "one moment") in a turn heard on the line, but called no
     // ask_owner in it and no question was out while it spoke (an
@@ -15243,14 +15305,16 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
     // went out as they came (nothing held back); not while they talk,
     // the call closes or a reply is already asked for.
     if ctx.errand.is_some()
+        && pass_on.is_none()
+        && read_back.is_none()
         && ctx.turn_began_at.is_some()
         && !ctx.wrap_up_sent
         && !ctx.ivr_active
         && crate::errands::wait_without_asking(
             ctx.turn_out_text,
-            crate::errands::question_out_in_turn(ctx.ask_waiting_nonempty, ctx.ask_answer_in, ctx.turn_began_at),
-            ctx.last_tool_turn.is_some_and(|t| t + 1 >= ctx.turns_done),
-            !ctx.activity_open && !*ctx.goodbye_pending && !*ctx.model_turn_pending,
+            question_out,
+            tool_in_turn,
+            line_free,
             *ctx.ask_not_sent_notes,
         )
     {

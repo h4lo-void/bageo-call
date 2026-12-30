@@ -1888,6 +1888,11 @@ impl Controller {
         Arc::new(move |q: &errands::OwnerQuestion| me.upgrade().is_some_and(|c| c.push_question(q)))
     }
 
+    /// A question sent now would go out to at least one chat ([Self::push_question]).
+    pub fn takes_questions(&self) -> bool {
+        self.pushes.receiver_count() > 0 && !self.reached_chats(&self.settings()).is_empty()
+    }
+
     /// True when the question went out to at least one chat.
     fn push_question(&self, q: &errands::OwnerQuestion) -> bool {
         let rt = self.settings();

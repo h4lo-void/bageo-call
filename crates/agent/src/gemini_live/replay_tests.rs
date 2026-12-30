@@ -7511,6 +7511,245 @@ async fn replay_l2_errand_ask_not_sent_note_after_wait_reply() {
     assert!(!force);
 }
 
+/// A clinic errand: the opening said, their question, and the AI's "I do not have
+/// that and will pass it on" with no function call.
+fn clinic_steps(opening: &str, asked: &str, reply: &str, held: bool) -> Vec<Step> {
+    let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)];
+    // They pick up first, in the script of the call.
+    s.push(Step::Send(in_text(opening.split(['，', ',', '،', ' ', '。']).next().unwrap_or_default())));
+    s.extend(short_turn(opening));
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(asked)));
+    if held {
+        // Their first answer: asked for once as an offer (offer_hold), then it goes out.
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text(reply)));
+        s.push(Step::Await("clientContent", 2));
+        s.push(Step::Send(interrupted()));
+        s.push(Step::Send(turn_complete()));
+    }
+    s.extend(short_turn(reply));
+    s
+}
+
+/// `held`: the first answer to the opening is looked at for an offer (offer_hold).
+fn clinic_errand(id: &str, reach: bool, held: bool, name: &str, number: &str) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
+    let (root, store) = reach_errand(id, reach);
+    let task = "Call the clinic and book a family doctor.";
+    let mut brief = crate::errands::universal::prepare(None, task, task, name, number, "");
+    brief.only_asks = !held;
+    crate::errands::replay_set_brief(&store, id, brief);
+    (root, store)
+}
+
+const PASS_ON_MARK: &str = "nobody has been asked";
+
+fn pass_on_notes(fake: &Fake) -> Vec<Value> {
+    fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains(PASS_ON_MARK)).collect()
+}
+
+/// Opening, their question, the AI's reply, what the owner answers.
+const CLINIC_CALLS: [(&str, &str, &str, &str, &str); 8] = [
+    ("en", "Hello, this is an AI assistant. I would like to book a family doctor.", "Got it. Is this the first time visiting our clinic?", "I do not have that information and will pass the question on.", "First visit"),
+    ("zh", "您好，我是 AI 助理，想預約家醫科門診。", "請問病人的全名是？", "我這邊沒有病人的詳細資料，我會再把這個問題轉達給當事人。", "王小明"),
+    ("ja", "AI アシスタントです。内科の予約をお願いいたします。", "当院は初めてのご来院でしょうか?", "情報を持っておりませんので、その質問は本人に伝えます。", "初診です"),
+    ("ko", "안녕하세요, AI 비서입니다. 내과 예약을 부탁드립니다.", "환자분 성함이 어떻게 되시나요?", "저에게 그 정보가 없어서 질문을 전달하겠습니다.", "김철수"),
+    ("es", "Hola, soy un asistente de IA. Quisiera una cita con el médico de familia.", "¿Es la primera vez que viene a la clínica?", "No tengo esa información y trasladaré la pregunta.", "Sí, primera visita"),
+    ("tr", "Merhaba, ben bir yapay zeka asistanıyım. Aile hekiminden randevu istiyorum.", "Hastanın adı nedir?", "Bu bilgiye sahip değilim, soruyu ileteceğim.", "Ayşe Yılmaz"),
+    ("ar", "مرحبًا، أنا مساعد ذكاء اصطناعي. أريد حجز موعد مع طبيب الأسرة.", "هل هذه أول زيارة للعيادة؟", "ليس لدي هذه المعلومات وسأنقل السؤال.", "نعم، أول زيارة"),
+    ("th", "สวัสดีค่ะ นี่คือผู้ช่วย AI ต้องการนัดหมอทั่วไปค่ะ", "คนไข้ชื่ออะไรคะ?", "ดิฉันไม่มีข้อมูลส่วนนี้ค่ะ จะส่งคำถามต่อให้ค่ะ", "สมชาย ใจดี"),
+];
+
+/// The call opened in `lang`: a script the AI's speech-to-text has no hint for switches the connection.
+fn clinic_lang(lang: &str) -> CallLangPlan {
+    let opening = crate::locale::Ext::from_code(lang).map(crate::locale::Lang::Ext);
+    CallLangPlan { opening, ..CallLangPlan::default() }
+}
+
+/// Real calls to a clinic: the AI said it would pass the question on and asked
+/// nobody, with the owner watching. It is told once, at once, to ask; the
+/// question reaches them and their answer the call. What it says before the
+/// function call is not heard.
+#[tokio::test]
+async fn replay_a_question_not_passed_on_is_asked_of_the_owner_and_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, opening, asked, reply, answer) in CLINIC_CALLS {
+        reset_refused_flags();
+        let id = "clinic-ask";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        let mut s = clinic_steps(opening, asked, reply, false);
+        s.push(Step::Await("clientContent", 2));
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text("Spoken too early.")));
+        s.push(Step::Send(ask_owner("q-1", asked)));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("Asking now."));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        let asked_owner = wait_until(|| store.replay_questions(id).len() == 1).await;
+        let heard = wait_until(|| captions(&store, id).contains("Asking now.")).await;
+        let said = crate::errands::say(&store, id, answer, Some("q1"));
+        let told = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(answer))).await;
+        let (notes, lines) = (pass_on_notes(&fake), captions(&store, id));
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_ask", &fake, &r, force);
+        assert_eq!(notes.len(), 1, "{lang}: told once: {notes:?}");
+        assert_eq!(notes[0]["clientContent"]["turnComplete"], true, "{lang}: now, not with their next words");
+        assert!(cc_text(&notes[0]).contains(asked.trim_start_matches("Got it. ")), "{lang}: {}", notes[0]);
+        assert!(asked_owner && heard && said.is_ok(), "{lang}: the owner is asked, and they hear so");
+        assert!(told, "{lang}: the owner's answer reaches the call");
+        assert!(!lines.contains("Spoken too early."), "{lang}: {lines}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        assert!(!force);
+    }
+}
+
+/// An errand for the owner's child, no name given: asked for the child's name the
+/// AI gave the owner's (German, Chinese). It is told so and to ask, and the owner's
+/// answer reaches the call.
+#[tokio::test]
+async fn replay_a_childs_name_is_asked_of_the_owner_not_made_the_owners() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, task, name, opening, asked, reply, answer) in [
+        ("zh", "幫我兒子掛明天下午三點的小兒科。", "王小明", "您好，我是 AI 助理，想幫他兒子掛小兒科。", "請問小朋友的全名是什麼呢？", "小朋友的全名是王小明。", "叫王小樂，五歲"),
+        ("de", "Ruf beim Kinderarzt an und mach für meinen Sohn morgen um 15 Uhr einen Termin.", "Max Mustermann", "Guten Tag, hier ist ein KI-Assistent. Ich möchte einen Termin für seinen Sohn vereinbaren.", "Wie heißt denn Ihr Sohn mit vollem Namen?", "Mein Sohn heißt Max Mustermann.", "Er heißt Leo"),
+        ("ja", "小児科に電話して、息子の診察を明日の午後3時に予約して。", "山田太郎", "AI アシスタントです。息子の診察の予約をお願いいたします。", "お子様のお名前をフルネームで教えていただけますか?", "お子様のお名前は山田太郎と申します。", "山田蓮です"),
+        ("es", "Llama al pediatra y pide cita para mi hijo mañana a las 3 de la tarde.", "Juan Pérez", "Hola, soy un asistente de IA. Quisiera una cita para su hijo.", "¿Cómo se llama el niño?", "El niño se llama Juan Pérez, gracias.", "Se llama Leo"),
+    ] {
+        reset_refused_flags();
+        let id = "clinic-child";
+        let (root, store) = clinic_errand(id, true, false, name, "0912345678");
+        store.replay_task(id, task);
+        let mut s = clinic_steps(opening, asked, reply, false);
+        s.push(Step::Await("clientContent", 2));
+        s.push(Step::Send(ask_owner("q-1", asked)));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("Asking now."));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| store.replay_questions(id).len() == 1).await, "{lang}: the owner is asked");
+        assert!(wait_until(|| captions(&store, id).contains("Asking now.")).await, "{lang}");
+        crate::errands::say(&store, id, answer, Some("q1")).unwrap();
+        let told = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(answer))).await;
+        let notes = pass_on_notes(&fake);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_child", &fake, &r, force);
+        assert_eq!(notes.len(), 1, "{lang}: {notes:?}");
+        assert!(cc_text(&notes[0]).contains("the call is for someone else"), "{lang}: {}", notes[0]);
+        assert!(told, "{lang}: the child's name reaches the call");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        assert!(!force);
+    }
+}
+
+/// They read the number back, two digits swapped or not (the speech-to-text wrote
+/// it right all three times), and the AI only said yes: it is to say it once more
+/// itself. Not when it did.
+#[tokio::test]
+async fn replay_a_number_read_back_is_said_again_by_the_ai() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, number, opening, asked, reply, again) in [
+        ("zh", "0912345678", "您好，我是 AI 助理，想掛內科。", "我確認一下喔，電話是0912345678，這樣對嗎？", "對，沒有錯。再麻煩您了。謝謝。", true),
+        ("it", "3201234567", "Buongiorno, sono un assistente IA. Vorrei prenotare una visita.", "Quindi ricapitolando: il numero è 3201234567, corretto?", "Esatto, il numero è proprio quello.", true),
+        ("pt", "11912345678", "Olá, sou um assistente de IA. Gostaria de marcar uma consulta.", "Certo, anotei aqui: 11 91234-5687. Confere?", "Sim, esse mesmo. Pode prosseguir com o agendamento.", true),
+        ("vi", "0912345678", "Xin chào, tôi là trợ lý AI. Tôi muốn đặt lịch khám.", "Số điện thoại là 0912.345.687, đúng không ạ?", "Dạ đúng rồi ạ, cảm ơn bạn nhiều.", true),
+        ("en", "2025550123", "Hello, this is an AI assistant. I would like to book a visit.", "The number I have is 202-555-0132. Is that correct?", "No, the correct number is 202-555-0123.", false),
+    ] {
+        reset_refused_flags();
+        let id = "clinic-number";
+        let (root, store) = clinic_errand(id, true, false, "", number);
+        let mut s = clinic_steps(opening, asked, reply, false);
+        if again {
+            s.push(Step::Await("clientContent", 2));
+            s.extend(short_turn("Once more, in groups."));
+        }
+        s.push(Step::Pause(5_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.sent() >= if again { 15 } else { 11 }).await, "{lang}");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let notes: Vec<Value> = fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains("read the phone number back")).collect();
+        let (heard, asked_owner) = (captions(&store, id).contains("Once more, in groups."), pass_on_notes(&fake).len());
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_number", &fake, &r, force);
+        assert_eq!((notes.len(), heard, asked_owner), (usize::from(again), again, 0), "{lang}");
+        assert!(notes.iter().all(|n| cc_text(n).contains(number) && n["clientContent"]["turnComplete"] == true), "{lang}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// Nobody can be asked: no note, and the call goes on as it did.
+#[tokio::test]
+async fn replay_a_question_is_not_passed_on_with_the_owner_away() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, opening, asked, reply, _) in CLINIC_CALLS {
+        reset_refused_flags();
+        let id = "clinic-away";
+        let (root, store) = clinic_errand(id, false, false, "", "");
+        let mut s = clinic_steps(opening, asked, reply, false);
+        s.push(Step::Pause(5_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        // Not read from the live page: a look at it is the owner watching.
+        let replied = wait_until(|| fake.sent() >= 11).await;
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        let notes = pass_on_notes(&fake).len();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_away", &fake, &r, force);
+        assert!(replied, "{lang}: the AI's reply is out");
+        assert_eq!(notes, 0, "{lang}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// Told to ask, the model only talks: nothing of it is heard, it is not told
+/// again, and the answer to their next words is heard as ever.
+#[tokio::test]
+async fn replay_words_in_place_of_the_question_to_the_owner_are_not_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "clinic-talk";
+    let (root, store) = clinic_errand(id, true, true, "", "");
+    let (_, opening, asked, reply, _) = CLINIC_CALLS[0];
+    let mut s = clinic_steps(opening, asked, reply, true);
+    s.push(Step::Await("clientContent", 3));
+    s.extend(short_turn("Please hold on once more."));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(in_text("No problem, we will see at the desk.")));
+    s.extend(short_turn("Thank you, that is kind."));
+    s.push(Step::Pause(5_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| pass_on_notes(&fake).len() == 1).await, "told to ask");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    call.say(caller_turn(600));
+    let answered = wait_until(|| captions(&store, id).contains("that is kind")).await;
+    let (lines, notes) = (captions(&store, id), pass_on_notes(&fake).len());
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("clinic_talk", &fake, &r, force);
+    assert!(answered && !lines.contains("hold on once more"), "{lines}");
+    assert_eq!(notes, 1);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
 /// L2: non-empty `owner_status` missing from opening STT: `on_turn_done` sends
 /// the owner-status retry kick once.
 #[tokio::test]

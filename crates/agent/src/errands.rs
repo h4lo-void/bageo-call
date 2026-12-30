@@ -81,6 +81,12 @@ crate::prompt_book::prompt_texts! {
     EN_ERRANDS_ANSWER_UNREACHABLE = "en/errands_answer_unreachable";
     EN_ERRANDS_STILL_ASKING = "en/errands_still_asking";
     EN_ERRANDS_ASK_NOT_SENT = "en/errands_ask_not_sent";
+    /// A question of theirs nobody was asked ([`CallHooks::to_pass_on`]), and
+    /// what the owner has answered on the call so far.
+    EN_ERRANDS_PASS_ON_NOW = "en/errands_pass_on_now";
+    EN_ERRANDS_PASS_ON_TOLD = "en/errands_pass_on_told";
+    EN_ERRANDS_PASS_ON_NAME = "en/errands_pass_on_name";
+    EN_ERRANDS_READ_BACK = "en/errands_read_back";
     EN_ERRANDS_LATE_ANSWER = "en/errands_late_answer";
     EN_ERRANDS_LATE_ANSWER_NOTE = "en/errands_late_answer_note";
     EN_ERRANDS_WRAP_UP = "en/errands_wrap_up";
@@ -2680,6 +2686,8 @@ pub struct ErrandStore {
     /// Where the AI's questions to the owner also go ([ErrandStore::set_question_hook]).
     question_hook: Mutex<Option<QuestionHook>>,
     question_notifier: Mutex<Option<QuestionNotifier>>,
+    /// Whether a question would reach the owner with no page open ([ErrandStore::set_owner_reach]).
+    owner_reach: Mutex<Option<OwnerReach>>,
     /// Wakes the timer of scheduled errands and next tries ([ErrandStore::next_due]).
     wake: tokio::sync::Notify,
     /// Tests arm the phone-report wait. Production standalone arms it by
@@ -2734,6 +2742,7 @@ impl ErrandStore {
             sims,
             question_hook: Mutex::new(None),
             question_notifier: Mutex::new(None),
+            owner_reach: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
             local_notice_wait: AtomicBool::new(false),
         });
@@ -2821,6 +2830,25 @@ impl ErrandStore {
 
     fn question_notifier(&self) -> Option<QuestionNotifier> {
         self.question_notifier.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Tells, without sending anything, whether a chat or a notification
+    /// channel would take a question now. Set once at start-up.
+    pub fn set_owner_reach(&self, reach: OwnerReach) {
+        *self.owner_reach.lock().unwrap_or_else(|e| e.into_inner()) = Some(reach);
+    }
+
+    /// The owner can be asked on errand `id`'s call: they watch it, or
+    /// something is set that takes a question to them.
+    fn owner_in_reach(&self, id: &str) -> bool {
+        if self.live().get(id).is_some_and(|l| l.watching()) || self.waits_for_local_notice() {
+            return true;
+        }
+        let reach = self.owner_reach.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match reach {
+            Some(reach) => reach(),
+            None => self.question_hook().is_some() || self.question_notifier().is_some(),
+        }
     }
 
     /// The standalone phone can report that it posted the question. The
@@ -3228,6 +3256,9 @@ impl ErrandStore {
             line,
             says: Mutex::new(Some(rx)),
             asked: std::sync::atomic::AtomicU32::new(0),
+            no_answer: AtomicBool::new(false),
+            told_to_ask: Mutex::new(Vec::new()),
+            read_back: AtomicBool::new(false),
             last_offer: Mutex::new(None),
             script_plan,
             spoken,
@@ -3246,6 +3277,24 @@ impl ErrandStore {
         if l.lines.back().map_or(true, |x| x.text != w.ended.as_str()) {
             l.line("system", &w.ended);
         }
+    }
+
+    /// What the other side said last on errand `id`'s call, and the AI's reply to it.
+    fn last_exchange(&self, id: &str) -> Option<(String, String)> {
+        let all = self.live();
+        let l = all.get(id)?;
+        let mut said: Vec<(&str, &str)> = l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(l.open.iter().map(|o| (o.who, o.text.as_str()))).filter(|(who, _)| matches!(*who, "ai" | "callee")).collect();
+        let mut take = |who: &str| {
+            let mut part = Vec::new();
+            while said.last().is_some_and(|(w, _)| *w == who) {
+                part.extend(said.pop().map(|(_, t)| t));
+            }
+            part.reverse();
+            part.join(" ")
+        };
+        let reply = take("ai");
+        let theirs = take("callee");
+        (!reply.is_empty() && !theirs.is_empty()).then_some((theirs, reply))
     }
 
     /// The other side's last `n` caption lines of errand `id`'s call (never the AI's).
@@ -3320,6 +3369,8 @@ pub type QuestionHook = Arc<dyn Fn(&OwnerQuestion) -> bool + Send + Sync>;
 /// Reports the first successful send while the other channels can finish.
 pub type QuestionNotification = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 pub type QuestionNotifier = Arc<dyn Fn(OwnerQuestion, oneshot::Sender<()>) -> QuestionNotification + Send + Sync>;
+/// Whether a question sent now would reach the owner ([`ErrandStore::set_owner_reach`]).
+pub type OwnerReach = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// What an errand's Live session reports to, and takes from, the errand.
 pub struct CallHooks {
@@ -3329,6 +3380,12 @@ pub struct CallHooks {
     says: Mutex<Option<mpsc::UnboundedReceiver<String>>>,
     /// Questions asked on this call ([`ASKS_PER_CALL_MAX`]).
     asked: std::sync::atomic::AtomicU32,
+    /// The last question had no answer from the owner.
+    no_answer: AtomicBool,
+    /// The questions of theirs the AI was told to pass on ([`CallHooks::to_pass_on`]).
+    told_to_ask: Mutex<Vec<String>>,
+    /// The AI was told to say the number again ([`CallHooks::to_read_back`]).
+    read_back: AtomicBool,
     /// The offer `check_proposal` had last ([`universal::Proposal::reworded`]).
     last_offer: Mutex<Option<universal::Proposal>>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
@@ -3416,6 +3473,61 @@ impl CallHooks {
     /// A question is waiting for the owner.
     pub fn question_open(&self) -> bool {
         self.store.live().get(&self.errand_id).is_some_and(|l| l.pending.is_some())
+    }
+
+    /// The number to call back, when they have just read it back and the AI
+    /// answered without saying it: two digits swapped are said right by the
+    /// speech-to-text, so nothing here can tell. Once on a call.
+    pub fn to_read_back(&self) -> Option<String> {
+        let number = self.brief()?.public_facts.callback_number;
+        let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
+        let said = reply.chars().filter(|c| c.is_numeric()).count();
+        if said >= 5 || !reads_number(&theirs, &number) || self.read_back.swap(true, Ordering::Relaxed) {
+            return None;
+        }
+        Some(number)
+    }
+
+    /// The question the other side has just asked, which the AI had no answer to
+    /// and asked nobody about ([`left_unanswered`], by where the call stands and
+    /// not by its words), when the owner can be asked now. Each question once,
+    /// [`PASS_ON_MAX`] on a call, and none once the owner has not answered one.
+    pub fn to_pass_on(&self) -> Option<PassOn> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.no_answer.load(Relaxed) || self.asked.load(Relaxed) >= ASKS_PER_CALL_MAX {
+            return None;
+        }
+        let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?;
+        let question = {
+            let live = self.store.live();
+            let l = live.get(&self.errand_id)?;
+            // It asked them something back: their answer comes first.
+            if l.lines.back().is_some_and(|x| x.who == "ai" && crate::end_call::ends_on_question(&x.text)) {
+                return None;
+            }
+            let open = l.open.iter().map(|o| (o.who, o.text.as_str()));
+            open_questions(l.lines.iter().map(|x| (x.who, x.text.as_str())).chain(open), &e.questions, own_name(&e).as_deref()).pop()?
+        };
+        let facts = &e.brief.as_ref()?.public_facts;
+        let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
+        // "0912345678, right?" is no question for the owner.
+        if reads_number(&theirs, &facts.callback_number) {
+            return None;
+        }
+        let answers: Vec<String> = answers_given(&e.questions).map(str::to_string).collect();
+        let own = [&facts.booking_name, &facts.owner_ref].into_iter().map(|n| n.trim()).any(|n| !n.is_empty() && reply.contains(n));
+        let own_name = own && answers.is_empty() && facts.extra.is_empty() && crate::preflight::for_someone_unnamed(&e.task);
+        // With the owner already, or given up on: not a second time.
+        let with_owner = e.questions.iter().any(|q| q.answer.is_none() && same_question(&q.text, &question));
+        if question.is_empty() || with_owner || !self.store.owner_in_reach(&self.errand_id) {
+            return None;
+        }
+        let mut told = self.told_to_ask.lock().unwrap_or_else(|e| e.into_inner());
+        if told.len() >= PASS_ON_MAX || told.iter().any(|q| same_question(q, &question)) {
+            return None;
+        }
+        told.push(question.clone());
+        Some(PassOn { question, answers, own_name })
     }
 
     /// A voice menu came on (`true`), or a person after it (`false`).
@@ -3770,6 +3882,9 @@ impl CallHooks {
             Some(Reply::Superseded) => (None, SUPERSEDED, false, true),
             None => (None, if reached { "timeout" } else { "absent" }, false, false),
         };
+        if !(leaving || superseded) {
+            self.no_answer.store(answer.is_none(), std::sync::atomic::Ordering::Relaxed);
+        }
         {
             let mut all = self.store.live();
             if let Some(l) = all.get_mut(&self.errand_id) {
@@ -4840,6 +4955,72 @@ pub fn ask_not_sent_context(lang: Lang) -> String {
         }
     })
     .to_string()
+}
+
+/// How many questions of theirs a call has the AI pass on at most ([`CallHooks::to_pass_on`]).
+pub const PASS_ON_MAX: usize = 4;
+
+/// A question of theirs for the owner, asked of nobody yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassOn {
+    pub question: String,
+    /// What the owner has answered so far: one of these may be the answer.
+    pub answers: Vec<String>,
+    /// The AI gave the owner's name on an errand for someone else who is not named.
+    pub own_name: bool,
+}
+
+/// `theirs` reads `number` out: a run of seven digits or more, its last ones the
+/// same as the number's but for two at most, in any order.
+fn reads_number(theirs: &str, number: &str) -> bool {
+    let digits = |s: &str| s.chars().filter_map(|c| c.to_digit(10).or_else(|| universal::numbers_in(&c.to_string()).first().map(|n| (*n / universal::MILLI) as u32))).collect::<Vec<u32>>();
+    let own = digits(number);
+    let gap = |c: char| c.is_whitespace() || matches!(c, '-' | '.' | '(' | ')' | '–' | ',' | '、' | '，');
+    theirs.split(|c: char| !(c.is_numeric() || gap(c))).map(digits).any(|run| {
+        let n = run.len().min(own.len());
+        if n < 7 || run.len() > own.len() + 4 {
+            return false;
+        }
+        let mut mine = own[own.len() - n..].to_vec();
+        let before = mine.len();
+        for d in &run[run.len() - n..] {
+            if let Some(i) = mine.iter().position(|m| m == d) {
+                mine.swap_remove(i);
+            }
+        }
+        before - mine.len() + 2 >= n
+    })
+}
+
+/// The note for [`CallHooks::to_read_back`]: say `number` now.
+pub fn read_back_client_content(number: &str) -> String {
+    crate::prompts::client_turn(&EN_ERRANDS_READ_BACK.fill(&[("number", &number), ("call_language", &CALL_LANGUAGE)]))
+}
+
+/// What the owner answered to `questions`, but what was kept back.
+fn answers_given(questions: &[Question]) -> impl Iterator<Item = &str> {
+    questions.iter().filter_map(|q| q.answer.as_deref()).filter(|a| !a.trim().is_empty() && !a.contains("•••"))
+}
+
+/// The note for [`CallHooks::to_pass_on`]: ask the owner now, before anything
+/// is said. It asks for a turn: the other side is waiting for the answer.
+pub fn pass_on_client_content(as_owner: bool, lang: Lang, p: &PassOn) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
+    let (asking, _) = asking_lines(as_owner, &owner_as_said(lang, &owner));
+    let quoted = |s: &str| one_line(s, SAY_MAX_CHARS).replace(['«', '»'], "\"");
+    let told = if p.own_name {
+        EN_ERRANDS_PASS_ON_NAME.fill(&[("owner", &owner)])
+    } else if p.answers.is_empty() {
+        String::new()
+    } else {
+        EN_ERRANDS_PASS_ON_TOLD.fill(&[("owner", &owner), ("answers", &quoted(&p.answers.join(" / ")))])
+    };
+    crate::prompts::client_turn(&EN_ERRANDS_PASS_ON_NOW.fill(&[
+        ("question", &quoted(&p.question)),
+        ("told", &told),
+        ("asking", &asking),
+        ("call_language", &CALL_LANGUAGE),
+    ]))
 }
 
 /// The owner has been asked (`asked`: the `ask_owner` calls still without an
@@ -6359,6 +6540,10 @@ impl ErrandStore {
         });
     }
 
+    pub(crate) fn replay_task(&self, id: &str, task: &str) {
+        self.update(id, |e| e.task = task.to_string());
+    }
+
     /// The questions errand `id` sent the owner: text and who answered.
     pub(crate) fn replay_questions(&self, id: &str) -> Vec<(String, Option<String>)> {
         self.get(id).map(|e| e.questions.into_iter().map(|q| (q.text, q.answered_by)).collect()).unwrap_or_default()
@@ -6742,7 +6927,15 @@ pub async fn after_call(
             }
             let (mut r, effects) = universal_result(cb, &e, brief, dialogue, call_summary, store.yes_unheard(id, one_answer)).await;
             if quote_left {
+                let said = r.summary.clone();
                 note_quote_left(&mut r);
+                // An offer or a note of theirs with no price in it: nothing about a price.
+                let theirs: Vec<String> = dialogue.lines().filter_map(|l| l.strip_prefix("對方：")).map(str::to_lowercase).collect();
+                let priced = theirs.iter().chain(e.questions.iter().map(|q| &q.text)).any(|t| !universal::money_mentions(t).is_empty());
+                let noted = theirs.iter().any(|t| crate::core_pack::words::errands::WILL_REGISTER.iter().any(|w| universal::has_words(t, w)));
+                if !priced && (noted || !e.questions.is_empty()) && !said.trim().is_empty() {
+                    r.summary = said;
+                }
             }
             if vm_silent {
                 voicemail_kept(&mut r, dialogue, &effects);
@@ -6982,6 +7175,47 @@ const LEFT_REPLY_LEAST: usize = 16;
 /// number or an address asked for with it ([`DETAILS`]).
 /// `lines`: who (`callee`, `ai`, `system`) and what.
 fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for question in open_questions(lines, kept, own_name) {
+        let known = kept.iter().map(|q| q.text.as_str()).chain(out.iter().map(String::as_str)).any(|q| same_question(q, &question));
+        if !question.is_empty() && !known && !answered_among_others(&question, kept) {
+            out.push(question);
+        }
+    }
+    out.drain(..out.len().saturating_sub(LEFT_QUESTIONS_MAX));
+    out
+}
+
+/// The owner gave several details in one answer ("Alex, first visit, 5 May"), and
+/// one of them is what `question` asks: they share a word that makes up a good
+/// part of that detail. A name they share says nothing, nor does a yes or a no.
+fn answered_among_others(question: &str, kept: &[Question]) -> bool {
+    const PLAIN: [&str; 12] = ["可以", "好的", "不用", "不要", "沒有", "没有", "不行", "都可", "はい", "sure", "okay", "please"];
+    let han = |c: char| ('\u{3400}'..='\u{9FFF}').contains(&c) || ('\u{AC00}'..='\u{D7A3}').contains(&c);
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphabetic() || han(c)).filter(|w| w.chars().count() >= 4 && w.chars().all(char::is_lowercase)).map(str::to_string).collect()
+    };
+    let asked_words = words(question);
+    answers_given(kept).any(|a| {
+        let parts: Vec<&str> = a.split([',', '，', '、', ';', '；', '/', '\n', '،']).map(str::trim).filter(|p| !p.is_empty()).collect();
+        parts.len() >= 3
+            && parts.iter().any(|p| {
+                let letters: Vec<char> = p.chars().filter(|c| c.is_alphabetic()).collect();
+                let whole: String = letters.iter().collect();
+                // A name in full ("王小明") that they say in the question.
+                if (3..=4).contains(&letters.len()) && letters.iter().all(|c| han(*c)) && question.contains(&whole) {
+                    return false;
+                }
+                let shared_words = words(p).into_iter().filter(|w| !PLAIN.contains(&w.as_str()) && asked_words.contains(w)).map(|w| w.chars().count()).max();
+                let shared_pair = letters.windows(2).filter(|w| w.iter().all(|c| han(*c))).map(|w| w.iter().collect::<String>()).any(|w| !PLAIN.contains(&w.as_str()) && question.contains(&w));
+                shared_words.unwrap_or(0).max(if shared_pair { 2 } else { 0 }) * 10 >= letters.len().max(1) * 4
+            })
+    })
+}
+
+/// [`left_unanswered`] by exchange, in order: for each thing they said and the AI's
+/// reply to it, the question still open after it (empty: none).
+fn open_questions<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>) -> Vec<String> {
     struct Said {
         theirs: String,
         reply: String,
@@ -7022,21 +7256,17 @@ fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept
             // A phone number in groups ("0912 345 678") reads as no one number.
             || numbers.chars().filter(|c| c.is_numeric()).count() > 5;
         if s.asked || answered {
+            out.push(String::new());
             continue;
         }
         let named = own_name.as_ref().is_some_and(|n| s.reply.to_lowercase().contains(n.as_str()));
-        let question = one_line(&questions_in(&s.theirs, named, &mut details), QUESTION_MAX_CHARS);
-        let known = kept.iter().map(|q| q.text.as_str()).chain(out.iter().map(String::as_str)).any(|q| same_question(q, &question));
-        if !question.is_empty() && !known {
-            out.push(question);
-        }
+        out.push(one_line(&questions_in(&s.theirs, named, &mut details), QUESTION_MAX_CHARS));
     }
-    out.drain(..out.len().saturating_sub(LEFT_QUESTIONS_MAX));
     out
 }
 
 /// What a shop needs to have and the errand often does not say: a phone number, an
-/// address, a number plate. Asked for without a question mark ("please give me your
+/// address, a number plate, a date of birth. Asked for without a question mark ("please give me your
 /// address", "cho em xin số điện thoại"), in lower case, parts of words where they bend.
 const DETAILS: &[&str] = &[
     "電話", "电话", "聯絡方式", "联系方式", "手機號", "手机号", "電話番号", "連絡先", "전화번호", "연락처", "휴대폰", "phone number", "mobile number", "contact number",
@@ -7045,6 +7275,8 @@ const DETAILS: &[&str] = &[
     "номер телефон", "телефонный номер", "номер телефону", "телефонен номер", "број телефона", "утасны дугаар", "τηλέφωνό σας", "αριθμό τηλεφώνου", "מספר טלפון", "מספר הטלפון", "رقم الهاتف", "رقم هاتف", "رقم الجوال", "رقم جوال", "رقم الموبايل", "شماره تماس", "شماره تلفن", "شماره موبایل", "فون نمبر", "موبائل نمبر", "फोन नंबर", "फ़ोन नंबर", "मोबाइल", "ফোন নম্বর", "মোবাইল নম্বর",
     "số điện thoại", "nomor telepon", "nomor hp", "nombor telefon", "เบอร์โทร", "เบอร์ติดต่อ", "ເບີໂທ", "ဖုန်းနံပါတ်", "លេខទូរស័ព្ទ", "nambari ya simu",
     "地址", "住所", "주소", "your address", "full address", "dirección", "votre adresse", "l'adresse", "ihre adresse", "die adresse", "endereço", "indirizzo", "uw adres", "adresa e", "adresën", "adresă", "adresu", "adresinizi", "адрес", "хаяг", "διεύθυνσ", "כתובת", "عنوانك", "العنوان", "آدرس", "ایڈریس", "एड्रेस", "ऐड्रेस", "ঠিকানা", "địa chỉ", "alamat", "ที่อยู่", "ທີ່ຢູ່", "လိပ်စာ", "អាសយដ្ឋាន", "anwani yako",
+    "出生年月", "出生日期", "生年月日", "생년월일", "date of birth", "birth date", "fecha de nacimiento", "date de naissance", "geburtsdatum", "data de nascimento", "data di nascita", "geboortedatum",
+    "дату рождения", "дата рождения", "дату народження", "datę urodzenia", "doğum tarih", "تاريخ الميلاد", "تاريخ ميلاد", "תאריך לידה", "ngày sinh", "tanggal lahir", "tarikh lahir", "วันเกิด", "जन्म तिथि", "जन्मतिथि",
     "車牌", "车牌", "number plate", "license plate", "matrícula", "plaque d'immatriculation", "kennzeichen", "biển số",
 ];
 
@@ -7102,13 +7334,18 @@ fn questions_in(said: &str, named: bool, details: &mut Vec<&'static str>) -> Str
     out.trim_end().to_string()
 }
 
+/// The name the AI gives as its own on errand `e` (identity `owner`).
+fn own_name(e: &Errand) -> Option<String> {
+    (e.identity == "owner").then(|| {
+        let facts = e.brief.as_ref().map(|b| &b.public_facts);
+        facts.map(|f| if f.owner_ref.trim().is_empty() { f.booking_name.clone() } else { f.owner_ref.clone() }).unwrap_or_default()
+    })
+}
+
 /// [`left_unanswered`] of errand `id`'s call that has just ended, kept with
 /// the errand's questions.
 fn keep_left_questions(store: &ErrandStore, e: &mut Errand) {
-    let own_name = (e.identity == "owner").then(|| {
-        let facts = e.brief.as_ref().map(|b| &b.public_facts);
-        facts.map(|f| if f.owner_ref.trim().is_empty() { f.booking_name.clone() } else { f.owner_ref.clone() }).unwrap_or_default()
-    });
+    let own_name = own_name(e);
     let left = {
         let live = store.live();
         let Some(l) = live.get(&e.id) else { return };
@@ -8967,7 +9204,7 @@ async fn preflight_errand(State(state): State<CallsState>, headers: HeaderMap, Q
     }
     // The contact set for the SIM is never asked again; what a booking or a
     // message still needs is asked once (plan §10.4 P3, P4, P8).
-    let keys_asked = crate::preflight::with_universal_gaps(&v.missing, &task, &brief);
+    let keys_asked = crate::preflight::with_universal_gaps_at(&v.missing, &task, &brief, if v.unverified { "" } else { &v.place });
     let missing: Vec<Value> = keys_asked.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let optional: Vec<Value> = v.optional.iter().map(|k| json!({"key": k, "question": crate::preflight::question_for(lang, k, &v.place)})).collect();
     let region = known.region.as_deref().map(|r| r.region.as_str()).unwrap_or("");
@@ -11036,6 +11273,15 @@ mod tests {
         let r = e.result.unwrap();
         assert_ne!(r.outcome, "done");
         assert!(r.summary.contains(&line), "{r:?}");
+        // Written down and left, no price said: nothing about a price.
+        let id0 = "e-no-price";
+        let mut booking = universal::prepare(None, "掛號", "掛號", "", "", "");
+        booking.asks_first = true;
+        rig.store.insert(Errand { id: id0.into(), number: "0223456708".into(), task: "掛號".into(), status: ON_CALL.into(), attempts: 1, brief: Some(booking), ..Default::default() });
+        rig.store.attach_call(id0, "rec-no-price").picked_up();
+        after_call(&env.cb(), &rig.store, id0, "rec-no-price", "對方：好，那我先幫您登記明天下午三點喔，再見。", "診所已登記明天下午三點。", true).await;
+        let r = rig.store.get(id0).unwrap().result.unwrap();
+        assert!(r.outcome != "done" && !r.summary.contains(&line), "{r:?}");
         let id2 = "e-quote-bye";
         rig.store.insert(Errand {
             id: id2.into(),
@@ -12098,6 +12344,137 @@ mod tests {
         assert!(got[2].contains("allergy") && got[0].contains("phone"), "{got:?}");
         // Nobody replied (they hung up): nothing was left to pass on by the AI.
         assert!(left(&[en, ("callee", "How many people?")], None).is_empty());
+    }
+
+    /// An errand on the call whose questions reach the owner, and its hooks.
+    fn asked_errand(id: &str, reach: bool) -> (Arc<ErrandStore>, Arc<CallHooks>, PathBuf) {
+        let root = std::env::temp_dir().join(format!("bageo-pass-on-{}", uuid::Uuid::new_v4().simple()));
+        let store = ErrandStore::open(root.join("errands.json"), SimBook::in_memory());
+        let task = "Call the clinic and book a family doctor for tomorrow at 3 pm";
+        store.insert(Errand { id: id.into(), number: "+12025550143".into(), task: task.into(), status: ON_CALL.into(), brief: Some(universal::prepare(None, task, task, "Alex Lee", "", "Alex Lee")), ..Default::default() });
+        if reach {
+            store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+        }
+        let hooks = store.attach_call(id, "");
+        hooks.caption(false, "Hello, this is an AI assistant calling for Alex Lee. A visit tomorrow at 3 pm, please.");
+        hooks.turn_done();
+        (store, hooks, root)
+    }
+
+    fn exchange(hooks: &CallHooks, theirs: &str, ai: &str) {
+        hooks.caption(true, theirs);
+        hooks.caption(false, ai);
+        hooks.turn_done();
+    }
+
+    /// A question the AI had no answer to and asked nobody about is found as the
+    /// turn ends, once each; not one it answered, not with nobody to ask.
+    #[tokio::test]
+    async fn a_question_the_ai_did_not_pass_on_is_found_during_the_call() {
+        const NO: &str = "I do not have that information and will pass the question on.";
+        let (store, hooks, root) = asked_errand("pass-on", true);
+        exchange(&hooks, "Could I get a contact number?", "You can reach Alex at 202-555-0123.");
+        assert_eq!(hooks.to_pass_on(), None, "answered");
+        exchange(&hooks, "What flavour would he like?", "Any of them would be fine, which ones do you have today?");
+        assert_eq!(hooks.to_pass_on(), None, "it asked them back");
+        exchange(&hooks, "Got it. Is this Alex's first time visiting our clinic?", NO);
+        let first = hooks.to_pass_on().expect("nobody was asked");
+        assert!(first.question.contains("first time") && first.answers.is_empty(), "{first:?}");
+        exchange(&hooks, "Is this Alex's first time visiting our clinic?", NO);
+        assert_eq!(hooks.to_pass_on(), None, "once for a question");
+        exchange(&hooks, "Then his date of birth, please.", NO);
+        assert!(hooks.to_pass_on().is_some_and(|p| p.question.contains("date of birth")), "asked for without a question mark");
+        // The owner says more than was asked: it goes with the next one.
+        let ticket = hooks.ask_send(&json!({"question": "What is the date of birth?"}), Duration::from_secs(5)).unwrap();
+        say(&store, "pass-on", "born January 1, 1990, first visit, no allergies", Some("q1")).unwrap();
+        assert!(hooks.ask_wait(ticket).await["answer"].is_string());
+        exchange(&hooks, "And are there any allergies we should know of?", NO);
+        let next = hooks.to_pass_on().expect("the owner said so already");
+        assert!(next.answers.iter().any(|a| a.contains("no allergies")), "{next:?}");
+        let note = pass_on_client_content(false, Lang::En, &next);
+        assert!(note.contains("no allergies") && note.contains("already answered on this call"), "{note}");
+        // The owner let one go by: they are not asked over and over.
+        hooks.ask_within(&json!({"question": "Do you have insurance?"}), Duration::from_millis(30)).await;
+        exchange(&hooks, "Who is his usual doctor?", NO);
+        assert_eq!(hooks.to_pass_on(), None, "they did not answer the last one");
+        let _ = std::fs::remove_dir_all(&root);
+        // Nobody to ask, until they open the page.
+        let (store, hooks, root) = asked_errand("pass-on-away", false);
+        exchange(&hooks, "Is this Alex's first time visiting our clinic?", NO);
+        assert_eq!(hooks.to_pass_on(), None);
+        store.set_owner_reach(Arc::new(|| false));
+        store.set_question_notifier(Arc::new(|_, _| Box::pin(async {})));
+        assert_eq!(hooks.to_pass_on(), None, "no channel would take it");
+        store.live_view("pass-on-away", 0);
+        assert!(hooks.to_pass_on().is_some(), "watching");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The number read back, right or with digits swapped, answered with a yes alone.
+    #[test]
+    fn a_number_read_back_and_only_agreed_to_is_said_again_once() {
+        for (number, theirs) in [
+            ("0912345678", "我確認一下喔，電話是0912345678，這樣對嗎？"),
+            ("3201234567", "Ho capito, quindi ricapitolando: il numero è 3201234657, corretto?"),
+            ("11912345678", "Certo, anotei aqui: 11 91234-5687. Confere?"),
+            ("+1 202-555-0123", "Just to confirm, the number I have is 202-555-0132. Is that correct?"),
+            ("0501234567", "الرقم ٠٥٠١٢٣٤٥٧٦، صحيح؟"),
+        ] {
+            assert!(reads_number(theirs, number), "{theirs}");
+        }
+        for theirs in ["What is your phone number?", "Tomorrow, December 31st 2026, at 3 pm?", "Call us at 555 987 4400 then."] {
+            assert!(!reads_number(theirs, "0912345678"), "{theirs}");
+        }
+        let (store, hooks, root) = asked_errand("read-back", true);
+        store.update("read-back", |e| e.brief.as_mut().unwrap().public_facts.callback_number = "0912345678".into());
+        exchange(&hooks, "電話是0912435678，這樣對嗎？", "不對，是 0912 345 678。");
+        assert_eq!(hooks.to_read_back(), None, "said again by itself");
+        exchange(&hooks, "電話是0912345678，這樣對嗎？", "對，沒有錯。再麻煩您了，謝謝。");
+        assert_eq!(hooks.to_pass_on(), None, "nothing for the owner");
+        assert_eq!(hooks.to_read_back().as_deref(), Some("0912345678"));
+        exchange(&hooks, "0912345678，對嗎？", "對，沒有錯，謝謝您的確認。");
+        assert_eq!(hooks.to_read_back(), None, "once");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An errand for a child whose name was not given: the owner's own name is no
+    /// answer to "the child's name?", but it is to the parent's once the owner has answered.
+    #[tokio::test]
+    async fn the_owners_name_does_not_answer_for_a_child() {
+        let (store, hooks, root) = asked_errand("child", true);
+        store.update("child", |e| e.task = "Call the children's clinic and make an appointment for my son tomorrow at 3 pm".into());
+        exchange(&hooks, "Sure. What is the child's full name?", "The name of the child is Alex Lee, thank you.");
+        let p = hooks.to_pass_on().expect("that is the owner's name");
+        assert!(p.own_name, "{p:?}");
+        assert!(pass_on_client_content(false, Lang::En, &p).contains("the call is for someone else"));
+        let ticket = hooks.ask_send(&json!({"question": "What is the child's name?"}), Duration::from_secs(5)).unwrap();
+        say(&store, "child", "His name is Leo, he is five", Some("q1")).unwrap();
+        hooks.ask_wait(ticket).await;
+        exchange(&hooks, "And who is the parent, please?", "The parent of the child is Alex Lee, thank you.");
+        assert!(hooks.to_pass_on().is_none_or(|p| !p.own_name));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A detail the owner gave among others is not listed as unanswered: 「初診」 was,
+    /// after the owner had said so. What no answer has stays listed.
+    #[test]
+    fn a_detail_the_owner_gave_among_others_is_not_left_open() {
+        let kept = |a: &str| [Question { id: "q1".into(), text: "x".into(), answer: Some(a.into()), answered_by: Some("owner".into()), ..Default::default() }];
+        for (q, a, covered) in [
+            ("請問這是他的初診嗎?", "王小明，電話 0912345678，初診，生日 1990 年 1 月 1 日，身分證當天帶去", true),
+            ("Is this Alex's first time visiting our clinic?", "Alex Lee, phone 202 555 0123, first visit, born January 1, 1990", true),
+            ("¿Tiene alguna alergia?", "Ana Ruiz, primera visita, sin ninguna alergia", true),
+            ("초진이신가요?", "김철수, 초진, 1990년 1월 1일생", true),
+            ("Could I have Alex's national ID number, please?", "Alex Lee, phone 202 555 0123, first visit", false),
+            ("王小明之前有來過嗎？", "王小明，電話 0912345678，靠窗", false),
+            ("請問可以提供過敏資料嗎？", "可以，七點半，三位", false),
+            ("Is this the first visit?", "yes", false),
+        ] {
+            assert_eq!(answered_among_others(q, &kept(a)), covered, "{q} / {a}");
+        }
+        let lines = [("ai", "您好，我是 AI 助理，想預約明天下午 3 點的家醫科門診。"), ("callee", "收到。請問這是他的初診嗎?"), ("ai", "我無法確定這是他的初診，這部分我會再協助詢問。")];
+        assert!(left_unanswered(lines, &kept("王小明，初診，生日 1990 年 1 月 1 日"), None).is_empty());
+        assert_eq!(left_unanswered(lines, &[], None).len(), 1);
     }
 
     /// Real calls as the owner: the shop asked for an address or a phone number, without
@@ -13687,6 +14064,8 @@ mod tests {
         for already in [
             EN_ERRANDS_STILL_ASKING.get(),
             EN_ERRANDS_ASK_NOT_SENT.get(),
+            EN_ERRANDS_PASS_ON_NOW.get(),
+            EN_ERRANDS_READ_BACK.get(),
             EN_ERRANDS_LATE_ANSWER_NOTE.get(),
             EN_ERRANDS_WRAP_UP.get(),
             EN_ERRANDS_SAME_LINE.get(),
@@ -13761,6 +14140,7 @@ mod tests {
                 still_asking_context(false, lang, &[]),
                 still_asking_context(true, lang, &[]),
                 ask_not_sent_context(lang),
+                pass_on_client_content(false, lang, &PassOn { question: "First visit?".into(), answers: vec!["7:30".into()], own_name: false }),
                 owner_says_client_content("7:30 is fine", lang),
             ]
         };
@@ -15708,6 +16088,11 @@ mod locked_texts {
         out.push(kick_client_content());
         out.push(still_asking_context(false, crate::locale::current(), &[]));
         out.push(still_asking_context(true, crate::locale::current(), &[]));
+        for as_owner in [false, true] {
+            out.push(pass_on_client_content(as_owner, crate::locale::current(), &PassOn { question: "First visit?".into(), answers: vec!["7:30".into()], own_name: false }));
+        }
+        out.push(pass_on_client_content(false, crate::locale::current(), &PassOn { question: "What is the child's name?".into(), answers: Vec::new(), own_name: true }));
+        out.push(read_back_client_content("0912345678"));
         out.push(wrap_up_client_content());
         out.push(owner_says_client_content("7:30 is fine", crate::locale::current()));
         let (owner, asked) = ("Alex", "Is 7:30 fine?");

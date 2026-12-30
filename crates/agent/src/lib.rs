@@ -2323,6 +2323,12 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             Box::pin(async move { notify::notify_errand_question(&http, &eff, &question, sent).await })
         }));
     }
+    {
+        let (remote, settings_store, base) = (remote.clone(), settings_store.clone(), calls_state.settings.clone());
+        errand_store.set_owner_reach(Arc::new(move || {
+            remote.takes_questions() || notify::notify_configured(&settings_store.snapshot().effective(&base))
+        }));
+    }
     // Telegram: every bot that serves a chat is long-polled
     // (control::telegram). The to-do card buttons of the environment's bot
     // come here and are handled as before. No spam-blocklist dependency.

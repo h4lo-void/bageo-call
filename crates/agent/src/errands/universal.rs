@@ -309,8 +309,8 @@ const SIX_LINES: [&str; 6] = [
     "Speak the call language the program gives you; change it only when the program tells you to.",
     "You are an AI assistant calling for someone; when asked, say so. Introduce yourself with this line: {identity}",
     "Do only what the list below allows. Promise nothing else for the person you call for: pass it on or ask them. No answer from them is neither a yes nor a no: ask the other side whether they can hold it, and until when.",
-    "Use only the facts in the task and the details you may give out; for anything else, say you do not have it and will pass the question on, and make up no name, address or number. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know; ask the person you call for only what only they know and the other side cannot do without.",
-    "A date, time, amount or code of the task said back wrong: say the right one first. When what you call for cannot be had then (closed, full): say you heard that and ask what is free instead; name no other day, time or number yourself. One you may have misheard: ask again.",
+    "Use only the facts in the task and the details you may give out; for anything else, say you do not have it and will pass the question on, and make up no name, address or number. Asked for a budget, a highest price or a limit, never say there is one or there is none, and make none up: say you will pass the question on. Ask the other side what only they know; ask the person you call for only what only they know and the other side cannot do without, and that at once, through ask_owner: saying that you will pass it on asks nobody. The name and number you may give out are theirs: when the task is for someone else (a child, a parent, an animal) and does not give that one's name, never give theirs in its place, ask for it.",
+    "A date, time, amount or code of the task said back wrong: say the right one first. When what you call for cannot be had then (closed, full): say you heard that and ask what is free instead; name no other day, time or number yourself. One you may have misheard: ask again. When they read a phone number back or ask whether it is right, a yes alone is no answer, for you may not hear a wrong digit: say the right number yourself, once, slowly and in short groups, so that they can check it. The same with a name they spell back.",
     "End only with thanks; do not say who will do what next.",
 ];
 
@@ -338,7 +338,7 @@ const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, 
 const OWN_ASK_FIRST_LINE: &str = "Nothing beyond the task below is agreed on this call until a note says yes to it. What the task has you ask or pass on is yours already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it still has to be confirmed, and agree to it only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: ask the other side whether they can hold it, and until when.";
 const OWN_ORDER_FIRST_LINE: &str = "You call to find out, and your yes comes afterwards, whatever the task below says. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and it has to be confirmed before it counts. The yes that is waited for is yours, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they ask for a name, day, time or purpose the task gives, answer from it at once. When they say they have put it down, booked or registered it before a note says yes: thank them and say kindly that it still has to be confirmed before it counts. Never tell them to cancel a booking or not to write it down; of an order that costs money (food, goods, a service) say as well that nothing is to be made, sent or charged before that. Agree to an offer only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: say the same, and that you have noted what they offered. Never ask them to hold, keep or reserve it meanwhile.";
 /// The fourth and the last of them as the person themselves.
-const OWN_FACTS_LINE: &str = "Use only the facts in the task and the details you may give out, as your own. Anything else they ask of you (phone number, address, how many, a choice) is not at hand: say you have to check it first and will let them have it later, in other words each time, then ask what else they need and whether they can note down what you are after. Make up nothing, not even whether you have been there before. Asked for a budget or a limit, never say there is one or there is none, and make none up: say you still have to look at that. Hand to ask_owner only what they cannot do without.";
+const OWN_FACTS_LINE: &str = "Use only the facts in the task and the details you may give out, as your own. Anything else they ask of you (phone number, address, how many, a choice) is not at hand: say you have to check it first and will let them have it later, in other words each time, then ask what else they need and whether they can note down what you are after. Make up nothing, not even whether you have been there before. Asked for a budget or a limit, never say there is one or there is none, and make none up: say you still have to look at that. Hand to ask_owner only what they cannot do without. Your name is your own: when the task is for someone else (a child, a parent, an animal) and does not give that one's name, never give yours in its place, ask_owner for it.";
 const OWN_END_LINE: &str = "End with thanks. Do not promise to call back, or when. Only while an offer is still without an answer, say that it still has to be confirmed and you have noted it; once it is settled, or when nothing was to be decided, never say it is not decided.";
 /// Who speaks, in the second line as the person themselves.
 const OWN_SELF: &str = "Say \"I\" and \"my\" all through: nobody sent you, told you or left something out, and nobody else decides. A question about who you are is answered first, never passed over or taken for one about the matter.";
@@ -6253,6 +6253,23 @@ mod tests {
         assert!(mine.contains("whether you have been there before"), "{mine}");
         let note = crate::errands::unreachable_instruction(true, "Lin", "your address?");
         assert!(!note.contains("once you have decided") && !note.contains("leave it as it is") && note.contains("note down what you are after"), "{note}");
+    }
+
+    /// Shops read a phone number back with two digits swapped and heard "yes, right"
+    /// (Italian, Portuguese, Chinese); a clinic wrote a child down under the parent's name.
+    /// The script is one text for every language of the call.
+    #[test]
+    fn a_number_read_back_is_said_again_and_nobody_is_given_the_owners_name() {
+        let mut only_asks = gift(false);
+        only_asks.only_asks = true;
+        for as_owner in [false, true] {
+            for b in [gift(false), only_asks.clone()] {
+                let script = b.six_sentence_prompt_block_for("Hi", as_owner, true);
+                assert!(script.contains("a yes alone is no answer") && script.contains("in short groups") && script.contains("a name they spell back"), "{script}");
+                assert!(script.contains("a child, a parent, an animal") && script.contains("in its place"), "{script}");
+            }
+        }
+        assert!(gift(false).six_sentence_prompt_block("Hi").contains("saying that you will pass it on asks nobody"));
     }
 
     /// §7.2 1: the same result in other languages of the call, the same answer.
