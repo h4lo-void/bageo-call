@@ -7545,6 +7545,21 @@
         assert_eq!(without_other_script("我們訂सात點").as_deref(), Some("我們訂點"));
     }
 
+    /// A word of an Urdu line written in Hindi's script is the word («آپ کو بتاتا ہوں» was
+    /// recorded without its last one), and the other way round. Nobody else's is.
+    #[test]
+    fn urdu_and_hindi_keep_a_word_in_the_others_script() {
+        use crate::locale::Lang;
+        let of = |code: &str| sister_script(Lang::parse_any(code).unwrap());
+        for (code, line) in [("ur", " हूँ۔"), ("hi", " ہوں।")] {
+            let heard: Vec<u32> = of(code).into_iter().collect();
+            assert!(has_unheard_script(line, &[]) && !has_unheard_script(line, &heard), "{code}");
+        }
+        for code in ["zh-TW", "ar", "fa", "en", "ne"] {
+            assert_eq!(of(code), None, "{code}");
+        }
+    }
+
     /// Hebrew is told by its letters like Thai, Arabic or Hindi, and its code
     /// is one Gemini Live takes.
     #[test]

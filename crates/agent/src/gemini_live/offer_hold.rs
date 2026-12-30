@@ -182,6 +182,12 @@ pub struct OfferHold {
     /// `words` is only the tail of a fragment that named an extra charge and
     /// no amount yet, kept for the next fragment. A later turn does not inherit it.
     kept_tail: bool,
+    /// The times the task gives; none: not known, and no other is looked for.
+    times: Vec<chrono::NaiveDateTime>,
+    /// The AI's words of the turn under way.
+    ai_said: String,
+    /// Another time is theirs, or was handed over, or was looked at once.
+    other_time: bool,
 }
 
 impl OfferHold {
@@ -189,6 +195,12 @@ impl OfferHold {
     pub fn new(task: Option<&str>) -> Self {
         let numbers = task.map(numbers_in).unwrap_or_default();
         OfferHold { on: task.is_some(), known: numbers.clone(), task: numbers, ..Default::default() }
+    }
+
+    /// The times the task gives.
+    pub fn at_times(mut self, times: Vec<chrono::NaiveDateTime>) -> Self {
+        self.times = times;
+        self
     }
 
     /// Words of theirs.
@@ -232,6 +244,9 @@ impl OfferHold {
 
     /// Words the AI was heard to say.
     pub fn ai_words(&mut self, said: &str, opened: bool) {
+        if !self.times.is_empty() && !self.other_time {
+            said.clone_into(&mut self.ai_said);
+        }
         if self.on && !self.stated {
             self.stated = if self.task.is_empty() { opened } else { numbers_in(said).iter().any(|n| self.task.contains(n)) };
             self.first_due = self.stated;
@@ -245,6 +260,7 @@ impl OfferHold {
         // Composed, so a letter sent with separate marks reads as the same word.
         let words: String = std::mem::take(&mut self.words).nfc().collect();
         self.kept_tail = false;
+        self.other_time |= !self.times.is_empty() && crate::booking::names_beyond(&words, &self.times);
         let numbers = numbers_in(&words);
         let amounts: Vec<i128> = money_mentions(&words).iter().flat_map(|m| numbers_in(m)).collect();
         let added = names_add_charge(&words);
@@ -418,6 +434,7 @@ impl OfferHold {
             self.take_words(approved);
         }
         if offer {
+            self.other_time = true;
             self.open.clear();
             self.open_money.clear();
         } else {
@@ -472,7 +489,13 @@ impl OfferHold {
             if !self.stated && self.ai_turns > 1 {
                 (self.stated, self.first_due) = (true, true);
             }
+            // "Closed that day." "Then the 2nd at two?": a time nobody gave it. What
+            // they say to that is an offer, like their first answer.
+            if self.stated && !self.other_time && crate::booking::names_beyond(&self.ai_said, &self.times) {
+                (self.first_due, self.other_time) = (true, true);
+            }
         }
+        self.ai_said.clear();
         self.looked = false;
         self.passed = false;
         if self.kept_tail {
@@ -956,6 +979,45 @@ mod tests {
         h.turn_over(true, 4);
         hear(&mut h, "那就每位加20元，一共20位。");
         assert!(!h.first_audio("x", agreed(5), t0), "handed over");
+    }
+
+    /// "Closed that day." "Then the 2nd at two?": the AI chose a day nobody gave it. What
+    /// they say to that is held for its function call like a first answer, number or none;
+    /// the task's own time said again, or one of theirs, is not.
+    #[test]
+    fn a_time_the_ai_named_itself_has_the_answer_to_it_held() {
+        let t0 = Instant::now();
+        let day = |d: u32, h: u32| chrono::NaiveDate::from_ymd_opt(2027, 1, d).unwrap().and_hms_opt(h, 0, 0).unwrap();
+        let held = |at, closed: &str, own: &str, yes: &str| {
+            let mut h = OfferHold::new(Some("Book for 2027-01-01 at 14:00, one hour.")).at_times(at);
+            assert!(!h.first_audio("a", turn(1), t0));
+            h.ai_words("Friday, January 1, 2027 at 14:00.", true);
+            h.turn_over(true, 1);
+            hear(&mut h, closed);
+            assert!(h.first_audio("I see", turn(2), t0), "their first answer");
+            h.release();
+            h.ai_words(own, true);
+            h.turn_over(true, 2);
+            hear(&mut h, yes);
+            h.first_audio("Thank you", turn(3), t0)
+        };
+        for (closed, own, yes) in [
+            ("We are closed that day.", "Then could I have Saturday, January 2, at 14:00?", "Sure, that works, it is booked."),
+            ("那天公休喔。", "那改成1月2號星期六下午兩點可以嗎？", "可以，幫您登記好了。"),
+            ("その日は休みです。", "では1月2日の土曜日、14時はいかがですか。", "はい、承りました。"),
+            ("Ese día cerramos.", "Entonces, ¿puede ser el sábado 2 de enero a las 14:00?", "Claro, queda anotado."),
+            ("An dem Tag ist geschlossen.", "Geht dann Samstag, der 2. Januar um 14 Uhr?", "Ja, das ist eingetragen."),
+        ] {
+            assert!(held(vec![day(1, 14)], closed, own, yes), "{own}");
+            assert!(!held(Vec::new(), closed, own, yes), "no time known: {own}");
+        }
+        for (closed, own, yes) in [
+            ("What is it about?", "It is for Friday, January 1, at 14:00.", "All right, noted."),
+            ("請問要看哪一科？", "我再跟你說，可以先記下1月1號星期五下午兩點嗎？", "可以，記下了。"),
+            ("We are closed, what about Saturday the 2nd?", "Saturday the 2nd still has to be confirmed.", "All right, noted."),
+        ] {
+            assert!(!held(vec![day(1, 14)], closed, own, yes), "{own}");
+        }
     }
 
     /// The model is not asked again without end: a call where numbers keep

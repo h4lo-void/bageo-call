@@ -1163,6 +1163,16 @@ fn note_other_scripts(text: &str, heard: &mut Vec<u32>) {
     }
 }
 
+/// Urdu and Hindi sound the same: speech-to-text writes a word of the one in the
+/// other's script («हूँ» for «ہوں»), and left out it is a hole in the line.
+fn sister_script(lang: crate::locale::Lang) -> Option<u32> {
+    match lang.code() {
+        "ur" => Some(script_block('\u{0939}')),
+        "hi" => Some(script_block('\u{06C1}')),
+        _ => None,
+    }
+}
+
 /// The AI's words have a letter of a script none of its languages use and
 /// the other side has not spoken (`heard`, [`note_other_scripts`]).
 fn has_unheard_script(text: &str, heard: &[u32]) -> bool {
@@ -8050,7 +8060,8 @@ pub async fn run_session(
     // Pending language switch and drift notes (sent in a safe pause, retried on
     // send failure).
     let mut lang_notes = LangNoteState::default();
-    // A reply begun in the old language, or to hold a caller who is leaving.
+    // A reply begun in the old language, to hold a caller who is leaving, or with
+    // the caller's number wrong.
     let mut reply_redo = reply_redo::ReplyRedo::default();
     let mut hour_looked_at = tokio::time::Instant::now();
     // The call has changed its language before.
@@ -8177,7 +8188,8 @@ pub async fn run_session(
     // call that belongs before it (offer_hold); messages it lets go come first.
     let mut offer_hold = offer_hold::OfferHold::new(
         errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide()).map(|b| b.outbound_context().task).as_deref(),
-    );
+    )
+    .at_times(errand_brief.as_ref().map(|b| b.set_times()).unwrap_or_default());
     let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // A reply to a new price came without its function call: the note that
     // asks for the call is due.
@@ -8258,6 +8270,13 @@ pub async fn run_session(
     // (crate::said_number): how much of the call was read, and what the AI was told of.
     let mut number_read = 0usize;
     let mut numbers_told: Vec<String> = Vec::new();
+    // The number they call from, once looked at; how often a reply was asked for with it
+    // put right, after how many of their lines last, and whether the reply under way is
+    // that one.
+    let mut number_own: Option<Option<crate::said_number::Own>> = None;
+    let mut number_slips = 0usize;
+    let mut number_slip_at: Option<usize> = None;
+    let mut number_reply = false;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
     let mut appt_told: Vec<(String, u64)> = Vec::new();
@@ -9713,7 +9732,7 @@ pub async fn run_session(
                 caller_spoke,
                 caller_talking: activity_open,
                 caller_settled: last_caller_voice_at.map_or(true, |t| t.elapsed() >= crate::end_call::BYE_SETTLE),
-                ai_busy: model_generating || !play_head.speech_left(phone_sr).is_zero(),
+                ai_busy: model_generating || reply_redo.awaited() || !play_head.speech_left(phone_sr).is_zero(),
                 ai_spoke: p.spoke_before || audio_chunks_out > p.audio_at_accept,
                 // An errand's question anywhere in its last words waits for the answer.
                 ai_asked: if errand.is_some() {
@@ -10291,8 +10310,7 @@ pub async fn run_session(
             let written = transcript_out.as_ref().and_then(|b| b.lock().ok().filter(|g| g.len() != number_read).map(|g| g.clone()));
             if let Some(text) = written {
                 number_read = text.len();
-                let talk: Vec<(bool, String)> =
-                    dialogue_runs(&text).into_iter().map(|r| (r.caller, r.line.split_once('：').map(|(_, t)| t.to_string()).unwrap_or_default())).collect();
+                let talk = who_said_what(&text);
                 let caller = review_ctx().number;
                 let found = crate::contacts::number_note(&talk, &caller, crate::call_sim_country(serial).as_deref(), prompt_lang);
                 if let Some((note, key)) = found.filter(|(_, key)| !numbers_told.contains(key)) {
@@ -10673,12 +10691,24 @@ pub async fn run_session(
             last_activity_at = tokio::time::Instant::now();
         }
 
-        // The reply under way began in the language the caller has just left, or
-        // holds one who is leaving: what is queued is not played, the rest is
-        // dropped, and the right one is asked for now.
-        if let Some(redo) = reply_redo.take_due(model_generating || ai_turn_open, !activity_open, tokio::time::Instant::now()) {
-            if play_head.ai_audible(Duration::ZERO) {
+        // The reply under way began in the language the caller has just left, holds
+        // one who is leaving, or has the caller's number wrong: what is queued is not
+        // played, the rest is dropped, and the right one is asked for now. A number is
+        // looked at to the end of the reply: then nothing more of it is coming.
+        let under_way = model_generating || ai_turn_open;
+        let still_coming = model_generating || (ai_turn_open && reply_redo.fix().is_none());
+        if let Some(redo) = reply_redo.take_due(still_coming, !activity_open, tokio::time::Instant::now()) {
+            if under_way {
                 note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                // Nobody heard those few words: not left in the record as half a line.
+                let mark = ai_turn_tx_mark.or(heard_turn.mark());
+                if heard_turn.hardly_heard(reply_redo::HARDLY_HEARD_MS) {
+                    if let (Some(mark), Some(mut g)) = (mark, transcript_out.as_ref().and_then(|b| b.lock().ok())) {
+                        let _ = drop_ai_lines_after(&mut g, mark);
+                    }
+                }
+            }
+            if play_head.ai_audible(Duration::ZERO) {
                 play_head.request_flush();
             }
             play_head.set_generating(false);
@@ -10694,8 +10724,15 @@ pub async fn run_session(
                         crate::lang_lock::Spoken::Lang(l) => Some(l),
                         crate::lang_lock::Spoken::Other => None,
                     };
-                    let text = crate::prompts::language_redo_note(switch_note_lang, to, cantonese, call_region);
+                    let mut text = crate::prompts::language_redo_note(switch_note_lang, to, cantonese, call_region);
+                    if let Some(fix) = reply_redo.fix() {
+                        text = format!("{text}\n{fix}");
+                    }
                     ("language", crate::prompts::client_turn(&text))
+                }
+                reply_redo::Redo::Number => {
+                    let text = reply_redo.fix().unwrap_or_default();
+                    ("number", in_spoken_language(crate::prompts::client_turn(text), Some(call_language.spoken())))
                 }
                 reply_redo::Redo::LetGo => {
                     let text = crate::prompts::let_go_note(prompt_lang);
@@ -10711,7 +10748,7 @@ pub async fn run_session(
             .await
             {
                 Ok(()) => {
-                    if redo != reply_redo::Redo::LetGo {
+                    if matches!(redo, reply_redo::Redo::Language(_)) {
                         // Told with it.
                         lang_notes = LangNoteState::default();
                     }
@@ -11131,7 +11168,7 @@ pub async fn run_session(
                                                 if let Some(g) = &errand_gate {
                                                     errand_gate::with(g, |g| g.arm_auth_hold());
                                                     if play_head.ai_audible(Duration::ZERO) {
-                                                        note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                        reply_goes_on |= note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                                         play_head.request_flush();
                                                     }
                                                 }
@@ -11597,6 +11634,9 @@ pub async fn run_session(
                                 if errand.is_some() {
                                     for s in extract_transcription_snippets(&v).0 {
                                         note_other_scripts(&s, &mut caller_scripts);
+                                    }
+                                    if let Some(b) = call_language.lang().and_then(sister_script).filter(|b| !caller_scripts.contains(b)) {
+                                        caller_scripts.push(b);
                                     }
                                 }
                                 let ai_stt_slip = if errand.is_some() {
@@ -12616,6 +12656,7 @@ pub async fn run_session(
                                 // (gemini-4-live's first part of a turn is one empty sample).
                                 let first_heard = turn_audio.first_heard(new_turn_audio, n);
                                 if n > 0 {
+                                    reply_redo.begun();
                                     // A reply is heard: the next farewell may be cut again.
                                     stall_turn_kept = false;
                                     // Reply latency (measurement only): the first audio of a model
@@ -12912,11 +12953,6 @@ pub async fn run_session(
                                         info!("Gemini Live first downlink audio serial={serial}");
                                     }
                                 }
-                                // The reply's words so far: in the language the caller has
-                                // just moved the call to?
-                                if model_generating {
-                                    reply_redo.reply_goes(&turn_out_text);
-                                }
                                 let turn_done = v
                                     .pointer("/serverContent/turnComplete")
                                     .and_then(|x| x.as_bool())
@@ -12925,6 +12961,65 @@ pub async fn run_session(
                                         .pointer("/serverContent/generationComplete")
                                         .and_then(|x| x.as_bool())
                                         == Some(true);
+                                // The number they left, a digit or two off the one they call from
+                                // (crate::said_number): heard so in their words this reply is to
+                                // answer, it is stopped before it reads that out; read out so, it
+                                // is put right at once. The pause after it is too late: they have
+                                // answered by then, or hung up.
+                                if model_generating
+                                    && number_slips < NUMBER_SLIPS_MAX
+                                    && (new_turn_audio || their_words || turn_done || !out_tx.is_empty())
+                                    && persona
+                                    && outbound == Outbound::Incoming
+                                    && caller_had_voice
+                                    && !stall_on
+                                    && !stall_detected
+                                    && stall_engage_now.is_none()
+                                    && !activity_open
+                                    && !(repeat_drop || mute_model_audio || out_leak_turn)
+                                    && tool_open.is_empty()
+                                    && ivr_since.is_none()
+                                {
+                                    let sim = crate::call_sim_country(serial);
+                                    let own = number_own.get_or_insert_with(|| crate::said_number::Own::of(&review_ctx().number, sim.as_deref()));
+                                    let written = || transcript_out.as_ref().and_then(|b| b.lock().ok().map(|g| who_said_what(&g))).unwrap_or_default();
+                                    let lines = |talk: &[(bool, String)]| talk.iter().filter(|(caller, _)| *caller).count();
+                                    let mut found = None;
+                                    if let Some(own) = own.as_ref() {
+                                        if new_turn_audio || their_words {
+                                            let talk = written();
+                                            if number_slip_at != Some(lines(&talk)) {
+                                                found = crate::said_number::misheard(&talk, own).map(|s| (s, false, lines(&talk)));
+                                            }
+                                        }
+                                        // The reply that puts it right may name the wrong one first.
+                                        if found.is_none() && (turn_done || !number_reply) {
+                                            found = own.said_wrong(&turn_out_text, turn_done).and_then(|s| {
+                                                let talk = written();
+                                                let told = number_slip_at == Some(lines(&talk));
+                                                (!own.is_what_they_left(&s, &talk, told)).then(|| (s, true, lines(&talk)))
+                                            });
+                                        }
+                                    }
+                                    if let Some((slip, aloud, at)) = found {
+                                        if let Some(note) = crate::contacts::number_slip_note(&slip, aloud, &review_ctx().number, sim.as_deref(), prompt_lang) {
+                                            number_slips += 1;
+                                            number_slip_at = Some(at);
+                                            number_reply = true;
+                                            info!("Gemini Live the caller's number {} wrong serial={serial} n={number_slips}", if aloud { "read out" } else { "heard" });
+                                            numbers_told.push(slip.said);
+                                            reply_redo.number(note);
+                                        }
+                                    }
+                                }
+                                // The reply's words so far: in the language the caller has
+                                // just moved the call to?
+                                if model_generating {
+                                    reply_redo.reply_goes(&turn_out_text);
+                                }
+                                // Another reply is asked for in place of this one: its end is no
+                                // end of a turn, and that one is still to come.
+                                let redo_awaited = reply_redo.awaited();
                                 if turn_done {
                                     reply_redo.turn_over();
                                     stall_played |= stall_on
@@ -13144,6 +13239,7 @@ pub async fn run_session(
                                         && !stall_on
                                         && !live_is_stall
                                         && turn_had_audio
+                                        && !redo_awaited
                                         && !tool_quiet;
                                     if stay_short.turn_over(turn_ms, stay_short_on) {
                                         model_turn_pending = true;
@@ -13162,7 +13258,17 @@ pub async fn run_session(
                                         }
                                     }
                                 }
-                                if turn_complete && dropped_turn {
+                                if turn_complete && !redo_awaited {
+                                    number_reply = false;
+                                }
+                                if turn_complete && redo_awaited {
+                                    crate::live_feed::turn_done(serial);
+                                    repeat_guard.turn_complete();
+                                    model_turn_pending = true;
+                                    turn_out_text.clear();
+                                    turn_base_bytes = delivered_bytes.load(Ordering::Relaxed);
+                                    out_leak_turn = false;
+                                } else if turn_complete && dropped_turn {
                                     let owed = repeat_guard.reply_owed();
                                     repeat_guard.turn_complete();
                                     model_turn_pending = owed;
@@ -13385,7 +13491,7 @@ pub async fn run_session(
                                         stt_preview = Said(&stt_preview)
                                     );
                                 }
-                                if turn_done && !tool_quiet {
+                                if turn_done && !tool_quiet && !redo_awaited {
                                     on_turn_done(TurnDoneCtx {
                                         serial,
                                         sink: &mut sink,
@@ -14461,6 +14567,15 @@ impl TurnWords {
 
 /// The most numbers of a call the AI is told of ([`crate::contacts::number_note`]).
 const NUMBER_NOTES_MAX: usize = 3;
+
+/// The most replies of a call asked for with the caller's number put right
+/// ([`crate::contacts::number_slip_note`]).
+const NUMBER_SLIPS_MAX: usize = 2;
+
+/// The lines of a transcript: whose (true: the caller's), and the words.
+fn who_said_what(text: &str) -> Vec<(bool, String)> {
+    dialogue_runs(text).into_iter().map(|r| (r.caller, r.line.split_once('：').map(|(_, t)| t.to_string()).unwrap_or_default())).collect()
+}
 
 /// How often a call looks whether the part of the day has changed.
 const HOUR_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);

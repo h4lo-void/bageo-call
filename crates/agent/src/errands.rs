@@ -4589,7 +4589,7 @@ pub fn offer_first_client_content(as_owner: bool, approved: bool) -> String {
     let what = if approved {
         "they named an amount of money, and an answer to it is heard only after the program has it. The offer the person you call for said yes to stands as it was: you may confirm that one. What they add to it or change (another price, a fee, an extra) is not agreed: call check_proposal with it now and speak once it has answered, or tell them that only what was agreed is wanted. Say a whole new sentence from its first word, never the rest of the one you had begun."
     } else {
-        "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, or ask for a name or a number to place it, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
+        "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
     };
     let what = if as_owner { universal::in_own_voice(what) } else { what.to_string() };
     crate::prompts::client_turn(&format!(
@@ -6963,7 +6963,10 @@ const LEFT_REPLY_LEAST: usize = 16;
 /// reply, so it works in any language: a question of theirs after the AI has
 /// said what it calls for, with no question to the owner before they spoke
 /// again, and a reply of some length with no number in it (and, as the owner,
-/// not their name). `lines`: who (`callee`, `ai`, `system`) and what.
+/// not their name). A number in a question of the AI's own ("can you note it for
+/// the 31st at 10:30?") answers nothing, and a name does not answer for a phone
+/// number or an address asked for with it ([`DETAILS`]).
+/// `lines`: who (`callee`, `ai`, `system`) and what.
 fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept: &[Question], own_name: Option<&str>) -> Vec<String> {
     struct Said {
         theirs: String,
@@ -6994,15 +6997,21 @@ fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept
     }
     let own_name = own_name.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty());
     let mut out: Vec<String> = Vec::new();
+    let mut details: Vec<&str> = Vec::new();
     for s in said {
+        let told: String = sentences(&s.reply).into_iter().filter(|x| !x.trim_end().ends_with(['?', '？', '؟'])).collect();
+        // "Friday at two, all right?" is an answer: next to nothing beside the question.
+        let numbers = if said_weight(&told) < LEFT_REPLY_LEAST { &s.reply } else { &told };
         let answered = said_weight(&s.reply) < LEFT_REPLY_LEAST
             // Not the one of 「確認一下」.
-            || universal::numbers_in(&s.reply).iter().any(|n| *n > 2 * universal::MILLI)
-            || own_name.as_ref().is_some_and(|n| s.reply.to_lowercase().contains(n.as_str()));
+            || universal::numbers_in(numbers).iter().any(|n| *n > 2 * universal::MILLI)
+            // A phone number in groups ("0912 345 678") reads as no one number.
+            || numbers.chars().filter(|c| c.is_numeric()).count() > 5;
         if s.asked || answered {
             continue;
         }
-        let question = one_line(&questions_in(&s.theirs), QUESTION_MAX_CHARS);
+        let named = own_name.as_ref().is_some_and(|n| s.reply.to_lowercase().contains(n.as_str()));
+        let question = one_line(&questions_in(&s.theirs, named, &mut details), QUESTION_MAX_CHARS);
         let known = kept.iter().map(|q| q.text.as_str()).chain(out.iter().map(String::as_str)).any(|q| same_question(q, &question));
         if !question.is_empty() && !known {
             out.push(question);
@@ -7012,10 +7021,33 @@ fn left_unanswered<'a>(lines: impl IntoIterator<Item = (&'a str, &'a str)>, kept
     out
 }
 
-/// The sentences of `said` that ask something, but whether they talk to an AI.
-fn questions_in(said: &str) -> String {
+/// What a shop needs to have and the errand often does not say: a phone number, an
+/// address, a number plate. Asked for without a question mark ("please give me your
+/// address", "cho em xin số điện thoại"), in lower case, parts of words where they bend.
+const DETAILS: &[&str] = &[
+    "電話", "电话", "聯絡方式", "联系方式", "手機號", "手机号", "電話番号", "連絡先", "전화번호", "연락처", "휴대폰", "phone number", "mobile number", "contact number",
+    "número de teléfono", "número de contacto", "numéro de téléphone", "numéro de portable", "telefonnummer", "handynummer", "rückrufnummer", "número de telefone", "telemóvel", "celular",
+    "numero di telefono", "telefoonnummer", "numrin e telefonit", "numrin tuaj", "numër kontakti", "numër telefoni", "numer telefonu", "telefonní číslo", "telefónne číslo", "telefonszám", "număr de telefon", "numărul de telefon", "broj telefona", "telefonsko številko", "puhelinnumero", "telefono numer", "telefon numara",
+    "номер телефон", "телефонный номер", "номер телефону", "телефонен номер", "број телефона", "утасны дугаар", "τηλέφωνό σας", "αριθμό τηλεφώνου", "מספר טלפון", "מספר הטלפון", "رقم الهاتف", "رقم هاتف", "رقم الجوال", "رقم جوال", "رقم الموبايل", "شماره تماس", "شماره تلفن", "شماره موبایل", "فون نمبر", "موبائل نمبر", "फोन नंबर", "फ़ोन नंबर", "मोबाइल", "ফোন নম্বর", "মোবাইল নম্বর",
+    "số điện thoại", "nomor telepon", "nomor hp", "nombor telefon", "เบอร์โทร", "เบอร์ติดต่อ", "ເບີໂທ", "ဖုန်းနံပါတ်", "លេខទូរស័ព្ទ", "nambari ya simu",
+    "地址", "住所", "주소", "your address", "full address", "dirección", "votre adresse", "l'adresse", "ihre adresse", "die adresse", "endereço", "indirizzo", "uw adres", "adresa e", "adresën", "adresă", "adresu", "adresinizi", "адрес", "хаяг", "διεύθυνσ", "כתובת", "عنوانك", "العنوان", "آدرس", "ایڈریس", "एड्रेस", "ऐड्रेस", "ঠিকানা", "địa chỉ", "alamat", "ที่อยู่", "ທີ່ຢູ່", "လိပ်စာ", "អាសយដ្ឋាន", "anwani yako",
+    "車牌", "车牌", "number plate", "license plate", "matrícula", "plaque d'immatriculation", "kennzeichen", "biển số",
+];
+
+/// Which of [`DETAILS`] `sentence` names; none where it reads one out ("our address is 48
+/// Main Street") rather than asks for it.
+fn details_in(sentence: &str) -> Vec<&'static str> {
+    if sentence.chars().filter(|c| c.is_numeric()).count() > 1 {
+        return Vec::new();
+    }
+    let low = sentence.to_lowercase();
+    DETAILS.iter().copied().filter(|w| low.contains(w)).collect()
+}
+
+/// `said` in sentences, each with its mark.
+fn sentences(said: &str) -> Vec<&str> {
     let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));
-    let mut out = String::new();
+    let mut out = Vec::new();
     let mut from = 0;
     let ends = said
         .char_indices()
@@ -7023,8 +7055,20 @@ fn questions_in(said: &str) -> String {
         .map(|(i, c)| i + c.len_utf8())
         .chain(std::iter::once(said.len()));
     for end in ends {
-        let sentence = said[from..end].trim();
+        out.push(&said[from..end]);
         from = end;
+    }
+    out
+}
+
+/// The sentences of `said` that ask something, but whether they talk to an AI, and those
+/// that ask for a detail not in `details` yet, which are put there. `named`: the AI gave
+/// their name, so only what asks for a detail is still open.
+fn questions_in(said: &str, named: bool, details: &mut Vec<&'static str>) -> String {
+    let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));
+    let mut out = String::new();
+    for sentence in sentences(said) {
+        let sentence = sentence.trim();
         // Armenian writes its mark inside the word that asks.
         // Thai, Lao, Burmese and Khmer are written without one; anywhere else a
         // sentence without it that has a question word ("when you like") asks nothing.
@@ -7033,7 +7077,10 @@ fn questions_in(said: &str) -> String {
             || sentence.contains(['¿', '՞'])
             || (greek && sentence.ends_with(';'))
             || (unmarked && crate::end_call::ends_on_question(sentence));
-        if asks && sentence.chars().any(char::is_alphanumeric) && !crate::stall_script::asks_if_ai(sentence) {
+        let wants = details_in(sentence);
+        let new = wants.iter().any(|w| !details.contains(w));
+        if (new || (asks && !(named && wants.is_empty()))) && sentence.chars().any(char::is_alphanumeric) && !crate::stall_script::asks_if_ai(sentence) {
+            details.extend(wants);
             out.push_str(sentence);
             out.push(' ');
         }
@@ -12030,6 +12077,40 @@ mod tests {
         assert!(got[2].contains("allergy") && got[0].contains("phone"), "{got:?}");
         // Nobody replied (they hung up): nothing was left to pass on by the AI.
         assert!(left(&[en, ("callee", "How many people?")], None).is_empty());
+    }
+
+    /// Real calls as the owner: the shop asked for an address or a phone number, without
+    /// a question mark or beside the name, and the AI said "later" and asked them to note
+    /// the task's own day and hour. The owner read of none of it.
+    #[test]
+    fn details_a_shop_asked_for_are_kept_for_the_owner_without_a_question_mark() {
+        let left = |lines: &[(&str, &str)]| left_unanswered(lines.iter().copied(), &[], Some("Sam"));
+        for (lang, asked, reply, want) in [
+            ("sq", "Për çfarë problemi bëhet fjalë saktësisht? Dhe cila është adresa juaj e plotë? Më duhet gjithashtu një numër kontakti në WhatsApp.", "Kam një problem me tubacionet. Adresën dhe numrin e telefonit duhet t'i kontrolloj dhe do t'jua jap më vonë. A mund ta shënoni ndërkohë takimin për të enjten, më 31 dhjetor, në orën dhjetë e tridhjetë, për një orë?", &["adresa juaj", "numër kontakti"][..]),
+            ("hi", "फ्राइडे को 2:00 बजे का स्लॉट मिल जाएगा। कृपया मुझे अपना एड्रेस, जैसे फ्लैट नंबर और सोसाइटी का नाम बता दीजिए।", "मुझे अभी एड्रेस याद नहीं है, मैं बाद में बता दूँगा। क्या आप बाकी चीज़ें नोट कर सकते हैं?", &["एड्रेस"]),
+            ("vi", "Dạ được chứ ạ. Cho em xin thêm số điện thoại để bên em tiện liên lạc xác nhận lịch với ạ.", "Tôi sẽ kiểm tra và cung cấp thông tin đó sau. Anh chị cần thêm thông tin gì nữa không?", &["số điện thoại"]),
+            ("yue", "唔該你提供病人全名。同埋八位數字嘅聯絡電話。", "我叫Sam，聯絡電話我之後再話你知。可唔可以幫我記低我想預約一月四號下晝四點嘅時間？", &["聯絡電話"]),
+            ("ar", "تمام. أعطني رقم الجوال والعنوان من فضلك.", "ليس لدي هذه المعلومات حاليًا، سأرسلها لكم لاحقًا.", &["رقم الجوال"]),
+        ] {
+            let got = left(&[("ai", "Hello, this is Sam. A booking for Friday at two."), ("callee", asked), ("ai", reply)]);
+            assert_eq!(got.len(), 1, "{lang}: {got:?}");
+            assert!(want.iter().all(|w| got[0].contains(w)), "{lang}: {got:?}");
+        }
+        let later = ("ai", "I do not have that at hand and have to check it first.");
+        let en = ("ai", "Hello, this is Sam. A booking for Friday at two.");
+        // Asked for again: once.
+        let got = left(&[en, ("callee", "Please give me your address."), later, ("callee", "I need your address first."), later]);
+        assert_eq!(got, ["Please give me your address."]);
+        // Given, read out by them, or nothing asked at all.
+        for (asked, reply) in [
+            ("Please give me your phone number.", "Sure, it is 555 0100, you can reach me there."),
+            ("What day would you like, and when?", "Friday the 4th at 14:00, would that be all right?"),
+            ("Our full address is 48 Main Street, by the station.", "Thank you very much for your help, have a nice day."),
+            ("We have noted it. See you on Friday.", "Thank you very much for your help, have a nice day."),
+            ("May I have your name, please?", "The name for the booking is Sam, thank you very much."),
+        ] {
+            assert!(left(&[en, ("callee", asked), ("ai", reply)]).is_empty(), "{asked}");
+        }
     }
 
     /// "I'll check it now and tell you" in Urdu or Hindi is making them wait.

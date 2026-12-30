@@ -49,6 +49,10 @@ crate::prompt_book::prompt_texts! {
     EN_CALLER_NUMBER_BLOCK = "en/caller_number_block";
     ZH_NUMBER_DIFFERS_NOTE = "zh-TW/number_differs_note";
     EN_NUMBER_DIFFERS_NOTE = "en/number_differs_note";
+    ZH_NUMBER_REDO_NOTE = "zh-TW/number_redo_note";
+    EN_NUMBER_REDO_NOTE = "en/number_redo_note";
+    ZH_NUMBER_FIX_NOTE = "zh-TW/number_fix_note";
+    EN_NUMBER_FIX_NOTE = "en/number_fix_note";
     ZH_NUMBER_SAME_NOTE = "zh-TW/number_same_note";
     EN_NUMBER_SAME_NOTE = "en/number_same_note";
     ZH_CONTACTS_URGENT_INTRO_1 = "zh-TW/contacts_urgent_intro_1";
@@ -1962,6 +1966,22 @@ pub fn number_note(talk: &[(bool, String)], caller_id: &str, sim_country: Option
             (crate::prompt_book::fill_in(&note, &[("said", &read(&said)), ("digits", &read(&digits))]), said)
         }
     })
+}
+
+/// The note that asks for a reply at once with the caller's number right
+/// ([`crate::said_number::Slip`]). `aloud`: the AI has read the wrong one to them;
+/// else its reply was stopped before it could. None: a blacklist or stall contact.
+pub fn number_slip_note(slip: &crate::said_number::Slip, aloud: bool, caller_id: &str, sim_country: Option<&str>, lang: Lang) -> Option<String> {
+    if lookup_exact(caller_id.trim(), sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall") {
+        return None;
+    }
+    let read = crate::extract::phone_readback_display;
+    let note = if aloud {
+        in_prompt_words(lang, &ZH_NUMBER_FIX_NOTE, &EN_NUMBER_FIX_NOTE)
+    } else {
+        in_prompt_words(lang, &ZH_NUMBER_REDO_NOTE, &EN_NUMBER_REDO_NOTE)
+    };
+    Some(crate::prompt_book::fill_in(&note, &[("said", &read(&slip.said)), ("digits", &read(&slip.digits))]))
 }
 
 /// The first sentence of [`urgent_block`]: who the caller is to the owner. A
@@ -4187,6 +4207,9 @@ mod tests {
         // Asked to read it, "I have your number" is no answer.
         assert!(en.contains("say all of it: that you have it is no answer") && !en.contains("say you have the number"), "{en}");
         assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("一定整組唸出來"));
+        // "What number is this?" got the caller's own number read out as the owner's.
+        assert!(en.contains("not the number they reached"), "{en}");
+        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("不是他打到的"));
     }
 
     #[test]
