@@ -955,3 +955,15 @@ fn what_they_asked_for_while_it_waited_is_kept_for_the_yes() {
     assert!(c.a("Alex Lee."));
     assert!(c.floor.waited().is_none());
 }
+
+/// visit-nan-01 (press-1): told twice to hand the price over, the model was told so a third
+/// time while the program sent the owner their words itself; two seconds later the model's
+/// own card took the place of that one, and the answer to it was lost. When the program asks,
+/// the model is told that, and not to hand the same thing over as well.
+#[test]
+fn when_the_program_asks_itself_the_model_is_not_told_to_hand_it_over_too() {
+    let floor = VoiceFloor::new(Known::new("共我約明仔載下晡三點，𤆬狗仔去注射。", vec![day(1, 15)], true, "0912345678", None));
+    let note = floor.asks_itself_note();
+    assert!(note.contains("do not call check_proposal or ask_owner for it now") && note.contains("you have to ask the person first") && !note.contains("Hand it over"), "{note}");
+    assert!(note.contains("no telephone number") && note.contains("no yes to what they offered"), "{note}");
+}

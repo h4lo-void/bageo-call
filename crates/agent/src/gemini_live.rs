@@ -8299,18 +8299,22 @@ pub async fn run_session(
         errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide()).map(|b| b.outbound_context().task).as_deref(),
     )
     .at_times(errand.as_ref().filter(|_| errand_brief.is_some()).map(|e| e.times_set()).unwrap_or_default())
-    .for_visit(errand_brief.as_ref().is_some_and(|b| b.visit.is_some()));
+    .for_visit(errand_brief.as_ref().is_some_and(|b| b.visit.is_some()))
+    .on_day(errand.as_ref().and_then(|e| e.day_there()));
     // The floor of an errand's voice (voice_floor): off unless switched on.
     let mut voice_floor = errand.as_ref().filter(|_| crate::errands::consent::on() && !crate::errands::universal::ai_may_decide()).zip(errand_brief.as_ref().filter(|b| !b.only_asks)).map(|(e, b)| {
         crate::errands::consent::forget(serial);
         let mut known = voice_floor::Known::new(&b.outbound_context().task, e.times_set(), b.visit.is_some(), &b.public_facts.callback_number, e.own_number());
         known.own_voice = errand_as_owner;
+        known.today = e.day_there();
         voice_floor::VoiceFloor::new(known)
     });
     // The questions in which the program put the other side's own words to the owner, and
     // that the next one it sends is such.
     let mut theirs_cards: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut theirs_card_next = false;
+    // What each of the model's own questions showed the owner, by its numbers.
+    let mut ask_shows: std::collections::HashMap<String, Vec<i128>> = std::collections::HashMap::new();
     /// What the call hears when the owner pressed the yes, or the no, under the other side's
     /// own words.
     const THEIRS_YES: &str = "The person you call for was shown what the other side said, in their own words, and said yes to it: you may accept just that now, once, and tell them so; nobody is being asked any more. Nothing else is agreed: when they add to it or change it, hand that to check_proposal before you answer it.";
@@ -11358,9 +11362,11 @@ pub async fn run_session(
                                     // The model handed what they named to nobody, or asked the owner about
                                     // something else: their own words go to the owner from here, with a
                                     // yes and a no to press. A question about something else gives way.
+                                    let mut asks_itself = false;
                                     if let Some(theirs) = floor.take_ask().filter(|_| own_ask.is_none() && !goodbye_pending) {
                                         own_ask = e.their_words_card(&theirs).map(|q| (q, None));
                                         theirs_card_next = own_ask.is_some();
+                                        asks_itself = own_ask.is_some();
                                         info!("Gemini Live errand serial={serial} — what they named was handed to nobody: the program asks the owner asked={}", own_ask.is_some());
                                     }
                                     match take {
@@ -11375,6 +11381,9 @@ pub async fn run_session(
                                             continue;
                                         }
                                         voice_floor::Take::Tell(note) => {
+                                            // The program asks the owner itself now: the model is not
+                                            // told to hand the same thing over as well.
+                                            let note = if asks_itself { floor.asks_itself_note() } else { note };
                                             info!("Gemini Live errand reply serial={serial} — something of theirs waits for the owner's yes and the reply may not go out as it is: not heard, the model is told what may be said");
                                             send_errand_note(&mut sink, serial, note, "gemini errand floor send").await;
                                             last_activity_at = tokio::time::Instant::now();
@@ -11900,6 +11909,16 @@ pub async fn run_session(
                                             let reached = ticket.reached_owner();
                                             if let Some((q, p)) = proposal.as_ref() {
                                                 e.note_offer(&ticket, q, p);
+                                            }
+                                            // What the owner sees of the model's own question: with the other
+                                            // side's words that hold a number it left out. Shown that, they
+                                            // have been asked about it.
+                                            if proposal.is_none() {
+                                                let shows = crate::errands::universal::numbers_in(ticket.sent());
+                                                if let Some(floor) = voice_floor.as_mut() {
+                                                    e.with_consent(|c| floor.asked_as_sent(&shows, c));
+                                                }
+                                                ask_shows.insert(key.clone(), shows);
                                             }
                                             if leaving {
                                                 ask_leaving_until = Some(tokio::time::Instant::now() + crate::errands::LEAVING_HOLD);
@@ -14362,7 +14381,7 @@ pub async fn run_session(
                     Some(ToolEvent::AskDelivered { gen, key, id }) => {
                         ask_not_delivered.remove(&key);
                         if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some()) {
-                            let shows = ask_questions.get(&key).map(|q| crate::errands::universal::numbers_in(q)).unwrap_or_default();
+                            let shows = ask_shows.get(&key).cloned().unwrap_or_else(|| ask_questions.get(&key).map(|q| crate::errands::universal::numbers_in(q)).unwrap_or_default());
                             e.with_consent(|c| c.delivered(shows, theirs_cards.contains(&key)));
                         }
                         // With the owner now: a turn that starts from here may say so.

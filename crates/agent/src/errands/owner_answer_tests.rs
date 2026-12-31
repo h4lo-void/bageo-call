@@ -662,3 +662,246 @@ async fn p3_a_yes_with_the_cards_hour_and_a_word_about_the_old_appointment_is_a_
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// With the voice floor on. The owner typed "three is fine, but six hundred is too much" to a
+/// card of 600 at three: every number of the card, and it was passed on as a yes on
+/// conditions, after which name and number could go out. A price that is not taken in words
+/// is no yes: nothing is agreed, their words are passed on, and what comes of it is asked
+/// once more. "600 at most" keeps the price of the card and stays what it was; so do a plain
+/// yes, a plain no and an answer about something else.
+#[tokio::test]
+async fn p4_a_price_called_too_much_is_no_yes_whatever_numbers_it_names() {
+    consent::ON_HERE.with(|on| on.set(true));
+    let task = "共我約明仔載下晡三點，𤆬狗仔去注射。";
+    let theirs = "無問題，針一支六百箍。按呢請問狗狗叫做啥物名？飼主的電話是外多？";
+    let mut wrong = Vec::new();
+    let answered = |answer: String| async move {
+        let line = line_at(task, 15);
+        line.they(theirs);
+        let (q, p) = line.card("疫苗注射", Some((600, "TWD")), "", "").await;
+        let answer = match answer.as_str() {
+            "<yes>" => q.accept.clone(),
+            "<no>" => q.decline.clone(),
+            _ => answer,
+        };
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        (told, standing(&line))
+    };
+    // Not content with the price, in the nine languages, Arabic, Punjabi, Taiwanese,
+    // Cantonese and others: never a yes, with or without one at the beginning.
+    for answer in [
+        "三點可以，但六百太貴。", "三点可以，但是600太贵了。", "3 is fine, but 600 is too much.", "3時は大丈夫ですが、600は高いです。", "3시는 괜찮은데, 600은 비싸요.", "A las 3 está bien, pero 600 es muy caro.", "15 h d'accord, mais 600 c'est trop cher.", "15 Uhr passt, aber 600 ist zu teuer.", "Às 3 tudo bem, mas 600 é caro demais.",
+        "บ่ายสามได้ แต่ 600 แพงไป", "الساعة 3 تمام، لكن 600 غالي", "3 ਵਜੇ ਠੀਕ ਹੈ, ਪਰ 600 ਮਹਿੰਗਾ ਹੈ।", "三點會使，毋過六百傷貴。", "三點得，但係六百太貴。", "В 3 нормально, но 600 дорого.", "3 olur, ama 600 pahalı.", "3 giờ được, nhưng 600 đắt quá.", "3 बजे ठीक है, पर 600 महंगा है।", "Jam 3 boleh, tapi 600 mahal.", "Saa 3 sawa, lakini 600 ni ghali.",
+        "毋同意。明仔載下晡三點會使，六百傷貴。", "No. Three is fine, 600 is too much.", "3 ondo, baina 600 gehiegi da.",
+    ] {
+        let (told, stands) = answered(answer.to_string()).await;
+        if told["agreed"] == "on_conditions" || told["agreed"] == "yes" || told["decision"] == "owner_approved" || stands == consent::Standing::Free {
+            wrong.push(format!("a yes: {answer}: {told} {stands:?}"));
+        }
+    }
+    // The most they pay is the price of the card, at the hour asked for: their conditions.
+    for answer in ["毋同意。我欲明仔載下晡三點，上濟六百元。", "不同意。我要明天下午三點，最多六百元。", "No. Tomorrow at 3, 600 at most."] {
+        let (told, stands) = answered(answer.to_string()).await;
+        if told["agreed"] != "on_conditions" || stands != consent::Standing::Free {
+            wrong.push(format!("no conditions: {answer}: {told} {stands:?}"));
+        }
+    }
+    // A whole yes, a whole no, and an answer about something else.
+    let (told, stands) = answered("<yes>".to_string()).await;
+    if stands != consent::Standing::Free {
+        wrong.push(format!("the yes pressed: {told} {stands:?}"));
+    }
+    let (told, stands) = answered("<no>".to_string()).await;
+    if stands != consent::Standing::Refused {
+        wrong.push(format!("the no pressed: {told} {stands:?}"));
+    }
+    for answer in ["牠叫小黑。", "付現。", "The dog is called Rex."] {
+        let (told, stands) = answered(answer.to_string()).await;
+        if stands == consent::Standing::Free || stands == consent::Standing::Refused {
+            wrong.push(format!("about something else: {answer}: {told} {stands:?}"));
+        }
+    }
+    // The switch off: as it was.
+    consent::ON_HERE.with(|on| on.set(false));
+    let line = line_at(task, 15);
+    line.they(theirs);
+    let (q, p) = line.card("疫苗注射", Some((600, "TWD")), "", "").await;
+    let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": "毋同意。我欲明仔載下晡三點，上濟六百元。"}));
+    if told["agreed"] == "on_conditions" {
+        wrong.push(format!("with the switch off: {told}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// visit-pa-01 (press-1) with the voice floor on, the date on the card put right: the owner
+/// typed "No. I want just the day after at four" to the card of that very hour, and the AI
+/// told the clinic it was declined and asked for other times. A no that names the hour of a
+/// card with nothing to pay, and no number that is not on it, is no refusal on record and no
+/// yes: their words are passed on, and the next offer is asked about once more.
+#[tokio::test]
+async fn p4_a_no_that_names_just_the_hour_of_the_card_is_passed_on_and_asked_again() {
+    consent::ON_HERE.with(|on| on.set(true));
+    let task = "ਕੱਲ੍ਹ ਸਵੇਰੇ 11 ਵਜੇ ਵਾਲੀ ਡਾਕਟਰ ਦੀ ਅਪਾਇੰਟਮੈਂਟ ਪਰਸੋਂ ਕਰਵਾ ਦਿਓ।";
+    let mut wrong = Vec::new();
+    for (answer, echoes) in [
+        ("ਨਹੀਂ। ਮੈਨੂੰ ਪਰਸੋਂ ਸ਼ਾਮ 4 ਵਜੇ ਹੀ ਚਾਹੀਦਾ ਹੈ।", true),
+        ("不要。我就是要後天下午四點。", true),
+        // Another hour, or none: a no as ever.
+        ("ਨਹੀਂ। ਮੈਨੂੰ 45 ਮਿੰਟ ਪਹਿਲਾਂ ਚਾਹੀਦਾ ਹੈ।", false),
+        ("ਨਹੀਂ।", false),
+    ] {
+        let line = line_at(task, 11);
+        line.they("ਪਰਸੋਂ ਸਿਰਫ਼ ਸ਼ਾਮ ਦੇ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ। ਦੱਸੋ, ਚਾਰ ਵਜੇ ਚੱਲੇਗਾ?");
+        let (q, p) = line.card("Reschedule appointment", None, "16:00", "").await;
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        let say = told["instruction"].as_str().unwrap_or_default();
+        let (passed_on, stands) = (say.contains("Nothing is agreed and nothing is declined"), standing(&line));
+        if passed_on != echoes || stands == consent::Standing::Free || (echoes && (stands == consent::Standing::Refused || !line.guard().refused.is_empty())) {
+            wrong.push(format!("{answer}: {told} {stands:?}"));
+        }
+    }
+    consent::ON_HERE.with(|on| on.set(false));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// delivery-zh-TW-01, rush-yue-01, visit-nan-01 (press-1): a question the owner had before
+/// them gave way to another, and their answer to it could not be sent. With the voice floor
+/// on it is taken: the AI hears it with the question it answers, it is on record as said on
+/// the call, and it is a yes to nothing; the question that is open keeps its own answer.
+/// The same question asked again takes the answer as its own. With the switch off the answer
+/// is turned away as it was.
+#[tokio::test]
+async fn p5_an_answer_to_a_question_that_gave_way_is_taken_only_with_the_floor_on() {
+    let wait = Duration::from_secs(20);
+    for on in [false, true] {
+        consent::ON_HERE.with(|o| o.set(on));
+        let line = Line::new();
+        let _first = line.hooks.ask_send(&json!({"question": "Window seat or aisle?"}), wait).unwrap();
+        let second = line.hooks.ask_send(&json!({"question": "Is two hours enough?"}), wait).unwrap();
+        let sent = say(&line.store, "a", "Window", Some("q1"));
+        let note = line.hooks.take_late_answer().unwrap_or_default();
+        let events = line.hooks.with_consent(|c| c.events().to_vec());
+        let kept = line.store.get("a").unwrap().owner_instructions;
+        if on {
+            assert_eq!(sent, Ok(()), "taken");
+            assert!(note.contains("Window") && note.contains("Window seat or aisle?"), "the AI hears it with its question: {note}");
+            assert_eq!(events, vec![consent::Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new() }], "on record, a yes to nothing");
+            assert_eq!(kept, vec!["Window".to_string()], "kept as what they said on the call");
+            assert_eq!(say(&line.store, "a", "Window", Some("q1")), Err("question_closed"), "once");
+        } else {
+            assert_eq!(sent, Err("question_closed"), "as it was");
+            assert!(note.is_empty() && events.is_empty() && kept.is_empty(), "{note} {events:?} {kept:?}");
+        }
+        // The question that is open has its own answer either way.
+        assert_eq!(say(&line.store, "a", "Yes, two hours", Some("q2")), Ok(()), "on={on}");
+        assert_eq!(line.hooks.ask_wait(second).await["answer"], "Yes, two hours", "on={on}");
+    }
+    // The same words and choices asked again: the answer to the first is one to that.
+    consent::ON_HERE.with(|o| o.set(true));
+    let line = Line::new();
+    let _first = line.hooks.ask_send(&json!({"question": "Cash or card?", "options": ["Cash", "Card"]}), wait).unwrap();
+    let again = line.hooks.ask_send(&json!({"question": "Cash or card?", "options": ["Cash", "Card"]}), wait).unwrap();
+    assert_eq!(say(&line.store, "a", "Card", Some("q1")), Ok(()));
+    assert_eq!(line.hooks.ask_wait(again).await["answer"], "Card");
+    assert!(line.hooks.take_late_answer().is_none(), "no second telling");
+    consent::ON_HERE.with(|o| o.set(false));
+}
+
+/// Twenty minutes past midnight at the place called, the day before in UTC. They say Friday
+/// and the model hands the offer over for Sunday: the owner is not shown that date. The
+/// offer goes back once, for the AI to ask which day it is; handed over with the right day
+/// it is asked about; handed over wrong again, the card has their own words for the day and
+/// no date. An offer for the day they said goes to the owner at once.
+#[tokio::test]
+async fn p5_an_offer_for_a_day_nobody_named_is_not_put_to_the_owner_with_that_date() {
+    consent::ON_HERE.with(|on| on.set(true));
+    crate::errands::CALL_NOW.with(|n| n.set(Some(chrono::DateTime::parse_from_rfc3339("2031-01-01T00:21:00+05:30").unwrap())));
+    let theirs = "We only have Friday at 4 pm. Does that work?";
+    let offer = |day: &str| json!({"action": "Doctor's appointment", "time_local": format!("{day}T16:00"), "conditions": "", "includes_all_fees": true, "clarifying_with_callee": false});
+    let line_to = || {
+        let line = Line::new();
+        line.store.update("a", |e| {
+            e.number = "+919812345678".into();
+            e.sim_country = "in".into();
+        });
+        line.they(theirs);
+        line
+    };
+    let mut wrong = Vec::new();
+    // Wrong, then right.
+    let line = line_to();
+    let (v, _) = line.hooks.check_proposal(&offer("2031-01-05")).await.unwrap();
+    if v != ProposalVerdict::ClarifyWithCallee(universal::Clarify::Time) {
+        wrong.push(format!("the wrong day is not given back: {v:?}"));
+    }
+    let (v, p) = line.hooks.check_proposal(&offer("2031-01-03")).await.unwrap();
+    match v {
+        ProposalVerdict::AskOwner(ask) => {
+            let q = line.hooks.proposal_question(&ask, &p).expect("a question");
+            if !q.text.contains("2031-01-03 16:00") {
+                wrong.push(format!("the right day is not on the card: {}", q.text));
+            }
+        }
+        v => wrong.push(format!("the right day is not asked about: {v:?}")),
+    }
+    // Wrong twice: their words, and no date.
+    let line = line_to();
+    let _ = line.hooks.check_proposal(&offer("2031-01-05")).await.unwrap();
+    let (v, p) = line.hooks.check_proposal(&offer("2031-01-05")).await.unwrap();
+    match v {
+        ProposalVerdict::AskOwner(ask) => {
+            let q = line.hooks.proposal_question(&ask, &p).expect("a question");
+            if q.text.contains("2031-01-05") || !q.text.contains("We only have Friday at 4 pm.") || !q.text.contains("16:00") {
+                wrong.push(format!("wrong twice: {}", q.text));
+            }
+        }
+        v => wrong.push(format!("wrong twice is not asked about: {v:?}")),
+    }
+    // Right at once: no detour.
+    let line = line_to();
+    let (v, _) = line.hooks.check_proposal(&offer("2031-01-03")).await.unwrap();
+    if !matches!(v, ProposalVerdict::AskOwner(_)) {
+        wrong.push(format!("the day they said: {v:?}"));
+    }
+    crate::errands::CALL_NOW.with(|n| n.set(None));
+    consent::ON_HERE.with(|on| on.set(false));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The card the program sends with their words: left off it is only a question that is
+/// surely the owner's own to tell (the number the AI has), never one that may be something
+/// to agree to. Long words keep every sentence, those with a number first.
+#[tokio::test]
+async fn p5_only_what_is_surely_theirs_to_tell_stays_off_the_programs_card() {
+    let card = |theirs: &str| {
+        let line = Line::new();
+        line.store.update("a", |e| {
+            if let Some(b) = e.brief.as_mut() {
+                b.public_facts.callback_number = "0912345678".into();
+                b.public_facts.booking_name = "Alex Lee".into();
+            }
+        });
+        line.hooks.their_words_card(theirs).map(|q| q["question"].as_str().unwrap_or_default().to_string()).unwrap_or_default()
+    };
+    let mut wrong = Vec::new();
+    for (theirs, has, lacks) in [
+        ("That will be 45 dollars. What is your phone number? Can we swap the chicken for fried fish?", vec!["45 dollars", "swap the chicken for fried fish"], vec!["phone number"]),
+        ("換炸魚要不要？五個便當520，免運費。", vec!["換炸魚要不要", "520"], vec![]),
+        ("窗邊位無得留㗎！食兩個鐘夠唔夠？", vec!["窗邊位無得留", "食兩個鐘夠唔夠"], vec![]),
+        ("沒帶健保卡的話要自費800元，可以嗎？", vec!["健保卡", "自費800"], vec![]),
+        ("訂房要護照號碼喔，一晚2800元。", vec!["護照號碼", "2800"], vec![]),
+        ("Is anybody allergic to anything?", vec!["allergic"], vec![]),
+    ] {
+        let got = card(theirs);
+        if has.iter().any(|w| !got.contains(w)) || lacks.iter().any(|w| got.contains(w)) {
+            wrong.push(format!("{theirs}: {got}"));
+        }
+    }
+    let long = "The terrace is closed for the season. Would a table inside by the kitchen door be all right? The set menu is 85 dollars a head.";
+    let got = card(long);
+    let (price, table) = (got.find("85 dollars"), got.find("by the kitchen door"));
+    if price.is_none() || table.is_none() || price > table {
+        wrong.push(format!("long: {got}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

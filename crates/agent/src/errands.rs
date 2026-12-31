@@ -2232,6 +2232,10 @@ struct Live {
     late_answer: Option<LateNo>,
     /// Such answers that came while the call goes on after all: the AI has yet to hear them.
     late_told: VecDeque<LateTold>,
+    /// With the voice floor on: the questions the owner had been shown when another one took
+    /// their place on the call, and that they have not answered. An answer to one of them is
+    /// still theirs ([`say`]).
+    replaced: Vec<LateAsk>,
     /// That answer came after the result was written: it is read again.
     late_due: bool,
     /// The call as the result read it, kept while [`Live::late`] is open.
@@ -2279,6 +2283,8 @@ struct LateTold {
     asked: LateAsk,
     /// The owner's words as they typed them.
     text: String,
+    /// The question had given way to another one on the call ([`Live::replaced`]).
+    replaced: bool,
 }
 
 /// See [`Live::over`].
@@ -3569,6 +3575,7 @@ impl ErrandStore {
             unagreed: Mutex::new(unagreed::Told::default()),
             told_right: Mutex::new(told_right::Told::default()),
             last_offer: Mutex::new(None),
+            day_put_back: AtomicBool::new(false),
             agreed_offer: Mutex::new(None),
             consent: Mutex::new(consent::Consent::default()),
             script_plan,
@@ -3836,6 +3843,9 @@ pub struct CallHooks {
     last_offer: Mutex<Option<universal::Proposal>>,
     /// The offer the owner said yes to last, whole.
     agreed_offer: Mutex<Option<universal::Proposal>>,
+    /// An offer was given back to the AI once on this call for its day, which nothing said on
+    /// the call bore out ([`call_days::CallPlace::offer_day_differs`]).
+    day_put_back: AtomicBool,
     /// What the owner has said yes to on this call, in order ([`consent`]).
     consent: Mutex<consent::Consent>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
@@ -4149,7 +4159,7 @@ impl CallHooks {
     /// waited for, one at a time, as the note for it: the other side had only sounded as if
     /// they were leaving.
     pub fn take_late_answer(&self) -> Option<String> {
-        let LateTold { asked, text } = {
+        let LateTold { asked, text, replaced } = {
             let mut all = self.store.live();
             let l = all.get_mut(&self.errand_id)?;
             let told = l.late_told.pop_front()?;
@@ -4180,6 +4190,14 @@ impl CallHooks {
                 ),
             })
         };
+        // A question that another one had taken the place of: on record as what the owner said
+        // on the call. A yes only where it was the other side's own words and nothing has been
+        // named or offered since; an offer's card is read as ever, against the offer as it stands.
+        if replaced && asked.offer.is_none() && consent::on() {
+            let theirs = universal::is_offer_card(&asked.options);
+            let pressed = universal::card_choice(&text, locale::notify_lang());
+            self.with_consent(|c| c.replaced_answered(theirs, pressed, &text));
+        }
         info!(errand = self.errand_id.as_str(), question = asked.id.as_str(), "errand question: the answer to an earlier one goes to the call");
         Some(late_answer_client_content(&response))
     }
@@ -4295,6 +4313,14 @@ impl CallHooks {
                 return Err(json!({"error": "unavailable"}));
             };
             if let Some(mut prev) = l.pending.take() {
+                // With the voice floor on: one the owner has been shown stays theirs to answer.
+                // The owner pressed its yes a second after the next card came, and was told
+                // three times that it could not be sent.
+                if consent::on() && prev.answer.is_some() && (prev.delivered || l.delivered.contains(&prev.id)) {
+                    let kept = prev.as_late(&l.offer);
+                    l.replaced.retain(|q| q.id != kept.id);
+                    l.replaced.push(kept);
+                }
                 if let Some(tx) = prev.answer.take() {
                     let _ = tx.send(Reply::Superseded);
                 }
@@ -4422,7 +4448,7 @@ impl CallHooks {
             (None, Some(shown)) => Some(shown),
             (sent, None) => sent,
         };
-        Ok(AskTicket { qid, question: as_asked, things, options, rx, wait, delivery, notified })
+        Ok(AskTicket { qid, question: as_asked, sent: question, things, options, rx, wait, delivery, notified })
     }
 
     #[cfg(test)]
@@ -4433,7 +4459,7 @@ impl CallHooks {
     /// Wait for the answer. Report background delivery to the call as soon as
     /// a notification channel took the question.
     pub async fn ask_wait_with_delivery(&self, ticket: AskTicket, on_delivery: impl FnOnce()) -> Value {
-        let AskTicket { qid, question, things, options, rx, wait, delivery, notified } = ticket;
+        let AskTicket { qid, question, things, options, rx, wait, delivery, notified, .. } = ticket;
         let owner = owner_in_ask_instruction();
         let used_notification = notified;
         // Reached at once only with no proof to wait for (a chat took it);
@@ -4574,9 +4600,18 @@ impl CallHooks {
     pub async fn check_proposal(&self, args: &Value) -> Option<(universal::ProposalVerdict, universal::Proposal)> {
         let mut out = None;
         let local = self.local_currency();
-        let args = &self.offer_as_said(args);
+        let mut args = self.offer_as_said(args);
+        // Its day is one nobody on the call named: the owner is not shown a date to say yes to
+        // that may be wrong. Given back once, for the AI to ask them which day it is; still
+        // so the next time, the card has their own words for the day and no date of ours.
+        let off_day = self.day_differs(&args);
+        let day_back = off_day && !self.day_put_back.swap(true, Ordering::Relaxed);
+        if off_day && !day_back {
+            args = self.without_the_day(&args);
+        }
+        let args = &args;
         let heard = self.call_heard();
-        let asked_at = self.time_as_asked(args.get("time_local").and_then(Value::as_str).unwrap_or_default());
+        let asked_at = if off_day { None } else { self.time_as_asked(args.get("time_local").and_then(Value::as_str).unwrap_or_default()) };
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
             let Some(b) = e.brief.as_mut() else { return };
@@ -4599,6 +4634,9 @@ impl CallHooks {
                 if !universal::card_shows_terms(&q, &p) {
                     verdict = universal::ProposalVerdict::TooLong;
                 }
+            }
+            if day_back && matches!(verdict, universal::ProposalVerdict::AsAsked | universal::ProposalVerdict::Allow { .. } | universal::ProposalVerdict::AskOwner(_)) {
+                verdict = universal::ProposalVerdict::ClarifyWithCallee(universal::Clarify::Time);
             }
             if !matches!(verdict, universal::ProposalVerdict::QueryExistingOnly | universal::ProposalVerdict::StaleRevision) {
                 b.record_proposal(&p);
@@ -4630,6 +4668,30 @@ impl CallHooks {
         if out.is_some() {
             self.store.persist().await;
         }
+        out
+    }
+
+    /// The day `args` of an offer are written for is one that nothing said on the call
+    /// bears out ([`call_days::CallPlace::offer_day_differs`]).
+    fn day_differs(&self, args: &Value) -> bool {
+        let wanted: Vec<chrono::NaiveDate> = self.times_set().iter().map(|t| t.date()).collect();
+        self.call_said().is_some_and(|(place, theirs, ours)| place.offer_day_differs(args, &refs(&theirs), &refs(&ours), &wanted))
+    }
+
+    /// `args` of an offer without its day, which nothing on the call bore out twice over: the
+    /// hour stays in its words, and the other side's own last words for a day or an hour go
+    /// on the card as they said them, for the owner to read what was offered.
+    fn without_the_day(&self, args: &Value) -> Value {
+        let mut out = args.clone();
+        let hour = args.get("time_local").and_then(Value::as_str).and_then(|t| t.trim().get(11..16)).unwrap_or_default().to_string();
+        out["time_local"] = json!("");
+        let today = self.call_said().and_then(|(place, _, _)| place.today_there()).unwrap_or_else(|| chrono::Local::now().date_naive());
+        let theirs = self.call_said().map(|(_, theirs, _)| theirs).unwrap_or_default();
+        let of_a_day = |s: &&str| !crate::appointments::said_day::days_of(s, today).is_empty() || !universal::numbers_in(s).is_empty();
+        let said = theirs.iter().rev().flat_map(|t| sentences(t).into_iter().rev()).map(str::trim).find(of_a_day).map(|s| clip_words(s, 60));
+        let before = args.get("conditions").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        let with = [before, hour, said.map(|s| format!("«{}»", s.replace(['«', '»'], "\""))).unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        out["conditions"] = json!(with);
         out
     }
 
@@ -4669,6 +4731,13 @@ impl CallHooks {
         Some((place, lines, said, answered))
     }
 
+    /// The day it is at the place this call goes to: what is said on it counts "tomorrow"
+    /// from there.
+    pub fn day_there(&self) -> Option<chrono::NaiveDate> {
+        let e = self.store.get(&self.errand_id)?;
+        place_of(&e, &e.sim_country, call_now()).today_there()
+    }
+
     /// Where and when this call is, and what the other side and the AI have said on it.
     fn call_said(&self) -> Option<(call_days::CallPlace, Vec<String>, Vec<String>)> {
         let e = self.store.get(&self.errand_id)?;
@@ -4678,7 +4747,7 @@ impl CallHooks {
             l.lines.iter().map(|x| (x.who, x.text.clone())).chain(l.open.iter().map(|o| (o.who, o.text.clone()))).collect()
         };
         let of = |who: &str| said.iter().filter(|(w, _)| *w == who).map(|(_, t)| t.clone()).collect();
-        Some((place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset()), of("callee"), of("ai")))
+        Some((place_of(&e, &e.sim_country, call_now()), of("callee"), of("ai")))
     }
 
     /// The owner's reply to an offer's question, for the call (plan §4.3):
@@ -4698,7 +4767,7 @@ impl CallHooks {
         // The other of two hours they offered: it is theirs to give, and a yes to that one.
         let other = match (&reply, p.at()) {
             (universal::OwnerReply::Said(words), Some(at)) if offer_reply::prices_on(&q.text).is_empty() => {
-                self.call_said().and_then(|(_, theirs, _)| offer_reply::other_hour_taken(words, at, &theirs)).map(|t| (words.clone(), t))
+                self.call_said().and_then(|(place, theirs, _)| offer_reply::other_hour_taken(words, at, &theirs, place.today_there())).map(|t| (words.clone(), t))
             }
             _ => None,
         };
@@ -4714,6 +4783,28 @@ impl CallHooks {
             if consent::on() && self.within_the_card(words, q, p, false) {
                 reply = universal::OwnerReply::Agreed(words.clone());
             }
+        }
+        // With the voice floor on: a yes that names the price of the card with anything but
+        // a yes to it ("three is fine, but 600 is too much") is none. Their words are passed
+        // on, nothing is agreed, and what comes of it is asked once more.
+        let mut price_open = false;
+        if let universal::OwnerReply::Agreed(words) = &reply {
+            if consent::on() && !offer_reply::price_stands(words, &Self::card_prices(q), p.at(), false) {
+                reply = universal::OwnerReply::Said(words.clone());
+                price_open = true;
+            }
+        }
+        // With the voice floor on: a no in their own words to a card with nothing to pay
+        // that names its hour and no number that is not on it ("No. I want just the day after
+        // at four", to that very hour). Whether that turns the hour down or insists on it no
+        // list tells in every language: it is no refusal on record and no yes. Their words
+        // go to the other side, and what comes of it is asked once more.
+        let echoes = match &reply {
+            universal::OwnerReply::Refused(w) if consent::on() && self.echoes_the_card(w, q, p) => Some(w.clone()),
+            _ => None,
+        };
+        if let Some(w) = &echoes {
+            reply = universal::OwnerReply::Said(w.clone());
         }
         let yes = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Agreed(_));
         let reply_words = match &reply {
@@ -4801,8 +4892,29 @@ impl CallHooks {
         if within {
             told["agreed"] = json!("on_conditions");
             told["instruction"] = json!(Self::WITHIN_THE_CARD);
+        } else if echoes.is_some() {
+            told["instruction"] = json!(Self::ECHOES_THE_CARD);
+        }
+        // Their words are for the other side to answer: once it has, the offer handed over
+        // again, the same or another, is put to the owner anew and does not just bring this
+        // answer back.
+        if echoes.is_some() || price_open {
+            told["put_to_them"] = json!(true);
         }
         own_voice(self.as_owner(), told)
+    }
+
+    /// What the call hears when the owner's own words to a card with nothing to pay begin as
+    /// a no and name only what is on it ([`Self::echoes_the_card`]).
+    const ECHOES_THE_CARD: &'static str = "This is what the person you call for said about that offer. It begins as a no and names the very time that was offered, so it may turn that time down or insist on just that time: do not decide which. Nothing is agreed and nothing is declined. Tell the other side now what the person said, in their words, and ask whether that is how it can be. Do not give the name or the telephone number yet, and do not say that it is booked or that it is declined. When the other side answers, hand what they offer to check_proposal once more, so that the person is asked again.";
+
+    /// The owner's own `words` to the card `q` of the offer `p`, which has nothing to pay,
+    /// name its hour and no number that is not on it.
+    fn echoes_the_card(&self, words: &str, q: &universal::OwnerQuestion, p: &universal::Proposal) -> bool {
+        use chrono::Timelike;
+        let Some(at) = p.at() else { return false };
+        let hours: Vec<i128> = [at.hour(), at.hour() % 12].into_iter().map(|h| i128::from(h) * universal::MILLI).collect();
+        Self::card_prices(q).is_empty() && consent::within(words, &offer_reply::numbers_on(&q.text, Some(at)), &[], &[], &hours, false)
     }
 
     /// The owner's own `words` to the card `q` of the offer `p` want nothing but what the
@@ -4825,10 +4937,18 @@ impl CallHooks {
             Some(e) => [universal::numbers_in(&e.task), hours(&times)].concat(),
             None => Vec::new(),
         };
-        let bare = q.text.split(" · ").filter(|s| s.contains('.') && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))).map(str::to_string);
-        let prices: Vec<Vec<i128>> = bare.chain(universal::money_mentions(&q.text)).map(|m| universal::numbers_in(&m)).filter(|n| n.iter().any(|n| *n > 0)).collect();
+        let prices = Self::card_prices(q);
         let of_offer = if let Some(t) = at { hours(&[t]) } else { hours(&times) };
-        consent::within(words, &offer_reply::numbers_on(&q.text, at), &task, &prices, &of_offer, no)
+        // The numbers of the card said back are no yes to its price: "three is fine, but 600
+        // is too much" has them all. The price has to be taken in words, or kept as the most
+        // to pay; else the owner is asked once more.
+        consent::within(words, &offer_reply::numbers_on(&q.text, at), &task, &prices, &of_offer, no) && offer_reply::price_stands(words, &prices, at, no)
+    }
+
+    /// What the card `q` has to be paid, each amount with its readings; "0.00" is nothing.
+    fn card_prices(q: &universal::OwnerQuestion) -> Vec<Vec<i128>> {
+        let bare = q.text.split(" · ").filter(|s| s.contains('.') && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))).map(str::to_string);
+        bare.chain(universal::money_mentions(&q.text)).map(|m| universal::numbers_in(&m)).filter(|n| n.iter().any(|n| *n > 0)).collect()
     }
 
     /// The day and hour the errand is for, when it is one, the offer `p` names no time of
@@ -4840,8 +4960,10 @@ impl CallHooks {
         if !p_time.trim().is_empty() || !consent::on() {
             return None;
         }
-        let theirs = self.call_said().map(|(_, theirs, _)| theirs).unwrap_or_default();
-        (!theirs.iter().any(|t| crate::booking::names_beyond(t, &[at]))).then_some(at)
+        // "Tomorrow" in their words is counted from the day it is where they are.
+        let (today, theirs) = self.call_said().map(|(place, theirs, _)| (place.today_there(), theirs)).unwrap_or_default();
+        let today = today.unwrap_or_else(|| chrono::Local::now().date_naive());
+        (!theirs.iter().any(|t| crate::booking::names_beyond_on(t, &[at], today))).then_some(at)
     }
 
     /// The offer `p` as the owner said yes to it: at the other hour, when they took that one.
@@ -5129,6 +5251,9 @@ fn by_identity(as_owner: bool, owner: &str, assistant: &crate::prompt_book::Text
 pub struct AskTicket {
     qid: String,
     question: String,
+    /// The question as it went to the owner: with the other side's words that hold a number
+    /// the AI left out of it ([`unagreed::with_their_terms`]).
+    sent: String,
     /// Each thing the question asks, and its choices, as the AI wrote them.
     things: Vec<String>,
     options: Vec<String>,
@@ -5140,6 +5265,11 @@ pub struct AskTicket {
 }
 
 impl AskTicket {
+    /// The question as the owner sees it, their terms beside it.
+    pub fn sent(&self) -> &str {
+        &self.sent
+    }
+
     /// The question already reached a live route without waiting on a send.
     pub fn reached_owner(&self) -> bool {
         self.rx.is_some() && self.delivery.is_none()
@@ -7807,6 +7937,23 @@ fn owner_answers_but(e: &Errand, but: impl Fn(&Question) -> bool) -> Vec<(String
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The moment a call is at, for the test on this thread.
+    pub(crate) static CALL_NOW: std::cell::Cell<Option<chrono::DateTime<chrono::FixedOffset>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Now, by Bageo's clock, for the days of a call under way ([`place_of`]).
+fn call_now() -> chrono::DateTime<chrono::FixedOffset> {
+    #[cfg(test)]
+    {
+        if let Some(now) = CALL_NOW.with(|n| n.get()) {
+            return now;
+        }
+    }
+    chrono::Local::now().fixed_offset()
+}
+
 fn refs(texts: &[String]) -> Vec<&str> {
     texts.iter().map(String::as_str).collect()
 }
@@ -10141,6 +10288,9 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     if let Some(qid) = question_id.filter(|qid| late_question(store, id, qid).is_some()) {
         return answer_late(store, &e, qid, &text);
     }
+    if let Some(qid) = question_id.filter(|qid| e.status == ON_CALL && store.live().get(id).is_some_and(|l| l.replaced.iter().any(|q| q.id == *qid))) {
+        return answer_replaced(store, &e, qid, &text);
+    }
     if e.status != ON_CALL {
         return Err(if question_id.is_some() { "question_closed" } else { "not_on_call" });
     }
@@ -10200,6 +10350,44 @@ fn keep_said(store: &ErrandStore, id: &str, text: &str, qid: Option<&str>) -> St
     kept.map_or_else(|| "•••".to_string(), |k| mask_id_numbers(&k))
 }
 
+/// The owner's answer to a question of errand `e` that another one took the place of on the
+/// call before they had answered it ([`Live::replaced`], with the voice floor on). Where the
+/// question that is open asks just the same (the same offer, or the same words and choices),
+/// it is the answer to that one. Else it is what the owner said on the call: the AI hears it
+/// with the question it answers ([`CallHooks::take_late_answer`]), it is kept with their
+/// instructions, and it is a yes to nothing that is open now.
+fn answer_replaced(store: &ErrandStore, e: &Errand, qid: &str, text: &str) -> Result<(), &'static str> {
+    let kept = keep_said(store, &e.id, text, Some(qid));
+    let same = {
+        let mut all = store.live();
+        let l = all.get_mut(&e.id).filter(|l| !l.cancel && l.say.as_ref().is_some_and(|line| !line.is_closed())).ok_or("question_closed")?;
+        let at = l.replaced.iter().position(|q| q.id == qid).ok_or("question_closed")?;
+        let newer = l.asking().map(|p| p.as_late(&l.offer)).filter(|newer| l.replaced[at].answers(newer));
+        let asked = l.replaced.remove(at);
+        match newer {
+            // A choice by its place: the card may be worded anew.
+            Some(newer) => Some((newer.id.clone(), asked.options.iter().position(|o| o == text).and_then(|i| newer.options.get(i)).cloned().unwrap_or_else(|| text.to_string()))),
+            None => {
+                l.line("owner", text);
+                l.late_told.push_back(LateTold { asked, text: text.to_string(), replaced: true });
+                None
+            }
+        }
+    };
+    match same {
+        Some((newer, text)) => say(store, &e.id, &text, Some(&newer)),
+        None => {
+            store.update(&e.id, |e| {
+                if e.owner_instructions.len() < 32 {
+                    e.owner_instructions.push(kept);
+                }
+            });
+            info!(errand = e.id.as_str(), question = qid, "errand question: the owner answered one that another had taken the place of; it goes to the call as their words");
+            Ok(())
+        }
+    }
+}
+
 /// The choices of question `qid` of errand `id` when the other side left before
 /// the owner had answered it, and they still may.
 pub fn late_question(store: &ErrandStore, id: &str, qid: &str) -> Option<Vec<String>> {
@@ -10253,7 +10441,7 @@ fn answer_late(store: &ErrandStore, e: &Errand, qid: &str, text: &str) -> Result
         l.answered_seq = Some(asked.seq);
         if on_call {
             l.late_answer = Some((declined, l.seq));
-            l.late_told.push_back(LateTold { asked: asked.clone(), text: text.to_string() });
+            l.late_told.push_back(LateTold { asked: asked.clone(), text: text.to_string(), replaced: false });
         }
         (asked, on_call)
     };

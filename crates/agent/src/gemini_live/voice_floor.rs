@@ -79,6 +79,9 @@ pub(super) struct Known {
     pub task: String,
     /// The AI speaks as the owner themselves.
     pub own_voice: bool,
+    /// The day it is at the place called: "tomorrow" in their words counts from it. None:
+    /// the day here.
+    pub today: Option<chrono::NaiveDate>,
 }
 
 impl Known {
@@ -91,7 +94,7 @@ impl Known {
             numbers.extend(parts.iter().map(|n| n * MILLI));
         }
         let money = money_mentions(task).iter().flat_map(|m| numbers_in(m)).collect();
-        Known { numbers, money, times, visit, term_task: names_term(task), phone: digits_of(phone), own, task: task.to_string(), own_voice: false }
+        Known { numbers, money, times, visit, term_task: names_term(task), phone: digits_of(phone), own, task: task.to_string(), own_voice: false, today: None }
     }
 }
 
@@ -223,6 +226,17 @@ impl VoiceFloor {
     fn their_named(&self) -> Option<String> {
         let all = self.named.iter().map(|(_, t)| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
         Some(all).filter(|t| !t.is_empty()).or_else(|| Some(self.answering.trim().to_string()).filter(|t| !t.is_empty()))
+    }
+
+    /// A question of the model's went to the owner, showing the numbers `shows`: its own
+    /// words and, beside them, the other side's that hold a number it had left out. One that
+    /// shows the owner what they named has put it to them: the program does not send their
+    /// words as a card of its own, which took the place of that question while the owner was
+    /// answering it (delivery-zh-TW-01).
+    pub(super) fn asked_as_sent(&mut self, shows: &[i128], c: &Consent) {
+        if c.shows_open(shows) {
+            (self.handed, self.at_end) = (true, false);
+        }
     }
 
     /// A turn of the model's is over. It said that the owner has to be asked and handed
@@ -547,7 +561,6 @@ impl VoiceFloor {
             Why::Again => " They have heard twice already that the person has to be asked.",
             Why::Unheard | Why::Theirs => "",
         };
-        const NEVER: &str = "In it: no amount, time or other number of theirs, no telephone number, and no yes to what they offered.";
         let may = if standing == Standing::Asking {
             // The owner has it: after that many reminders the answer is waited for in quiet.
             if kept > KEPT_MAX {
@@ -572,6 +585,21 @@ impl VoiceFloor {
     }
 }
 
+/// What no reply may have while something of theirs waits for the owner's yes.
+const NEVER: &str = "In it: no amount, time or other number of theirs, no telephone number, and no yes to what they offered.";
+
+impl VoiceFloor {
+    /// What the model is told of a reply that was not heard when the program puts their
+    /// words to the owner itself ([`Self::take_ask`], and the question could be sent): told
+    /// to hand them over as well, it sent a second card for the same thing two seconds
+    /// later, and the owner's answer to the first one was lost.
+    pub(super) fn asks_itself_note(&self) -> String {
+        let text = format!("The other side heard nothing of what you just began to say. What they have just named is being put to the person you call for by the program itself, in their own words: do not call check_proposal or ask_owner for it now, their answer will come to you. To the other side you may say in one short sentence, in the language of this call, that you have to ask the person first. {NEVER}");
+        let text = if self.known.own_voice { crate::errands::universal::in_own_voice(&text) } else { text };
+        crate::prompts::client_turn(&format!("[System note, not said by the other person] {text}"))
+    }
+}
+
 /// The numbers `words` of theirs have that nobody said before, those of them named as
 /// money (each with its readings), whether they add a charge, whether a word of the
 /// program's lists says so, and whether that is all: no number, no word for money. None: nothing in them that the owner would have to say yes
@@ -589,7 +617,7 @@ fn terms_in(words: &str, known: &Known) -> Option<(Vec<i128>, Vec<Vec<i128>>, bo
         || !money_mentions(words).is_empty()
         // Money with its number written out ("fifty dollars"): asked only where no digit says it.
         || (numbers_in(words).iter().all(|n| *n == MILLI) && amount_in_words(words));
-    let may = consent::names_cost(words) || (!known.term_task && names_term(words)) || names_condition(words, known.visit) || super::offer_hold::names_other_time(words, &known.times);
+    let may = consent::names_cost(words) || (!known.term_task && names_term(words)) || names_condition(words, known.visit) || super::offer_hold::names_other_time(words, &known.times, known.today);
     let soft = numbers.is_empty() && !priced;
     (!numbers.is_empty() || priced || may).then_some((numbers, money, more, priced || may, soft))
 }

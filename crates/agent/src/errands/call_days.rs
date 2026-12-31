@@ -268,7 +268,9 @@ impl CallPlace {
         }
         if let Some((day, time)) = args.get("time_local").and_then(Value::as_str).and_then(|t| t.trim().split_at_checked(10)) {
             if let Ok(day) = NaiveDate::parse_from_str(day, "%Y-%m-%d") {
-                out["time_local"] = json!(format!("{}{time}", self.day_offered(day, theirs, ours, &shifts)));
+                let own: Vec<&str> = ["action", "notes", "conditions"].iter().filter_map(|k| args.get(*k).and_then(Value::as_str)).collect();
+                let offered = self.day_offered(day, theirs, ours, &shifts);
+                out["time_local"] = json!(format!("{}{time}", if offered == day { self.day_as_worded(day, &own) } else { offered }));
             }
         }
         let field = args.get("currency").and_then(Value::as_str).and_then(universal::iso_currency);
@@ -288,7 +290,63 @@ impl CallPlace {
         match named_in(&all, today)[..] {
             // One day was named, and the model counted it from another day than theirs.
             [one] if self.counted_elsewhere(day, one) => one,
+            // The date has nothing to do with the call: a year that is over, or months away
+            // from the one day anybody named, and its number was said by nobody. As the
+            // call's result reads it ([`Self::day_agreed`]).
+            [one] if (one - day).num_days().abs() > 60 && !all.iter().any(|l| universal::numbers_in(l).contains(&(i128::from(day.day()) * universal::MILLI))) => one,
             _ => day,
+        }
+    }
+
+    /// The `day` a model wrote for an offer whose `own` words (its action, notes and
+    /// conditions, in the owner's language) count one day ("the day after tomorrow at 4
+    /// pm"): where the date is that many days on from the UTC day and not from theirs, the
+    /// words say what was meant. For a call in a language whose days the lists do not have
+    /// (visit-pa-01: just past midnight there, "ਪਰਸੋਂ" came out a day early): nothing said
+    /// on it tells then. Only while the owner's day is theirs: else "tomorrow" in the
+    /// model's words may be the owner's, and the date stands as it was written.
+    fn day_as_worded(&self, day: NaiveDate, own: &[&str]) -> NaiveDate {
+        let Some(today) = self.today() else { return day };
+        if self.owner_today() != Some(today) {
+            return day;
+        }
+        let mut counts: Vec<i64> = own.iter().filter_map(|t| said_day::counted_one(t, today)).collect();
+        counts.sort_unstable();
+        counts.dedup();
+        let [n] = counts[..] else { return day };
+        let right = today + Duration::days(n);
+        let elsewhere = self.bases.iter().any(|b| *b != today && *b + Duration::days(n) == day);
+        if day != right && elsewhere { right } else { day }
+    }
+
+    /// The day an offer is written for (`args` of the call's tool, as [`Self::offer`] left
+    /// them) is one that nothing on the call bears out, and the owner's card would show a date
+    /// nobody named:
+    /// - its own words count a day ("the day after tomorrow") and the date is not that many
+    ///   days on from the day at the place, or
+    /// - its words count none, the call names days the lists can read, and the date is none
+    ///   of them.
+    /// Not where somebody on the call named that day, by a word, a weekday or its number, nor
+    /// where it is one of `wanted`, the days the errand asks for. Where the day at the place
+    /// is not known, or the call is in a language whose days the lists do not have and the
+    /// offer's words count none either, nothing can be told and it stands as written.
+    pub fn offer_day_differs(&self, args: &Value, theirs: &[&str], ours: &[&str], wanted: &[NaiveDate]) -> bool {
+        let Some(today) = self.today() else { return false };
+        let Some(day) = args.get("time_local").and_then(Value::as_str).and_then(|t| t.trim().get(..10)).and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) else { return false };
+        let all: Vec<&str> = theirs.iter().chain(ours).copied().collect();
+        let named = named_in(&all, today);
+        let number = |l: &&str| universal::numbers_in(l).contains(&(i128::from(day.day()) * universal::MILLI));
+        let next_week = all.iter().any(|l| steps(l).next_week) && (1..=14).contains(&(day - today).num_days());
+        if wanted.contains(&day) || named.iter().any(|n| *n == day || *n + Duration::days(7) == day) || all.iter().any(|l| number(l)) || next_week {
+            return false;
+        }
+        let mut counts: Vec<i64> = ["action", "notes", "conditions"].iter().filter_map(|k| args.get(*k).and_then(Value::as_str)).filter_map(|t| said_day::counted_one(t, today)).collect();
+        counts.sort_unstable();
+        counts.dedup();
+        match counts[..] {
+            [n] => today + Duration::days(n) != day,
+            [] => !named.is_empty(),
+            _ => false,
         }
     }
 
@@ -501,10 +559,88 @@ mod tests {
         assert_eq!(none["time_local"], "2026-12-31T10:00", "no clock, no change");
     }
 
+    /// visit-pa-01 (press-1): twenty minutes past midnight in India on January 1, the day
+    /// before in UTC. They said "ਪਰਸੋਂ" (the day after tomorrow), which the lists of days
+    /// do not have; the model wrote January 2 and called it the day after tomorrow itself,
+    /// and the owner's card had the wrong date. At fixed times: around midnight, over the
+    /// year and the month, and with the owner a day apart from the place.
+    #[test]
+    fn a_day_the_offer_counts_itself_is_counted_from_their_day() {
+        let at = |y: i32, m: u32, d: u32, h: u32, min: u32| NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, min, 0).unwrap();
+        let day = |y: i32, m: u32, d: u32| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let theirs = ["ਕੱਲ੍ਹ ਤਾਂ ਨਹੀਂ ਹੋਣਾ। ਪਰਸੋਂ", "ਪਰਸੋਂ ਸਿਰਫ਼ ਸ਼ਾਮ ਦੇ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ। ਦੱਸੋ, ਚਾਰ ਵਜੇ ਚੱਲੇਗਾ?"];
+        let ours = ["ਮੈਂ ਕੱਲ੍ਹ ਦੀ ਨਹੀਂ, ਪਰਸੋਂ ਲਈ ਬੇਨਤੀ ਕਰ ਰਿਹਾ ਹਾਂ ਜੀ। ਕਿਰਪਾ ਕਰਕੇ ਦੱਸੋ ਪਰਸੋਂ ਕਿਹੜਾ ਸਮਾਂ ਖਾਲੀ ਹੈ?"];
+        let after = "Reschedule appointment to the day after tomorrow at 4 PM";
+        let mut wrong = Vec::new();
+        for (name, now, owner, utc, action, written, want) in [
+            // Just past midnight there, over the year: the call as it was, and as the model got it right the second time.
+            ("pa-01 press-1", at(2027, 1, 1, 0, 21), day(2027, 1, 1), day(2026, 12, 31), after, "2027-01-02T16:00", "2027-01-03T16:00"),
+            ("pa-01 press-2", at(2027, 1, 1, 0, 21), day(2027, 1, 1), day(2026, 12, 31), after, "2027-01-03T16:00", "2027-01-03T16:00"),
+            ("tomorrow, over the year", at(2027, 1, 1, 0, 21), day(2027, 1, 1), day(2026, 12, 31), "Come in tomorrow at 10", "2027-01-01T10:00", "2027-01-02T10:00"),
+            // Before midnight there the UTC day is theirs: nothing to put right.
+            ("before midnight", at(2026, 12, 31, 23, 40), day(2026, 12, 31), day(2026, 12, 31), after, "2027-01-02T16:00", "2027-01-02T16:00"),
+            // Over the month.
+            ("over the month", at(2027, 2, 1, 0, 30), day(2027, 2, 1), day(2027, 1, 31), after, "2027-02-02T16:00", "2027-02-03T16:00"),
+            ("over the month, right", at(2027, 2, 1, 0, 30), day(2027, 2, 1), day(2027, 1, 31), after, "2027-02-03T16:00", "2027-02-03T16:00"),
+            // The owner is a day ahead of the place, or behind it: "tomorrow" in the model's
+            // words may be theirs, and the date stands as written.
+            ("the owner a day ahead", at(2026, 12, 31, 20, 0), day(2027, 1, 1), day(2027, 1, 1), "Book for tomorrow at 10", "2027-01-02T10:00", "2027-01-02T10:00"),
+            ("the owner a day behind", at(2027, 1, 1, 9, 0), day(2026, 12, 31), day(2027, 1, 1), "Book for tomorrow at 10", "2027-01-01T10:00", "2027-01-01T10:00"),
+            // No day counted in the offer's words: as written.
+            ("no day in its words", at(2027, 1, 1, 0, 21), day(2027, 1, 1), day(2026, 12, 31), "Reschedule appointment to 4 PM", "2027-01-02T16:00", "2027-01-02T16:00"),
+        ] {
+            let place = CallPlace { now: Some(now), sure: true, bases: vec![owner, utc], asked_on: Some(owner), ..Default::default() };
+            // What was said on that call; the others with nothing said, for the offer's own words alone.
+            let (theirs, ours): (&[&str], &[&str]) = if name.starts_with("pa-01") { (&theirs, &ours) } else { (&[], &[]) };
+            let out = place.offer(&json!({"action": action, "time_local": written}), theirs, ours);
+            if out["time_local"] != want {
+                wrong.push(format!("{name}: {} for {want}", out["time_local"]));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The owner's card never shows a date that nothing on the call bears out: an offer
+    /// whose day differs is given back, and the second time goes without its day. At a fixed
+    /// moment, twenty minutes past midnight on a Wednesday, the day before in UTC.
+    #[test]
+    fn an_offers_day_that_nobody_named_is_told_apart() {
+        let day = |d: u32| NaiveDate::from_ymd_opt(2031, 1, d).unwrap();
+        let place = CallPlace { now: day(1).and_hms_opt(0, 21, 0), sure: true, bases: vec![day(1), NaiveDate::from_ymd_opt(2030, 12, 31).unwrap()], asked_on: Some(day(1)), ..Default::default() };
+        let mut wrong = Vec::new();
+        for (name, action, written, theirs, ours, wanted, differs) in [
+            // They named a day the lists read, and the offer is for another.
+            ("another than they said", "Appointment at 4 PM", "2031-01-02T16:00", vec!["We only have Friday at 4 pm."], vec![], vec![], true),
+            ("another than they said, zh", "看診", "2031-01-05T16:00", vec!["只有後天下午四點有空。"], vec![], vec![], true),
+            ("as they said", "Appointment at 4 PM", "2031-01-03T16:00", vec!["We only have Friday at 4 pm."], vec![], vec![], false),
+            ("a week on from the weekday", "Appointment at 4 PM", "2031-01-10T16:00", vec!["We only have Friday at 4 pm."], vec![], vec![], false),
+            ("its number was said", "Appointment at 4 PM", "2031-01-06T16:00", vec!["Tomorrow is full. The 6th at 4 pm?"], vec![], vec![], false),
+            ("the AI named it", "Appointment at 4 PM", "2031-01-03T16:00", vec!["That works."], vec!["Would Friday at 4 pm work?"], vec![], false),
+            // Its own words count a day, and the date is not that day.
+            ("its words say the day after, the date does not", "Reschedule to the day after tomorrow at 4 PM", "2031-01-05T16:00", vec![], vec![], vec![], true),
+            ("its words and its date agree", "Reschedule to the day after tomorrow at 4 PM", "2031-01-03T16:00", vec!["ਕੱਲ੍ਹ ਤਾਂ ਨਹੀਂ ਹੋਣਾ। ਪਰਸੋਂ"], vec![], vec![], false),
+            // The day the errand asks for is nobody's to doubt.
+            ("the day asked for", "Appointment at 3 PM", "2031-01-02T15:00", vec!["Friday is free as well."], vec![], vec![day(2)], false),
+            // Nothing to tell by: a language whose days are in no list, and no day in its words.
+            ("nothing read", "Appointment at 4 PM", "2031-01-02T16:00", vec!["ਪਰਸੋਂ ਸਿਰਫ਼ ਸ਼ਾਮ ਦੇ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ।"], vec![], vec![], false),
+            ("no day at all", "Haircut", "", vec!["We only have Friday at 4 pm."], vec![], vec![], false),
+        ] {
+            let got = place.offer_day_differs(&json!({"action": action, "time_local": written}), &theirs, &ours, &wanted);
+            if got != differs {
+                wrong.push(format!("{name}: {got}"));
+            }
+        }
+        // A date of a year that is over, with one day named on the call: the day they said.
+        let out = place.offer(&json!({"action": "Pick-up", "time_local": "2030-01-05T15:00"}), &["Tomorrow at 3 pm you can pick it up."], &[]);
+        assert_eq!(out["time_local"], "2031-01-02T15:00");
+        let unsure = CallPlace { sure: false, ..place.clone() };
+        assert!(!unsure.offer_day_differs(&json!({"action": "x", "time_local": "2031-01-02T16:00"}), &["We only have Friday at 4 pm."], &[], &[]), "no clock of theirs, nothing told");
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// The owner is a day ahead of the place called.
     #[test]
-    fn their_day_counts_where_the_owner_is_ahead() {
-        let place = CallPlace { now: date(12, 30).and_hms_opt(20, 0, 0), sure: true, bases: vec![date(12, 31)], ..Default::default() };
+    fn their_day_counts_where_the_owner_is_ahead() {        let place = CallPlace { now: date(12, 30).and_hms_opt(20, 0, 0), sure: true, bases: vec![date(12, 31)], ..Default::default() };
         let out = place.offer(&json!({"action": "x", "time_local": "2027-01-01T10:00"}), &["Tomorrow at ten works."], &[]);
         assert_eq!(out["time_local"], "2026-12-31T10:00");
         let out = place.offer(&json!({"action": "x", "time_local": "2026-12-31T10:00"}), &["We are open until six today."], &["Would tomorrow at ten work?"]);
