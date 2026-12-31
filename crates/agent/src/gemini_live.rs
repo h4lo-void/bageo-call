@@ -5640,6 +5640,20 @@ fn waiting_turn_cut_due(told: bool, cut: bool, turn_words: &str) -> bool {
     told && !cut && crate::errands::waiting_turn_overrun(turn_words) && !errand_ai_closing(turn_words, true)
 }
 
+/// A note of an errand's for the AI: true when it went out.
+async fn send_errand_note(sink: &mut LiveSink, serial: &str, note: String, what: &'static str) -> bool {
+    match send_text_before_deadline(sink, note, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, what).await {
+        Ok(()) => {
+            info!("Gemini Live errand note sent serial={serial} what={what}");
+            true
+        }
+        Err(e) => {
+            warn!("Gemini Live errand note failed serial={serial} what={what}: {e:#}");
+            false
+        }
+    }
+}
+
 async fn send_still_asking_note(
     sink: &mut LiveSink,
     as_owner: bool,
@@ -8266,6 +8280,10 @@ pub async fn run_session(
     // A question the program sends to the owner itself: its arguments, and the offer it is
     // about. And the cards out for an offer, the offers asked about a second time.
     let mut own_ask: Option<(Value, Option<(crate::errands::universal::OwnerQuestion, crate::errands::universal::Proposal)>)> = None;
+    // That question stands in for a reply nobody heard; and what the AI is told once it is
+    // with the owner: None, to say so; Some, to put right what it had made up.
+    let mut own_ask_instead = false;
+    let mut own_ask_notes: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
     let mut ask_cards: std::collections::HashMap<String, crate::errands::universal::OwnerQuestion> = std::collections::HashMap::new();
     let mut offers_again: Vec<crate::errands::universal::Proposal> = Vec::new();
     // Words held back were dropped when the model called a function; the calls
@@ -10840,7 +10858,34 @@ pub async fn run_session(
         if opening_eou.is_none() && audio_chunks_out > 0 {
             opening_eou = Some(local_eou_sent);
         }
-        if offer_hold.due(tokio::time::Instant::now()) {
+        // Told to hand it over first, it called nothing again. On real calls that reply went
+        // out and made the answer up, or accepted a fee: what is for the owner to answer goes
+        // to them from here, and the reply is not heard.
+        let mut second_over = false;
+        let mut words_awaited = false;
+        if let Some((said, over, since)) = offer_hold.second() {
+            let now = tokio::time::Instant::now();
+            second_over = over;
+            if over || now.duration_since(since) >= offer_hold::PRICE_WAIT {
+                let free = errand.as_ref().filter(|_| !goodbye_pending && !wrap_up_sent && own_ask.is_none() && ask_waiting.is_empty());
+                match free.map_or(crate::errands::unagreed::Instead::Go, |e| e.instead_of(&said, over, offer_hold.owes_price())) {
+                    crate::errands::unagreed::Instead::Ask(args) => {
+                        info!("Gemini Live errand reply held serial={serial} — no function call again: dropped, never heard, the program asks the owner");
+                        offer_hold.asked_instead(now);
+                        own_ask = Some((args, None));
+                        own_ask_instead = true;
+                        second_over = false;
+                        model_turn_pending = true;
+                        reply_clock.disarm();
+                        repeat_guard.clear();
+                        last_activity_at = now;
+                    }
+                    crate::errands::unagreed::Instead::Wait => words_awaited = !over && now.duration_since(since) < offer_hold::WORDS_WAIT,
+                    crate::errands::unagreed::Instead::Go => {}
+                }
+            }
+        }
+        if !words_awaited && (second_over || offer_hold.due(tokio::time::Instant::now())) {
             match offer_hold.late(tokio::time::Instant::now()) {
                 offer_hold::Late::Go(held) => {
                     info!("Gemini Live errand reply held serial={serial} — no function call, it goes out");
@@ -10939,6 +10984,8 @@ pub async fn run_session(
         // like one the model dropped: it hears that they are being asked, and their answer
         // comes as a note.
         if let Some((args, card)) = own_ask.take() {
+            let instead = std::mem::take(&mut own_ask_instead);
+            let made_up = args["said"].as_str().map(str::to_string);
             if let Some(e) = errand.clone().filter(|_| !goodbye_pending && !wrap_up_sent) {
                 match e.ask_send(&args, crate::errands::ASK_WAIT) {
                     Ok(ticket) => {
@@ -10965,7 +11012,19 @@ pub async fn run_session(
                         } else {
                             ask_cancelled.insert(key.clone());
                         }
-                        if reached && card.is_none() {
+                        if card.is_none() && (instead || made_up.is_some()) {
+                            own_ask_notes.insert(key.clone(), made_up.clone());
+                        }
+                        if reached && instead {
+                            own_ask_notes.remove(&key);
+                            (ask_told, ask_note_owed) = (false, true);
+                            still_asking_at_eou = local_eou_sent;
+                            let note = crate::errands::asked_instead_note(errand_as_owner, errand_lang, ask_questions.get(&key).map(String::as_str).unwrap_or_default(), brief_now.as_ref());
+                            model_turn_pending = send_errand_note(&mut sink, serial, note, "gemini errand asked-instead send").await;
+                        } else if reached && card.is_none() {
+                            if let Some(said) = own_ask_notes.remove(&key).flatten() {
+                                send_errand_note(&mut sink, serial, crate::errands::unagreed::put_right_context(errand_as_owner, &said, true), "gemini errand put-right send").await;
+                            }
                             ask_told = true;
                             let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
                             if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, brief_now.as_ref(), &mut still_asking_reminders).await {
@@ -10990,7 +11049,15 @@ pub async fn run_session(
                             let _ = tx.send(ToolEvent::Done(ToolDone { gen, key, id: String::new(), name: name.to_string(), response, blocking: true, after_speech: None, calendar: false }));
                         }));
                     }
-                    Err(refused) => info!("Gemini Live errand question of the program's not sent serial={serial}: {}", refused["error"]),
+                    Err(refused) => {
+                        info!("Gemini Live errand question of the program's not sent serial={serial}: {}", refused["error"]);
+                        // The line is not left silent, nor what was made up as it is.
+                        if instead {
+                            model_turn_pending = send_errand_note(&mut sink, serial, crate::errands::unagreed::cannot_ask_client_content(errand_as_owner), "gemini errand cannot-ask send").await;
+                        } else if let Some(said) = made_up {
+                            send_errand_note(&mut sink, serial, crate::errands::unagreed::put_right_context(errand_as_owner, &said, false), "gemini errand put-right send").await;
+                        }
+                    }
                 }
             }
         }
@@ -11295,7 +11362,7 @@ pub async fn run_session(
                                     if turn_complete || generation_complete || speech {
                                         // Its whole turn, and no function call in it: unless their
                                         // words are still waited for.
-                                        if offer_hold.keep(&t, (turn_complete || generation_complete).then_some(turn_complete)) {
+                                        if offer_hold.keep(&t, (turn_complete || generation_complete).then_some(turn_complete)) && offer_hold.second().is_none() {
                                             match offer_hold.late(tokio::time::Instant::now()) {
                                                 offer_hold::Late::Go(held) => let_go.extend(held),
                                                 offer_hold::Late::Again => offer_first_due = true,
@@ -14106,7 +14173,18 @@ pub async fn run_session(
                         }
                         ask_told = false;
                         ask_note_owed = true;
-                        if ask_cancelled.contains(&key) {
+                        let own_note = own_ask_notes.remove(&key);
+                        if own_note == Some(None) {
+                            // Nothing has been heard of the AI since they spoke.
+                            let brief_now = errand.as_ref().and_then(|e| e.brief());
+                            let note = crate::errands::asked_instead_note(errand_as_owner, errand_lang, ask_questions.get(&key).map(String::as_str).unwrap_or_default(), brief_now.as_ref());
+                            still_asking_at_eou = local_eou_sent;
+                            model_turn_pending = send_errand_note(&mut sink, serial, note, "gemini errand asked-instead send").await;
+                            reply_clock.disarm();
+                        } else if ask_cancelled.contains(&key) {
+                            if let Some(said) = own_note.flatten() {
+                                send_errand_note(&mut sink, serial, crate::errands::unagreed::put_right_context(errand_as_owner, &said, true), "gemini errand put-right send").await;
+                            }
                             let questions = delivered_questions(&ask_waiting, &ask_not_delivered, &ask_questions);
                             let brief_now = errand.as_ref().and_then(|e| e.brief());
                             if send_still_asking_note(&mut sink, errand_as_owner, errand_lang, &questions, brief_now.as_ref(), &mut still_asking_reminders).await {
@@ -14184,6 +14262,10 @@ pub async fn run_session(
                 if asked {
                     ask_cancelled.remove(&done.key);
                     ask_not_delivered.remove(&done.key);
+                    // It never reached the owner.
+                    if let Some(said) = own_ask_notes.remove(&done.key).flatten() {
+                        send_errand_note(&mut sink, serial, crate::errands::unagreed::put_right_context(errand_as_owner, &said, false), "gemini errand put-right send").await;
+                    }
                 }
                 let card = ask_cards.remove(&done.key);
                 let offer = ask_offers.remove(&done.key);
@@ -15865,12 +15947,33 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
     let unheeded = ctx.offer_hold.take_unheeded();
     let told = unheeded.is_some() || *ctx.ask_not_sent_notes > 0;
     let itself = heard.filter(|_| told && read_back.is_none() && !question_out && !tool_in_turn).and_then(|e| e.to_ask_itself(unheeded == Some(true)));
-    // On a call that only asks it took or agreed to something: put right now.
-    let take_back = heard.filter(|_| read_back.is_none() && itself.is_none() && !question_out).and_then(|e| e.to_take_back());
+    // It said that it asks and asked nobody, or told them what nobody had told it, also
+    // right after an answer that covers only a part: asked in the same turn.
+    let now = heard
+        .filter(|_| itself.is_none() && read_back.is_none() && !ctx.ask_waiting_nonempty)
+        .and_then(|e| e.to_ask_now(!question_out && !tool_in_turn));
+    let (itself, alone) = match now {
+        Some((Some(ask), said)) => {
+            let mut ask = ask;
+            if let Some(said) = said {
+                ask["said"] = serde_json::json!(said);
+            }
+            (Some(ask), None)
+        }
+        Some((None, said)) => (itself, said),
+        None => (itself, None),
+    };
+    if let Some(said) = &alone {
+        let note = crate::errands::unagreed::put_right_context(ctx.errand_as_owner, said, false);
+        send_errand_note(ctx.sink, serial, note, "gemini errand put-right send").await;
+    }
+    // On a call that only asks it took or agreed to something, or it turned down what the
+    // owner has not: put right now.
+    let take_back = heard.filter(|_| read_back.is_none() && itself.is_none()).and_then(|e| e.to_take_back(question_out));
     if let Some(said) = &take_back {
         match send_text_before_deadline(
             ctx.sink,
-            crate::errands::unagreed::take_back_client_content(ctx.errand_as_owner, said),
+            said.client_content(ctx.errand_as_owner),
             tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
             "gemini errand take-back note send",
         )
@@ -15885,7 +15988,7 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
             Err(e) => warn!("Errand take-back note send failed serial={serial}: {e:#}"),
         }
     }
-    let mine = itself.is_some() || take_back.is_some();
+    let mine = itself.is_some() || take_back.is_some() || alone.is_some();
     if itself.is_some() {
         *ctx.own_ask = itself;
     }

@@ -26,7 +26,10 @@
 //!   same and the model is told at once to hand the offer over
 //!   ([`Late::Again`]; the server ends the reply within 20 ms and the next
 //!   begins 0.4 s later, measured). What it says to that is held
-//!   [`PRICE_WAIT`] once more for a call, and then goes out.
+//!   [`PRICE_WAIT`] once more for a call. With none again the program looks at
+//!   what they asked and at the first words of the reply ([`WORDS_WAIT`]): what
+//!   the owner has to answer it asks them itself, and the reply is not heard
+//!   ([`OfferHold::asked_instead`]); any other goes out.
 //!
 //! Every other reply goes out as it comes: nothing waits a second for a call
 //! that may not come (that wait let a "yes" with no call through all the same,
@@ -58,7 +61,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, numbers_in, says_all_included, MILLI};
+use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, names_term, numbers_in, says_all_included, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -67,6 +70,10 @@ pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
 /// the model is asked for it: a call that comes first is there before the
 /// audio; one that came after it took 0.48 s and more (15 real calls).
 pub const PRICE_WAIT: Duration = Duration::from_millis(120);
+
+/// How long the second reply waits at most for words enough to tell whether it answers
+/// from what the AI was given.
+pub const WORDS_WAIT: Duration = Duration::from_millis(1_200);
 
 /// How often on one call the model is asked again; after that a reply to a
 /// price goes out when its wait is over.
@@ -138,6 +145,9 @@ pub enum Rest {
 enum Dropping {
     /// All of it, however long, unless it calls a function.
     NoCall,
+    /// All of it, however long: the owner is asked instead, and the note about that
+    /// comes when the question has reached them.
+    Instead,
     Coming(Instant),
     Ending(Instant),
 }
@@ -206,13 +216,19 @@ pub struct OfferHold {
     /// A reply went out with no function call though the model had been told to make one:
     /// whether money of theirs is still handed to nobody.
     unheeded: Option<bool>,
+    /// The task itself is about calling off, money back or money ahead.
+    term_task: bool,
+    /// A condition of theirs without an amount ("half of it if you cancel"): looked at
+    /// once on a call; handed to nobody yet.
+    term_seen: bool,
+    open_term: bool,
 }
 
 impl OfferHold {
     /// `task`: what the call may say of the errand; None: nothing is held.
     pub fn new(task: Option<&str>) -> Self {
         let numbers = task.map(numbers_in).unwrap_or_default();
-        OfferHold { on: task.is_some(), known: numbers.clone(), task: numbers, ..Default::default() }
+        OfferHold { on: task.is_some(), known: numbers.clone(), task: numbers, term_task: task.is_some_and(names_term), ..Default::default() }
     }
 
     /// The times the task gives.
@@ -311,7 +327,11 @@ impl OfferHold {
                 self.kept_tail = true;
             }
         }
-        money || (number && !approved)
+        let term = self.stated && !self.term_task && !self.term_seen && names_term(&crate::errands::universal::without_no_charge(&words));
+        if term {
+            (self.term_seen, self.open_term) = (true, true);
+        }
+        money || term || (number && !approved)
     }
 
     /// The model was told to call a function before it says anything.
@@ -380,7 +400,7 @@ impl OfferHold {
         // asked for again rather than let go.
         if !(h.priced || h.unsure) || self.again >= AGAIN_MAX {
             if h.told {
-                self.unheeded = Some(!self.open_money.is_empty());
+                self.unheeded = Some(self.owes_price());
                 // Asked again and no offer handed over: these numbers were none.
                 // An amount of money stays theirs to hand over when it is said again.
                 self.open.clear();
@@ -396,6 +416,35 @@ impl OfferHold {
             Some(true) => None,
         };
         Late::Again
+    }
+
+    /// Money or a condition of theirs is still handed to nobody.
+    pub fn owes_price(&self) -> bool {
+        !self.open_money.is_empty() || self.open_term
+    }
+
+    /// The words of the held reply so far and whether it is over, when it is what the model
+    /// said to being asked again and no words of theirs wait behind it. With when it began.
+    pub fn second(&self) -> Option<(String, bool, Instant)> {
+        let h = self.held.as_ref().filter(|h| h.told && !h.priced && !h.unsure)?;
+        let words = h.messages.iter().filter_map(|m| serde_json::from_str::<serde_json::Value>(m).ok()).filter_map(|v| super::output_transcription_text(&v).map(|s| s.to_string())).collect();
+        Some((words, h.over.is_some(), h.since))
+    }
+
+    /// The owner is asked by the program instead of what the held reply says: none of it is
+    /// heard, to its end.
+    pub fn asked_instead(&mut self, at: Instant) {
+        let Some(h) = self.held.take() else { return };
+        self.open.clear();
+        self.open_money.clear();
+        self.open_term = false;
+        (self.unheeded, self.told) = (None, None);
+        (self.looked, self.passed, self.dropping_seen) = (false, false, false);
+        self.dropping = match h.over {
+            None => Some(Dropping::Instead),
+            Some(false) => Some(Dropping::Ending(at)),
+            Some(true) => None,
+        };
     }
 
     /// The turn just over went out though the model had been told to call a function first
@@ -426,7 +475,11 @@ impl OfferHold {
                 self.dropping = (!turn_complete).then_some(Dropping::Ending(at));
                 return if interrupted { Rest::CutOff } else { Rest::NoCall };
             }
-            Some(Dropping::NoCall) => return if speech { Rest::Dropped } else { Rest::No },
+            Some(Dropping::Instead) if interrupted || generation_complete || turn_complete => {
+                self.dropping = (!turn_complete).then_some(Dropping::Ending(at));
+                return if interrupted { Rest::CutOff } else { Rest::Dropped };
+            }
+            Some(Dropping::NoCall | Dropping::Instead) => return if speech { Rest::Dropped } else { Rest::No },
             Some(Dropping::Coming(since)) => (true, since),
             Some(Dropping::Ending(since)) => (false, since),
             None => return Rest::No,
@@ -480,6 +533,7 @@ impl OfferHold {
             self.other_time = true;
             self.open.clear();
             self.open_money.clear();
+            self.open_term = false;
         } else {
             self.open.retain(|n| !handed.contains(n));
             self.open_money.retain(|n| !handed.contains(n));
@@ -491,7 +545,7 @@ impl OfferHold {
         self.passed = false;
         self.told = None;
         self.wanted = None;
-        let unheard = matches!(self.dropping.take(), Some(Dropping::NoCall));
+        let unheard = matches!(self.dropping.take(), Some(Dropping::NoCall | Dropping::Instead));
         self.held.take().map_or(usize::from(unheard), |h| h.messages.len())
     }
 

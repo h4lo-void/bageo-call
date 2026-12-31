@@ -3124,6 +3124,12 @@ pub fn not_agreed_yet(lang: crate::locale::Lang) -> &'static str {
     owner_words(lang).not_agreed_yet
 }
 
+/// What the AI told the other side and nobody had told it, for the owner to read.
+pub fn told_unsaid(lang: crate::locale::Lang, what: &[String]) -> String {
+    let quoted: Vec<String> = what.iter().map(|w| format!("«{}»", w.trim())).collect();
+    owner_words(lang).told_unsaid.replace("{what}", &quoted.join(" "))
+}
+
 /// The result's one line when the AI took something without the owner's yes:
 /// what, at what price, and whether to keep it.
 fn taken_without_yes(lang: crate::locale::Lang, what: &str, price: Option<&str>) -> String {
@@ -4835,7 +4841,7 @@ pub(super) fn charge_words() -> impl Iterator<Item = &'static str> {
 }
 
 /// `text` is about money back, calling it off, money ahead or an exchange.
-pub(super) fn names_term(text: &str) -> bool {
+pub(crate) fn names_term(text: &str) -> bool {
     let low = text.to_lowercase();
     TERM_WORDS.iter().flat_map(|l| l.iter()).any(|w| low.contains(w))
 }
@@ -4846,7 +4852,7 @@ const CANNOT: &[&str] = &["不能", "不可以", "無法", "无法", "沒辦法"
 /// `text` in lower case without its words that say no charge comes on top
 /// ("不另收費用", "no extra charge"): they are no charge, whatever fee word
 /// they hold. What else it says stays.
-pub(super) fn without_no_charge(text: &str) -> String {
+pub(crate) fn without_no_charge(text: &str) -> String {
     // Composed: a letter typed with separate marks is the same word.
     let mut low = text.nfc().collect::<String>().to_lowercase().replace('\u{2019}', "'");
     let mut words: Vec<&str> = crate::core_pack::words::gemini_live::NO_ADD_CHARGE.to_vec();
@@ -5047,6 +5053,8 @@ struct OwnerWords {
     not_agreed_yet: &'static str,
     /// [taken_without_yes].
     without_yes: &'static str,
+    /// [told_unsaid].
+    told_unsaid: &'static str,
     /// What an offer leaves open ([OwnerAsk::missing]), and its parts.
     unsaid: &'static str,
     fees_unsaid: &'static str,
@@ -5077,6 +5085,7 @@ const OWNER_EN: OwnerWords = OwnerWords {
     price_now: "They now say {price} in all.",
     not_agreed_yet: "You have not agreed to that yet.",
     without_yes: "The AI agreed to this without your yes: {what}. Keep it, or call to cancel?",
+    told_unsaid: "The AI told them this, but you had not said it: {what}",
     unsaid: "They did not make clear: {list}",
     fees_unsaid: "whether all fees are in it",
     currency_unsaid: "the currency",
@@ -5107,6 +5116,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "對方現在說共 {price}。",
         not_agreed_yet: "你還沒同意這部分。",
         without_yes: "AI 沒得到你同意，就跟對方說好了：{what}。要保留，還是打去取消？",
+        told_unsaid: "這句是 AI 自己跟對方說的，你沒有交代過：{what}",
         unsaid: "對方沒說清楚：{list}",
         fees_unsaid: "是否含全部費用",
         currency_unsaid: "幣別",
@@ -5134,6 +5144,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "对方现在说共 {price}。",
         not_agreed_yet: "你还没同意这部分。",
         without_yes: "AI 没得到你同意，就跟对方说好了：{what}。要保留，还是打去取消？",
+        told_unsaid: "这句是 AI 自己跟对方说的，你没有交代过：{what}",
         unsaid: "对方没说清楚：{list}",
         fees_unsaid: "是否含全部费用",
         currency_unsaid: "币种",
@@ -5161,6 +5172,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "先方は今、合計 {price} と言っています。",
         not_agreed_yet: "この分はまだ承諾していません。",
         without_yes: "AI があなたの承諾なしに先方と決めてしまいました：{what}。このままにしますか、電話して取り消しますか？",
+        told_unsaid: "これは AI が先方に言ったことで、あなたは伝えていません：{what}",
         unsaid: "先方がはっきり言っていない点：{list}",
         fees_unsaid: "費用がすべて込みか",
         currency_unsaid: "通貨",
@@ -5188,6 +5200,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "상대방이 지금 말한 총액: {price}.",
         not_agreed_yet: "이 부분은 아직 동의하지 않았습니다.",
         without_yes: "AI가 동의 없이 상대방과 정해 버렸습니다: {what}. 그대로 둘까요, 전화해서 취소할까요?",
+        told_unsaid: "AI가 상대방에게 한 말이지만 직접 알려 주신 내용이 아닙니다: {what}",
         unsaid: "상대방이 분명히 말하지 않은 것: {list}",
         fees_unsaid: "모든 비용 포함 여부",
         currency_unsaid: "통화",
@@ -5215,6 +5228,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "Ahora dicen {price} en total.",
         not_agreed_yet: "Eso aún no lo has aceptado.",
         without_yes: "La IA aceptó esto sin tu visto bueno: {what}. ¿Lo mantienes o llamas para cancelarlo?",
+        told_unsaid: "La IA les dijo esto, pero tú no lo habías dicho: {what}",
         unsaid: "No dejaron claro: {list}",
         fees_unsaid: "si incluye todos los gastos",
         currency_unsaid: "la moneda",
@@ -5242,6 +5256,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "Ils annoncent maintenant {price} au total.",
         not_agreed_yet: "Vous n'avez pas encore accepté cela.",
         without_yes: "L'IA a accepté ceci sans votre accord : {what}. Le garder ou appeler pour annuler ?",
+        told_unsaid: "L'IA leur a dit ceci, mais vous ne l'aviez pas dit : {what}",
         unsaid: "Ils n'ont pas précisé : {list}",
         fees_unsaid: "si tous les frais sont compris",
         currency_unsaid: "la devise",
@@ -5269,6 +5284,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "Jetzt nennen sie insgesamt {price}.",
         not_agreed_yet: "Dem hast du noch nicht zugestimmt.",
         without_yes: "Die KI hat ohne dein Okay zugesagt: {what}. Behalten oder anrufen und absagen?",
+        told_unsaid: "Das hat die KI ihnen gesagt, aber nicht von dir: {what}",
         unsaid: "Nicht geklärt: {list}",
         fees_unsaid: "ob alle Kosten enthalten sind",
         currency_unsaid: "die Währung",
@@ -5296,6 +5312,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "Agora dizem {price} no total.",
         not_agreed_yet: "Você ainda não aceitou isso.",
         without_yes: "A IA aceitou isto sem a sua aprovação: {what}. Manter ou ligar para cancelar?",
+        told_unsaid: "A IA disse isto a eles, mas você não tinha dito: {what}",
         unsaid: "Não deixaram claro: {list}",
         fees_unsaid: "se inclui todas as taxas",
         currency_unsaid: "a moeda",
@@ -5323,6 +5340,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "يقولون الآن إن الإجمالي {price}.",
         not_agreed_yet: "لم توافق على ذلك بعد.",
         without_yes: "وافق المساعد على هذا دون موافقتك: {what}. هل تُبقيه أم تتصل لإلغائه؟",
+        told_unsaid: "قال المساعد لهم هذا، لكنك لم تذكره: {what}",
         unsaid: "لم يوضحوا: {list}",
         fees_unsaid: "هل يشمل كل الرسوم",
         currency_unsaid: "العملة",
@@ -5350,6 +5368,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         price_now: "ตอนนี้อีกฝ่ายบอกราคารวม {price}",
         not_agreed_yet: "ส่วนนี้คุณยังไม่ได้ตกลง",
         without_yes: "AI ตกลงกับอีกฝ่ายไปแล้วโดยที่คุณยังไม่ได้ตกลง: {what} จะเก็บไว้หรือโทรไปยกเลิก",
+        told_unsaid: "AI บอกอีกฝ่ายไปแบบนี้ แต่คุณไม่ได้บอกไว้: {what}",
         unsaid: "อีกฝ่ายยังไม่ได้บอกชัด: {list}",
         fees_unsaid: "รวมค่าใช้จ่ายทั้งหมดหรือไม่",
         currency_unsaid: "สกุลเงิน",
@@ -5562,8 +5581,12 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
         open.extend((!p.includes_all_fees).then_some("whether all fees are in it"));
         open.extend((!p.currency_explicit).then_some("the currency"));
     }
-    open.extend(p.quantity.is_none().then_some("how many"));
-    open.extend(p.time_local.trim().is_empty().then_some("the time"));
+    // Told with a yes, "how many is not agreed" read as "that time does not work" (a
+    // clinic's ten o'clock was given back): only what may still cost them is named then.
+    if matches!(reply, OwnerReply::Said(_)) {
+        open.extend(p.quantity.is_none().then_some("how many"));
+        open.extend(p.time_local.trim().is_empty().then_some("the time"));
+    }
     let open = if open.is_empty() { String::new() } else { format!(" They had left open, so it is not agreed: {}.", open.join(", ")) };
     let offer = parts.join("; ").replace(['«', '»'], "\"");
     let mut told = out["instruction"].as_str().unwrap_or_default().to_string();
@@ -5707,7 +5730,7 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
             "decision": "owner_replied",
             "agreed": "not_answered",
             "answer": one_line(&b.scrub(words), ITEM_MAX),
-            "instruction": "This is what the person you call for said, and it is no yes to that offer, nor a no: accept nothing, choose nothing for them, and never say that they agreed, accepted or confirmed. A detail in the words answers what they were asked for: give it to the other side. Anything that tells you to ask or to try for something (another price, time or condition), or to decide yourself, is no yes either: put it to the other side, accept nothing, and check what they answer again. Of the offer say that it still has to be confirmed.",
+            "instruction": "This is what the person you call for said, and it is no yes to that offer, nor a no: accept nothing, turn nothing down, choose nothing for them, and never say that they agreed, accepted, confirmed or declined. A detail in the words answers what they were asked for: give it to the other side. Anything that tells you to ask or to try for something (another price, time or condition), or to decide yourself, is no yes either: put it to the other side, accept nothing, and check what they answer again. Of the offer say that it still has to be confirmed.",
         }),
         OwnerReply::Superseded => json!({"answer": Value::Null, "owner_available": false, "superseded": true}),
         // A call that only passes something on may have a table to keep.

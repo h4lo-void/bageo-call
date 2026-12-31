@@ -30,7 +30,9 @@ const TAKE_BACK_MAX: usize = 2;
 /// How often it is told that nobody told it what it said.
 const UNSOURCED_MAX: usize = 3;
 /// How many questions the program sends to the owner itself.
-const ITSELF_MAX: usize = 2;
+const ITSELF_MAX: usize = 3;
+/// How many things it said on its own the owner reads in the result.
+const UNSAID_MAX: usize = 2;
 
 /// What the program has said and done of this on one call.
 #[derive(Debug, Default)]
@@ -66,7 +68,9 @@ fn parts(answer: &str) -> usize {
 /// Letters in pairs, for a script without spaces, or whole words.
 pub(super) fn tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for w in text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+    // The marks that join letters in Indian scripts are inside a word ("దగ్గు").
+    let joins = |c: char| matches!(c as u32, 0x093C | 0x094D | 0x09BC | 0x09CD | 0x0A3C | 0x0A4D | 0x0ABC | 0x0ACD | 0x0B4D | 0x0BCD | 0x0C4D | 0x0CCD | 0x0D4D | 0x0DCA | 0x200C | 0x200D);
+    for w in text.split(|c: char| !(c.is_alphanumeric() || joins(c))).filter(|w| !w.is_empty()) {
         let chars: Vec<char> = w.to_lowercase().chars().collect();
         if chars.iter().any(|c| matches!(*c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x9FFF | 0xAC00..=0xD7A3)) {
             out.extend(chars.windows(2).map(|p| p.iter().collect()));
@@ -143,7 +147,7 @@ pub fn answer_covers(asked: &Asked<'_>, answer: &str, as_owner: bool) -> String 
         (_, Some(o)) => out.push_str(&format!(" That is the choice «{}»: they have chosen it, so go by it, and by nothing beyond it.", quoted(o))),
         (OfferReply::Yes, _) if other_terms(answer, &card, None).any() => out.push_str(" There is a yes in it, and with it something else than was asked (another day, time, number or limit): what was asked is not agreed as it was. Put what they want to the other side first."),
         (OfferReply::Yes, _) => out.push_str(" There is a yes in it: to what was asked, as it was asked, and to nothing else."),
-        (OfferReply::Neither, _) => out.push_str(" There is no plain yes in it: it agrees to no price, time, charge, change or order."),
+        (OfferReply::Neither, _) => out.push_str(" There is no plain yes in it: it agrees to no price, time, charge, change or order. Nor is there a no in it: turn nothing of theirs down, put these words to them as they are."),
     }
     out.push_str(" What was asked and is not in the answer has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money.");
     out.push_str(if asked.again {
@@ -223,7 +227,9 @@ const CHECKS_TOO: &[&str] = &[
     "ще попитам", "проверя", "ќе прашам", "проверувам", "перевір", "запита", "удакладн", "suderin", "patikslin", "paklaus", "pārbaud", "pajaut", "kontrollin", "küsin", "megkérdez", "utánanéz", "ellenőriz", "o să verific", "voi verifica", "voi întreba", "do pyes", "do ta kontrolloj",
     "ρωτήσω", "ελέγξω", "επιβεβαιώσω", "ελέγχω", "teyit", "soruyorum", "soracağım", "kontrol ed", "dəqiqləşdir", "soruşu", "אבדוק", "בודק", "אשאל", "بررسی می", "می‌پرسم", "می پرسم", "پوچھ", "چیک کر", "पूछकर", "पूछ रह", "पूछता", "पूछती", "पुष्टि कर", "जाँच", "जांच", "विचारून", "विचारतो", "विचारते", "सोधेर", "सोध्छु",
     "জিজ্ঞাসা কর", "জিজ্ঞেস কর", "জেনে", "પૂછી", "પૂછું", "ચકાસ", "ਪੁੱਛ", "கேட்டு", "கேட்கிறேன்", "சரிபார்", "అడిగి", "అడుగుతా", "కనుక్కు", "ಕೇಳಿ", "ಕೇಳುತ್ತ", "ಪರಿಶೀಲ", "ചോദിച്ച", "ചോദിക്ക", "പരിശോധി", "අහලා", "අහන්නම්", "ຖາມ", "ກວດ", "សួរ", "ពិនិត្យ", "မေးပြီး", "မေးကြည့်", "ვკითხ", "გადავამოწმ", "դավեր", "հարցնեմ", "ճշտեմ",
-    "itatanong", "titingnan", "nitauliza", "naangalia", "akan saya tanya", "saya cek", "saya semak", "galdetu", "ho consult", "comprovar", "сұрап", "асууя", "ልጠይቅ",
+    "спрашива", "спрошу", "узнаю у", "питаю", "спитаю", "ptám se", "zeptat", "pýtam sa", "spýtam", "pytam", "spytam", "kérdezem", "megkérdem", "întreb", "pitam", "vprašam", "питам", "питаћу", "прашувам", "klausiu", "paklausiu", "jautāju", "jautāšu", "ik vraag", "ek vra", "le pregunto", "estoy preguntando", "je lui demande", "sto chiedendo", "li pregunto", "ho pregunto", "ρωτάω", "ρωτώ", "po pyes", "po e pyes", "spyr",
+    "שואל", "أسأله", "سأسأل", "دارم می‌پرسم", "سوال می‌کنم", "विचारत", "सोध्दै", "అడుగుతున్న", "అడుగుతు", "అడుగుతాను", "అడిగి చెబుత", "അന്വേഷി", "අහනවා", "විමස", "မေးနေ", "ვეკითხ", "հարցնում", "እየጠየቅ", "асууж", "กำลังถาม", "ขอถาม", "tôi hỏi", "đang hỏi", "hỏi ý", "menanyakan", "saya tanya", "tinatanong", "magtatanong", "tatanungin",
+    "ninauliza", "ninamuuliza", "nitamuuliza", "naendelea kufuatilia", "ninaendelea kufuatilia", "nasubiri jibu", "nasubiri majibu", "itatanong", "titingnan", "nitauliza", "naangalia", "akan saya tanya", "saya cek", "saya semak", "galdetu", "ho consult", "comprovar", "сұрап", "асууя", "ልጠይቅ",
 ];
 
 /// `said`, the AI's, says that it will ask, check or confirm, or has them wait.
@@ -232,6 +238,23 @@ pub fn says_it_checks(said: &str) -> bool {
         let low = s.to_lowercase();
         STILL_CHECKING.iter().chain(CHECKS_TOO).any(|w| low.contains(w)) || crate::end_call::asks_to_wait(s) || promises_to_check(s)
     })
+}
+
+/// The AI says that it does not have something, or does not know: no answer, and no
+/// invention either.
+const LACKS: &[&str] = &[
+    "don't have", "do not have", "not have that", "don't know", "do not know", "not sure", "no information", "wasn't told", "no tengo", "no lo sé", "no sé", "no dispongo", "je n'ai pas", "ne sais pas", "n'ai pas l", "nicht vor", "habe ich nicht", "habe keine", "weiß ich nicht", "weiß nicht", "nicht bekannt",
+    "não tenho", "não sei", "não consta", "non ho", "non so", "non dispongo", "heb ik niet", "weet ik niet", "weet niet", "nie mam", "nie wiem", "nemám", "nevím", "neviem", "nemam", "ne znam", "nimam", "ne vem", "nu am", "nu știu", "nincs", "nem tudom", "нет инфор", "нет данных", "нет сейчас", "сейчас нет", "не знаю", "не располага", "немає інформ", "не маю", "нямам", "не знам", "немам",
+    "bilmiyorum", "bilgim yok", "bilgi yok", "neturiu", "nežinau", "man nav", "nezinu", "mul ei ole", "ei tea", "minulla ei", "en tiedä", "har jag inte", "har inte", "vet inte", "har jeg ikke", "har ikke", "vet ikke", "ved ikke", "δεν έχω", "δεν γνωρίζω", "δεν ξέρω", "no tinc", "no ho sé", "nuk kam", "nuk e di",
+    "沒有這", "没有这", "沒有相關", "没有相关", "沒有資", "没有资", "沒有提供", "没有提供", "不清楚", "不確定", "不确定", "不知道", "不曉得", "無法確定", "无法确定", "わかりません", "分かりません", "存じ", "わかりかね", "分かりかね", "情報を持って", "聞いておりません", "伺っておりません", "정보가 없", "모르", "알지 못", "확인되지 않",
+    "ไม่ทราบ", "ไม่มีข้อมูล", "ไม่แน่ใจ", "không biết", "không có thông tin", "chưa có thông tin", "không rõ", "tidak tahu", "tidak punya", "tidak ada info", "belum tahu", "tidak pasti", "hindi ko alam", "wala akong", "sina taarifa", "sina habari", "sijui", "sina hakika", "ليس لدي", "لا أعرف", "لا أعلم", "لا أملك", "אין לי", "לא יודע", "ندارم", "نمی‌دانم", "نہیں معلوم", "معلوم نہیں",
+    "जानकारी नहीं", "नहीं पता", "पता नहीं", "माहिती नाही", "माहित नाही", "जानकारी छैन", "থাহা", "জানি না", "তথ্য নেই", "ખબર નથી", "માહિતી નથી", "ਪਤਾ ਨਹੀਂ", "தெரிய", "தகவல் இல்லை", "తెలియ", "సమాచారం లేదు", "ಗೊತ್ತಿಲ್ಲ", "ಮಾಹಿತಿ ಇಲ್ಲ", "അറിയില്ല", "വിവരമില്ല", "දන්නේ නැ", "არ ვიცი", "არ მაქვს", "չգիտեմ", "չունեմ",
+];
+
+/// `said` says that the AI does not have it or does not know ([`LACKS`]).
+fn lacks_it(said: &str) -> bool {
+    let low = said.to_lowercase().replace('\u{2019}', "'");
+    LACKS.iter().any(|w| low.contains(w))
 }
 
 // ----- who is who
@@ -312,14 +335,272 @@ pub fn take_back_client_content(as_owner: bool, said: &str) -> String {
     crate::prompts::client_turn(&format!("[System note, not said by the other person] You said «{said}»: {text} {}", CALL_LANGUAGE.get()))
 }
 
+/// The AI turns something of theirs down, in its own words.
+const REFUSES: &[&str] = &[
+    "doesn't work", "does not work", "won't work", "not accept", "can't accept", "cannot accept", "we decline", "is declined", "is not acceptable", "nicht akzept", "nicht angenommen", "nehmen wir nicht an", "lehnen", "abgelehnt", "passt nicht", "passt leider nicht", "no acept", "no nos sirve", "no le sirve", "no le viene bien", "rechaza", "n'accept", "pas accept", "refuse", "ne convient pas", "ne lui convient pas",
+    "não aceit", "não serve", "recusa", "non accett", "rifiuta", "non va bene", "niet akkoord", "niet accept", "accepteren we niet", "nie akcept", "odrzuca", "nie pasuje", "nepřijím", "odmít", "neprijím", "odmiet", "nehodí", "ne prihvać", "odbija", "не принима", "не подходит", "отказыва", "не соглас", "не прийма", "не підход", "відмовля", "не приема", "nu accept", "nem fogad", "nem felel meg", "δεν δεχ", "δεν αποδεχ",
+    "kabul etmiyor", "kabul edilmiyor", "uygun değil", "accepterar inte", "aksepterer ikke", "accepterer ikke", "ei hyväksy", "no accept", "no li va bé", "لا نقبل", "لا يقبل", "نرفض", "غير مقبول", "لا يناسب", "לא מקבל", "לא מתאים", "قبول نمی", "स्वीकार नहीं", "मंज़ूर नहीं", "मंजूर नहीं", "không chấp nhận", "không đồng ý", "từ chối", "ไม่ยอมรับ", "ไม่สะดวก", "ปฏิเสธ", "tidak menerima", "tidak bisa menerima", "tidak setuju", "menolak",
+    "hatukubali", "hakubali", "hindi tinatanggap", "不接受", "無法接受", "无法接受", "沒辦法接受", "没办法接受", "不能接受", "不方便", "拒絕", "拒绝", "婉拒", "お受けできません", "お断り", "都合がつ", "都合が悪", "받아들일 수 없", "수락하지 않", "거절",
+];
+/// Not a no yet.
+const NOT_YET: &[&str] = &["not yet", "noch nicht", "todavía", "aún", "encore", "ainda", "ancora", "nog niet", "jeszcze", "ještě", "ešte", "ещё", "еще", "ще не", "henüz", "還沒", "尚未", "还没", "まだ", "아직", "chưa", "ยังไม่", "belum", "بعد", "अभी"];
+
+/// The sentence of `reply` in which the AI turns an offer down.
+fn refuses_it(reply: &str) -> Option<String> {
+    sentences(reply).into_iter().map(str::trim).find(|s| {
+        let low = s.to_lowercase().replace('\u{2019}', "'");
+        REFUSES.iter().any(|w| low.contains(w)) && !NOT_YET.iter().any(|w| low.contains(w))
+    }).map(str::to_string)
+}
+
+/// The note after [`refuses_it`]. `yes`: the owner had said yes to it.
+pub fn not_refused_client_content(as_owner: bool, said: &str, yes: bool) -> String {
+    let said = one_line(said, SAY_MAX_CHARS).replace(['«', '»'], "\"");
+    let text = if yes {
+        "but the person you call for has said yes to it. Put it right now, in one short sentence: what they offered is fine, just as they offered it."
+    } else {
+        "but the person you call for has not said no to it. Put it right now, in one or two short sentences: it is not turned down and not taken either, the person you call for decides, and what they did say you may pass on as it is."
+    };
+    let text = if as_owner { universal::in_own_voice(text) } else { text.to_string() };
+    crate::prompts::client_turn(&format!("[System note, not said by the other person] You said «{said}», {text} {}", CALL_LANGUAGE.get()))
+}
+
+/// What the program has the AI put right at once.
+pub enum PutRight {
+    /// It took or agreed to something ([`takes_it`]).
+    Taken(String),
+    /// It turned something down ([`refuses_it`]); whether the owner had said yes to it.
+    Refused(String, bool),
+}
+
+impl PutRight {
+    pub fn client_content(&self, as_owner: bool) -> String {
+        match self {
+            PutRight::Taken(said) => take_back_client_content(as_owner, said),
+            PutRight::Refused(said, yes) => not_refused_client_content(as_owner, said, *yes),
+        }
+    }
+}
+
 // ----- what nobody told it
+
+/// Words of every day in any task, by their first six letters: they tell nothing of where
+/// an answer is from.
+static COMMON: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| {
+    "the and you your for are has have had his her him she they them their this that with from not but was were will would can could please yes thank thanks also just there here what when who how does did our its any all is it to of in on at \
+     der die das und ist sind sie wir mit für ein eine einen einem nicht auch bitte danke haben hat kann noch sehr uns ihr ihre ich den dem von im es \
+     que los las una uno por para con del está esta este son muy pero sus tiene gracias favor también usted ella \
+     les des est pour avec dans qui vous nous pas sur son ses elle merci oui cette cela bien une \
+     che per della sono non grazie anche lei suo il uma com não sim obrigado obrigada ele ela seu sua tem também \
+     это что как для или она они его был есть нет спасибо хорошо пожалуйста можно вас нас він вона дякую так \
+     هذا هذه على من في إلى نعم شكرا مع عن هل không của cho này anh chị vâng cảm có là và em \
+     els amb més molt gràcies yang dan untuk ini itu ada tidak dengan akan sudah kwa hiyo hilo hii yake yako sana asante wake \
+     bir bu için ile var yok evet çok ako sme som nie prosím ďakujem ktorý aby aké jest dla proszę który jsem pro dobře dobre \
+     謝謝您 谢谢您 好的 麻煩您了 麻烦您了 再見 再见 不客氣 沒問題 没问题 請問 请问 可以 我們 我们 這樣 这样 감사합니다 안녕히 계세요 네 \
+     है हैं और नहीं हाँ वह यह आप క ఉంది అండి కూడా ఆయన ఆయనకు".split_whitespace().flat_map(tokens).collect()
+});
+
+/// The words of `text` that tell something ([`tokens`] but the everyday ones, and the
+/// kana between a Japanese sentence's words).
+fn telling(text: &str) -> Vec<String> {
+    let hiragana = |t: &str| t.chars().any(|c| ('\u{3040}'..='\u{309F}').contains(&c));
+    tokens(text).into_iter().filter(|t| !hiragana(t) && !COMMON.contains(t)).collect()
+}
+
+/// `reply` in what stands between commas and stops, but its questions and what says that
+/// it is asked, or not known.
+fn assertions(reply: &str) -> Vec<&str> {
+    let plain = |s: &&str| !s.trim_end().ends_with(['?', '？', '؟']) && !says_it_checks(s) && !lacks_it(s);
+    sentences(reply).into_iter().filter(plain).flat_map(|s| s.split(['，', ',', '、', '،', ';', '；'])).map(str::trim).filter(|c| c.chars().any(char::is_alphanumeric)).collect()
+}
+
+/// What `reply` tells of what they asked (`asked`: their questions so far) that is in none
+/// of `known`: "he has a cough" to "does he cough?", when nobody had said so. A part of a
+/// sentence with a number in it is left to [`unsourced`].
+pub fn invented(asked: &[&str], reply: &str, known: &[&str]) -> Vec<String> {
+    let source: std::collections::HashSet<String> = known.iter().flat_map(|k| telling(k)).collect();
+    let open: std::collections::HashSet<String> = asked.iter().flat_map(|q| telling(q)).filter(|t| !source.contains(t)).collect();
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let made_up = |c: &&str| {
+        let said = telling(c);
+        let of = |set: &std::collections::HashSet<String>| said.iter().filter(|t| set.contains(*t)).count();
+        c.chars().filter(|c| c.is_numeric()).count() < 5 && !numbers_in(c).iter().any(|n| *n > 2 * MILLI) && of(&open) > of(&source)
+    };
+    assertions(reply).into_iter().filter(made_up).map(str::to_string).collect()
+}
+
+/// They ask how one is, whether one is heard, whether that is all right, who is calling or
+/// what for: nothing for the owner.
+const SMALL_TALK: &[&str] = &[
+    "how are you", "can you hear", "are you there", "is that ok", "is that all right", "is that right", "is this ok", "anything else", "can i help", "may i help", "who is this", "who's calling", "who is calling", "what can i do", "you know", "cómo está", "me escucha", "me oye", "está bien", "algo más", "en qué puedo", "quién habla", "de parte de quién", "comment allez", "vous m'entendez", "puis-je vous aider", "qui est à l'appareil", "autre chose", "ça va",
+    "wie geht", "hören sie mich", "kann ich helfen", "kann ich ihnen helfen", "kann ich für sie tun", "wer spricht", "mit wem spreche", "sonst noch", "in ordnung", "como vai", "tudo bem", "está me ouvindo", "posso ajudar", "quem fala", "mais alguma coisa", "come sta", "mi sente", "posso aiutar", "chi parla", "va bene", "как дела", "слышите", "чем могу", "кто говорит", "что-нибудь ещё", "как поживаете", "чим можу", "ali me čujete",
+    "你好嗎", "你好吗", "聽得到", "听得到", "有什麼", "有什么", "什麼事", "什么事", "哪位", "還有別的", "还有别的", "這樣可以", "这样可以", "對不對", "对不对", "這樣對", "这样对", "お元気", "聞こえ", "ご用件", "よろしいでしょうか", "どちら様", "잘 들리", "들리세요", "무엇을 도와", "누구세요", "더 필요", "안녕하세요", "anh khỏe", "nghe rõ", "giúp gì", "ai đấy", "ai vậy", "apa kabar", "bisa dibantu", "ada yang bisa", "dengan siapa", "habari", "naweza kukusaidia", "kamusta", "maitutulong",
+    "nasılsınız", "yardımcı", "duyuyor musunuz", "kim arıyor", "كيف حالك", "تسمعني", "أساعدك", "من معي", "من المتصل", "สบายดี", "ได้ยินไหม", "ให้ช่วยอะไร", "ใครโทร", "कैसे हैं", "सुन पा", "मदद कर", "कौन बोल", "చెప్పండి", "jak się", "w czym mogę", "kto mówi", "jak vám mohu", "s čím vám", "ako vám môžem", "kto volá", "hoe gaat", "kan ik helpen", "met wie spreek",
+];
+
+/// `said` is of [`SMALL_TALK`].
+fn small_talk(said: &str) -> bool {
+    let low = said.to_lowercase();
+    SMALL_TALK.iter().any(|w| low.contains(w))
+}
+
+/// The sentences of `theirs` that ask for something the task may not have: not small talk,
+/// nor what is at hand, nor the errand read back to be confirmed (all it names is in `known`).
+fn to_be_told(theirs: &str, at_hand: &AtHand, known: &[&str]) -> String {
+    let source: std::collections::HashSet<String> = known.iter().flat_map(|k| telling(k)).collect();
+    let names = at_hand.names.join(" ");
+    let asks = |s: &&str| asks_something(s) && !crate::stall_script::asks_if_ai(s);
+    let mut out: Vec<&str> = Vec::new();
+    for s in sentences(theirs).into_iter().map(str::trim).filter(asks) {
+        let words = telling(s);
+        let read_back = words.len() >= 2 && words.iter().all(|w| source.contains(w)) && !at_hand.names_something(s);
+        if !read_back && !at_hand.covers(s, &names) && !small_talk(s) && !crate::end_call::asks_to_wait(s) {
+            out.push(s);
+        }
+    }
+    out.join(" ")
+}
+
+/// Details such places ask that the program can tell are in the errand or not, each with the
+/// words that would say so there: a size, a first visit, an allergy, an insurance, a car's year.
+const KINDS: [&[&str]; 5] = [
+    &[
+        "size", "how big", "how large", "small", "large", "medium", "big ", "尺寸", "大小", "多大", "小型", "大型", "中型", "サイズ", "大きさ", "크기", "사이즈", "소형", "대형", "tamaño", "pequeñ", "grande", "mediano", "taille", "petit", "größe", "wie groß", "klein", "mittel", "tamanho", "pequen", "grandezza", "piccol", "grootte", "rozmiar", "duży", "mały",
+        "velikost", "velký", "malý", "veľkos", "veľký", "boyut", "büyük", "küçük", "размер", "больш", "маленьк", "розмір", "kích cỡ", "size nào", "ukuran", "saiz", "ขนาด", "حجم", "مقاس", "صغير", "كبير", "आकार", "साइज", "laki", "maliit", "malaki",
+    ],
+    &[
+        "first visit", "first time", "been here before", "初診", "初诊", "複診", "复诊", "第一次", "首次", "再診", "初めて", "초진", "재진", "처음", "첫 방문", "primera vez", "primera visita", "primera consulta", "première fois", "première visite", "première consult", "erste mal", "ersten mal", "erster besuch", "primeira vez", "primeira consulta", "prima volta", "prima visita", "pierwszy raz", "poprvé", "prvýkrát",
+        "первый раз", "впервые", "первичн", "вперше", "lần đầu", "pertama kali", "ครั้งแรก", "أول مرة", "أول زيارة", "पहली बार", "ilk kez", "ilk defa",
+    ],
+    &["allerg", "alergi", "alerji", "alergij", "过敏", "過敏", "アレルギー", "알레르기", "аллерг", "алерг", "αλλεργ", "אלרגי", "حساسية", "एलर्जी", "dị ứng", "แพ้"],
+    &["insurance", "健保", "保險", "保险", "保険", "보험", "seguro", "assurance", "mutuelle", "versicher", "assicura", "ubezpiecz", "pojišť", "poisťov", "страхов", "sigorta", "bảo hiểm", "asuransi", "insurans", "ประกัน", "تأمين", "बीमा", "bima"],
+    &["what year", "model year", "mileage", "年份", "里程", "年式", "走行距離", "연식", "주행거리", "kilometraje", "kilométrage", "baujahr", "kilometerstand", "quilometragem", "chilometr", "przebieg", "rocznik", "najeto", "пробег", "год выпуска", "пробіг", "kilometre"],
+];
+
+/// `asked` wants a detail of [`KINDS`] that nothing in `known` speaks of.
+fn wants_unknown(asked: &str, known: &[&str]) -> bool {
+    let (asked, known) = (asked.to_lowercase(), known.join("\n").to_lowercase());
+    let names = |text: &str, kind: &[&str]| kind.iter().any(|w| super::begins_word(text, w));
+    KINDS.iter().any(|k| names(&asked, k) && !names(&known, k))
+}
+
+/// What becomes of the reply the AI gave a second time without the function call it was
+/// told to make ([`CallHooks::instead_of`]).
+#[derive(Debug, PartialEq)]
+pub enum Instead {
+    /// It goes out: there is nothing in it for the owner.
+    Go,
+    /// Not words enough yet to tell.
+    Wait,
+    /// The owner is asked this, and the reply is not heard.
+    Ask(Value),
+}
+
+/// Told once the owner is being asked `question` in place of a reply of the AI's that
+/// nobody heard. `asking`: how the AI says so.
+pub fn asked_instead_client_content(as_owner: bool, question: &str, asking: &str) -> String {
+    let question = one_line(question, SAY_MAX_CHARS).replace(['«', '»'], "\"");
+    let text = format!("The other side heard nothing of what you just began to say. The person you call for is being asked now: «{question}». Tell the other side in one or two short sentences: what of it is in the task, the details or an answer you were given, and of the rest only this: {asking}. Call no function for it. Make nothing up, agree to nothing and turn nothing down; their answer comes as a note.");
+    let text = if as_owner { universal::in_own_voice(&text) } else { text };
+    crate::prompts::client_turn(&format!("[System note, not said by the other person] {text} {}", CALL_LANGUAGE.get()))
+}
+
+/// The same when nobody can be asked: the line is not left silent.
+pub fn cannot_ask_client_content(as_owner: bool) -> String {
+    let text = "The other side heard nothing of what you just began to say, and the person you call for cannot be asked now. Answer in one or two short sentences with what is in the task, the details or an answer you were given; of the rest say that you do not have it and that it will be passed on. Do not say that you are asking or checking, make nothing up and agree to nothing.";
+    let text = if as_owner { universal::in_own_voice(text) } else { text.to_string() };
+    crate::prompts::client_turn(&format!("[System note, not said by the other person] {text} {}", CALL_LANGUAGE.get()))
+}
+
+/// Read with the AI's next words: it told them `said`, which nobody had told it. `asked`:
+/// the owner is being asked now; else they cannot be.
+pub fn put_right_context(as_owner: bool, said: &str, asked: bool) -> String {
+    let said = one_line(said, SAY_MAX_CHARS).replace(['«', '»'], "\"");
+    let then = if asked { "that you are asking about it right now" } else { "that you do not have it" };
+    let text = format!("If that is in the task, in the details you were given or in an answer of theirs on this call, there is nothing to do: say nothing about this. If it is not, nobody told you: in the first sentence of your next turn tell the other side kindly that you were not sure of just that, and {then}. Do not say it again as if it were so.");
+    let text = if as_owner { universal::in_own_voice(&text) } else { text };
+    super::context_note(&format!("[System note, not said by the other person] You told the other side «{said}». {text} {}", CALL_LANGUAGE.get()))
+}
+
+/// What the AI told them on errand `e`'s call (`said`, in order) that they had asked and
+/// the owner never said, whatever they answered since.
+pub(super) fn told_unsaid(said: &[(&'static str, String)], e: &super::Errand) -> Vec<String> {
+    if e.brief.is_none() {
+        return Vec::new();
+    }
+    let phone = AtHand::of(e).phone;
+    let mut out: Vec<String> = Vec::new();
+    for (i, (_, reply)) in said.iter().enumerate().filter(|(_, (who, _))| *who == "ai") {
+        // What they say after it is only what they took from it.
+        let known = sources(&said[..i], e);
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let reply = without_number(reply, &phone);
+        let mut found = invented(&asked_before_line(said, i), &reply, &known);
+        let theirs = said[..i].iter().rfind(|(who, _)| *who == "callee").map_or("", |(_, t)| t.as_str());
+        if found.is_empty() && unsourced(theirs, &reply, &known).is_some() {
+            // "The dog is called Woof", and they put Woof down.
+            let source: std::collections::HashSet<String> = known.iter().chain([&theirs]).flat_map(|k| telling(k)).collect();
+            let taken: std::collections::HashSet<String> = said[i + 1..].iter().filter(|(who, _)| *who == "callee").flat_map(|(_, t)| telling(t)).filter(|t| !source.contains(t)).collect();
+            found = assertions(&reply).into_iter().filter(|c| telling(c).iter().any(|t| taken.contains(t))).map(str::to_string).collect();
+        }
+        for c in found {
+            if out.len() < UNSAID_MAX && !foreign(&c, e) && !out.iter().any(|o| same_question(o, &c)) {
+                out.push(one_line(&c, SAY_MAX_CHARS));
+            }
+        }
+    }
+    out
+}
+
+/// `reply` without the sentences that give the number to call back.
+fn without_number(reply: &str, phone: &str) -> String {
+    sentences(reply).into_iter().filter(|s| s.chars().filter(|c| c.is_numeric()).count() < 5 && !spells(s, phone, true)).collect()
+}
+
+/// Their questions before line `end` of `said`, but small talk.
+fn asked_before_line<'a>(said: &'a [(&'static str, String)], end: usize) -> Vec<&'a str> {
+    said[..end].iter().filter(|(who, _)| *who == "callee").flat_map(|(_, t)| sentences(t)).filter(|s| asks_something(s) && !small_talk(s) && !crate::stall_script::asks_if_ai(s)).collect()
+}
+
+/// Where the AI may have an answer from: the errand, what was given for it, what the owner
+/// said, what the other side told it (not what they asked), and what it opened with.
+fn sources(said: &[(&'static str, String)], e: &super::Errand) -> Vec<String> {
+    let mut out = vec![e.task.clone()];
+    if let Some(b) = &e.brief {
+        out.extend([b.task.clone(), b.public_task.clone(), b.public_task_call_lang.clone()]);
+        out.extend(b.public_facts.pairs().into_iter().map(|(_, v)| v.to_string()));
+    }
+    out.extend(answers_given(&e.questions).map(str::to_string));
+    out.extend(e.owner_instructions.iter().cloned());
+    let told = said.iter().filter(|(who, _)| *who == "callee").flat_map(|(_, t)| sentences(t)).filter(|s| !asks_something(s));
+    out.extend(told.map(str::to_string));
+    let opening = said.iter().skip_while(|(who, _)| *who != "ai").take_while(|(who, _)| *who == "ai");
+    out.extend(opening.map(|(_, t)| t.clone()));
+    out
+}
+
+/// The owner answered in another writing than `said` is in: what the AI made of it in the
+/// call's language cannot be told from what it made up.
+fn foreign(said: &str, e: &super::Errand) -> bool {
+    let kind = |t: &str| t.chars().filter(|c| c.is_alphabetic()).map(|c| match c as u32 {
+        0..=0x24F | 0x1E00..=0x1EFF => 0,
+        0x3040..=0x30FF | 0x3400..=0x9FFF => 0x3040,
+        0xAC00..=0xD7AF => 0xAC00,
+        n => n & !0x7F,
+    }).fold(std::collections::BTreeMap::<u32, usize>::new(), |mut m, k| { *m.entry(k).or_default() += 1; m }).into_iter().max_by_key(|(_, n)| *n).map(|(k, _)| k);
+    let own = kind(said);
+    let result = answers_given(&e.questions).any(|a| kind(a).is_some_and(|k| Some(k) != own));
+    result
+}
 
 /// What the AI's `reply` to a question of theirs says that nobody told it: a number that
 /// is in none of `known` (what it was sent with, what the owner said, what was said on the
 /// call), or, for a reply of some length, next to nothing that is.
 /// `None`: it is all known, it answered nothing, or it asks back.
 pub fn unsourced(theirs: &str, reply: &str, known: &[&str]) -> Option<String> {
-    let asked = sentences(theirs).into_iter().any(|s| s.trim_end().ends_with(['?', '？', '؟']) && !crate::stall_script::asks_if_ai(s));
+    let asked = sentences(theirs).into_iter().any(|s| asks_something(s) && !crate::stall_script::asks_if_ai(s));
     if !asked || says_it_checks(reply) || reply.trim_end().ends_with(['?', '？', '؟']) || said_weight(reply) < 4 {
         return None;
     }
@@ -331,7 +612,7 @@ pub fn unsourced(theirs: &str, reply: &str, known: &[&str]) -> Option<String> {
     let source: std::collections::HashSet<String> = known.iter().flat_map(|k| tokens(k)).collect();
     let said = tokens(reply);
     let of_it = said.iter().filter(|t| source.contains(*t)).count();
-    let strange = numbers.is_empty() && !said.is_empty() && of_it * 3 < said.len();
+    let strange = numbers.is_empty() && !said.is_empty() && of_it * 3 < said.len() && !lacks_it(reply);
     (new || strange).then(|| reply.trim().to_string())
 }
 
@@ -357,21 +638,152 @@ impl CallHooks {
     }
 
     /// What the AI has just taken or agreed to on a call that only asks, with no yes of the
-    /// owner's ([`takes_it`]).
-    pub fn to_take_back(&self) -> Option<String> {
+    /// owner's ([`takes_it`]), or turned down with no no of theirs ([`refuses_it`]). `asking`:
+    /// a question is with the owner, and only the second is looked for.
+    pub fn to_take_back(&self, asking: bool) -> Option<PutRight> {
         let e = self.store.get(&self.errand_id)?;
-        let b = e.brief.as_ref().filter(|b| b.only_asks && !universal::ai_may_decide())?;
-        if self.owner_said_yes(&e) {
-            return None;
-        }
+        let b = e.brief.as_ref().filter(|_| !universal::ai_may_decide())?;
+        let yes = self.owner_said_yes(&e);
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
-        let said = takes_it(&theirs, &reply, &format!("{} {} {}", b.task, b.public_task, b.public_task_call_lang))?;
+        let task = format!("{} {} {}", b.task, b.public_task, b.public_task_call_lang);
+        let taken = if b.only_asks && !yes && !asking { takes_it(&theirs, &reply, &task) } else { None };
+        let said = match taken {
+            Some(said) => PutRight::Taken(said),
+            None => PutRight::Refused(self.refused_alone(&e, b, &task, &reply)?, yes),
+        };
         let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
         if told.taken_back >= TAKE_BACK_MAX {
             return None;
         }
         told.taken_back += 1;
         Some(said)
+    }
+
+    /// The sentence in which the AI turned down what they offered, when the owner neither
+    /// said no nor set a limit it could be past.
+    fn refused_alone(&self, e: &super::Errand, b: &universal::UniversalBrief, task: &str, reply: &str) -> Option<String> {
+        let said = refuses_it(reply)?;
+        let says_no = |t: &str| refuses_it(t).is_some() || reply_to_offer(t, None, Some(notify_lang())) == OfferReply::No;
+        let no = answers_given(&e.questions).chain(e.owner_instructions.iter().map(String::as_str)).any(says_no);
+        if no || !b.limits.is_empty() || !b.commit_guard.refused.is_empty() || refuses_it(task).is_some() {
+            return None;
+        }
+        // A price or a time of theirs was there to turn down.
+        let all = self.store.all_said(&self.errand_id);
+        let offered = all.iter().rev().filter(|(who, _)| *who == "callee").take(4).any(|(_, t)| !money_mentions(t).is_empty() || numbers_in(t).iter().any(|n| *n > 2 * MILLI));
+        offered.then_some(said)
+    }
+
+    /// `question`, theirs, as the program sends it to the owner: once each, [`ITSELF_MAX`]
+    /// on a call, and only when it can reach them. `again`: also what they were asked once and
+    /// answered only in part.
+    fn own_question(&self, e: &super::Errand, question: &str, again: bool) -> Option<Value> {
+        let text = one_line(question, QUESTION_MAX_CHARS);
+        if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || self.question_open() {
+            return None;
+        }
+        let mut before = e.questions.iter().filter(|q| same_question(&q.text, &text));
+        let asked = before.next().is_some_and(|q| !again || q.answer.is_none() || before.next().is_some());
+        if !text.chars().any(char::is_alphanumeric) || asked || !self.store.owner_in_reach(&self.errand_id) {
+            return None;
+        }
+        let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
+        if told.itself >= ITSELF_MAX {
+            return None;
+        }
+        told.itself += 1;
+        Some(json!({ "question": text }))
+    }
+
+    /// `theirs`, whole or as far as it fits: what asks and what has a number or a condition.
+    fn their_words(theirs: &str) -> String {
+        let whole = one_line(theirs, usize::MAX);
+        if whole.chars().count() <= QUESTION_MAX_CHARS {
+            return whole;
+        }
+        sentences(theirs).into_iter().filter(|s| asks_something(s) || !money_mentions(s).is_empty() || !numbers_in(s).is_empty() || universal::names_term(s)).map(str::trim).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The model was told to call a function first and called none again; `reply`: its words
+    /// so far (`whole`: all of them), held off the line. `priced`: money or a condition of
+    /// theirs is with nobody. What the owner has to answer goes to them from here.
+    pub fn instead_of(&self, reply: &str, whole: bool, priced: bool) -> Instead {
+        let Some(e) = self.store.get(&self.errand_id).filter(|e| e.brief.is_some()).map(|e| e.for_its_call()) else { return Instead::Go };
+        if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || self.question_open() || !self.store.owner_in_reach(&self.errand_id) {
+            return Instead::Go;
+        }
+        let theirs = self.store.last_said(&self.errand_id);
+        let ask = |q: &str| self.own_question(&e, q, false).map_or(Instead::Go, Instead::Ask);
+        if priced && !self.owner_said_yes(&e) {
+            return ask(&Self::their_words(&theirs));
+        }
+        let said = self.store.all_said(&self.errand_id);
+        let known = sources(&said, &e);
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let at_hand = AtHand::of(&e);
+        let open = to_be_told(&theirs, &at_hand, &known);
+        if open.is_empty() {
+            return Instead::Go;
+        }
+        let asks_back = sentences(reply).iter().any(|s| s.trim_end().ends_with(['?', '？', '؟']));
+        if asks_back {
+            return Instead::Go;
+        }
+        if says_it_checks(reply) || lacks_it(reply) || wants_unknown(&open, &known) || !invented(&[open.as_str()], &without_number(reply, &at_hand.phone), &known).is_empty() {
+            return ask(&open);
+        }
+        let source: std::collections::HashSet<String> = known.iter().flat_map(|k| telling(k)).collect();
+        let heard: Vec<i128> = known.iter().flat_map(|k| numbers_in(k)).collect();
+        let sourced = telling(reply).iter().any(|t| source.contains(t)) || numbers_in(reply).iter().any(|n| heard.contains(n)) || at_hand.named_in(reply) || spells(reply, &at_hand.phone, false);
+        if sourced {
+            Instead::Go
+        } else if whole || said_weight(reply) >= super::LEFT_REPLY_LEAST {
+            if said_weight(reply) < 4 { Instead::Go } else { ask(&open) }
+        } else {
+            Instead::Wait
+        }
+    }
+
+    /// The AI's last turn has gone out and nothing is with the owner: it told them what
+    /// nobody had told it, or (`promises`) said that it asks or checks and asked nobody. What
+    /// the program asks the owner now, in their words, and what the AI has to put right.
+    pub fn to_ask_now(&self, promises: bool) -> Option<(Option<Value>, Option<String>)> {
+        let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?.for_its_call();
+        let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
+        let said = self.store.all_said(&self.errand_id);
+        let known = sources(&said, &e);
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let at_hand = AtHand::of(&e);
+        let end = said.iter().rposition(|(who, _)| *who == "callee")? + 1;
+        let asked = asked_before_line(&said, end);
+        if let Some(c) = invented(&asked, &without_number(&reply, &at_hand.phone), &known).into_iter().find(|c| !foreign(c, &e)) {
+            {
+                let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
+                if told.unsourced.len() >= UNSOURCED_MAX || told.unsourced.iter().any(|q| same_question(q, &c)) {
+                    return None;
+                }
+                told.unsourced.push(c.clone());
+            }
+            let words = telling(&c);
+            let question = asked.iter().rev().find(|q| telling(q).iter().any(|t| words.contains(t)));
+            return Some((question.and_then(|q| self.own_question(&e, q, true)), Some(c)));
+        }
+        if !promises {
+            return None;
+        }
+        // "I am asking about a table for four" says what it calls for.
+        let source: std::collections::HashSet<String> = known.iter().flat_map(|k| telling(k)).collect();
+        let promises = sentences(&reply).into_iter().any(|s| says_it_checks(s) && telling(s).iter().filter(|t| source.contains(*t)).count() < 2);
+        if !promises {
+            return None;
+        }
+        let open = to_be_told(&theirs, &at_hand, &known);
+        let open = if open.is_empty() {
+            asked.iter().rev().take(4).map(|q| to_be_told(q, &at_hand, &known)).find(|q| !q.is_empty() && !e.questions.iter().any(|k| same_question(&k.text, q)))?
+        } else {
+            open
+        };
+        self.own_question(&e, &open, false).map(|ask| (Some(ask), None))
     }
 
     /// Their question and the AI's answer to it that nobody gave it ([`unsourced`]), with
@@ -395,7 +807,11 @@ impl CallHooks {
     pub(super) fn unsourced_reply(&self, e: &super::Errand) -> Option<String> {
         let b = e.brief.as_ref()?;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
-        let earlier = self.store.lines_before_last(&self.errand_id);
+        let mut earlier = self.store.lines_before_last(&self.errand_id);
+        // What they asked is no answer: said by nobody but them, a cough is made up.
+        for (_, t) in earlier.iter_mut().filter(|(who, _)| *who == "callee") {
+            *t = sentences(t).into_iter().filter(|s| !asks_something(s)).collect::<Vec<_>>().join(" ");
+        }
         // Nothing is an answer before the AI has said what it calls for.
         if !earlier.iter().any(|(who, _)| *who == "ai") {
             return None;
@@ -417,28 +833,13 @@ impl CallHooks {
         }
         let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
-        let asks = |s: &str| asks_something(s) || !money_mentions(s).is_empty();
+        let asks = |s: &str| asks_something(s) || !money_mentions(s).is_empty() || universal::names_term(s);
         // Once they have said yes, only a question is still theirs: a price said again is not.
         let still = sentences(&theirs).into_iter().any(asks_something) || (!self.owner_said_yes(&e) && sentences(&theirs).into_iter().any(asks));
-        if !(priced || says_it_checks(&reply)) || !still {
+        if !(priced || says_it_checks(&reply) || lacks_it(&reply)) || !still {
             return None;
         }
-        let whole = one_line(&theirs, usize::MAX);
-        let text = if whole.chars().count() <= QUESTION_MAX_CHARS {
-            whole
-        } else {
-            sentences(&theirs).into_iter().filter(|s| asks(s) || !numbers_in(s).is_empty()).map(str::trim).collect::<Vec<_>>().join(" ")
-        };
-        let text = one_line(&text, QUESTION_MAX_CHARS);
-        if text.is_empty() || e.questions.iter().any(|q| same_question(&q.text, &text)) || !self.store.owner_in_reach(&self.errand_id) {
-            return None;
-        }
-        let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
-        if told.itself >= ITSELF_MAX {
-            return None;
-        }
-        told.itself += 1;
-        Some(json!({ "question": text }))
+        self.own_question(&e, &Self::their_words(&theirs), false)
     }
 }
 
@@ -626,6 +1027,84 @@ mod tests {
             ("Danke, bis morgen.", "Auf Wiederhören, schönen Tag noch.", "Termin"),
         ] {
             assert_eq!(unsourced(theirs, reply, &[known]), None, "{reply}");
+        }
+    }
+
+    /// Real calls: a part of the answer nobody gave, beside parts that somebody did.
+    #[test]
+    fn j2_what_they_asked_and_nobody_told_is_found_in_a_part_of_the_reply() {
+        for (asked, reply, known, part) in [
+            ("దగ్గు కూడా ఉందా?", "ఆయనకు దగ్గు ఉంది. బుకింగ్ కోసం రవి కుమార్ అనే పేరు.", "రేపు డాక్టర్ అపాయింట్‌మెంట్, జ్వరం వస్తోంది. రవి కుమార్", "దగ్గు"),
+            ("アレルギーの有無と、保険証はお持ちですか？", "アレルギーはありません。症状は花粉症で、保険証は持っています。", "花粉症の薬がほしい。薬のアレルギーはないです", "保険証"),
+            ("Kwani anakuja peke yake? Je, nimfuate kituoni?", "Anakuja peke yake, kwa hiyo si lazima umfuate kituoni.", "nakuja peke yangu. Mwambie dada kesho nitafika", "kituoni"),
+            ("Is he allergic to penicillin?", "The name is Alex Lee, and he is not allergic to anything.", "Book a doctor for Alex Lee, fever", "allergic"),
+            ("Кашель есть?", "Температура с утра, кашель тоже есть.", "температура с утра", "кашель"),
+            ("Porta morrió?", "És tranquil, porta morrió sempre.", "Demana hora per tallar el pèl al gos", "morrió"),
+        ] {
+            let found = invented(&[asked], reply, &[known]);
+            assert!(found.len() == 1 && found[0].contains(part), "{reply}: {found:?}");
+        }
+        for (asked, reply, known) in [
+            ("What name is it?", "The name is Alex Lee.", "Alex Lee, table for two"),
+            ("保険証はお持ちですか？", "保険証については、わかりません。", "花粉症の薬がほしい"),
+            ("要過敏測試嗎？", "過敏的部分我不清楚。", "掛明天的號"),
+            ("¿Toma alguna medicina?", "Lo consulto ahora mismo, le pregunto.", "Pide cita"),
+            ("Кашель есть?", "А кашель важен?", "температура"),
+            ("Hat er Husten?", "Er hat Husten.", "Fieber und Husten seit gestern"),
+            ("Vuole il dolce?", "Alle otto, per quattro persone.", "Prenota per quattro alle otto"),
+        ] {
+            assert!(invented(&[asked], reply, &[known]).is_empty(), "{reply}");
+        }
+    }
+
+    /// The result names what the AI said on its own, by what the owner has said at the end.
+    #[test]
+    fn j2_the_result_says_which_words_were_not_the_owners() {
+        let call = |asked: &str, reply: &str| vec![("ai", "Hello, an AI assistant.".to_string()), ("callee", asked.to_string()), ("ai", reply.to_string())];
+        let errand = |answer: Option<&str>| {
+            let brief = universal::prepare(None, "Book a doctor", "Book a doctor", "Alex Lee", "0912345678", "");
+            let questions = answer.map(|a| Question { id: "q1".into(), answer: Some(a.into()), ..Default::default() }).into_iter().collect();
+            super::super::Errand { task: "Book a doctor".into(), brief: Some(brief), questions, ..Default::default() }
+        };
+        for (lang, asked, reply, answer) in [
+            (Lang::En, "Does he have a cough?", "He has a cough.", "a cough, yes"),
+            (Lang::Es, "¿Toma alguna medicina?", "No toma medicina.", "medicina ninguna"),
+            (Lang::De, "Hat er Husten?", "Er hat Husten.", "Husten ja"),
+            (Lang::Ja, "保険証はお持ちですか？", "保険証は持っています。", "保険証あります"),
+            (Lang::ZhTw, "有過敏嗎？", "他沒有過敏。", "沒有過敏"),
+            (Lang::Pt, "Ele tem alergia?", "Ele tem alergia.", "alergia sim"),
+        ] {
+            let said = told_unsaid(&call(asked, reply), &errand(None));
+            assert_eq!(said.len(), 1, "{reply}: {said:?}");
+            let line = universal::told_unsaid(lang, &said);
+            assert!(line.contains(said[0].as_str()) && !line.contains("{what}"), "{line}");
+            assert!(told_unsaid(&call(asked, reply), &errand(Some(answer))).is_empty(), "{reply}: they said so since");
+            // What they repeat of it does not make it the owner's.
+            let mut more = call(asked, reply);
+            more.push(("callee", format!("OK. {reply}")));
+            assert_eq!(told_unsaid(&more, &errand(None)).len(), 1, "{reply}");
+        }
+        for (asked, reply, taken, part) in [
+            ("我請教狗主的姓名佮電話，請互乎我。", "狗狗叫旺旺。", "會替旺旺安排注射。", "旺旺"),
+            ("¿Cómo se llama la perra?", "Responde al nombre Canela.", "Entonces anoto Canela para mañana.", "Canela"),
+            ("Как зовут собаку?", "Собаку зовут Шарик.", "Записала, Шарик, завтра.", "Шарик"),
+        ] {
+            let mut said = call(asked, reply);
+            assert!(told_unsaid(&said, &errand(None)).iter().all(|s| s.contains(part)));
+            said.push(("callee", taken.to_string()));
+            let found = told_unsaid(&said, &errand(None));
+            assert!(found.len() == 1 && found[0].contains(part), "{reply}: {found:?}");
+        }
+    }
+
+    /// The AI turns something down, or says that nothing is decided yet.
+    #[test]
+    fn j4_a_no_of_the_ais_own_is_found() {
+        for said in ["Das Angebot über 80 Euro wird nicht akzeptiert.", "Understood. Since that time doesn't work, what else is there?", "這個時間我們不方便。", "No aceptamos ese precio.", "Cette heure ne convient pas.", "その金額はお受けできません。", "Нам это не подходит.", "Bu fiyat uygun değil."] {
+            assert!(refuses_it(said).is_some(), "{said}");
+        }
+        for said in ["Das ist noch nicht akzeptiert.", "It still has to be confirmed.", "還沒決定要不要接受。", "Gracias, lo anoto.", "まだ決まっていません。", "Это ещё не решено."] {
+            assert_eq!(refuses_it(said), None, "{said}");
         }
     }
 

@@ -81,7 +81,7 @@ async fn replay_bigb_a_promise_to_check_that_calls_nothing_is_asked_by_the_progr
         call.say(caller_turn(600));
         let sent = wait_until(|| store.replay_questions(id).len() == 1).await;
         let question = store.replay_questions(id).first().map(|q| q.0.clone()).unwrap_or_default();
-        let known = wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("the answer has not come yet"))).await;
+        let known = wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("the answer has not come yet") || t.contains("is being asked now"))).await;
         let said = crate::errands::say(&store, id, answer, Some("q1"));
         let told = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(answer) && cc_text(v).contains("nobody is being asked now"))).await;
         let (r, force) = call.hang_up().await;
@@ -161,7 +161,8 @@ async fn replay_bigb_what_the_ai_takes_on_a_call_that_only_asks_is_taken_back() 
 }
 
 /// They ask what the errand does not say, the owner could be asked, and the AI answers all
-/// the same: it is told that nobody told it, with its own words.
+/// the same: it is told that nobody told it, with its own words, or the owner is asked by the
+/// program and it is to put that right.
 #[tokio::test]
 async fn replay_bigb_an_answer_nobody_gave_is_looked_at() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -183,7 +184,7 @@ async fn replay_bigb_an_answer_nobody_gave_is_looked_at() {
         assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
         call.say(caller_turn(600));
         // Told to ask, with its own words; a number answers the question, and is looked at too.
-        let told = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(&format!("you answered «{reply}»")) || cc_text(v).contains(&format!("You answered «{reply}»")))).await;
+        let told = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(&format!("you answered «{reply}»")) || cc_text(v).contains(&format!("You answered «{reply}»")) || (cc_text(v).contains("You told the other side «") && cc_text(v).contains("asking about it right now")))).await;
         let (r, force) = call.hang_up().await;
         let _ = std::fs::remove_dir_all(&root);
         report("bigb_made", &fake, &r, force);

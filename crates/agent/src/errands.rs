@@ -3637,6 +3637,13 @@ impl ErrandStore {
         said
     }
 
+    /// All that was said on errand `id`'s call, by whom.
+    fn all_said(&self, id: &str) -> Vec<(&'static str, String)> {
+        let all = self.live();
+        let Some(l) = all.get(id) else { return Vec::new() };
+        l.lines.iter().map(|x| (x.who, x.text.clone())).chain(l.open.iter().map(|o| (o.who, o.text.clone()))).filter(|(who, _)| matches!(*who, "ai" | "callee")).collect()
+    }
+
     /// What the other side said since the AI last spoke on errand `id`'s call, or before
     /// that when they have said nothing since.
     fn last_said(&self, id: &str) -> String {
@@ -5618,6 +5625,15 @@ pub fn ask_not_sent_context(lang: Lang) -> String {
     .to_string()
 }
 
+/// The note once the owner is asked `question` in place of a reply nobody heard
+/// ([`unagreed::Instead`]).
+pub fn asked_instead_note(as_owner: bool, lang: Lang, question: &str, brief: Option<&universal::UniversalBrief>) -> String {
+    let owner = crate::prompts::owner_label(lang, &locale::active().owner);
+    let (asking, _) = asking_lines(as_owner, &owner_as_said(lang, &owner));
+    let question = brief.map_or_else(|| question.to_string(), |b| b.scrub(question));
+    unagreed::asked_instead_client_content(as_owner, &question, &asking)
+}
+
 /// How many questions of theirs a call has the AI pass on at most ([`CallHooks::to_pass_on`]).
 pub const PASS_ON_MAX: usize = 4;
 
@@ -5712,6 +5728,8 @@ const ELSE_ASKED: &[&str] = &[
     "naci", "primera vez", "primera visita", "primera cita", "primera consulta", "alergi", "motivo", "síntoma", "seguro", "correo", "cuánt", "naissance", "première fois", "première visite", "première consult", "quel âge", "motif", "symptôme", "assurance", "combien",
     "geburt", "geboren", "erste mal", "ersten mal", "erste besuch", "erster besuch", "wie alt", "beschwerden", "versicher", "grund", "wie viele", "nasc", "primeira vez", "primeira consulta", "primeira visita", "quantos anos", "convênio", "sintoma", "nascita", "prima volta", "prima visita", "prima dată", "sintom", "assicura",
     "geboorte", "eerste", "hoe oud", "urodz", "pierwszy raz", "pierwsza wiz", "ile lat", "naroz", "narod", "poprvé", "prvýkrát", "první návšt", "rodné", "рожд", "первый раз", "первичн", "впервые", "сколько лет", "аллерг", "причин", "народж", "вперше", "алерг", "скільки", "gimi", "pirmą kartą", "pirmas viz", "alergij",
+    "size", "how big", "how large", "what year", "model year", "mileage", "number plate", "license plate", "尺寸", "大小", "多大", "年份", "車型", "车型", "里程", "車牌", "车牌", "サイズ", "大きさ", "年式", "走行距離", "크기", "사이즈", "연식", "주행거리", "tamaño", "kilometraje", "matrícula", "taille", "kilométrage", "immatricul", "größe", "wie groß", "baujahr", "kilometerstand", "kennzeichen",
+    "tamanho", "quilometragem", "placa", "dimension", "targa", "chilometr", "grootte", "kenteken", "rozmiar", "przebieg", "rocznik", "velikost", "veľkos", "veľký", "velký", "najeto", "najazden", "boyut", "plaka", "kilometre", "год", "госномер", "пробег", "размер", "рік", "пробіг", "розмір", "kích cỡ", "kích thước", "biển số", "ukuran", "plat nomor", "saiz", "laki", "ขนาด", "ทะเบียน", "حجم", "مقاس", "اللوحة", "आकार", "साइज",
     "ngày sinh", "năm sinh", "lần đầu", "bao nhiêu tuổi", "dị ứng", "lý do", "lahir", "pertama kali", "kali pertama", "umur", "usia", "วันเกิด", "ครั้งแรก", "อายุ", "แพ้", "กี่ท่าน", "الميلاد", "أول مرة", "أول زيارة", "عمر", "حساسية", "تأمين", "जन्म", "पहली बार", "उम्र", "एलर्जी", "জন্ম", "প্রথমবার", "বয়স", "پیدائش", "پہلی بار", "تولد", "اولین بار",
     "doğum", "ilk kez", "ilk defa", "kaç yaş", "alerji", "γέννησ", "πρώτη φορά", "αλλεργ", "לידה", "פעם ראשונה", "אלרגי", "naște", "szület", "először", "роден", "първи път", "rođen", "prvi put", "född", "første gang", "første besøg", "första gång", "första besök", "fødsel", "syntym", "ensimmäistä kertaa", "ensimmäinen käy",
 ];
@@ -7905,6 +7923,7 @@ pub async fn after_call(
         keep_left_questions(store, &mut e);
     }
     let ai_missed = store.live().get(id).is_some_and(|l| l.ai_missed) && (!answered || !store.ai_spoke(id));
+    let said = if answered && !e.is_final() { store.all_said(id) } else { Vec::new() };
     store.end_live(id);
     if e.is_final() {
         // Its words are saved, masked: nothing needs the values any more.
@@ -7992,6 +8011,13 @@ pub async fn after_call(
                 let r = Outcome { outcome: "not_done".into(), summary: said, details: r.summary, ..Default::default() };
                 (r, "not_open", plan::GrabCase::NotOpenYet)
             } else {
+                let mut r = r;
+                let made_up = unagreed::told_unsaid(&said, &store.get(id).unwrap_or_else(|| e.clone()));
+                if !made_up.is_empty() {
+                    let line = private_facts::cover(&universal::told_unsaid(locale::notify_lang(), &made_up), &e.private);
+                    info!(errand = id, n = made_up.len(), "errand: the AI said what the owner had not, the result says so");
+                    r.summary = if r.summary.is_empty() { line } else { format!("{}\n{line}", r.summary) };
+                }
                 (r, "answered", plan::GrabCase::PickedUp)
             }
         }
