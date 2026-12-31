@@ -312,9 +312,17 @@ fn a_time_said_on_the_phone_is_by_the_clock_of_the_number_called() {
     for zone in ["Asia/Taipei", "Asia/Tokyo", "Europe/Lisbon", ""] {
         assert_eq!(crate::errands::zones::said_offset(zone, &tw, "tw", t), east(8), "{zone}");
     }
-    // Many clocks, and the number tells none: a zone of another country is no clock of theirs.
-    let br = "+5511912345678";
+    // Many clocks, and the number tells none (the inland of Amazonas keeps two): a zone of
+    // another country is no clock of theirs.
+    let br = "+5597912345678";
     assert_eq!(crate::errands::zones::said_offset("Europe/Lisbon", br, "br", t), None);
     assert_eq!(crate::errands::zones::said_offset("UTC", br, "br", t), None);
     assert_eq!(crate::errands::zones::said_offset("", br, "br", t), None);
+    // The area code of a Brazilian number is its state's, for a mobile as for a land line:
+    // that clock, whatever zone the model names.
+    for (number, hours) in [("+5511912345678", -3), ("+551112345678", -3), ("+5571912345678", -3), ("+5592912345678", -4), ("+5565912345678", -4), ("+5568912345678", -5)] {
+        for zone in ["Europe/Lisbon", "America/Sao_Paulo", "UTC", ""] {
+            assert_eq!(crate::errands::zones::said_offset(zone, number, "br", t), east(hours), "{number} {zone}");
+        }
+    }
 }

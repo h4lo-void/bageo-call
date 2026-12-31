@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use super::call_days::CallPlace;
 use super::unagreed::tokens;
+use super::verdict::NumberHeld;
 use super::{begins_word, context_note, one_line, place_of, said_weight, sentences, universal, AtHand, CallHooks, Errand, CALL_LANGUAGE, NAME_ASKED, PHONE_ASKED, SAY_MAX_CHARS};
 use crate::appointments::said_day;
 use crate::locale::Lang;
@@ -592,10 +593,13 @@ impl CallHooks {
 pub(super) fn left_wrong(e: &Errand, place: &CallPlace, dialogue: &str, lang: Lang) -> Vec<String> {
     let talk: Vec<(bool, String)> = dialogue.lines().filter_map(|l| l.strip_prefix("對方：").map(|t| (true, t)).or_else(|| l.strip_prefix("接聽：").map(|t| (false, t)))).map(|(who, t)| (who, t.to_string())).collect();
     let mut out = Vec::new();
-    let number = AtHand::of(e).phone;
-    let own = Own::of(number.trim(), Some(e.sim_country.trim()).filter(|s| !s.is_empty()));
-    if let Some(slip) = own.and_then(|own| crate::said_number::left_wrong(&talk, &own)) {
-        out.push(number_line(lang, &slip.said, number.trim()));
+    if let Some((NumberHeld::Wrong(theirs), number)) = number_of(e, dialogue) {
+        out.push(number_line(lang, &theirs, number.trim()));
+    }
+    // A child is not registered under the owner's name.
+    let name = e.brief.as_ref().filter(|_| !crate::preflight::for_someone_unnamed(&e.task)).map(|b| b.public_facts.booking_name.trim().to_string()).unwrap_or_default();
+    if let Some(theirs) = super::verdict::name_held(&talk, &name) {
+        out.push(name_line(lang, &theirs, &name));
     }
     let Some(b) = e.brief.as_ref() else { return out };
     let Some(today) = place.now.filter(|_| place.sure).map(|n| n.date()) else { return out };
@@ -611,6 +615,53 @@ pub(super) fn left_wrong(e: &Errand, place: &CallPlace, dialogue: &str, lang: La
         }
     }
     out
+}
+
+/// What they hold of the number the AI gives for the owner ([`super::verdict::number_held`]),
+/// with that number; None: there is none, or it is too short to tell.
+fn number_of(e: &Errand, dialogue: &str) -> Option<(NumberHeld, String)> {
+    let talk: Vec<(bool, String)> = dialogue.lines().filter_map(|l| l.strip_prefix("對方：").map(|t| (true, t)).or_else(|| l.strip_prefix("接聽：").map(|t| (false, t)))).map(|(who, t)| (who, t.to_string())).collect();
+    let number = AtHand::of(e).phone;
+    let own = Own::of(number.trim(), Some(e.sim_country.trim()).filter(|s| !s.is_empty()))?;
+    Some((super::verdict::number_held(&talk, &own), number))
+}
+
+/// They may have another number down than the owner's: the result is not to show the
+/// owner's own in its place.
+pub(super) fn number_wrong(e: &Errand, dialogue: &str) -> bool {
+    matches!(number_of(e, dialogue), Some((NumberHeld::Wrong(_), _)))
+}
+
+/// The line for a call on which the AI gave the owner's number and they never said it back.
+pub(super) fn not_read_back(e: &Errand, dialogue: &str, lang: Lang) -> Option<String> {
+    let line = match lang {
+        Lang::ZhTw => "對方沒有覆誦電話。",
+        Lang::ZhCn => "对方没有复述电话。",
+        Lang::Ja => "先方は電話番号を復唱しませんでした。",
+        Lang::Ko => "상대방이 전화번호를 다시 확인해 주지 않았습니다.",
+        Lang::Es => "No repitieron el teléfono.",
+        Lang::Fr => "Ils n'ont pas répété le numéro.",
+        Lang::De => "Die Telefonnummer wurde dort nicht wiederholt.",
+        Lang::Pt => "Não repetiram o telefone.",
+        Lang::Ext(x) if x.code() == "ar" => "لم يعيدوا قراءة رقم الهاتف.",
+        _ => "They did not read the phone number back.",
+    };
+    matches!(number_of(e, dialogue), Some((NumberHeld::NotReadBack, _))).then(|| line.to_string())
+}
+
+fn name_line(lang: Lang, theirs: &str, own: &str) -> String {
+    match lang {
+        Lang::ZhTw => format!("對方記下的姓名可能是 {theirs}，不是 {own}。"),
+        Lang::ZhCn => format!("对方记下的姓名可能是 {theirs}，不是 {own}。"),
+        Lang::Ja => format!("相手が控えた名前は {own} ではなく {theirs} かもしれません。"),
+        Lang::Ko => format!("상대방이 적은 이름이 {own}이 아니라 {theirs}일 수 있습니다."),
+        Lang::Es => format!("Puede que hayan apuntado el nombre {theirs} en lugar de {own}."),
+        Lang::Fr => format!("Ils ont peut-être noté le nom {theirs} au lieu de {own}."),
+        Lang::De => format!("Dort steht vielleicht der Name {theirs} statt {own}."),
+        Lang::Pt => format!("Podem ter anotado o nome {theirs} em vez de {own}."),
+        Lang::Ext(x) if x.code() == "ar" => format!("ربما سجّلوا الاسم {theirs} بدلًا من {own}."),
+        _ => format!("They may have written down the name {theirs} instead of {own}."),
+    }
 }
 
 fn number_line(lang: Lang, theirs: &str, own: &str) -> String {
