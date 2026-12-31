@@ -4574,6 +4574,7 @@ impl CallHooks {
         let local = self.local_currency();
         let args = &self.offer_as_said(args);
         let heard = self.call_heard();
+        let asked_at = self.time_as_asked(args.get("time_local").and_then(Value::as_str).unwrap_or_default());
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
             let Some(b) = e.brief.as_mut() else { return };
@@ -4592,7 +4593,7 @@ impl CallHooks {
                 if ask.currency.is_empty() && ask.total_minor.is_some() {
                     ask.currency = local.clone();
                 }
-                let q = universal::owner_question(b, ask, &p, locale::notify_lang());
+                let q = universal::owner_question_at(b, ask, &p, locale::notify_lang(), asked_at.filter(|_| p.time_local.trim().is_empty()));
                 if !universal::card_shows_terms(&q, &p) {
                     verdict = universal::ProposalVerdict::TooLong;
                 }
@@ -4684,6 +4685,10 @@ impl CallHooks {
     /// newer quote or terms came, or once something may have been placed, is
     /// not approved (nor declined) for the call; it hears what the check of
     /// the offer would say now.
+    /// What the call hears when the owner's own words to an offer's card ask for just what
+    /// the card and the errand say, after a no ([`consent::within`]).
+    const WITHIN_THE_CARD: &'static str = "This is what the person you call for said about that offer. Every amount and time in it is what was offered or what they wanted from the start, so these are their conditions and not a refusal: tell the other side now what the person wants, in their words, and ask whether that is how it will be. Never say that the conditions do not fit, that it is declined or that nothing will be booked: that is not yours to decide. When the other side keeps to every one of these conditions it is agreed, and you give them what they need to write it down (the name, the telephone number and what else they asked for). When they cannot keep to one of them, nothing is agreed: hand what they offer instead to check_proposal.";
+
     pub fn proposal_answer(&self, q: &universal::OwnerQuestion, p: &universal::Proposal, response: &Value) -> Value {
         let lang = locale::notify_lang();
         let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
@@ -4700,12 +4705,24 @@ impl CallHooks {
             universal::Proposal { time_local: t.format("%Y-%m-%dT%H:%M").to_string(), ..p.clone() }
         });
         let p = taken.as_ref().unwrap_or(p);
+        // With the voice floor on: a yes with the offer's hour or price said back, and
+        // something beside it that names no other number ("Yes, 4 pm the day after is fine.
+        // Cancel tomorrow's."), is a yes to it.
+        if let universal::OwnerReply::Said(words) | universal::OwnerReply::Refused(words) = &reply {
+            if consent::on() && self.within_the_card(words, q, p, false) {
+                reply = universal::OwnerReply::Agreed(words.clone());
+            }
+        }
         let yes = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Agreed(_));
-        let decided = yes || matches!(reply, universal::OwnerReply::Declined | universal::OwnerReply::Refused(_));
         let reply_words = match &reply {
             universal::OwnerReply::Agreed(w) | universal::OwnerReply::Refused(w) | universal::OwnerReply::Said(w) => Some(w.clone()),
             _ => None,
         };
+        // Their own words, a no or neither, that name the price and the hour of the card and
+        // nothing else ("No. Tomorrow at three, 600 at most" to 600 for that hour): what they
+        // want is what is offered. It is passed on as theirs, and is no refusal on record.
+        let within = consent::on() && matches!(&reply, universal::OwnerReply::Refused(w) | universal::OwnerReply::Said(w) if self.within_the_card(w, q, p, true));
+        let decided = yes || (!within && matches!(reply, universal::OwnerReply::Declined | universal::OwnerReply::Refused(_)));
         let mut brief = None;
         let mut not_now: Option<universal::ProposalVerdict> = None;
         let mut approved = false;
@@ -4742,7 +4759,9 @@ impl CallHooks {
                 Some(words) => words.as_str(),
                 None => "",
             };
-            if let Some(reply) = reply {
+            if within && not_now.is_none() {
+                self.with_consent(|c| c.agreed_within(&p.proposal_id, words));
+            } else if let Some(reply) = reply {
                 self.with_consent(|c| c.owner_answered(Some(&p.proposal_id), Some(reply), words));
             }
         }
@@ -4775,8 +4794,52 @@ impl CallHooks {
             universal::OwnerReply::Superseded => "asked again",
             universal::OwnerReply::None => "no answer",
         };
-        info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), reply = label, "errand offer: the owner's reply");
-        own_voice(self.as_owner(), universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p))
+        info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), reply = label, within, "errand offer: the owner's reply");
+        let mut told = universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p);
+        if within {
+            told["agreed"] = json!("on_conditions");
+            told["instruction"] = json!(Self::WITHIN_THE_CARD);
+        }
+        own_voice(self.as_owner(), told)
+    }
+
+    /// The owner's own `words` to the card `q` of the offer `p` want nothing but what the
+    /// card and the errand say ([`consent::within`]). Not `no`: a part of them is a yes, and
+    /// no part with a number in it names another day. `no`: they begin as a no.
+    fn within_the_card(&self, words: &str, q: &universal::OwnerQuestion, p: &universal::Proposal, no: bool) -> bool {
+        use chrono::Timelike;
+        let (times, at) = (self.times_set(), p.at());
+        let lang = Some(locale::notify_lang());
+        let parts = offer_reply::pieces(words);
+        let a_yes = parts.iter().any(|s| crate::agreed::reply_to_offer(s, at, lang) == crate::agreed::OfferReply::Yes);
+        // A part with a number in it that says no to it, or names another day.
+        let other_day = parts.iter().any(|s| !universal::numbers_in(s).is_empty() && (crate::agreed::reply_to_offer(s, at, lang) == crate::agreed::OfferReply::No || offer_reply::other_terms(s, &q.text, at).day));
+        if !no && (!a_yes || other_day) {
+            return false;
+        }
+        let hours = |ts: &[chrono::NaiveDateTime]| ts.iter().flat_map(|t| [i128::from(t.hour()), i128::from(t.hour() % 12)]).map(|h| h * universal::MILLI).collect::<Vec<_>>();
+        // What they asked for from the start counts only while the offer is for that time.
+        let task = match self.store.get(&self.errand_id).filter(|_| at.is_none_or(|t| times.contains(&t))) {
+            Some(e) => [universal::numbers_in(&e.task), hours(&times)].concat(),
+            None => Vec::new(),
+        };
+        let bare = q.text.split(" · ").filter(|s| s.contains('.') && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))).map(str::to_string);
+        let prices: Vec<Vec<i128>> = bare.chain(universal::money_mentions(&q.text)).map(|m| universal::numbers_in(&m)).filter(|n| n.iter().any(|n| *n > 0)).collect();
+        let of_offer = if let Some(t) = at { hours(&[t]) } else { hours(&times) };
+        consent::within(words, &offer_reply::numbers_on(&q.text, at), &task, &prices, &of_offer, no)
+    }
+
+    /// The day and hour the errand is for, when it is one, the offer `p` names no time of
+    /// its own and the other side has named none either: the card shows it, so that the
+    /// owner sees the whole of what they say yes to.
+    fn time_as_asked(&self, p_time: &str) -> Option<chrono::NaiveDateTime> {
+        let times = self.times_set();
+        let [at] = times[..] else { return None };
+        if !p_time.trim().is_empty() || !consent::on() {
+            return None;
+        }
+        let theirs = self.call_said().map(|(_, theirs, _)| theirs).unwrap_or_default();
+        (!theirs.iter().any(|t| crate::booking::names_beyond(t, &[at]))).then_some(at)
     }
 
     /// The offer `p` as the owner said yes to it: at the other hour, when they took that one.
@@ -4797,7 +4860,7 @@ impl CallHooks {
     /// The owner's question for an offer only they can decide, in their language.
     pub fn proposal_question(&self, ask: &universal::OwnerAsk, p: &universal::Proposal) -> Option<universal::OwnerQuestion> {
         let b = self.brief()?;
-        Some(universal::owner_question(&b, ask, p, locale::notify_lang()))
+        Some(universal::owner_question_at(&b, ask, p, locale::notify_lang(), self.time_as_asked(&p.time_local)))
     }
 
     /// Voicemail or a closed-hours recording answered and no message was
