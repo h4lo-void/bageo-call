@@ -22,6 +22,7 @@
 //! Errands are kept in `errands.json` in the data folder (the newest 500); the
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
+mod as_asked;
 mod call_days;
 mod offer_reply;
 pub(crate) mod private_facts;
@@ -4527,6 +4528,7 @@ impl CallHooks {
         let mut out = None;
         let local = self.local_currency();
         let args = &self.offer_as_said(args);
+        let heard = self.call_heard();
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
             let Some(b) = e.brief.as_mut() else { return };
@@ -4535,7 +4537,11 @@ impl CallHooks {
             let mut last = self.last_offer.lock().unwrap_or_else(|p| p.into_inner());
             p.reworded = last.as_ref().filter(|l| l.change_to(&p) == universal::Change::Wording).map_or(0, |l| l.reworded + 1);
             b.commit_guard.next_offer(&p, self.agreed_offer.lock().unwrap_or_else(|p| p.into_inner()).as_ref());
-            let mut verdict = universal::evaluate_proposal(b, &p);
+            let as_asked = heard.as_ref().is_some_and(|(place, lines, said, answered)| {
+                let lines: Vec<(bool, &str)> = lines.iter().map(|(theirs, t)| (*theirs, t.as_str())).collect();
+                as_asked::offer_fits(b, &p, &as_asked::Heard { place, lines: &lines, said, answered, lang: locale::notify_lang() })
+            });
+            let mut verdict = if as_asked { universal::ProposalVerdict::AsAsked } else { universal::evaluate_proposal(b, &p) };
             // A price with no currency said: written in the money of the place called.
             if let universal::ProposalVerdict::AskOwner(ask) = &mut verdict {
                 if ask.currency.is_empty() && ask.total_minor.is_some() {
@@ -4583,6 +4589,23 @@ impl CallHooks {
             Some((place, theirs, ours)) => place.offer(args, &refs(&theirs), &refs(&ours)),
             None => args.clone(),
         }
+    }
+
+    /// The call so far for [`as_asked`]: where it is, what each side said in order (true: the
+    /// other side), what the owner said on it, and the questions they answered.
+    #[allow(clippy::type_complexity)]
+    fn call_heard(&self) -> Option<(call_days::CallPlace, Vec<(bool, String)>, Vec<String>, Vec<String>)> {
+        let (place, _, _) = self.call_said()?;
+        let e = self.store.get(&self.errand_id)?;
+        let lines: Vec<(bool, String)> = {
+            let live = self.store.live();
+            let l = live.get(&self.errand_id)?;
+            l.lines.iter().map(|x| (x.who, &x.text)).chain(l.open.iter().map(|o| (o.who, &o.text))).filter(|(who, _)| matches!(*who, "callee" | "ai")).map(|(who, t)| (who == "callee", t.clone())).collect()
+        };
+        let answers = owner_answers_but(&e, |q| e.brief.as_ref().is_some_and(|b| b.commit_guard.of_another_offer(&q.id)));
+        let answered: Vec<String> = answers.iter().filter_map(|(q, a)| a.as_ref().map(|a| format!("{q}\n{a}"))).collect();
+        let said = answers.into_iter().filter_map(|(_, a)| a).chain(e.owner_instructions).collect();
+        Some((place, lines, said, answered))
     }
 
     /// Where and when this call is, and what the other side and the AI have said on it.
@@ -5259,6 +5282,19 @@ pub fn name_allowed_actions(setup: &mut Value, actions: &[String]) {
     }
 }
 
+/// On a call for an appointment just as asked nothing is handed over but what goes beyond it
+/// ([universal::UniversalBrief::visit]).
+pub fn hand_over_what_is_added(setup: &mut Value) {
+    const ANY: &str = "Call this before you accept anything that commits the person you call for (an order, a booking, a fee, a change or a cancellation).";
+    const ADDED: &str = "Call this before you accept anything that is not just what the task asks for: a price, a deposit, a fee or another condition, another day, time, number, place or thing, or a choice between several. Not for just what the task asks for, and not for the questions they ask you.";
+    let Some(fns) = setup.pointer_mut("/setup/tools/0/functionDeclarations").and_then(Value::as_array_mut) else { return };
+    for f in fns.iter_mut().filter(|f| f["name"] == CHECK_PROPOSAL) {
+        if let Value::String(s) = &mut f["description"] {
+            *s = s.replace(ANY, ADDED).replace(&universal::in_own_voice(ANY), ADDED);
+        }
+    }
+}
+
 /// Anything the owner did not allow, in [name_allowed_actions].
 const OTHER_ACTION: &str = "something else";
 
@@ -5326,9 +5362,11 @@ pub fn with_unheard(mut response: Value, unheard: bool) -> Value {
 /// `approved`: the owner has said yes to an offer on this call. That one
 /// stands, and the note must not take it back (told to agree to nothing, the
 /// AI would not confirm what the owner had agreed to).
-pub fn offer_first_client_content(as_owner: bool, approved: bool) -> String {
+pub fn offer_first_client_content(as_owner: bool, approved: bool, visit: bool) -> String {
     let what = if approved {
         "they named an amount of money, and an answer to it is heard only after the program has it. The offer the person you call for said yes to stands as it was: you may confirm that one. What they add to it or change (another price, a fee, an extra) is not agreed: call check_proposal with it now and speak once it has answered, or tell them that only what was agreed is wanted. Say a whole new sentence from its first word, never the rest of the one you had begun."
+    } else if visit {
+        "say it again, a whole new sentence from its first word, never the rest of the one you had begun. If all they did was agree to just what the task asks for (its day, time and number, with nothing added), or ask you for something, call nothing and answer them. If they named a price, a deposit or a condition, or another day, time, number or thing, or left you to choose, call check_proposal with it now, agree to nothing, and speak once it has answered."
     } else {
         "your answer to what they offer is heard only after the program has it. If they name a price, a fee or a time, or offer, book, register or change anything, call check_proposal with it now and speak once it has answered. If it is none of these, answer them again: a whole new sentence from its first word, never the rest of the one you had begun. Either way agree to nothing: no yes, no okay, and no word they could take for one at the start."
     };
@@ -7669,6 +7707,20 @@ fn drop_no_questions(store: &ErrandStore, id: &str, none: &[String]) {
     store.update(id, |e| e.questions.retain(|q| !(q.id.starts_with("left") && q.answered_by.as_deref() == Some("absent") && none.iter().any(|n| same(n, &one_line(&q.text, 200))))));
 }
 
+/// Takes out the offers' questions nobody answered: it came to just what the errand asked,
+/// and there is nothing left to agree to.
+fn drop_offer_cards(store: &ErrandStore, id: &str) {
+    let card = |q: &Question| q.answered_by.as_deref() != Some("owner") && universal::is_offer_card(&q.options);
+    let mut gone: Vec<String> = Vec::new();
+    store.update(id, |e| {
+        gone = e.questions.iter().filter(|q| card(q)).map(|q| q.id.clone()).collect();
+        e.questions.retain(|q| !card(q));
+    });
+    if let Some(l) = store.live().get_mut(id) {
+        l.late.retain(|q| !gone.contains(&q.id));
+    }
+}
+
 fn fallback_result(call_summary: &str) -> Outcome {
     let w = words(locale::notify_lang());
     Outcome {
@@ -7964,7 +8016,11 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
     store.update(id, |e| e.quote_left = quote_left);
     let declined = store.late_answer(id).is_some_and(|(no, _)| late && no);
     let (mut r, effects) = universal_result(cb, e, brief, dialogue, call_summary, !late && store.yes_unheard(id, one_answer), late).await;
-    if quote_left {
+    if effects.as_asked {
+        store.update(id, |e| e.quote_left = false);
+        drop_offer_cards(store, id);
+    }
+    if quote_left && !effects.as_asked {
         let said = r.summary.clone();
         note_quote_left(&mut r, effects.they_hold, effects.not_placed && !effects.they_hold);
         // An offer or a note of theirs with no price in it: nothing about a price.
@@ -9167,6 +9223,13 @@ async fn read_terms(r: &TermsRead<'_>, b: &mut universal::UniversalBrief, task: 
     };
     // Each text read has to be one that only asks.
     b.only_asks = of_task.as_ref().map_or(b.only_asks, |t| t.only_asks) && of_heard.iter().all(|t| t.only_asks);
+    if let Some(t) = &of_task {
+        b.visit = t.visit.clone();
+    }
+    // Something else the call hears of sets a term too: no more just what was asked.
+    if of_heard.iter().any(|t| t.unread_amount || t.limits.iter().any(|l| !matches!(l.kind, universal::LimitRule::Time { .. }))) {
+        b.visit = None;
+    }
     if let Some(t) = of_task {
         if given_limits {
             b.add_price_terms(&t, true);

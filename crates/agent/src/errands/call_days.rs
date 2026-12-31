@@ -32,6 +32,22 @@ pub struct CallPlace {
     pub open: Vec<String>,
 }
 
+/// Saturday and Sunday in one word.
+const WEEKEND: &[&str] = &[
+    "週末", "周末", "주말", "weekend", "fin de semana", "week-end", "wochenende", "fim de semana", "fine settimana", "สุดสัปดาห์", "เสาร์อาทิตย์", "cuối tuần", "نهاية الأسبوع", "عطلة نهاية الأسبوع", "выходные", "вихідні", "weekendu", "víkend", "víkendu", "akhir pekan", "hujung minggu", "hafta sonu", "helg", "helgen", "viikonloppuna",
+];
+
+/// "Next Friday": that of next week, and the other one is for the owner to say yes to.
+const NEXT_ONE: &[&str] = &["next", "nächsten", "nächster", "nächstes", "nächste", "prochain", "prochaine"];
+/// Too far to tell from the weekday alone.
+const WEEK_AFTER_NEXT: &[&str] = &["下下", "再来週", "다다음", "after next", "übernächste", "übernächsten", "übernächster"];
+
+/// `text` has the weekend in it.
+pub fn names_weekend(text: &str) -> bool {
+    let low = text.to_lowercase();
+    WEEKEND.iter().any(|w| universal::has_words(&low, w))
+}
+
 /// What came of the day a model gives something agreed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DayRead {
@@ -130,6 +146,48 @@ impl CallPlace {
         let named = |t: &String| from.iter().chain(&self.bases).any(|d| said_day::days_of(t, *d).contains(&day));
         let dated = from.iter().flat_map(|d| said_day::dated(task, *d)).any(|d| d == day || d + Duration::days(7) == day);
         self.asked_on.is_some() && !dated && !from.iter().any(|d| *d + Duration::days(n) == day) && !owner_said.iter().any(named)
+    }
+
+    /// The days `when` asks for, the owner's words for the day they want, by their calendar
+    /// and by that of the place. "The day after" is counted on from the day `task` names.
+    pub fn days_wanted(&self, when: &str, task: &str) -> Vec<NaiveDate> {
+        let bases: Vec<NaiveDate> = self.asked_on.into_iter().chain(self.now.map(|n| n.date())).collect();
+        let on = steps(when);
+        let mut out: Vec<NaiveDate> = Vec::new();
+        for base in &bases {
+            let mut named = said_day::days_of(when, *base);
+            // Tomorrow and yesterday are one word there, and a wish is for no day gone by.
+            if named.is_empty() && ["কাল", "কালকে", "কালকের"].iter().any(|w| universal::has_words(when, w)) {
+                named.push(*base + Duration::days(1));
+            }
+            // Friday of next week is not the one in two days.
+            let monday = *base - Duration::days(i64::from(base.weekday().num_days_from_monday()));
+            let next = on.next_week || (said_day::counted(when).is_empty() && NEXT_ONE.iter().any(|w| universal::has_words(when, w)));
+            if next {
+                let later: Vec<NaiveDate> = named.iter().map(|d| *d + Duration::days(7)).collect();
+                named.extend(later);
+                named.retain(|d| (7..14).contains(&(*d - monday).num_days()));
+            }
+            if names_weekend(when) {
+                let after = if next { 7 } else { 0 };
+                named.extend([5, 6].map(|n| monday + Duration::days(n + after)).iter().filter(|d| *d >= base));
+            }
+            if WEEK_AFTER_NEXT.iter().any(|w| universal::has_words(when, w)) {
+                named.clear();
+            }
+            out.extend(named);
+            if !on.days.is_empty() {
+                let mut from: Vec<NaiveDate> = said_day::days_of(task, *base);
+                if from.is_empty() {
+                    from.push(*base);
+                }
+                out.extend(from.iter().flat_map(|d| on.days.iter().map(|n| *d + Duration::days(*n))));
+            }
+
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// `text` of the owner's names the day of `at`.
@@ -400,6 +458,23 @@ mod tests {
             let read = eve().day_agreed(given, on, &[before, on], &[]);
             assert_eq!(read, want.map_or(DayRead::Unsaid, DayRead::At), "{on}");
         }
+    }
+
+    /// It is a Thursday: Friday is tomorrow, and that of next week is not.
+    #[test]
+    fn as_asked_the_days_wanted_are_those_of_the_right_week() {
+        let mut wrong = Vec::new();
+        for (when, want) in [
+            ("下週五下午三點", vec![date(1, 8)]), ("下周五下午", vec![date(1, 8)]), ("next Friday at 3 pm", vec![date(1, 8)]), ("Friday next week", vec![date(1, 8)]), ("nächsten Freitag", vec![date(1, 8)]), ("vendredi prochain", vec![date(1, 8)]), ("el viernes de la semana que viene", vec![date(1, 8)]), ("来週の金曜日", vec![date(1, 8)]), ("다음 주 금요일", vec![date(1, 8)]),
+            ("next Monday", vec![date(1, 4)]), ("週五下午", vec![date(1, 1)]), ("Friday afternoon", vec![date(1, 1)]), ("el próximo viernes", vec![date(1, 1)]), ("the next free one tomorrow", vec![date(1, 1)]), ("後天早上", vec![date(1, 2)]), ("কাল বিকেল ৩টায়", vec![date(1, 1)]),
+            ("這個週末", vec![date(1, 2), date(1, 3)]), ("this weekend", vec![date(1, 2), date(1, 3)]), ("下週末", vec![date(1, 9), date(1, 10)]), ("next weekend", vec![date(1, 9), date(1, 10)]), ("下下週五", vec![]), ("the week after next, on Friday", vec![]), ("কালো", vec![]), ("after work", vec![]),
+        ] {
+            let got = eve().days_wanted(when, when);
+            if got != want {
+                wrong.push(format!("{when}: {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// visit-et-01: asked for the day after tomorrow, taken for tomorrow.

@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::call_days::{CallPlace, DayRead};
-use super::{offer_reply, Outcome, Slot};
+use super::{as_asked, offer_reply, Outcome, Slot};
 
 /// Whether the AI may agree to something for the owner on its own, where the
 /// owner's words let it. Off: the program cannot stop a yes the AI says before
@@ -124,6 +124,10 @@ pub struct UniversalBrief {
     /// buy or book. Not known (a brief saved before this was read): false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_asks: bool,
+    /// The errand is nothing but an appointment or a table to make, move or cancel. Just
+    /// that, with nothing added, is the owner's already (their decision of 2026-12-31).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visit: Option<Visit>,
     /// The words of the errand saying the person had agreed to its terms before
     /// the call; empty: they had not.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -153,11 +157,33 @@ impl Default for UniversalBrief {
             unresolved: Vec::new(),
             asks_first: false,
             only_asks: false,
+            visit: None,
             agreed_words: String::new(),
             terms_read: Vec::new(),
             commit_guard: CommitGuard::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisitKind {
+    #[default]
+    Book,
+    Move,
+    Cancel,
+}
+
+/// See [UniversalBrief::visit]: the owner's own words, as they stand in the errand.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visit {
+    pub kind: VisitKind,
+    /// The day and the time they want.
+    pub when: String,
+    /// What else has to be so: a certain doctor, a seat by the window.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
 }
 
 /// What the call may give out (plan §10.5): anything else is "not told".
@@ -438,6 +464,13 @@ const ORDER_FIRST_LINE: &str = "You decide nothing for the person you call for, 
 /// calling for, and that nobody had told it.
 const OWN_ASK_FIRST_LINE: &str = "Nothing beyond the task below is agreed on this call until a note says yes to it. What the task has you ask or pass on is yours already: when the other side simply does it or agrees to it (they note it, keep the table as asked, will call back), thank them; that needs no function call. Only what the other side adds to it is an offer: a charge, another time or number of people, a condition. Hand that to check_proposal before you answer it, or say it still has to be confirmed, and agree to it only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: ask the other side whether they can hold it, and until when.";
 const OWN_ORDER_FIRST_LINE: &str = "You call to find out, and your yes comes afterwards, whatever the task below says. Say so as you say what you call for: you would like to know whether it can be done and what it costs, and it has to be confirmed before it counts. The yes that is waited for is yours, never the other side's: never tell the other side that nothing is placed before they themselves agree. When the other side names a price, a time or an offer, even one that fits the task, hand it to check_proposal before you answer it. When they ask for a name, day, time or purpose the task gives, answer from it at once. When they say they have put it down, booked or registered it before a note says yes: thank them and say kindly that it still has to be confirmed before it counts. Never tell them to cancel a booking or not to write it down; of an order that costs money (food, goods, a service) say as well that nothing is to be made, sent or charged before that. Agree to an offer only once a note says yes to that very one; being told to ask or to try for something is no yes. No answer is neither a yes nor a no: say the same, and that you have noted what they offered. Never ask them to hold, keep or reserve it meanwhile.";
+/// The same line of a call that only makes, moves or cancels an appointment or a table
+/// ([UniversalBrief::visit]). Told that it still had to be confirmed, clinics that had put
+/// the very day and hour down took it for undecided.
+const VISIT_LINE: &str = "What the task has you make, move or cancel is wanted just as the task has it: that day, time, number of people, place and thing. Ask for it plainly. When the other side does it or agrees to it like that, with no price, deposit, fee, least to spend or other condition, it is settled, with no function call and nobody's yes: thank them, say the day and the time back once, and say goodbye. Then never say that it still has to be confirmed or is not decided, and never that you have to ask or will let them know. An identity or insurance card to bring, or coming a few minutes early, is no condition: say you will pass it on. Anything else is an offer: a price or a deposit, another day, time, number, place or thing, a choice between several, a booking that counts only once somebody has called back, or one without something the task wants (ask them about that first). Hand it to check_proposal before you answer it, do as its answer says, and agree to it only once the person you call for has said yes to that very one; being told to ask or to try for something is no yes. When they ask for a name, day, time or purpose the task gives, answer from it at once. No answer from the person you call for is neither a yes nor a no. If they ask whether anyone will call back, answer honestly that it is not known; never ask them to hold, keep or reserve it meanwhile.";
+const OWN_VISIT_LINE: &str = "What the task has you make, move or cancel you want just as the task has it: that day, time, number of people, place and thing. Ask for it plainly. When the other side does it or agrees to it like that, with no price, deposit, fee, least to spend or other condition, it is settled, with no function call: thank them, say the day and the time back once, and say goodbye. Then never say that it still has to be confirmed or is not decided, and never that you have to think about it or will let them know. An identity or insurance card to bring, or coming a few minutes early, is no condition: say that is fine. Anything else is an offer: a price or a deposit, another day, time, number, place or thing, a choice between several, a booking that counts only once somebody has called back, or one without something the task wants (ask them about that first). Hand it to check_proposal before you answer it, do as its answer says, and agree to it only once a note says yes to that very one; being told to ask or to try for something is no yes. When they ask for a name, day, time or purpose the task gives, answer from it at once. No answer is neither a yes nor a no. Never ask them to hold, keep or reserve it meanwhile.";
+/// The last line of such a call.
+const VISIT_END_LINE: &str = "End with thanks. Do not promise who will reply or call back, or when. What is settled is settled: never leave it open at the end.";
 /// The fourth and the last of them as the person themselves.
 const OWN_FACTS_LINE: &str = "Use only the facts in the task and the details you may give out, as your own. Anything else they ask of you (phone number, address, how many, a choice) is not at hand: say you have to check it first and will let them have it later, in other words each time, then ask what else they need and whether they can note down what you are after. Make up nothing, not even whether you have been there before. Asked for a budget or a limit, never say there is one or there is none, and make none up: say you still have to look at that. Hand to ask_owner only what they cannot do without, and that at once, silently, before you say anything about it: put off till later, they hang up. Your name is your own: when the task is for someone else (a child, a parent, an animal) and does not give that one's name, never give yours in its place, ask_owner for it. Your number is the one to call back, whoever the task is for.";
 const OWN_END_LINE: &str = "End with thanks. Do not promise to call back, or when. Only while an offer is still without an answer, say that it still has to be confirmed and you have noted it; once it is settled, or when nothing was to be decided, never say it is not decided.";
@@ -601,8 +634,10 @@ impl UniversalBrief {
             let own = match i {
                 2 if ai_may_decide() => None,
                 2 if self.only_asks => Some(OWN_ASK_FIRST_LINE),
+                2 if self.visit.is_some() => Some(OWN_VISIT_LINE),
                 2 => Some(OWN_ORDER_FIRST_LINE),
                 3 => Some(OWN_FACTS_LINE),
+                5 if !ai_may_decide() && self.visit.is_some() && !self.only_asks => Some(VISIT_END_LINE),
                 5 if !ai_may_decide() => Some(OWN_END_LINE),
                 _ => None,
             };
@@ -616,8 +651,10 @@ impl UniversalBrief {
                 own.to_string()
             } else {
                 let line = match i {
+                    2 if !ai_may_decide() && !self.only_asks && self.visit.is_some() => VISIT_LINE,
                     2 if !ai_may_decide() && !self.only_asks => ORDER_FIRST_LINE,
                     2 if !ai_may_decide() => ASK_FIRST_LINES[0],
+                    5 if !ai_may_decide() && self.visit.is_some() && !self.only_asks => VISIT_END_LINE,
                     5 if !ai_may_decide() => ASK_FIRST_LINES[1],
                     _ => line,
                 };
@@ -626,7 +663,9 @@ impl UniversalBrief {
             s.push_str(&format!("{}. {}\n", i + 1, text));
         }
         s.push_str(&format!("\nWhat to get done: {}\n", o.task));
-        if o.allowed_actions.is_empty() && as_owner {
+        if o.allowed_actions.is_empty() && self.visit.is_some() && !self.only_asks {
+            s.push_str(if as_owner { "What you may agree to on your own: that, just as it stands, and nothing else.\n" } else { "What needs no yes of theirs: that, just as it stands. You decide nothing else for them.\n" });
+        } else if o.allowed_actions.is_empty() && as_owner {
             s.push_str("What you may agree to on your own: nothing. Only ask, and note what they say.\n");
         } else if o.allowed_actions.is_empty() {
             s.push_str("You decide for them: nothing. Only ask and pass things on.\n");
@@ -837,6 +876,10 @@ pub fn read_together(texts: &[String]) -> Vec<String> {
     out
 }
 
+/// Raised when the read of a text ([TERMS_SYSTEM]) says something new of it: a brief saved
+/// before that is read again.
+const TERMS_READ_AS: &str = "2";
+
 /// A short mark of a text ([UniversalBrief::terms_read]); empty for no text.
 fn text_mark(text: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -844,7 +887,7 @@ fn text_mark(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
-    Sha256::digest(text.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(format!("{TERMS_READ_AS}\n{text}").as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 struct MoneyLimit {
@@ -1437,6 +1480,8 @@ pub struct OwnerAsk {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalVerdict {
     Allow { total_minor: Option<i64> },
+    /// Just what the errand asks for ([as_asked]): nobody has to be asked.
+    AsAsked,
     ClarifyWithCallee(Clarify),
     AskOwner(OwnerAsk),
     Deny,
@@ -1452,6 +1497,7 @@ impl ProposalVerdict {
     pub fn code(&self) -> &'static str {
         match self {
             ProposalVerdict::Allow { .. } => "allow",
+            ProposalVerdict::AsAsked => "as_asked",
             ProposalVerdict::ClarifyWithCallee(_) => "clarify_with_callee",
             ProposalVerdict::AskOwner(_) => "ask_owner",
             ProposalVerdict::Deny => "deny",
@@ -1466,6 +1512,7 @@ impl ProposalVerdict {
     pub fn to_live_json(&self) -> Value {
         let next = match self {
             ProposalVerdict::Allow { .. } => "The program checked this exact offer: you may accept it now, once. Repeat the key terms back to them.",
+            ProposalVerdict::AsAsked => "This is just what the task asks for, with nothing added: take it now. Tell them so in one short sentence, with the day and the time. Once they have put it down, thank them and say goodbye; what they still ask, answer as ever. It is settled then: never say that it still has to be confirmed or is not decided, and do not say that you will ask. Only when they name a price, a deposit, another day or time or a condition after this, hand that over before you answer it.",
             ProposalVerdict::ClarifyWithCallee(_) if !ai_may_decide() => {
                 "This is no yes: nothing is agreed or placed yet. Ask them only what ask_about names, and tell them it still has to be confirmed. When they have answered, you must call check_proposal again with the whole offer before you say anything else about it, however they press you. Until its answer lets you accept, say nothing they could take as going ahead: nothing that asks them to hold, book, order or confirm it, and no thanks for doing so."
             }
@@ -1509,7 +1556,7 @@ fn program_total(p: &Proposal) -> Result<Option<i64>, ()> {
     }
 }
 
-fn parse_local(s: &str) -> Option<chrono::NaiveDateTime> {
+pub(super) fn parse_local(s: &str) -> Option<chrono::NaiveDateTime> {
     let s = s.trim();
     ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"]
         .iter()
@@ -1984,6 +2031,8 @@ pub struct Effects {
     pub not_placed: bool,
     /// They said themselves that it is booked or ordered.
     pub they_hold: bool,
+    /// It is done just as the errand asked: no question about it is left.
+    pub as_asked: bool,
     /// Questions of the request that need nothing of the owner, as they stand in it.
     pub no_question: Vec<String>,
 }
@@ -2117,6 +2166,10 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
         s.push_str(ONLY_ASKS_RESULT);
     } else if !brief.agreed_words.is_empty() {
         s.push_str(AGREED_RESULT);
+    } else if let Some(visit) = brief.visit.as_ref().filter(|_| !ai_may_decide()) {
+        s.push_str(VISIT_RESULT);
+        let needs = if visit.needs.is_empty() { "none".to_string() } else { visit.needs.iter().map(|n| format!("\"{}\"", one_line(n, ITEM_MAX))).collect::<Vec<_>>().join(", ") };
+        s.push_str(&format!("What the errand sets beside the day and the time: {needs}.\n"));
     } else if allowed.is_empty() {
         s.push_str("The owner let the AI decide nothing on its own: only ask and pass things on.\n");
         if !ai_may_decide() {
@@ -2159,6 +2212,10 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
 /// [result_input] for an errand that only asks or passes something on
 /// ([UniversalBrief::only_asks]).
 const ONLY_ASKS_RESULT: &str = "This errand only asks something or passes a message on. What it asks for is the owner's own request and needs no further yes of theirs: when the other side answers or agrees to every one of them (they will wait, they keep the table, until a time they name), the errand is done, also where the AI asked the owner about that same thing below and got no answer. Only what goes beyond the errand needs the owner: a price, a new order or booking, another day, a condition. Add two more keys to the object. \"beyond\": what they offered or asked for beyond the errand, in a few words, or empty when there is nothing. \"requests\": [{\"what\": \"one thing the errand asks or tells them\", \"answer\": \"yes\" | \"no\" | \"open\", \"said\": \"what they answered to it\", \"line\": n, \"quote\": \"the other side's words that answer this very one\"}], one for each separate thing in the errand, none left out, what and said in the owner's language; answer is yes only when their words agree to it or answer it, and open when they said nothing of it, have to check, or you are not sure. unanswered then leaves out what requests has a yes to. confirmed is their words that answer the errand. Give each of requests one more key, \"told\": {\"line\": n, \"quote\": \"the AI's words that ask or tell them this\"}, or null when the AI never said it to them. What they answer to a question of the errand (a price, a rule, what to bring) is the answer: never in added or beyond, and no commitment. When the AI told them everything and they heard it, the message is passed on, also where they were cross or asked something back.\n";
+
+/// [result_input] for an errand that is nothing but an appointment or a table to make, move
+/// or cancel ([UniversalBrief::visit]).
+const VISIT_RESULT: &str = "This errand only has an appointment, a visit or a table made, moved or cancelled. Just that is the owner's own request and needs no further yes of theirs: when the other side says in their words that it is done as the errand has it, or as the owner's answers and instructions above have it, answer done and say so plainly, also where the AI told them that it still has to be confirmed or asked the owner and got no answer; never write then that the owner has to agree to it. Anything else needs the owner: a price, a deposit, a fee for not coming, a least to spend or another condition; another day, time, number of people, place or thing; one the AI picked where they offered several; one that counts only once somebody calls back or they have checked. Then answer need_owner and say what it is. A card or a paper to bring, coming a few minutes early and the like are no condition: they go in terms. Add one more key to the object. \"as_asked\": {\"same\": true only when it is done just so with nothing of that kind, false also when you are not sure, \"differs\": \"what is not as asked, in a few words, or empty\", \"needs\": [{\"need\": \"one thing listed below that the errand sets, copied\", \"line\": n, \"quote\": \"the other side's words that it is so\"}], one for each that they said is so}.\n";
 
 /// [result_input] for an errand that books, orders or changes something.
 const ESSENTIALS_RESULT: &str = "Add one more key to the object. \"essentials\": [{\"what\": \"one thing of the errand that has to be right for it to count: the day, the hour, how many (nights, people, pieces), the kind of room, table or thing, in the owner's language\", \"line\": n, \"quote\": \"the words of either side on the call that say it\"}], one for each that the errand gives, with line and quote null when neither side said it on the call.\n";
@@ -2231,13 +2288,13 @@ fn counts_other(line: &str, n: u32) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(super) enum Side {
     Callee,
     Ai,
     Other,
 }
 
-fn side_of(line: &str) -> (Side, &str) {
+pub(super) fn side_of(line: &str) -> (Side, &str) {
     if let Some(t) = line.strip_prefix("對方：") {
         (Side::Callee, t)
     } else if let Some(t) = line.strip_prefix("接聽：") {
@@ -2282,7 +2339,7 @@ fn line_number(v: &Value) -> Option<usize> {
 
 /// The line and quote of `v` when the quote is on line `line` and that line
 /// is `want`'s; None otherwise (an AI line is never the other side's word).
-fn evidence(lines: &[&str], v: Option<&Value>, want: Side) -> Option<(usize, String)> {
+pub(super) fn evidence(lines: &[&str], v: Option<&Value>, want: Side) -> Option<(usize, String)> {
     let v = v?.as_object()?;
     let n = line_number(v.get("line")?)?;
     let quote = v.get("quote")?.as_str()?.trim();
@@ -2447,7 +2504,7 @@ fn event_of(v: Option<&Value>, naive: chrono::NaiveDateTime, ctx: &VerifyCtx<'_>
 
 /// What the owner said themselves on the call, a card's no aside, and each card they said yes
 /// to: the days that are theirs.
-fn owner_took(ctx: &VerifyCtx<'_>, lang: crate::locale::Lang) -> Vec<String> {
+pub(super) fn owner_took(said: &[String], answered: &[String], lang: crate::locale::Lang) -> Vec<String> {
     let accept = owner_words(lang).accept.split("{offer}").next().unwrap_or_default();
     let yes = |card: &str, answer: &str| {
         let q = OwnerQuestion { text: card.to_string(), accept: String::new(), decline: String::new() };
@@ -2455,13 +2512,13 @@ fn owner_took(ctx: &VerifyCtx<'_>, lang: crate::locale::Lang) -> Vec<String> {
         let read = || owner_reply_at(&q, &json!({"answer": answer}), None, |_, _| false);
         !declines_offer(answer, lang) && ((!accept.trim().is_empty() && answer.starts_with(accept)) || matches!(read(), OwnerReply::Agreed(_)))
     };
-    let cards = ctx.owner_answered.iter().filter_map(|a| a.split_once('\n')).filter(|(card, answer)| yes(card, answer)).map(|(card, _)| card.to_string());
-    ctx.owner_said.iter().filter(|s| !declines_offer(s, lang)).cloned().chain(cards).collect()
+    let cards = answered.iter().filter_map(|a| a.split_once('\n')).filter(|(card, answer)| yes(card, answer)).map(|(card, _)| card.to_string());
+    said.iter().filter(|s| !declines_offer(s, lang)).cloned().chain(cards).collect()
 }
 
 /// The day and time of the entry `v` as the call has them ([CallPlace::day_agreed]), with
 /// the line of theirs it is on; None: no entry, or not in their words.
-fn event_day(lines: &[&str], v: Option<&Value>, place: &CallPlace, shifts: &[(chrono::NaiveDate, chrono::NaiveDate)]) -> Option<(usize, chrono::NaiveDateTime, DayRead)> {
+pub(super) fn event_day(lines: &[&str], v: Option<&Value>, place: &CallPlace, shifts: &[(chrono::NaiveDate, chrono::NaiveDate)]) -> Option<(usize, chrono::NaiveDateTime, DayRead)> {
     let (line, _) = evidence(lines, v, Side::Callee)?;
     let at = parse_local(v?.get("start")?.as_str()?)?;
     let said: Vec<&str> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side != Side::Other).map(|(_, text)| text).collect();
@@ -2469,7 +2526,7 @@ fn event_day(lines: &[&str], v: Option<&Value>, place: &CallPlace, shifts: &[(ch
 }
 
 /// `line` names the hour of `at`, by its number or in words.
-fn says_hour(line: &str, at: chrono::NaiveDateTime) -> bool {
+pub(super) fn says_hour(line: &str, at: chrono::NaiveDateTime) -> bool {
     use chrono::Timelike;
     let said = numbers_in(line);
     let hour = i128::from(at.hour());
@@ -2574,6 +2631,15 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // Agreed before the call, and nothing said on it goes beyond that: a total
     // they did not say again is no missing yes.
     let as_agreed = outcome == "done" && confirmed.is_some() && !over && !differs && kept_to_agreed(&v, &lines, ctx, &quotes);
+    // Made, moved or cancelled just as the errand asked, whatever the model makes of a yes
+    // that nobody gave: nobody had to.
+    let open_only = outcome == "need_owner" && matches!(reason.as_str(), "" | "missing_evidence" | "owner_unanswered");
+    let asked = (outcome == "done" || open_only) && accepted && quotes.is_empty() && confirmed.as_ref().is_some_and(|c| as_asked::done_as_asked(&v, &lines, ctx, c));
+    let called_open = asked && open_only;
+    if asked {
+        outcome = "done".into();
+        reason.clear();
+    }
     let mut over_limit_accepted = false;
     if over && accepted {
         outcome = "need_owner".into();
@@ -2603,7 +2669,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let allowed = ctx.brief.allowed();
     let facts: Vec<String> = ctx.brief.public_facts.pairs().into_iter().map(|(_, v)| v).filter(|v| !fold(v).is_empty()).collect();
     let never: Vec<&String> = ctx.brief.authority.never.iter().filter(|n| !fold(n).is_empty()).collect();
-    let mut agreed = ctx.brief.commit_guard.owner_approved || as_agreed;
+    let mut agreed = ctx.brief.commit_guard.owner_approved || as_agreed || asked;
     // The owner was asked about this very price and did not answer: what else they said on
     // the call is no yes to it.
     let price_open = !agreed
@@ -2636,7 +2702,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     said_yes_to_it |= placed && owner_yes;
                     let exceeded = if forbidden || (over && placed) {
                         true
-                    } else if owner_yes || (as_agreed && placed) {
+                    } else if owner_yes || ((as_agreed || asked) && placed) {
                         false
                     } else if kind == "gave_info" {
                         !facts.iter().any(|f| says_fact(&quote, f))
@@ -2681,7 +2747,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // An errand that only asks: what they told is the answer, unless the AI took something.
     let only_told = ctx.brief.only_asks && taken.is_empty() && !gone;
     // They put another offer down themselves; the AI took nothing.
-    let other_offer = gone && !as_agreed && taken.is_empty() && (settled(&outcome) || accepted) && reason != "callee_do_not_call";
+    let other_offer = gone && !as_agreed && !asked && taken.is_empty() && (settled(&outcome) || accepted) && reason != "callee_do_not_call";
     // The AI asked them last to wait with it, and nobody said yes since.
     let held_back = evidence(&lines, v.get("held_back"), Side::Ai).filter(|(at, _)| priced_at.is_some() && !only_told && confirmed.as_ref().is_none_or(|(line, _)| line < at));
     let told_to_wait = held_back.is_some();
@@ -2779,7 +2845,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         outcome = "done".into();
         reason.clear();
     }
-    let unheard = awaited || (!already && ctx.yes_unheard && ordered && !ctx.brief.only_asks && (settled(&outcome) || waits));
+    let unheard = awaited || (!already && !asked && ctx.yes_unheard && ordered && !ctx.brief.only_asks && (settled(&outcome) || waits));
     if unheard {
         outcome = "need_owner".into();
         reason = "missing_evidence".into();
@@ -2847,8 +2913,8 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         DayRead::At(at) => Some(at),
         DayRead::Unsaid => None,
     });
-    let took = owner_took(ctx, owner_lang);
-    let other_day = day_agreed.filter(|at| !ctx.brief.only_asks && place.not_the_day_asked(if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task }, &took, at.date()));
+    let took = owner_took(ctx.owner_said, ctx.owner_answered, owner_lang);
+    let other_day = day_agreed.filter(|at| !ctx.brief.only_asks && !asked && place.not_the_day_asked(if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task }, &took, at.date()));
     let agreed_time = |at: chrono::NaiveDateTime| took.iter().any(|t| place.names_time(t, at) && says_hour(t, at));
     let other_day = other_day.or_else(|| day_agreed.filter(|at| outside_part_asked(ctx.brief, Some(*at)) && !agreed_time(*at)));
     if settled(&outcome) && (!missing.is_empty() || other_day.is_some()) {
@@ -2869,7 +2935,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         None
     };
     let event = if outcome == "done" && !over && !said_commitments.iter().any(|c| c.exceeded_authority && matches!(c.kind.as_str(), "order" | "booking" | "fee")) {
-        day_agreed.and_then(|at| event_of(v.get("event"), at, ctx, agreed_time(at)))
+        day_agreed.filter(|_| ctx.brief.visit.as_ref().is_none_or(|w| w.kind != VisitKind::Cancel)).and_then(|at| event_of(v.get("event"), at, ctx, asked || agreed_time(at)))
     } else {
         None
     };
@@ -2953,6 +3019,12 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         if wrong_language(ctx.owner_lang, &details) {
             original_text = std::mem::take(&mut details);
         }
+    } else if called_open && outcome == "done" {
+        // The model's lines have it wait for the owner: what they said instead.
+        summary = nothing_agreed_summary(owner_lang, Some((ctx.label)("done").trim_end_matches([':', '：', ' '])), task, None);
+        details = confirmed.as_ref().map(|(_, quote)| quote.clone()).unwrap_or_default();
+        original_text = if wrong_language(ctx.owner_lang, &details) { std::mem::take(&mut details) } else { String::new() };
+        unanswered_by_owner.clear();
     } else if now_done {
         summary = nothing_agreed_summary(owner_lang, Some((ctx.label)("done").trim_end_matches([':', '：', ' '])), task, price_line);
     } else if never_told || asked_back {
@@ -3024,7 +3096,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         do_not_call,
         hours_note: str_of(next.and_then(|n| n.get("hours_note")), ITEM_MAX),
     };
-    let effects = Effects { do_not_call, stop_redial: do_not_call || over_limit_accepted, redial_ok: can_redial, commit, not_placed: evidence(&lines, v.get("not_placed"), Side::Callee).is_some(), they_hold: booked.is_some(), no_question: v.get("no_question").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).take(LIST_MAX).collect() };
+    let effects = Effects { do_not_call, stop_redial: do_not_call || over_limit_accepted, redial_ok: can_redial, commit, not_placed: evidence(&lines, v.get("not_placed"), Side::Callee).is_some(), they_hold: booked.is_some(), as_asked: asked && outcome == "done", no_question: v.get("no_question").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).take(LIST_MAX).collect() };
     Ok(Verified {
         outcome: Outcome {
             outcome,
@@ -3786,7 +3858,8 @@ public_task: the errand as the call may say it, in the errand's language and the
 message: the exact words of the errand that ask to leave a message (a voicemail, a word on the answering machine) when nobody picks up; else empty. A message to be passed on to the person who answers is none, and neither is being told to leave no message.\n\
 agreed: where the errand says the person has already agreed to these terms with the other side (an order, a booking or a price agreed before this call, only to be confirmed), the exact words of the errand that say so; else empty. Leave to agree is not that.\n\
 only_asks: true when the call only asks for information or passes a message on, a request that belongs to the message included (they will be late, please keep the table they have; please call back); false when anything new is to be ordered, bought, booked, reserved, changed or cancelled, now or once the person says yes, and when you are not sure.\n\
-Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\", \"only_asks\": false, \"message\": \"\", \"agreed\": \"\"}";
+visit: filled in only when the errand asks for nothing else than one appointment, visit, viewing or table to be made, moved or cancelled (a doctor, a hairdresser, a garage, a vet, a flat to look at, a restaurant). Its kind is book, move or cancel. Its kind is empty for anything that is bought or paid for when it is ordered (goods, a delivery, a room for the night, tickets, a ride), for a question or a message, for several of these at once, and when you are not sure. when: the exact words of the errand that say the day and the time wanted, all in one piece where they stand so; for a move only those of the new one; without a second choice they name for when that is taken; empty when the errand says none. needs: the exact words of each other thing the person sets that has to be so for it to count (a certain doctor or hairdresser, a seat by the window, what it may cost, something they want asked first); the day, the time, how many people, for whom, where and what the visit is for are none.\n\
+Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\": \"\", \"amount\": \"\", \"currency\": \"\", \"currency_words\": \"\", \"scope\": \"total\", \"strict\": false} or {\"kind\": \"quantity\", \"source\": \"\", \"exact\": null, \"min\": null, \"max\": null, \"unit\": \"\"} or {\"kind\": \"time\", \"source\": \"\", \"local\": \"\", \"window_end\": \"\", \"tz\": \"\"} or {\"kind\": \"text\", \"source\": \"\", \"rule\": \"\"}], \"actions\": [{\"action\": \"\", \"source\": \"\"}], \"leave\": [\"\"], \"hidden\": [\"\"], \"public_task\": \"\", \"only_asks\": false, \"message\": \"\", \"agreed\": \"\", \"visit\": {\"kind\": \"\", \"when\": \"\", \"needs\": [\"\"]}}";
 
 /// The instructions of the read of the owner's terms.
 pub fn terms_system() -> &'static str {
@@ -3809,7 +3882,7 @@ fn unread_amount_limit(limit: &Limit) -> bool {
 /// program lets no time through on its own.
 const UNREAD_TIME_RULE: &str = "a time the program could not read: any time goes to the owner";
 
-fn unread_time_limit(limit: &Limit) -> bool {
+pub(super) fn unread_time_limit(limit: &Limit) -> bool {
     matches!(&limit.kind, LimitRule::Text { rule } if rule == UNREAD_TIME_RULE)
 }
 
@@ -3848,6 +3921,8 @@ pub struct Terms {
     pub unread_amount: bool,
     /// [UniversalBrief::only_asks].
     pub only_asks: bool,
+    /// [UniversalBrief::visit].
+    pub visit: Option<Visit>,
     /// [UniversalBrief::agreed_words].
     pub agreed_words: String,
     /// The words ask for a message on voicemail ([Authority::allow_voicemail]).
@@ -3998,6 +4073,22 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
     // A budget is for something to be bought, whatever the model makes of it.
     let budget = t.unread_amount || t.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. }));
     t.only_asks = !budget && (only_ask || v.get("only_asks").and_then(Value::as_bool) == Some(true));
+    t.visit = v.get("visit").filter(|_| !budget && !t.only_asks).and_then(|w| {
+        let kind = match str_of(w.get("kind"), 10).to_ascii_lowercase().as_str() {
+            "book" => VisitKind::Book,
+            "move" => VisitKind::Move,
+            "cancel" => VisitKind::Cancel,
+            _ => return None,
+        };
+        let list: Vec<String> = match w.get("needs") {
+            Some(Value::Array(a)) => a.iter().map(|n| str_of(Some(n), ITEM_MAX)).filter(|n| !n.is_empty()).collect(),
+            Some(Value::Null) | None => Vec::new(),
+            one => Some(str_of(one, ITEM_MAX)).filter(|n| !n.is_empty()).into_iter().collect(),
+        };
+        let when = str_of(w.get("when"), ITEM_MAX);
+        // Words that are not the owner's say nothing of what they asked for.
+        ((when.is_empty() || grounded(&when)) && list.iter().all(|n| grounded(n))).then_some(Visit { kind, when, needs: list })
+    });
     // The model's wording stands only when nothing the call is for is gone and
     // no number is new; else the owner's own words go, cut ([apply_terms]).
     let public = str_of(v.get("public_task"), 1000);
@@ -4737,13 +4828,24 @@ pub fn names_charge(text: &str) -> bool {
     CHARGE_WORDS.iter().chain(TERM_WORDS[2]).any(|w| low.contains(w))
 }
 
+/// The words of [names_charge].
+pub(super) fn charge_words() -> impl Iterator<Item = &'static str> {
+    CHARGE_WORDS.iter().chain(TERM_WORDS[2]).copied()
+}
+
+/// `text` is about money back, calling it off, money ahead or an exchange.
+pub(super) fn names_term(text: &str) -> bool {
+    let low = text.to_lowercase();
+    TERM_WORDS.iter().flat_map(|l| l.iter()).any(|w| low.contains(w))
+}
+
 /// Said right before words of [without_no_charge], they turn them round ("沒辦法免運費").
 const CANNOT: &[&str] = &["不能", "不可以", "無法", "无法", "沒辦法", "没办法", "沒有辦法", "没有办法"];
 
 /// `text` in lower case without its words that say no charge comes on top
 /// ("不另收費用", "no extra charge"): they are no charge, whatever fee word
 /// they hold. What else it says stays.
-fn without_no_charge(text: &str) -> String {
+pub(super) fn without_no_charge(text: &str) -> String {
     // Composed: a letter typed with separate marks is the same word.
     let mut low = text.nfc().collect::<String>().to_lowercase().replace('\u{2019}', "'");
     let mut words: Vec<&str> = crate::core_pack::words::gemini_live::NO_ADD_CHARGE.to_vec();
@@ -5386,6 +5488,13 @@ pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: cr
         accept: w.accept.replace("{offer}", &offer),
         decline: w.decline.replace("{offer}", &offer),
     }
+}
+
+/// `options` are the two choices of an offer's card, in whichever language.
+pub fn is_offer_card(options: &[String]) -> bool {
+    let [yes, no] = options else { return false };
+    let is = |choice: &str, verb: &str| choice.strip_prefix(verb).is_some_and(|rest| rest.trim_start().starts_with([':', '：']));
+    card_deeds().iter().any(|(accept, decline)| is(yes, accept) && is(no, decline))
 }
 
 /// `answer` is the choice of an offer's card in `lang` that declines it.
@@ -6803,7 +6912,7 @@ mod tests {
             assert!(!mine.to_lowercase().contains("person you call for") && !mine.contains("you are asking"), "{mine}");
         }
         for as_owner in [false, true] {
-            let more = format!("{} {}", crate::errands::offer_first_client_content(as_owner, true), crate::errands::check_proposal_declaration(false, as_owner));
+            let more = format!("{} {}", crate::errands::offer_first_client_content(as_owner, true, false), crate::errands::check_proposal_declaration(false, as_owner));
             assert_eq!(more.contains("person you call for"), !as_owner, "{more}");
             all.push_str(&more);
             assert_eq!(crate::errands::history_note(as_owner).contains("person you call for"), !as_owner);

@@ -1171,6 +1171,11 @@ pub(super) fn asks(text: &str) -> bool {
     tongues_of(text, None).iter().any(|t| t.asks(text))
 }
 
+/// A day or an hour in `text` is not that of `at`.
+pub(super) fn names_beyond(text: &str, at: NaiveDateTime) -> bool {
+    tongues_of(text, None).iter().any(|t| t.times(&t.sentences(text)).beyond(&[at]))
+}
+
 /// The hour of `at` is in `text`.
 pub(super) fn names_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     tongues_of(text, lang).iter().any(|t| t.times(&t.sentences(text)).hour(at))

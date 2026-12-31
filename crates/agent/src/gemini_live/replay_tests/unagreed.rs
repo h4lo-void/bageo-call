@@ -301,3 +301,49 @@ async fn replay_bige_the_second_card_answered_after_the_call_counts() {
         assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     }
 }
+
+/// The offer is the errand's own day and hour and nothing else: the AI is told to take it,
+/// and the owner has no card. With a price on it, it is theirs as before.
+#[tokio::test]
+async fn replay_asked_what_the_owner_asked_for_is_taken_with_no_card() {
+    use crate::errands::universal::{prepare, Visit, VisitKind};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let day = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+    for (lang, task, when) in [
+        ("zh", "幫我掛明天下午三點的家醫科", "明天下午三點"),
+        ("en", "Book me a family doctor for tomorrow at 3 pm", "tomorrow at 3 pm"),
+        ("ja", "明日の午後3時に内科の予約を取って", "明日の午後3時"),
+        ("es", "Pide cita para mañana a las 3 de la tarde", "mañana a las 3 de la tarde"),
+        ("de", "Mach morgen um 15 Uhr einen Termin", "morgen um 15 Uhr"),
+        ("ar", "احجز لي موعد بكرة الساعة 3 العصر", "بكرة الساعة 3 العصر"),
+    ] {
+        for total in [None, Some(35)] {
+            reset_refused_flags();
+            let id = "asked-offer";
+            let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
+            let mut brief = prepare(None, task, task, "Alex Lee", "0912345678", "");
+            brief.visit = Some(Visit { kind: VisitKind::Book, when: when.into(), needs: Vec::new() });
+            crate::errands::replay_set_brief(&store, id, brief);
+            let mut offer = json!({"action": "x", "currency": "EUR", "currency_explicit": total.is_some(), "includes_all_fees": true, "clarifying_with_callee": false, "time_local": format!("{day}T15:00")});
+            if let Some(total) = total {
+                offer["total"] = json!(total);
+            }
+            let mut s = opened();
+            s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, offer)));
+            s.push(Step::Await("toolResponse", 1));
+            s.push(Step::Pause(20_000));
+            let fake = Fake::start(vec![s]).await;
+            let call = Call::start(errand_opts(&store, id));
+            let answered = wait_until(|| fake.count(0, "toolResponse") == 1).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let cards = store.replay_questions(id).len();
+            let told = fake.of(0, "toolResponse").iter().map(Value::to_string).collect::<String>();
+            let (r, force) = call.hang_up().await;
+            let _ = std::fs::remove_dir_all(&root);
+            report("asked_offer", &fake, &r, force);
+            assert!(answered && told.contains("as_asked") == total.is_none(), "{lang} {total:?}: {told}");
+            assert_eq!(cards, usize::from(total.is_some()), "{lang} {total:?}");
+            assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        }
+    }
+}

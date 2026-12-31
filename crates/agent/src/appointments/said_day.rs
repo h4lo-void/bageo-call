@@ -12,7 +12,7 @@ use crate::urgency::{fold_compact, fold_spaced};
 mod aside;
 mod part;
 
-pub(crate) use part::outside_part;
+pub(crate) use part::{names_part, outside_part};
 use aside::Of;
 pub(super) use aside::has_hour;
 

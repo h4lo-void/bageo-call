@@ -7,6 +7,7 @@ use std::sync::Mutex as StdMutex;
 
 use super::*;
 
+mod as_asked_tests;
 mod private_tests;
 
 struct Rig {

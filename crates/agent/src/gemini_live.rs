@@ -7299,6 +7299,9 @@ pub async fn run_session(
             with_errand_tools(&mut setup, explicit_blocking, errand_as_owner);
             if let Some(b) = &errand_brief {
                 crate::errands::name_allowed_actions(&mut setup, &b.outbound_context().allowed_actions);
+                if b.visit.is_some() && !crate::errands::universal::ai_may_decide() {
+                    crate::errands::hand_over_what_is_added(&mut setup);
+                }
             }
         }
         setup
@@ -10836,10 +10839,11 @@ pub async fn run_session(
             model_turn_pending = true;
             reply_clock.disarm();
             repeat_guard.clear();
-            let approved = errand.as_ref().and_then(|e| e.brief()).is_some_and(|b| b.commit_guard.owner_approved);
+            let brief_now = errand.as_ref().and_then(|e| e.brief());
+            let approved = brief_now.as_ref().is_some_and(|b| b.commit_guard.owner_approved);
             if let Err(e) = send_text_before_deadline(
                 &mut sink,
-                crate::errands::offer_first_client_content(errand_as_owner, approved),
+                crate::errands::offer_first_client_content(errand_as_owner, approved, brief_now.is_some_and(|b| b.visit.is_some())),
                 tokio::time::Instant::now() + KICK_SEND_TIMEOUT,
                 "gemini errand offer-first send",
             )

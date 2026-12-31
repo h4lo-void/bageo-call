@@ -86,6 +86,11 @@ fn parts(text: &str) -> Vec<(u32, u32)> {
     out
 }
 
+/// `text` names a part of the day.
+pub(crate) fn names_part(text: &str) -> bool {
+    !parts(text).is_empty()
+}
+
 /// `text` asks for one part of a day and no hour ("tomorrow morning"), and `time` is not in
 /// it. A part of the day beside no day may be about something else ("I work mornings").
 pub(crate) fn outside_part(text: &str, today: chrono::NaiveDate, time: NaiveTime) -> bool {

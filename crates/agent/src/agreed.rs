@@ -904,6 +904,16 @@ pub fn named_beside_a_yes(text: &str, lang: Option<Lang>) -> Vec<(bool, Vec<u32>
     tongues::named(text, lang).into_iter().map(|n| (n.moves, n.days, n.nums)).collect()
 }
 
+/// `text` names the hour of `at`, in one of the languages [`tongues`] has.
+pub fn names_hour_there(text: &str, at: NaiveDateTime) -> bool {
+    tongues::names_hour(text, at, None)
+}
+
+/// `text` names a day or an hour that is not that of `at`, in one of those.
+pub fn names_beyond_there(text: &str, at: NaiveDateTime) -> bool {
+    tongues::names_beyond(text, at)
+}
+
 /// The last they said of `at` in `turns` is that they do not want it.
 pub fn refuses(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], lang: Option<Lang>) -> bool {
     let last = turns.iter().rev().map(|turn| stand(&sentences(turn, at, lang), at, others).0).find(|now| *now != Stand::Open);

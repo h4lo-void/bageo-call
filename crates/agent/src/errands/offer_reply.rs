@@ -190,7 +190,7 @@ const COUNTED_KO: &[&str] = &["개", "명", "시", "분", "장", "박스", "상�
 const NUMBERS_KO: &[(u64, &str)] = &[(1, "한"), (2, "두"), (3, "세"), (4, "네"), (5, "다섯"), (6, "여섯"), (7, "일곱"), (8, "여덟"), (9, "아홉"), (10, "열")];
 
 /// The numbers `low` says in words: "twenty five" is one, "seven thirty" two.
-fn number_words(low: &str) -> Vec<u64> {
+pub(super) fn number_words(low: &str) -> Vec<u64> {
     let mut out = Vec::new();
     // The number so far, and the word it ended on.
     let mut now: Option<(u64, u64)> = None;

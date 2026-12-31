@@ -2408,7 +2408,7 @@ async fn ask_terms(http: &Client, base: &str, model: &str, key: &str, masked: &s
         "contents": [{"role": "user", "parts": [{"text": universal::terms_input(masked)}]}],
         "generationConfig": {
             "temperature": 0,
-            "maxOutputTokens": 800,
+            "maxOutputTokens": 1000,
             "responseMimeType": "application/json",
             "thinkingConfig": {"thinkingLevel": "minimal"}
         }
