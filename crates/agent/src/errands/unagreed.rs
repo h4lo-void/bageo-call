@@ -1147,16 +1147,34 @@ impl CallHooks {
 
     /// What the other side named (`theirs`, their own words) as the program puts it to the
     /// owner with a yes and a no to press: the AI handed it to nobody, or asked them about
-    /// something else. The sentences with a number in them first, so that none is cut off.
+    /// something else. All of it but what is surely theirs to tell and nothing to agree to;
+    /// where it is long, the sentences with a number in them first, so that none is cut off.
     /// A question that waits for the owner gives way to it. [`ITSELF_MAX`] on a call.
     pub fn their_words_card(&self, theirs: &str) -> Option<Value> {
         if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || !self.store.owner_in_reach(&self.errand_id) {
             return None;
         }
         let all: Vec<&str> = unbroken(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)).collect();
-        let numbered: Vec<&str> = all.iter().copied().filter(|s| !numbers_in(s).is_empty()).collect();
+        // Left off the card is only what is surely the owner's own to tell and nothing to agree
+        // to: a question of theirs with no number, amount or condition in it that asks for the
+        // name or the number the AI has, reads the errand back, is small talk, or that the
+        // owner has answered on this call. Whatever cannot be told stays: a card that is long
+        // is read, a condition that is missing from it was never agreed to.
+        let own = self.store.get(&self.errand_id).filter(|e| e.brief.is_some()).map(|e| e.for_its_call());
+        let said = self.store.all_said(&self.errand_id);
+        let to_tell = |s: &str| {
+            let Some(e) = own.as_ref() else { return false };
+            let (at_hand, given) = (AtHand::of(e), Given::of(e, &said));
+            let plain = numbers_in(s).is_empty() && amounts_named(s, &[]).is_empty() && !universal::names_term(s);
+            let theirs_to_have = at_hand.covers(s, &at_hand.names.join(" ")) || given.reads_back(s) == Some(true) || small_talk(s) || answered(e, s);
+            plain && asks_something(s) && theirs_to_have
+        };
+        let kept: Vec<&str> = all.iter().copied().filter(|s| !to_tell(s)).collect();
+        let all = if kept.is_empty() { all } else { kept };
+        // Where it is long, the sentences with a number in them first: none of those is cut off.
+        let (numbered, rest): (Vec<&str>, Vec<&str>) = all.iter().copied().partition(|s| !numbers_in(s).is_empty());
         let whole = all.join(" ");
-        let words = if numbered.is_empty() || whole.chars().count() <= THEIRS_WHOLE { whole } else { numbered.join(" ") };
+        let words = if numbered.is_empty() || whole.chars().count() <= THEIRS_WHOLE { whole } else { numbered.into_iter().chain(rest).collect::<Vec<_>>().join(" ") };
         if words.is_empty() {
             return None;
         }

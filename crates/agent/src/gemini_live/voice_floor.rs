@@ -42,7 +42,7 @@
 use unicode_normalization::UnicodeNormalization;
 
 use crate::errands::consent::{self, Consent, Event, Standing};
-use crate::errands::unagreed::{amount_in_words, takes_it, unbroken};
+use crate::errands::unagreed::{amount_in_words, takes_it};
 use crate::errands::universal::{money_mentions, names_add_charge, names_condition, names_term, numbers_in, MILLI};
 use crate::said_number::Own;
 
@@ -225,23 +225,18 @@ impl VoiceFloor {
     /// Their words in which they named what is open, the latest turns of them.
     fn their_named(&self) -> Option<String> {
         let all = self.named.iter().map(|(_, t)| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
-        Some(all).filter(|t| !t.is_empty()).map(|t| self.to_agree(&t)).or_else(|| Some(self.answering.trim().to_string()).filter(|t| !t.is_empty()))
+        Some(all).filter(|t| !t.is_empty()).or_else(|| Some(self.answering.trim().to_string()).filter(|t| !t.is_empty()))
     }
 
-    /// Of `theirs`, what the owner has to say yes to: the sentences in which the program
-    /// finds a number nobody had said, an amount, or a word for a charge, a condition or
-    /// another time ([`terms_in`]), and what they state beside them. A question of theirs
-    /// with none of that in it (an age, a name, how to pay) is not the owner's to agree to
-    /// and stays off their card. Their words as they said them, and all of them where no
-    /// sentence tells by itself: nothing is left out for the card to be short.
-    fn to_agree(&self, theirs: &str) -> String {
-        let all: Vec<&str> = unbroken(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)).collect();
-        let terms = |s: &str| terms_in(s, &self.known).is_some();
-        if !all.iter().any(|s| terms(s)) {
-            return theirs.trim().to_string();
+    /// A question of the model's went to the owner, showing the numbers `shows`: its own
+    /// words and, beside them, the other side's that hold a number it had left out. One that
+    /// shows the owner what they named has put it to them: the program does not send their
+    /// words as a card of its own, which took the place of that question while the owner was
+    /// answering it (delivery-zh-TW-01).
+    pub(super) fn asked_as_sent(&mut self, shows: &[i128], c: &Consent) {
+        if c.shows_open(shows) {
+            (self.handed, self.at_end) = (true, false);
         }
-        let asks = |s: &str| s.ends_with(['?', '？', '؟']);
-        all.into_iter().filter(|s| terms(s) || !asks(s)).collect::<Vec<_>>().join(" ")
     }
 
     /// A turn of the model's is over. It said that the owner has to be asked and handed
