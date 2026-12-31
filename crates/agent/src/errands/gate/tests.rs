@@ -252,6 +252,8 @@ fn restaurant_zh_cn_do_not_claim_to_be_asking_or_reverse_a_refusal() {
     let (mut g, v) = price_call();
     let asking = Action::Asking("q");
     assert!(!g.sent(v, "q", Field::Price, "姓名？", now()));
+    assert!(!g.sent(v, "q", Field::Price, "USD 15.001", now()));
+    assert!(!g.sent(v, "q", Field::Price, "USD 15.00,1", now()));
     assert_eq!(g.decide(v, asking, now()), Decision::Deny);
     assert!(g.sent(v, "q", Field::Price, "USD 15.00 可以吗？", now()));
     assert_eq!(g.decide(v, asking, now()), Decision::Allow);

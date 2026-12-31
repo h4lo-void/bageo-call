@@ -371,8 +371,14 @@ impl Offer {
         match field {
             Field::Price => p.total_minor.zip(p.currency.as_deref()).is_some_and(|(n, code)| {
                 let amount = universal::format_money(n, &code.to_ascii_uppercase());
-                text.match_indices(&amount).any(|(i, _)|
-                    !text[i + amount.len()..].starts_with(|c: char| c.is_numeric() || c == '.'))
+                text.match_indices(&amount).any(|(i, _)| {
+                    // Some cards put a full stop immediately after the
+                    // amount. Only a separator followed by a digit extends it.
+                    let tail = &text[i + amount.len()..];
+                    !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+                        && !tail.starts_with(char::is_numeric)
+                        && !tail.strip_prefix(['.', ',', '٫', '٬']).is_some_and(|s| s.starts_with(char::is_numeric))
+                })
             }),
             Field::Time => self.slot.as_ref().is_some_and(|s|
                 text.contains(&p.time_local) && text.contains(&s.zone)),
