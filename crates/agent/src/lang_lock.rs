@@ -267,7 +267,7 @@ impl CallLanguage {
         if let Some(l) = self.roman_hindi(said) {
             return Some(Spoken::Lang(l));
         }
-        if let Some(l) = self.other_letters(said).or_else(|| self.catalan(said)) {
+        if let Some(l) = self.other_letters(said).or_else(|| self.catalan(said)).or_else(|| self.devanagari(said)) {
             return Some(self.requested(l));
         }
         if crate::urgency::unlisted_language(said) {
@@ -295,7 +295,10 @@ impl CallLanguage {
                     return Some(self.now);
                 }
             }
-            return (local != Local::Unsure).then_some(Spoken::Other);
+            if local == Local::Unsure {
+                return None;
+            }
+            return if crate::urgency::read_other(said).is_none() { self.few_known_words(said) } else { Some(Spoken::Other) };
         }
         let r = crate::urgency::read_language(said).filter(|r| r.clear)?;
         if r.lang.is_zh() && self.now == Spoken::Lang(Lang::Ja) && han_letters(said) < JA_CALL_HAN_MIN {
@@ -346,6 +349,73 @@ impl CallLanguage {
         own.map(Lang::Ext)
             .filter(|l| crate::locales_store::stage(*l) >= crate::locales_store::Stage::Call)
             .map_or(Local::No, Local::Is)
+    }
+
+    /// Latin words no list tells a language by. "Another language" only when they have next to
+    /// none of the languages the call may be held in: "Finish the sentence. Thin or thick, cash
+    /// or card?" was taken for one, and the AI told to leave English spoke Spanish. Well ahead of
+    /// the others they are of that one; else they do not tell.
+    fn few_known_words(&self, said: &str) -> Option<Spoken> {
+        if !matches!(main_script(said), Some((bageo_packs::data::Script::Latin, _))) {
+            return Some(Spoken::Other);
+        }
+        let mut held: Vec<Lang> = Vec::new();
+        for s in std::iter::once(&self.now).chain(&self.base) {
+            if let Spoken::Lang(l) = s {
+                if l.is_core() && crate::urgency::is_latin_lang(*l) && !held.contains(l) {
+                    held.push(*l);
+                }
+            }
+        }
+        let hits = |l: &Lang| crate::urgency::latin_words_of(said, *l);
+        // A lone "i" or "de" is a word in many languages.
+        let whole = |l: &Lang| said.split(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’')).any(|w| w.chars().count() > 2 && crate::urgency::latin_words_of(w, *l) > 0);
+        if !held.iter().any(|l| hits(l) > 1 || whole(l)) {
+            return Some(Spoken::Other);
+        }
+        let ahead = |l: &Lang| hits(l) > 0 && held.iter().all(|o| o == l || crate::urgency::latin_margin(said, *l, *o) >= 2);
+        held.iter().find(|l| ahead(l)).map(|l| Spoken::Lang(*l))
+    }
+
+    /// Devanagari is what Hindi, Marathi and Nepali are written in, and what speech-to-text
+    /// writes Punjabi and its neighbours in as well: read as Hindi by its letters, it took calls
+    /// for a Marathi and a Punjabi owner there. Their own words tell; where those do not, it is
+    /// the owner's language.
+    fn devanagari(&self, said: &str) -> Option<Lang> {
+        let (script, letters) = main_script(said)?;
+        if script != bageo_packs::data::Script::Devanagari || letters < PART_MIN {
+            return None;
+        }
+        let ext = |code: &str| crate::locale::Ext::from_code(code).map(Lang::Ext);
+        let words: Vec<&str> = said.split(|c: char| c.is_whitespace() || c.is_ascii_punctuation() || matches!(c, '।' | '…' | '’')).filter(|w| !w.is_empty()).collect();
+        let hits = |code: &str| IN_DEVANAGARI.iter().find(|(c, _)| *c == code).map_or(0, |(_, list)| words.iter().filter(|w| list.contains(w)).count());
+        let held = |l: Lang| self.now == Spoken::Lang(l) || self.base.contains(&Spoken::Lang(l)) || self.is_spoken_there(l);
+        let hindi = hits("hi");
+        let own = self.prompt;
+        for l in ["mr", "ne"].into_iter().filter_map(ext).filter(|l| held(*l)) {
+            let n = hits(l.code());
+            if n > hindi && (n > 1 || l == own || self.now == Spoken::Lang(l)) {
+                return Some(l);
+            }
+        }
+        let hears_so = match own.code() {
+            // One language to the ear.
+            "ur" => true,
+            "pa" | "gu" | "bn" | "or" | "sd" | "mr" | "ne" => hindi < 2 || hits(own.code()) >= hindi,
+            _ => false,
+        };
+        if hears_so {
+            return Some(own);
+        }
+        let now_other = matches!(self.now, Spoken::Lang(l) if matches!(l.code(), "mr" | "ne"));
+        ext("hi").filter(|_| now_other && hindi >= 2)
+    }
+
+    /// The call is held in the owner's own language, one without a setting, and was spoken in it:
+    /// one line in another such language may be speech-to-text's (Tamil came back in whole
+    /// Sinhala sentences on a call to Sri Lanka). It takes two in a row, or to be asked for.
+    fn leaves_own(&self, heard: Spoken) -> bool {
+        self.settled && matches!(self.prompt, Lang::Ext(_)) && self.now == Spoken::Lang(self.prompt) && heard != self.now && matches!(heard, Spoken::Lang(Lang::Ext(_)))
     }
 
     /// A language `is` true of is one the caller may be speaking ([Self::may_be_theirs]).
@@ -620,13 +690,14 @@ impl CallLanguage {
             self.settled = true;
             return None;
         }
-        if self.base.contains(&heard) {
+        let of_base = self.base.contains(&heard);
+        if of_base && !self.leaves_own(heard) {
             self.now = heard;
             self.pending = None;
             self.settled = true;
             return None;
         }
-        (self.follow_others && whole_sentence(said)).then_some(heard)
+        ((self.follow_others || of_base) && whole_sentence(said)).then_some(heard)
     }
 
     /// `said` offers the call's own language or another one (a guide "speaking
@@ -699,6 +770,7 @@ impl CallLanguage {
         // does), but the model can still follow a caller's stray "Sí" or "Oi" into
         // it. A greeting or "yes" of another core language than the call's is a drift.
         let short = words_or_letters(said) < SHORT_TURN_WORDS;
+        let kept = self.kept_script(said, call);
         let ai = if short {
             // Words like "Ja" or "Hallo" belong to several languages (Dutch, Swedish,
             // Romanian…): on a call in one without a setting, a short word is no drift.
@@ -706,8 +778,8 @@ impl CallLanguage {
                 return None;
             }
             short_word_lang(said).filter(|l| !(l.is_zh() && call.is_zh()))?
-        } else if let Some(prompt) = self.kept_prompt_script(said, call) {
-            prompt
+        } else if let Some(kept) = kept {
+            kept
         } else {
             match self.clear(said)? {
                 Spoken::Lang(l) => l,
@@ -715,9 +787,9 @@ impl CallLanguage {
             }
         };
         // Only a turn in a core language is a drift: another language read from
-        // its letters may be the call's own told apart wrong. The prompt's
-        // language in a script of its own cannot be.
-        if !ai.is_core() && ai != self.prompt {
+        // its letters may be the call's own told apart wrong. The prompt's or the
+        // opening's language in a script of its own cannot be.
+        if !ai.is_core() && ai != self.prompt && kept != Some(ai) {
             return None;
         }
         let ai_s = Spoken::Lang(ai);
@@ -740,18 +812,22 @@ impl CallLanguage {
         Some(Drift { ai, call, turn: self.ai_turns })
     }
 
-    /// The prompt's language, when it has no setting and `said` is a line in
-    /// its script while the call is held in a language of another script
+    /// The prompt's language or the opening's, when it has no setting and `said` is a
+    /// line in its script while the call is held in a language of another script
     /// (Sinhala on a call now in Tamil, Hebrew on one now in Arabic).
-    fn kept_prompt_script(&self, said: &str, call: Lang) -> Option<Lang> {
+    fn kept_script(&self, said: &str, call: Lang) -> Option<Lang> {
         use bageo_packs::data::Script;
-        let Lang::Ext(prompt) = self.prompt else { return None };
         let call_script = match call {
             Lang::Ext(e) => Some(e.script()),
             l if l.is_zh() || matches!(l, Lang::Ja | Lang::Ko) => None,
             _ => Some(Script::Latin),
         };
-        (call_script != Some(prompt.script()) && ext_script_of(said) == Some(prompt.script())).then_some(self.prompt)
+        let opening = match self.base[0] {
+            Spoken::Lang(l) => Some(l),
+            Spoken::Other => None,
+        };
+        let heard = ext_script_of(said)?;
+        std::iter::once(self.prompt).chain(opening).find(|l| matches!(l, Lang::Ext(e) if call_script != Some(e.script()) && e.script() == heard))
     }
 
     /// The caller's late words (`late`) ask for `to`, or are a clear line in
@@ -764,7 +840,7 @@ impl CallLanguage {
         if asks_for_language(late).map(|l| self.requested(l)) == Some(to) {
             return true;
         }
-        self.base.contains(&to) && script_parts(late).into_iter().any(|p| self.clear(p) == Some(to))
+        self.base.contains(&to) && !self.leaves_own(to) && script_parts(late).into_iter().any(|p| self.clear(p) == Some(to))
     }
 
     /// The AI answers in `to`, the language of the caller's whole clear
@@ -869,10 +945,21 @@ const ARABIC_IN_HEBREW: &[&str] = &["מרחבא", "מרחבה", "בדי", "אס�
 /// onnu) as Sinhala letters write them.
 const TAMIL_IN_SINHALA: &[&str] = &["වනකකම", "වණකකම", "නනර", "එවලව", "එවවලව", "ඉරකක", "ඔනඩ"];
 
+/// Everyday words in Devanagari letters, each list without those the ones it is weighed
+/// against share: Hindi without what Punjabi says too (है, मैं, नहीं, की), Marathi and Nepali
+/// without Hindi's, Punjabi as speech-to-text writes it there.
+const IN_DEVANAGARI: &[(&str, &[&str])] = &[
+    ("hi", &["क्या", "हूँ", "हूं", "में", "और", "यह", "आप", "आपका", "आपकी", "आपके", "आपको", "हम", "हमारे", "हमारी", "मुझे", "रहा", "रही", "रहे", "चाहिए", "दीजिए", "कीजिए", "बताइए", "बोलिए", "कहिए", "करेंगे", "करूंगा", "सकते", "सकता", "सकती", "लिए", "कितने", "कब"]),
+    ("mr", &["आहे", "आहेत", "आहात", "आणि", "मी", "तुम्ही", "तुम्हाला", "तुमचे", "तुमचं", "तुमचा", "काय", "कशी", "कसे", "कधी", "कधीपासून", "कोणता", "कोणती", "सांगा", "सांगू", "नाही", "नाहीये", "करू", "शकते", "शकतो", "शकाल", "हवा", "हवी", "हवे", "पाहिजे", "उद्या", "मधून", "बोलतोय", "मला", "आम्ही", "आमच्या", "त्यांचा", "त्यांची", "त्यांना", "त्यांचे", "साठी", "झाली", "झाला", "वेळ", "नाव", "अहो", "ऐका", "लवकर", "पटपट", "नाहीतर", "चा", "ची", "चे"]),
+    ("ne", &["छ", "छन्", "छैन", "छु", "छौं", "हुन्छ", "हजुर", "तपाईं", "तपाईँ", "तपाईंको", "तपाईंलाई", "मलाई", "भन्नुहोस्", "गर्नुहोस्", "गर्न", "सक्छु", "चाहियो", "चाहिन्छ", "भोलि", "र", "मा", "होइन", "हाम्रो", "कति", "बजे"]),
+    ("pa", &["दसो", "दस्सो", "तुसी", "तुसीं", "तुहाडा", "तुहाडी", "तुहाडे", "तुहानू", "नू", "नूं", "विच", "दा", "असी", "असीं", "हैगा", "हैगी", "साडे", "साडी", "किन्ने", "कित्थे", "चाहीदा", "चाहीदी", "होर", "कोलों", "कोल"]),
+];
+
 /// Everyday words of Catalan that Spanish does not have.
 const CATALAN: &[&str] = &[
     "bona", "tarda", "amb", "és", "perquè", "però", "moltes", "gràcies", "mercès", "fins", "aviat", "molt", "bé", "doncs", "truco", "trucar", "trucava", "trucada",
     "truquen", "truquin", "vull", "voldria", "tinc", "aquest", "aquesta", "això", "nom", "senyor", "senyora", "carrer", "avui", "demà", "botiga", "només", "sóc",
+    "què", "bon", "teu", "teva", "seva", "gos", "digues", "digui", "anys", "quants", "necessito", "també", "caldria", "podries", "adéu", "plau", "li", "per", "tenim", "puc", "ajudar", "quan",
 ];
 
 /// `said` without the hellos and one-word answers of [LATIN_GREETINGS].
@@ -1760,6 +1847,118 @@ mod tests {
                 assert_eq!(c.lang(), Some(ext(opening)), "{sim}: {said}");
             }
         }
+    }
+
+    /// The language after each line, on a call held as `opening` for an owner of `prompt`.
+    fn held(opening: &str, prompt: &str, base: &[&str], lines: &[&str]) -> Vec<String> {
+        crate::locales_store::testing::use_builtin();
+        let l = |c: &str| Lang::parse_any(c).unwrap();
+        let mut c = CallLanguage::new(l(opening), l(prompt)).with_base(base.iter().map(|b| l(b)), false).spoken_there(base.iter().map(|b| l(b)));
+        lines
+            .iter()
+            .map(|said| {
+                c.caller_turn(said);
+                c.lang().map_or("other", |l| l.code()).to_string()
+            })
+            .collect()
+    }
+
+    /// delivery-en-01, hotel-fr-01 and visit-fr-01: plain lines of the call's own language that
+    /// have few of its listed words are no other language.
+    #[test]
+    fn m2_a_line_with_few_known_words_is_no_other_language() {
+        for (opening, base, said, want) in [
+            ("en", vec!["es"], vec!["Tony's Pizza pick up or delivery? Make it quick, it's crazy in here.", "Hurry up, I got people waiting. Crust and payment, let's go.", "Finish the sentence. Thin or thick, cash or card?"], "en"),
+            ("fr", vec!["en"], vec!["pas de problème, je reste en ligne. Prenez votre temps.", "Parfait, c'est noté pour Marie Dupont. Par contre, j'aurais besoin de savoir sur quelle race de chien. Juste pour mon information personnelle."], "fr"),
+            ("en", vec!["es"], vec!["Finish the sentence. Thin or thick, cash or card?", "Finish the sentence. Thin or thick, cash or card?"], "en"),
+            ("en", vec!["fr"], vec!["Bonjour, mairie de Saint-Martin, j'écoute."], "fr"),
+        ] {
+            assert_eq!(held(opening, opening, &base, &said).last().unwrap(), want, "{said:?}");
+        }
+        // Another language in earnest is followed.
+        for (opening, said, want) in [
+            ("en", "Buongiorno, sono Marco, vorrei parlare con il signor Rossi per la consegna di domani.", "it"),
+            ("es", "Guten Tag, hier ist die Praxis Müller, was kann ich für Sie tun?", "de"),
+            ("de", "Bom dia, aqui é da padaria, em que posso ajudar o senhor hoje?", "pt"),
+            ("fr", "สวัสดีค่ะ ร้านอาหารบ้านสวน มีอะไรให้ช่วยคะ", "th"),
+            ("ja", "Здравствуйте, это салон красоты, чем я могу вам помочь?", "ru"),
+            ("en", "Labdien, frizētava klausās, kā es varu jums palīdzēt?", "other"),
+        ] {
+            assert_eq!(held(opening, opening, &[], &[said]), [want], "{said}");
+        }
+    }
+
+    /// refund-pa-01, rush-mr-01 and visit-mr-01, as speech-to-text wrote them.
+    #[test]
+    fn m2_devanagari_is_read_by_its_words_and_for_the_owner() {
+        let india = ["en", "hi", "mr", "pa", "ta"];
+        for (opening, prompt, said, want) in [
+            ("en", "pa", vec!["हेलो, बोलो की काम है? जल्दी दसो।", "पैसे वापस नहीं मिलने। गारंटी से ठीक हो जाएगा। कल पंखा और बिल ले आओ। बिल पर क्या नाम है?", "जल्दी करो, मेरे को टाइम नहीं है ज्यादा।", "चलो ठीक है। कल आ जियो। मैं पंखा ठीक कर दूंगा। गुड बाय।"], vec!["pa", "pa", "pa", "pa"]),
+            ("en", "mr", vec!["नमस्कार बोलतोय. पटपट नाव, नंबर, कोणता दात कधीपासून दुखतोय, शुगर-बिगर आहे का ते सांगा."], vec!["mr"]),
+            ("en", "mr", vec!["नमस्कार, आय क्लिनिक मधून बोलते. सांगा. मी तुम्हाला कशी मदत करू शकते?"], vec!["mr"]),
+            // A Marathi shop for a Hindi owner, and a Hindi one.
+            ("hi", "hi", vec!["नमस्कार, आय क्लिनिक मधून बोलते. सांगा. मी तुम्हाला कशी मदत करू शकते?"], vec!["mr"]),
+            ("en", "hi", vec!["नमस्ते, बताइए मैं आपकी क्या मदद कर सकता हूँ?"], vec!["hi"]),
+            // They speak Hindi in earnest: followed once a second line says so.
+            ("mr", "mr", vec!["नमस्कार, मी क्लिनिक मधून बोलते.", "मुझे मराठी नहीं आती, आप क्या चाहते हैं?", "आपको कब आना है और आपका नाम क्या है?"], vec!["mr", "mr", "hi"]),
+            ("pa", "pa", vec!["ਹੈਲੋ, ਬੋਲੋ ਕੀ ਕੰਮ ਆ? ਜਲਦੀ ਦੱਸੋ।", "मुझे पंजाबी नहीं आती, आप क्या चाहते हैं?", "आपको कब आना है और आपका नाम क्या है?"], vec!["pa", "pa", "hi"]),
+        ] {
+            assert_eq!(held(opening, prompt, &india, &said), want, "{said:?}");
+        }
+    }
+
+    /// visit-ta-01: a Tamil shop, one line of which came back in Sinhala.
+    #[test]
+    fn m2_one_misheard_line_does_not_take_the_call_from_the_owners_language() {
+        let ta = "வணக்கம். டாக்டர் பல் மருத்துவமனை. சொல்லுங்க. உங்களுக்கு என்ன உதவி வேணும்?";
+        let si = "ස්තූතියි. දැන් මුරුගන් කුමාර්ට හෙට සවස 5ට අපොයින්ටමන්ට් එකක් දාන්න. ඩොක්ටර්ව බලන්න රුපියල් 2000ක් වෙයි.";
+        let si_2 = "මට දෙමළ තේරෙන්නේ නැහැ, කරුණාකර සිංහලෙන් කියන්න පුළුවන්ද?";
+        for opening in ["ta", "si"] {
+            assert_eq!(held(opening, "ta", &["si", "ta"], &[ta, si, "நன்றி, மாலை அஞ்சு மணிக்கு முருகன் குமாருக்கு", si]), ["ta"; 4], "{opening}");
+            assert_eq!(held(opening, "ta", &["si", "ta"], &[ta, si, si_2]), ["ta", "ta", "si"], "{opening}: they do speak it");
+        }
+        // Their first words are Sinhala: at once.
+        assert_eq!(held("ta", "ta", &["si", "ta"], &[si]), ["si"]);
+        // The AI slipping back into the language it opened in is told.
+        let mut c = CallLanguage::new(ext("si"), Lang::En).with_base([ext("ta")], false);
+        c.caller_turn(ta);
+        assert_eq!(c.ai_turn("මෙම වේලාව සහ ගාස්තුව තහවුරු කිරීමට මම අසමි.", true).map(|d| d.ai), Some(ext("si")));
+    }
+
+    /// The other side does change its language: the languages with a setting on one clear line,
+    /// close ones too, and Russian and Ukrainian.
+    #[test]
+    fn m2_a_real_change_of_language_is_followed() {
+        let lines = [
+            ("zh-TW", "您好，請問您明天要預約幾點的時間？"), ("en", "Hello, this is the front desk, what would you like to order today?"), ("ja", "お電話ありがとうございます。ご予約のお時間は何時がよろしいですか？"), ("ko", "안녕하세요, 내일 몇 시로 예약해 드릴까요?"),
+            ("es", "Buenas tardes, dígame qué quiere pedir y a qué hora lo necesita."), ("fr", "Bonjour, dites-moi ce que vous voulez commander et pour quelle heure."), ("de", "Guten Tag, was möchten Sie bestellen und für wann ist das bitte?"), ("pt", "Boa tarde, o que o senhor quer pedir e para que horas você precisa?"),
+        ];
+        let mut wrong = Vec::new();
+        for (from, first) in lines {
+            for (to, said) in lines.iter().filter(|(to, _)| *to != from) {
+                let got = held(from, from, &[to], &[first, said]);
+                if got != [from, *to] {
+                    wrong.push(format!("{from} -> {to}: {got:?}"));
+                }
+            }
+        }
+        let ru = "Здравствуйте, да, конечно, это можно, только сейчас уже нет времени.";
+        let uk = "Добрий день, так, це добре, але сьогодні вже дуже пізно, вибачте.";
+        for (from, to, lines) in [("ru", "uk", [ru, uk, uk]), ("uk", "ru", [uk, ru, ru])] {
+            let got = held(from, from, &[to], &lines);
+            if got.last().map(String::as_str) != Some(to) {
+                wrong.push(format!("{from} -> {to}: {got:?}"));
+            }
+        }
+        // Catalan is not Spanish, and Spanish is followed.
+        let ca = "Clínica veterinaria de Girona, bon dia. Tinc l'onz a lliure. Digues, què li passa al teu gos?";
+        for (from, said, want) in [("es", ca, "ca"), ("ca", ca, "ca"), ("ca", "Buenos días, dígame qué le pasa al perro y a qué hora quiere venir.", "es")] {
+            let got = held(from, "ca", &["es"], &[said]);
+            if got != [want] {
+                wrong.push(format!("{from}: {said}: {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

@@ -153,6 +153,24 @@ fn speaks_setting(country: &str, lang: crate::locale::Lang) -> bool {
     SHARED_COUNTRIES.iter().any(|(c, langs)| *c == country && langs.contains(&lang.code()))
 }
 
+/// Languages without a setting that people of a country hold their calls in beside its first one.
+const OWN_TONGUES: &[(&str, &[&str])] = &[
+    ("in", &["hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or", "ur"]),
+    ("lk", &["si", "ta"]),
+    ("pk", &["ur", "pa", "sd", "ps"]),
+    ("es", &["ca", "gl", "eu"]),
+    ("il", &["he", "ar"]),
+    ("za", &["af"]),
+    ("ke", &["sw"]),
+    ("ph", &["fil", "ceb"]),
+];
+
+/// The setting `lang` has no setting of its own ([`crate::locale::Lang::Ext`]) and is one people
+/// of `country` speak at home: an errand of an owner there opens in it.
+pub(crate) fn own_tongue(country: &str, lang: crate::locale::Lang) -> bool {
+    matches!(lang, crate::locale::Lang::Ext(_)) && (speaks_setting(country, lang) || OWN_TONGUES.iter().any(|(c, langs)| *c == country && langs.contains(&lang.code())))
+}
+
 /// A call's languages, from the caller ID, the country of the SIM that took the
 /// call (`sim`, ISO 3166 alpha-2; `None` = the phone app does not say), the
 /// setting `language`, the owner's country calling code (`home_code`, digits:

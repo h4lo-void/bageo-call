@@ -6454,7 +6454,10 @@ struct ScriptLang {
 ///
 /// Where a country has more than one language (Switzerland, Belgium, Canada,
 /// India, Singapore) it is its main one; the call follows the other side into
-/// another language on a clear sentence of theirs.
+/// another language on a clear sentence of theirs. An owner there whose own
+/// language is another of its languages and has no setting (Tamil in Sri Lanka,
+/// Punjabi in India, Catalan in Spain) is called for in that one: a call for a
+/// Tamil speaker was opened, and later held, in Sinhala.
 #[cfg(test)]
 fn script_lang(number: &str, sim: Option<&str>, setting: Lang, home_code: &str, sims: &std::collections::BTreeMap<String, crate::settings_store::SimLang>) -> ScriptLang {
     script_lang_chosen(number, sim, setting, home_code, sims, &crate::gemini_live::Cantonese::default())
@@ -6509,7 +6512,16 @@ fn script_plan(
     // the setting. Do not replace that choice with the local greeting.
     let unprofiled = country.filter(|cc| !explicit && local.is_none() && locale::country_lang(cc).is_none())
         .and_then(errand_language_without_profile);
-    let lang = if let Some(lang) = unprofiled {
+    let at_home = if sim.is_some() { plan.sim_local == Some(true) } else { country == home };
+    let own = !explicit && at_home && country.is_some_and(|cc| crate::gemini_live::own_tongue(cc, setting)) && crate::locales_store::stage(setting) >= crate::locales_store::Stage::Call;
+    let lang = if own {
+        for l in country.and_then(locale::country_lang).into_iter().chain(local) {
+            if !plan.base_langs.contains(&l) {
+                plan.base_langs.push(l);
+            }
+        }
+        setting
+    } else if let Some(lang) = unprofiled {
         // A Cantonese voice applies to a Mandarin conversation only.
         plan.cantonese = false;
         plan.caller_stt = None;
@@ -13612,6 +13624,27 @@ mod tests {
             assert!(body.contains(&format!("Open the call in {}.", locale::phrases(lang).name_en)), "{}", lang.code());
             assert!(body.contains("19:30") && body.contains("What only the person you call for knows"), "{}", lang.code());
             eprintln!("LANGUAGE|{}|{}|{}|{}", lang.code(), lang.name_en(), lang.rtl(), crate::country_profile::stt_in(plan.region, lang));
+        }
+    }
+
+    /// visit-ta-01, refund-pa-01, rush-mr-01 and visit-ca-01: at home in a country of several
+    /// languages, the owner's own; the country's when they call it from elsewhere or have
+    /// chosen another for the SIM.
+    #[test]
+    fn m2_an_errand_at_home_opens_in_the_owners_own_language() {
+        crate::locales_store::testing::use_builtin();
+        let l = |c: &str| Lang::parse_any(c).unwrap();
+        for (cc, code, owner, first) in [("lk", "94", "ta", "si"), ("in", "91", "pa", "en"), ("in", "91", "mr", "en"), ("in", "91", "hi", "en"), ("es", "34", "ca", "es")] {
+            let n = crate::phone_region::routing_example(cc);
+            for sim in [Some(cc), None] {
+                let (s, plan) = script_plan(&n, sim, l(owner), code, &Default::default(), &Default::default());
+                assert_eq!((s.lang, plan.opening), (l(owner), Some(l(owner))), "{cc} {owner} {sim:?}");
+                assert!(plan.base_langs.contains(&l(first)), "{cc} {owner}: {:?}", plan.base_langs);
+            }
+            assert_eq!(script_lang(&n, Some("tw"), l(owner), "886", &Default::default()).lang, l(first), "{cc} {owner} from abroad");
+            assert_eq!(script_lang(&n, Some(cc), Lang::ZhTw, code, &Default::default()).lang, l(first), "{cc} zh-TW");
+            let row = [(cc.to_string(), crate::settings_store::SimLang::main("ja"))].into();
+            assert_eq!(script_lang(&n, Some(cc), l(owner), code, &row).lang, Lang::Ja, "{cc} {owner} chosen");
         }
     }
 

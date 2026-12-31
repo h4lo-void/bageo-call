@@ -841,7 +841,7 @@ pub use lang_plan::{
 };
 #[allow(unused_imports)]
 pub use lang_plan::{call_lang_plan, call_lang_plan_for, other_lang_stt_of_country};
-pub(crate) use lang_plan::{dialogue_in_other_language, plan_for_number};
+pub(crate) use lang_plan::{dialogue_in_other_language, own_tongue, plan_for_number};
 use lang_plan::{call_language_for, carrier_note_due, turn_tells_language};
 #[cfg(test)]
 use lang_plan::{opening_lang_for, stt_codes};
@@ -1932,7 +1932,7 @@ const AFTER_THIS_TURN: u64 = u64::MAX;
 const ERRAND_AFTER_RECORDING_NOTE: &str = "[What answered until now was a recording, and nothing you said to it was heard. What was said last may be a person: greet them, say who is calling and what for, and answer what they said, all in one short turn in the language of the call. If it was the recording again or its goodbye, say nothing.]";
 
 /// Added to [`crate::prompts::language_redo_note`] when an errand's opening was stopped.
-const ERRAND_OPENING_AGAIN: &str = " It was your opening: say who is calling and what you call for, with its day and time, in that language from the first word.";
+const ERRAND_OPENING_AGAIN: &str = " It was your opening: say who is calling and what you call for, with its day and time, in that language from the first word, whatever language your instructions say to open in.";
 
 /// An errand: the reply was in a language nobody speaks on the call ([`reply_redo::strays`]).
 const ERRAND_STRAY_NOTE: &str = "[Your reply was stopped: it was in a language nobody speaks on this call, and it may not have been about this call at all. Say what this call needs now, in the language of the call, from what has been said and the task alone. If you wait for an answer, say in a few words that you still do. Do not mention the stop.]";

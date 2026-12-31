@@ -9058,6 +9058,43 @@ async fn replay_errand_language_switches_on_the_second_whole_sentence_only() {
     assert!(!force);
 }
 
+/// delivery-en-01 and hotel-fr-01: short lines in the call's own language never have the AI
+/// told to speak another one.
+#[tokio::test]
+async fn replay_errand_a_short_line_does_not_send_the_ai_to_another_language() {
+    use crate::locale::Lang;
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    let en = ["Tony's Pizza pick up or delivery? Make it quick, it's crazy in here.", "Hurry up, I got people waiting. Crust and payment, let's go.", "Finish the sentence. Thin or thick, cash or card?"];
+    let fr = [
+        "Bonjour, je vous écoute. Qu'est-ce que je peux faire pour vous aujourd'hui?",
+        "pas de problème, je reste en ligne. Prenez votre temps.",
+        "Parfait, c'est noté pour Marie Dupont. Par contre, j'aurais besoin de savoir sur quelle race de chien. Juste pour mon information personnelle.",
+    ];
+    for (lang, other, lines) in [(Lang::En, Lang::Es, en), (Lang::Fr, Lang::En, fr)] {
+        reset_refused_flags();
+        let id = "short-line";
+        let (root, store) = saved_errand(id, false);
+        let mut s = opened();
+        for (i, line) in lines.iter().enumerate() {
+            said_then(&mut s, i + 1, line);
+        }
+        s.push(Step::Pause(200));
+        let fake = Fake::start(vec![s]).await;
+        let plan = CallLangPlan { opening: Some(lang), prompt_lang: Some(lang), base_langs: vec![other], ..CallLangPlan::default() };
+        let call = Call::start(Opts { system: Some(follow_prompt()), lang_plan: plan, ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+        for i in 1..=lines.len() as u64 {
+            call.say(caller_turn(600));
+            assert!(wait_until(|| fake.sent() >= 3 + 3 * i).await, "turn {i} delivered");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(notes_with(&fake, "The caller is now speaking").is_empty(), "{lang:?}: {:?}", notes_with(&fake, "The caller is now speaking"));
+    }
+}
+
 /// The errand's opening identity line (plan §10.4 P2): from the program, in
 /// the call's language, never a placeholder, a made-up relation or someone
 /// else's assistant; an assistant says it is an AI, the owner's voice does not
