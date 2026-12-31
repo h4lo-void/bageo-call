@@ -8134,8 +8134,8 @@ async fn replay_a_question_is_not_passed_on_with_the_owner_away() {
     }
 }
 
-/// Told to ask, the model only talks: nothing of it is heard, it is not told
-/// again, and the answer to their next words is heard as ever.
+/// The model talks in place of asking: the program asks the owner itself, once, what the
+/// model had said is not heard, and the answer to their next words is heard as ever.
 #[tokio::test]
 async fn replay_words_in_place_of_the_question_to_the_owner_are_not_heard() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -8154,16 +8154,16 @@ async fn replay_words_in_place_of_the_question_to_the_owner_are_not_heard() {
     let call = Call::start(errand_opts(&store, id));
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
     call.say(caller_turn(600));
-    assert!(wait_until(|| pass_on_notes(&fake).len() == 1).await, "told to ask");
+    assert!(wait_until(|| store.replay_questions(id).len() == 1).await, "asked of the owner");
     tokio::time::sleep(Duration::from_millis(600)).await;
     call.say(caller_turn(600));
     let answered = wait_until(|| captions(&store, id).contains("that is kind")).await;
-    let (lines, notes) = (captions(&store, id), pass_on_notes(&fake).len());
+    let (lines, questions) = (captions(&store, id), store.replay_questions(id).len());
     let (r, force) = call.hang_up().await;
     let _ = std::fs::remove_dir_all(&root);
     report("clinic_talk", &fake, &r, force);
-    assert!(answered && !lines.contains("hold on once more"), "{lines}");
-    assert_eq!(notes, 1);
+    assert!(answered && !lines.contains(reply), "{lines}");
+    assert_eq!(questions, 1);
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     assert!(!force);
 }
