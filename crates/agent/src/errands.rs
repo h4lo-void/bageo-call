@@ -25,6 +25,8 @@
 mod as_asked;
 mod as_said;
 mod call_days;
+#[allow(dead_code)] // Isolated until the call audio and result paths use it.
+pub(crate) mod gate;
 mod offer_reply;
 pub(crate) mod private_facts;
 mod they_booked;

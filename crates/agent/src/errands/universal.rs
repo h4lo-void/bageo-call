@@ -1698,7 +1698,7 @@ fn first_offer(brief: &UniversalBrief, p: &Proposal) -> Option<OwnerAsk> {
 
 /// An offer against the brief (plan §4.3, §9.2 L01–L17, §9.5). Every rule
 /// must pass for [ProposalVerdict::Allow].
-fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
+pub(super) fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
     let g = &brief.commit_guard;
     if matches!(g.state, CommitState::PossibleCommit | CommitState::ConfirmedCommit) {
         return ProposalVerdict::QueryExistingOnly;
