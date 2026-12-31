@@ -44,6 +44,19 @@ const TOO_MUCH: &[&str] = &[
     "дорого", "слишком", "дешевле", "скидк", "задорого", "занадто", "знижк", "غالي", "غالية", "غال", "كثير", "خصم", "تخفيض", "أرخص", "đắt", "mắc", "rẻ hơn", "giảm giá", "mahal", "kemahalan", "diskon", "murah", "pahalı", "indirim", "za drogo", "drogo", "taniej", "te duur", "duur", "korting", "för dyrt", "dyrt", "for dyrt", "liian", "kallis",
     "per brangu", "brangu", "pārāk dārgi", "dārgi", "liiga kallis", "příliš", "drahé", "drahý", "túl drága", "drága", "prea scump", "scump", "скъпо", "прескъпо", "preskupo", "skupo", "ακριβό", "ακριβά", "יקר", "گران", "مہنگا", "مہنگی", "महंगा", "महँगा", "महंगी", "ज़्यादा है", "ज्यादा है", "ਮਹਿੰਗਾ", "ਮਹਿੰਗੀ", "ਜ਼ਿਆਦਾ ਹੈ", "দামি", "বেশি দাম", "விலை அதிகம்", "ఎక్కువ", "ghali",
 ];
+/// More than so much, for [`price_stands`]: with one of [NOT_THEN] in the same part it is the
+/// most to pay ("not if it is over 520", 「超過五百二十元就不要」).
+const OVER: &[&str] = &[
+    "超過", "超过", "多過", "多过", "貴過", "贵过", "高過", "高过", "を超え", "超える", "超えた", "より高", "以上なら", "넘으면", "넘는", "넘어", "초과", "เกิน", "more than", "over", "above", "exceeds", "beyond", "higher than", "más de", "pasa de", "supera", "por encima de", "plus de", "dépasse", "au-dessus de", "mehr als", "über", "mais de", "passar de", "acima de",
+    "più di", "oltre", "больше", "дороже", "выше", "більше", "дорожче", "أكثر من", "اكثر من", "فوق", "زاد عن", "hơn", "quá", "trên", "lebih dari", "di atas", "melebihi", "fazla", "üstü", "üzeri", "więcej niż", "powyżej", "meer dan", "boven", "mer än", "över", "mere end", "mer enn", "enemmän kuin", "yli", "daugiau nei", "virš", "vairāk par", "üle", "více než", "viac ako",
+    "több mint", "peste", "mai mult de", "повече от", "над", "više od", "preko", "πάνω από", "יותר מ", "מעל", "بیشتر از", "بالاتر از", "سے زیادہ", "से ज़्यादा", "से ज्यादा", "से अधिक", "से ऊपर", "ਤੋਂ ਵੱਧ", "ਤੋਂ ਜ਼ਿਆਦਾ", "ਤੋਂ ਉੱਪਰ", "এর বেশি", "বেশি হলে", "மேல்", "కంటే ఎక్కువ", "higit sa", "lampas", "zaidi ya",
+];
+/// Then not: beside [OVER].
+const NOT_THEN: &[&str] = &[
+    "不要", "不用", "不訂", "不订", "不買", "不买", "算了", "不行", "免了", "唔要", "唔使", "唔好", "毋免", "莫愛", "袂使", "いりません", "いらない", "要りません", "要らない", "やめ", "結構です", "キャンセル", "안 해", "안 해요", "안해", "안해요", "안 돼", "안 돼요", "안돼", "안돼요", "말고", "됐어", "취소", "필요 없", "ไม่เอา", "ไม่ต้อง", "ยกเลิก", "no", "not", "don't", "do not", "forget it", "cancel", "skip it", "leave it",
+    "olvídalo", "cancela", "cancele", "non", "pas", "annule", "annulez", "laisse tomber", "laissez tomber", "nein", "nicht", "kein", "keine", "lass es", "não", "nao", "esquece", "niente", "lascia stare", "нет", "не", "не надо", "отмена", "ні", "لا", "مش", "ما بدي", "ألغ", "الغ", "không", "khỏi", "thôi", "tidak", "jangan", "batal", "hayır", "olmaz", "istemiyorum", "iptal", "nie", "nee", "niet", "geen",
+    "nej", "inte", "ikke", "ei", "älä", "ne", "nereikia", "nē", "nevajag", "ära", "nem", "nu", "няма", "όχι", "μην", "לא", "نه", "نمی‌خواهم", "نہیں", "مت", "नहीं", "मत", "ਨਹੀਂ", "ਨਾ", "না", "வேண்டாம்", "వద్దు", "huwag", "hindi", "hapana", "usi", "sitaki",
+];
 /// One, and no more.
 const ONLY_ONE: &[&str] = &[
     "하나만", "한 개만", "한개만", "한 명만", "一つだけ", "ひとつだけ", "一個だけ", "only one", "just one", "one only", "solo uno", "solo una", "sólo uno", "sólo una", "seulement un", "seulement une", "un seul", "une seule", "nur ein", "nur eine", "nur einen", "nur eins", "só um", "só uma", "apenas um", "apenas uma", "อันเดียว", "ที่เดียว", "واحد فقط", "واحدة فقط", "chỉ một", "только один", "только одну",
@@ -250,13 +263,36 @@ pub(super) fn price_stands(words: &str, prices: &[Vec<i128>], at: Option<NaiveDa
     };
     pieces(words).into_iter().filter(|p| named(p)).all(|p| {
         let low = p.to_lowercase();
-        let at_most = LIMITS.iter().chain(UP_TO).any(|w| has_words(&low, w));
+        // Only with the floor on: "not if it is over 520" keeps 520 as the most to pay.
+        let over = || super::consent::on() && OVER.iter().any(|w| has_words(&low, w)) && NOT_THEN.iter().any(|w| has_words(&low, w));
+        let at_most = LIMITS.iter().chain(UP_TO).any(|w| has_words(&low, w)) || over();
         let taken = || {
             reply_to_offer(p, at, lang) == OfferReply::Yes
                 || beside_the_price(p, &all).is_some_and(|left| !left.chars().any(char::is_alphanumeric) || is_courtesy(&left) || agreed_alone(&left, None, lang))
         };
         at_most || (!no && taken())
     })
+}
+
+/// A number that may be money where no word says what it is: more than the days of a month,
+/// or not a whole one. A day, an hour or a few people are less ([`day_or_count`] takes a year
+/// for one of those too; a year is the price of a night as often).
+pub(super) fn may_be_money(n: i128) -> bool {
+    n % MILLI != 0 || n > 31 * MILLI
+}
+
+/// The numbers in the owner's own `words` that they leave standing when the other side had
+/// named them: no word in them is one for too much, and one that may be money
+/// ([`may_be_money`]) stands as a price on a card does ([`price_stands`]: a yes, the number
+/// and nothing else, or the most to pay). "520 is too much" and "520?" keep nothing; "two
+/// o'clock" and "two hours will do" keep their two as they did. Whether the words begin as a
+/// no is the caller's to tell.
+pub(super) fn numbers_kept(words: &str) -> Vec<i128> {
+    let low = words.to_lowercase();
+    if words.contains(['?', '？', '؟']) || TOO_MUCH.iter().any(|w| has_words(&low, w)) {
+        return Vec::new();
+    }
+    numbers_in(words).into_iter().filter(|n| !may_be_money(*n) || price_stands(words, &[vec![*n]], None, false)).collect()
 }
 
 /// `answer` to `question` keeps something back, whatever yes is in it: a no, a "but", a doubt,

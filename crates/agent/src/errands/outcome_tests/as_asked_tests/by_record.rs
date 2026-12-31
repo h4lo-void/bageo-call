@@ -226,7 +226,7 @@ fn by_record_the_leave_of_a_record() {
     assert_eq!(asked(Reply::No).leave(), Leave::No);
     assert_eq!(asked(Reply::Expired).leave(), Leave::Open);
     let mut back = asked(Reply::Yes);
-    back.note(Event::OwnerSaid { no: true, yes: Vec::new(), named: Vec::new() });
+    back.note(Event::OwnerSaid { no: true, yes: Vec::new(), named: Vec::new(), kept: Vec::new() });
     assert_eq!(back.leave(), Leave::Open);
     let mut then_no = asked(Reply::Yes);
     then_no.answer(Some("1-1"), Reply::No);
@@ -243,7 +243,7 @@ fn by_record_the_leave_of_a_record() {
     let mut dear = Consent::default();
     dear.terms(2, vec![600_000], vec![vec![600_000]], false, false);
     dear.delivered(vec![600_000], true);
-    dear.note(Event::Answer { offer: None, reply: Reply::Other, yes: vec![600_000], named: vec![3_000, 600_000] });
+    dear.note(Event::Answer { offer: None, reply: Reply::Other, yes: vec![600_000], named: vec![3_000, 600_000], kept: Vec::new() });
     assert_eq!((dear.leave(), dear.yes_amounts()), (Leave::Unsettled, Vec::new()));
     dear.theirs_answered(Some(true), "");
     assert_eq!((dear.leave(), dear.yes_amounts()), (Leave::Yes, vec![600_000]));

@@ -14486,6 +14486,16 @@ pub async fn run_session(
                         Some(words) => e.with_consent(|c| c.owner_answered(None, None, &words)),
                         None => e.with_consent(|c| c.answer(None, crate::errands::consent::Reply::Expired)),
                     }
+                    // Their answer says nothing of the amount the question showed them ("fish
+                    // instead is fine"): it has no yes, and nobody would ask about it again.
+                    // The program does, once, with their words; the answer itself goes to
+                    // the model as it is.
+                    let left = voice_floor.as_mut().filter(|_| done.response["answer"].is_string()).and_then(|floor| e.with_consent(|c| floor.owner_answered(c)));
+                    if let Some(theirs) = left.filter(|_| own_ask.is_none() && !goodbye_pending) {
+                        own_ask = e.their_words_card(&theirs).map(|q| (q, None));
+                        theirs_card_next = own_ask.is_some();
+                        info!("Gemini Live errand serial={serial} — the owner's answer left what they named with no yes: the program asks once more asked={}", own_ask.is_some());
+                    }
                 }
                 // The yes is there: what they asked for while it waited goes out with it, and
                 // before any goodbye.

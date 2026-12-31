@@ -151,10 +151,12 @@ pub(crate) enum Event {
     /// in it; `theirs`: it is the other side's own words as the program heard them, with a
     /// yes and a no to press.
     Asked { offer: Option<String>, shows: Vec<i128>, theirs: bool },
-    /// `yes`: the amounts their words say yes to by name; `named`: every number in them.
-    Answer { offer: Option<String>, reply: Reply, yes: Vec<i128>, named: Vec<i128> },
+    /// `yes`: the amounts their words say yes to by name; `named`: every number in them;
+    /// `kept`: those of them their words leave standing ([`super::offer_reply::numbers_kept`]:
+    /// "520 is too much" names 520 and keeps nothing).
+    Answer { offer: Option<String>, reply: Reply, yes: Vec<i128>, named: Vec<i128>, kept: Vec<i128> },
     /// The owner typed something on the call that is no answer to a card. `no`: a plain no.
-    OwnerSaid { no: bool, yes: Vec<i128>, named: Vec<i128> },
+    OwnerSaid { no: bool, yes: Vec<i128>, named: Vec<i128>, kept: Vec<i128> },
     /// A reply of the AI's went out as it came.
     Flowed,
     /// A reply of the AI's went out while something waited for a yes: checked first.
@@ -210,7 +212,7 @@ impl Consent {
     /// back is no yes.
     pub(crate) fn answer(&mut self, offer: Option<&str>, reply: Reply) {
         if !self.over() {
-            self.events.push(Event::Answer { offer: offer.map(str::to_string), reply, yes: Vec::new(), named: Vec::new() });
+            self.events.push(Event::Answer { offer: offer.map(str::to_string), reply, yes: Vec::new(), named: Vec::new(), kept: Vec::new() });
         }
     }
 
@@ -226,14 +228,14 @@ impl Consent {
             _ => Reply::Other,
         };
         let reply = reply.unwrap_or_else(plain);
-        self.events.push(Event::Answer { offer: offer.map(str::to_string), reply, yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words) });
+        self.events.push(Event::Answer { offer: offer.map(str::to_string), reply, yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words), kept: super::offer_reply::numbers_kept(words) });
     }
 
     /// The owner typed `words` on the call. A plain no takes back a yes given before;
     /// an amount they say yes to by name, or a number of theirs they name, is theirs.
     pub(crate) fn owner_said(&mut self, words: &str) {
         if !self.over() {
-            self.events.push(Event::OwnerSaid { no: crate::agreed::says_no_outright(words), yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words) });
+            self.events.push(Event::OwnerSaid { no: crate::agreed::says_no_outright(words), yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words), kept: super::offer_reply::numbers_kept(words) });
         }
     }
 
@@ -249,6 +251,21 @@ impl Consent {
     pub(crate) fn owner_has_answered(&self) -> bool {
         let from = self.events.iter().rposition(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. })).map_or(0, |i| i + 1);
         self.events[from..].iter().any(|e| matches!(e, Event::Answer { reply: Reply::Yes | Reply::No | Reply::Other, .. } | Event::OwnerSaid { .. }))
+    }
+
+    /// The owner's last words left numbers of theirs with no yes, and were no no: those
+    /// numbers, and whether the words name none of them ("fish instead is fine" to a
+    /// question that showed the swap and the price).
+    pub(crate) fn left_open(&self) -> Option<(Vec<i128>, bool)> {
+        let at = self.open_terms()?;
+        let Event::Terms { numbers, money, .. } = &self.events[at] else { return None };
+        let theirs: Vec<i128> = numbers.iter().chain(money.iter().flatten()).copied().collect();
+        let (no, named) = self.events[at..].iter().rev().find_map(|e| match e {
+            Event::Answer { reply, named, .. } => Some((matches!(reply, Reply::No | Reply::Expired), named)),
+            Event::OwnerSaid { no, named, .. } => Some((*no, named)),
+            _ => None,
+        })?;
+        (!no && !theirs.is_empty()).then(|| (theirs.clone(), !theirs.iter().any(|n| named.contains(n))))
     }
 
     /// A question has reached the owner: the card of the last offer when that one
@@ -284,9 +301,17 @@ impl Consent {
             _ => None,
         });
         match (yes, shown) {
-            (Some(true), Some(shown)) => self.events.push(Event::Answer { offer: None, reply: Reply::Yes, yes: shown.clone(), named: shown }),
-            (Some(false), _) => self.events.push(Event::Answer { offer: None, reply: Reply::No, yes: Vec::new(), named: Vec::new() }),
-            _ => self.owner_answered(None, None, words),
+            (Some(true), Some(shown)) => self.events.push(Event::Answer { offer: None, reply: Reply::Yes, yes: shown.clone(), named: shown.clone(), kept: shown }),
+            (Some(false), _) => self.events.push(Event::Answer { offer: None, reply: Reply::No, yes: Vec::new(), named: Vec::new(), kept: Vec::new() }),
+            _ => {
+                self.owner_answered(None, None, words);
+                // The yes of the card pressed, and nothing on record of the card having reached
+                // them (a chat took it at once): it did. The numbers its choice names are kept
+                // as they are named.
+                if let (Some(true), Some(Event::Answer { named, kept, .. })) = (pressed, self.events.last_mut()) {
+                    kept.clone_from(named);
+                }
+            }
         }
     }
 
@@ -305,7 +330,7 @@ impl Consent {
         if same {
             self.theirs_answered(pressed, words);
         } else {
-            self.events.push(Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new() });
+            self.events.push(Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new(), kept: Vec::new() });
         }
     }
 
@@ -315,7 +340,7 @@ impl Consent {
     pub(crate) fn agreed_within(&mut self, id: &str, words: &str) {
         if !self.over() {
             let named = super::universal::numbers_in(words);
-            self.events.push(Event::Answer { offer: Some(id.to_string()), reply: Reply::Yes, yes: named.clone(), named });
+            self.events.push(Event::Answer { offer: Some(id.to_string()), reply: Reply::Yes, yes: named.clone(), named: named.clone(), kept: named });
         }
     }
 
@@ -362,10 +387,22 @@ impl Consent {
             let asked = |upto: usize| self.events[i..upto].iter().any(|a| matches!(a, Event::Asked { offer: None, .. })) && (*own || *soft || self.events[i..upto].iter().any(|a| matches!(a, Event::Terms { asked: true, .. })));
             // Their own words were put to the owner after them, with a yes to press.
             let shown = |upto: usize| self.events[i..upto].iter().any(|a| matches!(a, Event::Asked { theirs: true, .. }));
+            // A number of theirs counts as named by the owner only where their words leave it
+            // standing ("520 is too much" does not), and one that may be money with no word
+            // saying so ("five boxes, 520") has to be among those, whichever of their answers
+            // keeps it: a yes to the hour is none to the price said beside it.
+            let keeps = |n: &i128| {
+                self.events.iter().skip(i + 1).any(|a| match a {
+                    Event::Answer { reply, kept, .. } => !matches!(reply, Reply::No | Reply::Expired) && kept.contains(n),
+                    Event::OwnerSaid { no, kept, .. } => !no && kept.contains(n),
+                    _ => false,
+                })
+            };
+            let priced_kept = numbers.iter().all(|n| !super::offer_reply::may_be_money(*n) || keeps(n));
             let by_owner = self.events.iter().enumerate().skip(i + 1).any(|(j, a)| {
                 let (general, no, plain_yes, named) = match a {
-                    Event::Answer { offer, reply, named, .. } => (offer.is_none(), matches!(reply, Reply::No | Reply::Expired), *reply == Reply::Yes, named),
-                    Event::OwnerSaid { no, named, .. } => (false, *no, false, named),
+                    Event::Answer { offer, reply, kept, .. } => (offer.is_none(), matches!(reply, Reply::No | Reply::Expired), *reply == Reply::Yes, kept),
+                    Event::OwnerSaid { no, kept, .. } => (false, *no, false, kept),
                     _ => return false,
                 };
                 if no || !money.is_empty() {
@@ -373,7 +410,7 @@ impl Consent {
                 } else if !numbers.is_empty() {
                     // A number the model's own question showed them: a plain yes to that
                     // question will do as well.
-                    numbers.iter().any(|n| named.contains(n)) || (*own && general && plain_yes && asked(j))
+                    (priced_kept && numbers.iter().any(|n| named.contains(n))) || (*own && general && plain_yes && asked(j))
                 } else {
                     general && (asked(j) || (plain_yes && shown(j)))
                 }

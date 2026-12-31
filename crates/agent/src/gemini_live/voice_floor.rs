@@ -179,6 +179,13 @@ pub(super) struct VoiceFloor {
     at_end: bool,
     /// The model has handed over what they last named: an offer, or a question that shows it.
     handed: bool,
+    /// Numbers of theirs an answer of the owner's named and left with no yes ("520 is too
+    /// much"): the program asks about them once more when the other side has spoken again
+    /// and the model hands them to nobody (`again`: once the turn under way is over).
+    left: Option<Vec<i128>>,
+    again: bool,
+    /// The numbers of theirs the program has asked the owner about a second time: once each.
+    reasked: Option<Vec<i128>>,
     /// Their words of the turns in which they named something, by the round they came in.
     named: Vec<(u64, String)>,
     /// What they said while something waited for the owner's yes: what they asked for then
@@ -194,7 +201,7 @@ pub(super) struct VoiceFloor {
 
 impl VoiceFloor {
     pub(super) fn new(known: Known) -> Self {
-        VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: None, at_end: false, handed: false, named: Vec::new(), waited: Vec::new(), theirs: String::new(), found: None, runs: 0, answering: String::new() }
+        VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: None, at_end: false, handed: false, left: None, again: false, reasked: None, named: Vec::new(), waited: Vec::new(), theirs: String::new(), found: None, runs: 0, answering: String::new() }
     }
 
     /// The goodbye the model was told to say has gone out.
@@ -242,9 +249,41 @@ impl VoiceFloor {
     /// A turn of the model's is over. It said that the owner has to be asked and handed
     /// what they named to nobody: only once the question is on its way is that true.
     fn turn_over(&mut self, c: &Consent) {
+        let again = std::mem::take(&mut self.again);
         if std::mem::take(&mut self.at_end) && !self.handed && c.standing() == Standing::Open && !c.owner_has_answered() {
             self.ask = self.their_named();
+        } else if again && !self.handed && c.standing() == Standing::Open && c.owner_has_answered() {
+            // The owner found it too much or said something else of it, the other side has
+            // spoken since and the model hands nothing over: they are asked once more.
+            if let Some(numbers) = self.left.take().filter(|n| self.reasked.as_ref() != Some(n)) {
+                self.ask = self.their_named();
+                self.reasked = Some(numbers);
+            }
         }
+    }
+
+    /// The owner has answered a question in their own words. Some: the answer left what
+    /// they named with no yes and has none of its numbers in it (the model's question
+    /// showed the swap and the price, and "fish instead is fine" came back): nobody would
+    /// ask about the price again, so the program puts their words to the owner now. Once
+    /// for the same numbers. An answer that names them and is no yes to them ("520 is too
+    /// much") goes to the other side first ([`Self::turn_over`]).
+    pub(super) fn owner_answered(&mut self, c: &Consent) -> Option<String> {
+        if c.standing() != Standing::Open {
+            return None;
+        }
+        let (numbers, unnamed) = c.left_open()?;
+        // The question that showed it to the owner has its answer: it is with nobody again.
+        (self.handed, self.at_end) = (false, false);
+        if self.reasked.as_ref() == Some(&numbers) {
+            return None;
+        }
+        if !unnamed {
+            self.left = Some(numbers);
+            return None;
+        }
+        self.reasked = Some(numbers);
+        self.their_named()
     }
 
     /// The call goes on over a new connection: nothing made on the old one is played.
@@ -404,7 +443,10 @@ impl VoiceFloor {
             return Take::Kept;
         }
         let words = m.words.unwrap_or_default().to_string();
+        // The owner's answer has gone out to them and they have spoken since.
+        self.again = self.left.is_some() && standing == Standing::Open && c.owner_has_answered() && c.said_since_change() >= 1 && !self.answering.trim().is_empty();
         if standing == Standing::Free {
+            self.left = None;
             // This reply is free to answer all they asked while it waited.
             self.waited.clear();
         } else if self.stated && !self.answering.trim().is_empty() {

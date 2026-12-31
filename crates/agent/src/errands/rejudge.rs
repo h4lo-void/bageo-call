@@ -60,8 +60,8 @@ fn record_kept(c: &Consent) -> Value {
                 Event::Terms { turn, numbers, money, more, asked, soft } => json!({"e": "terms", "turn": turn, "numbers": n(numbers), "money": money.iter().map(|m| n(m)).collect::<Vec<_>>(), "more": more, "asked": asked, "soft": soft}),
                 Event::Offer { turn, id, numbers, verdict: v } => json!({"e": "offer", "turn": turn, "id": id, "numbers": n(numbers), "verdict": verdict(v)}),
                 Event::Asked { offer, shows, theirs } => json!({"e": "asked", "offer": offer, "shows": n(shows), "theirs": theirs}),
-                Event::Answer { offer, reply: r, yes, named } => json!({"e": "answer", "offer": offer, "reply": reply(r), "yes": n(yes), "named": n(named)}),
-                Event::OwnerSaid { no, yes, named } => json!({"e": "owner_said", "no": no, "yes": n(yes), "named": n(named)}),
+                Event::Answer { offer, reply: r, yes, named, kept } => json!({"e": "answer", "offer": offer, "reply": reply(r), "yes": n(yes), "named": n(named), "kept": n(kept)}),
+                Event::OwnerSaid { no, yes, named, kept } => json!({"e": "owner_said", "no": no, "yes": n(yes), "named": n(named), "kept": n(kept)}),
                 Event::Flowed => json!({"e": "flowed"}),
                 Event::Said => json!({"e": "said"}),
                 Event::Kept => json!({"e": "kept"}),
@@ -79,6 +79,8 @@ fn record_kept(c: &Consent) -> Value {
 fn record_read(kept: &Value) -> Option<Consent> {
     let n = |v: &Value| -> Vec<i128> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str()?.parse().ok()).collect() };
     let text = |v: &Value| v.as_str().map(str::to_string);
+    // A record written before the numbers kept were told from those named has only the latter.
+    let stood = |e: &Value| n(e.get("kept").unwrap_or(&e["named"]));
     let mut c = Consent::default();
     for e in kept.as_array()? {
         let turn = e["turn"].as_u64().unwrap_or(0);
@@ -107,8 +109,9 @@ fn record_read(kept: &Value) -> Option<Consent> {
                 },
                 yes: n(&e["yes"]),
                 named: n(&e["named"]),
+                kept: stood(e),
             },
-            "owner_said" => Event::OwnerSaid { no: flag("no"), yes: n(&e["yes"]), named: n(&e["named"]) },
+            "owner_said" => Event::OwnerSaid { no: flag("no"), yes: n(&e["yes"]), named: n(&e["named"]), kept: stood(e) },
             "flowed" => Event::Flowed,
             "said" => Event::Said,
             "kept" => Event::Kept,
