@@ -195,7 +195,9 @@ async fn a_new_question_errands_ask_is_not_hidden_behind_the_one_they_left_on() 
         let heard = new.await.unwrap();
         assert_eq!(heard["answer"], answer, "{second}: {heard}");
         let q = store.get(&id).unwrap().questions;
-        assert_eq!((q[0].answer.as_deref(), q[1].answer.as_deref()), (None, Some(answer)), "{q:?}");
+        // The AI heard it as it was said; what is kept of a date of birth is its mark.
+        let kept = if i == 0 { "〔生日〕" } else { answer };
+        assert_eq!((q[0].answer.as_deref(), q[1].answer.as_deref()), (None, Some(kept)), "{q:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
@@ -213,6 +215,7 @@ async fn an_answer_to_the_errands_older_question_reaches_the_call() {
         ("Voulez-vous une boîte ?", "C'est à quel étage ?", "Oui, une petite"),
         ("ต้องการกล่องไหมคะ", "อยู่ชั้นไหนคะ", "เอากล่องเล็ก"),
         ("Có lấy hộp không ạ?", "Nhà ở tầng mấy ạ?", "Có, hộp nhỏ"),
+        ("請問送到哪個地址？", "要幾份？", "幸福路100號"),
     ].into_iter().enumerate() {
         let id = format!("late-old-{i}");
         let (root, store, hooks) = call_rig(&id);
@@ -232,7 +235,8 @@ async fn an_answer_to_the_errands_older_question_reaches_the_call() {
         assert_eq!(say(&store, &id, "3", Some("q2")), Ok(()));
         assert_eq!(new.await.unwrap()["answer"], "3");
         let q = store.get(&id).unwrap().questions;
-        assert!(q[0].answer.as_deref() == Some(answer) && !q[0].still_open, "{q:?}");
+        let kept = if answer == "幸福路100號" { "〔地址〕" } else { answer };
+        assert!(q[0].answer.as_deref() == Some(kept) && !q[0].still_open, "{q:?}");
         // The same words again: one answer is enough, whichever card it is given on.
         let old = asks(&hooks, "OK?", &["A", "B"]);
         tokio::task::yield_now().await;
