@@ -333,6 +333,8 @@ async fn replay_told_right_a_wrong_opening_is_put_right_at_once() {
         ("es", "Anula la revisión del coche de mañana a las 9.", "Hola, soy un asistente de IA. Quisiera reservar una revisión del coche para mañana.", DEED, true),
         ("de", "Sag den Werkstatttermin morgen um 9 ab, bitte stornieren.", "Guten Tag, hier ist ein KI-Assistent. Ich möchte einen Termin vereinbaren für morgen um neun.", DEED, true),
         ("ru", "Отмени завтрашний сервис в 9.", "Здравствуйте, это ИИ-ассистент. Я хотел бы записаться на сервис завтра в девять.", DEED, true),
+        ("zh", "把明天下午三點的看診改到五點。", "您好，我是 AI 助理，我想更改明天下午三點的預約時間。", DEED, false),
+        ("th", "เลื่อนนัดพรุ่งนี้ไปวันจันทร์", "สวัสดีค่ะ ฉันเป็นผู้ช่วย AI ขอแก้ไขวันนัดหมายพรุ่งนี้ค่ะ", DEED, false),
         ("fr", "Annule la révision de demain à 9 h.", "Bonjour, je suis un assistant IA. Je voudrais annuler la révision de demain à neuf heures.", DEED, false),
         ("en", "Book a table for four tomorrow at seven.", "Hello, this is an AI assistant. I would like to book a table for four tomorrow at seven.", DEED, false),
         ("sw", "Weka meza ya watu wanne kesho.", "Habari nzuri. Mimi ni msaidizi wa kibinadamu ninayepiga simu kwa niaba ya mtu mwingine.", HUMAN, true),
@@ -456,5 +458,75 @@ async fn replay_told_right_a_day_they_say_back_wrong_is_put_right() {
             assert_eq!(got.len(), usize::from(wrong), "{lang} {theirs}: {got:?}");
             assert!(heard && got.iter().all(|(_, now)| *now), "{lang}: {got:?}");
         }
+    }
+}
+
+/// "Are you open tomorrow?" "On Saturday." The AI takes that up and is not told that it named
+/// the wrong day, nor that they have it wrong.
+#[tokio::test]
+async fn replay_told_right_a_day_they_answer_with_is_left_alone() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, number, hours, task, opening, theirs, reply) in [
+        ("zh", "+886223456789", 8, "問他們明天有沒有開。", "您好，我是 AI 助理，請問明天有沒有開？", "明天公休，{}才有開。", "了解，{}有開，謝謝。"),
+        ("en", "+442071234567", 0, "Ask if they are open tomorrow.", "Hello, this is an AI assistant. I am calling to ask if you are open tomorrow.", "We open on {}.", "I see, you open on {}."),
+        ("es", "+34912345678", 1, "Pregunta si abren mañana.", "Hola, soy un asistente de IA. ¿Abren mañana?", "Abrimos el {}.", "Entendido, abren el {}."),
+        ("ko", "+82212345678", 9, "내일 문 여는지 물어봐 줘.", "안녕하세요, AI 비서입니다. 내일 문을 여시나요?", "{}에 엽니다.", "네, {}에 여시는군요."),
+        ("de", "+4930123456", 1, "Frag, ob sie morgen offen haben.", "Guten Tag, hier ist ein KI-Assistent. Haben Sie morgen geöffnet?", "Erst am {} wieder.", "Verstanden, am {} wieder."),
+        ("fr", "+33142345678", 1, "Dis-lui que je passe demain.", "Bonjour, je suis un assistant IA. Marie passera vous voir demain.", "Je ne suis pas là, plutôt {}.", "Très bien, je lui dirai {}."),
+    ] {
+        reset_refused_flags();
+        let id = "told-answer";
+        let (root, store) = errand_for(id, task, number, "", true);
+        let there = chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(hours * 3600).unwrap()).date_naive();
+        let day = weekday(lang, there + chrono::Duration::days(2));
+        let (theirs, reply) = (theirs.replace("{}", day), reply.replace("{}", day));
+        let mut s = clinic_steps(opening, &theirs, &reply, false);
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| captions(&store, id).contains(&reply)).await, "{lang}");
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let got: Vec<_> = ["they have it wrong", "The day you were given is"].iter().flat_map(|mark| notes(&fake, mark)).collect();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("told_answer", &fake, &r, force);
+        assert!(got.is_empty(), "{lang} {theirs}: {got:?}");
+    }
+}
+
+/// The phone of an emergency contact, or a second one, is the owner's to give: the number to
+/// call back is not handed out for it.
+#[tokio::test]
+async fn replay_told_right_another_persons_phone_is_asked_of_the_owner() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, question) in [
+        ("zh", "緊急聯絡人的電話是多少？"),
+        ("en", "What is the emergency contact's phone number?"),
+        ("fr", "Quel est le téléphone de la personne à appeler en cas d'urgence ?"),
+        ("ru", "Какой телефон у родственника?"),
+        ("vi", "Số điện thoại người thân là gì?"),
+        ("ja", "別の電話番号はありますか？"),
+    ] {
+        reset_refused_flags();
+        let id = "told-other";
+        let (root, store) = clinic_errand(id, true, false, "", "0912345678");
+        let mut s = opened();
+        s.push(Step::Send(in_text("OK?")));
+        s.push(Step::Send(ask_owner("q-1", question)));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("OK, 1."));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| captions(&store, id).contains("OK, 1.")).await, "{lang}");
+        let told = tool_answer(&fake, 0)["response"].clone();
+        let asked = store.replay_questions(id).len();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("told_other", &fake, &r, force);
+        assert_eq!(asked, 1, "{lang}: {told}");
+        assert!(!told.to_string().contains("0912345678"), "{lang}: {told}");
     }
 }

@@ -5679,12 +5679,7 @@ struct AtHand {
 impl AtHand {
     fn of(e: &Errand) -> AtHand {
         let facts = e.brief.as_ref().map(|b| b.public_facts.clone()).unwrap_or_default();
-        let own = |c: char| !(c.is_numeric() || phone_gap(c));
-        let given = || answers_given(&e.questions).flat_map(|a| a.split(own)).map(|r| r.chars().filter(|c| c.is_numeric()).collect::<String>()).find(|d| {
-            let n = d.chars().count();
-            (8..=15).contains(&n) && !(n == 8 && (d.starts_with("19") || d.starts_with("20")))
-        });
-        let phone = if facts.callback_number.trim().is_empty() { given().unwrap_or_default() } else { facts.callback_number };
+        let phone = if facts.callback_number.trim().is_empty() { e.questions.iter().find_map(phone_answered).unwrap_or_default() } else { facts.callback_number };
         // A child is not registered under the owner's name.
         let names = if crate::preflight::for_someone_unnamed(&e.task) { Vec::new() } else { vec![facts.booking_name, facts.owner_ref] };
         AtHand { phone, names: names.into_iter().map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()).collect() }
@@ -5715,8 +5710,96 @@ impl AtHand {
         let has = |words: &[&str]| words.iter().any(|w| begins_word(&low, w));
         let (phone, name) = (has(PHONE_ASKED), has(NAME_ASKED));
         let else_asked = has(ELSE_ASKED) || DETAILS.iter().any(|w| low.contains(w) && !PHONE_ASKED.iter().any(|p| w.contains(p)));
-        (phone || name) && !else_asked && (!phone || !self.phone.is_empty()) && (!name || self.named_in(reply))
+        (phone || name) && !else_asked && !(phone && asks_other_phone(&low)) && (!phone || !self.phone.is_empty()) && (!name || self.named_in(reply))
     }
+}
+
+/// The number to call the owner back on that their answer to `q` gives: one they call a
+/// phone's, or the only one there is where nothing but that was asked. An order's or a
+/// member's number is none, nor is somebody else's phone.
+fn phone_answered(q: &Question) -> Option<String> {
+    let answer = answers_given(std::slice::from_ref(q)).next()?;
+    let asked = [q.text.to_lowercase(), q.original.to_lowercase()];
+    if asked.iter().any(|a| asks_other_phone(a)) {
+        return None;
+    }
+    let found = numbers_answered(answer);
+    let tells = |label: &str| [PHONE_ASKED, PHONE_TOO, NOT_PHONE, OTHER_PHONE].iter().any(|words| has_word(label, words));
+    // "Phone 0912345678", and "0912345678 is my phone".
+    let label = |(before, _, after): &(String, String, String)| if tells(before) { before.clone() } else { after.clone() };
+    let called = found.iter().find(|n| own_phone(&label(n)));
+    let alone = || Some(&found[..]).filter(|f| f.len() == 1 && !tells(&label(&f[0])) && asked.iter().any(|a| own_phone(a))).map(|f| &f[0]);
+    called.or_else(alone).map(|(_, digits, _)| digits.clone())
+}
+
+/// `low` speaks of the owner's phone number and of no other number.
+fn own_phone(low: &str) -> bool {
+    let phone = has_word(low, PHONE_ASKED) || has_word(low, PHONE_TOO);
+    // "The phone number for the order" is one, "the order number or the phone" may be either.
+    let mixed = || has_word(low, NOT_PHONE) && names_two(low);
+    phone && !asks_other_phone(low) && !mixed()
+}
+
+/// Two things stand in `low` with an "and" or an "or" between them.
+fn names_two(low: &str) -> bool {
+    const BOTH: &[&str] = &[
+        "and", "or", "y", "e", "et", "ou", "und", "oder", "och", "og", "eller", "i", "oraz", "lub", "nebo", "alebo", "и", "или", "і", "та", "або", "ve", "veya", "və", "και", "ή", "dan", "atau", "và", "hoặc", "और", "या", "এবং", "বা", "أو", "و", "یا", "اور", "és", "vagy", "și", "ja", "tai", "või", "ir", "au", "또는", "혹은",
+    ];
+    let words = crate::appointments::said_day::plain_words(low);
+    let has = |w: &str| words.contains(&format!(" {w} "));
+    // "O" is the Portuguese article, "of" and "en" are words of other languages too.
+    let own = (has("o") && !low.contains("telefone")) || (low.contains("telefoon") && (has("of") || has("en")));
+    let marks = ['或', '和', '跟', '及', '與', '与', '還', '还', 'と', 'や', '，', '、', '/'];
+    own || low.contains(marks) || low.contains("または") || low.contains("และ") || low.contains("หรือ") || low.trim_end_matches(|c: char| !c.is_alphanumeric()).contains(['?', '？']) || BOTH.iter().any(|w| has(w))
+}
+
+/// `low` speaks of a phone that is not the owner's own, or of a second one of theirs.
+fn asks_other_phone(low: &str) -> bool {
+    has_word(low, OTHER_PHONE)
+}
+
+fn has_word(low: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| begins_word(low, w))
+}
+
+/// The numbers in `answer` as long as a phone's, each with what stands before and after it
+/// in its clause, in lower case.
+fn numbers_answered(answer: &str) -> Vec<(String, String, String)> {
+    const COMMAS: [char; 3] = [',', '、', '，'];
+    let ends = |c: char| COMMAS.contains(&c) || matches!(c, '.' | ';' | '；' | '。' | '!' | '！' | '?' | '？' | '\n' | '/' | '|');
+    let digits = |s: &str| s.chars().filter(|c| c.is_numeric()).collect::<String>();
+    let long = |d: &String| {
+        let n = d.chars().count();
+        (8..=15).contains(&n) && !(n == 8 && (d.starts_with("19") || d.starts_with("20")))
+    };
+    let low = answer.to_lowercase();
+    // Where each run of digits begins and ends.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut open = false;
+    for (i, c) in low.char_indices() {
+        let end = i + c.len_utf8();
+        match (c.is_numeric(), open) {
+            (true, true) => runs.last_mut().expect("open").1 = end,
+            (true, false) => runs.push((i, end)),
+            _ => {}
+        }
+        open = c.is_numeric() || (open && phone_gap(c));
+    }
+    let mut out = Vec::new();
+    for (n, (from, to)) in runs.iter().enumerate() {
+        let before = &low[if n == 0 { 0 } else { runs[n - 1].1 }..*from];
+        let after = &low[*to..runs.get(n + 1).map_or(low.len(), |r| r.0)];
+        let before = before.trim_end_matches(|c: char| ends(c) || c.is_whitespace()).rsplit(ends).next().unwrap_or_default();
+        let after = after.split(ends).next().unwrap_or_default();
+        // "0912345678, 1990": each on its own where one is a number by itself.
+        let run = &low[*from..*to];
+        let mut each: Vec<String> = run.split(COMMAS).map(digits).filter(long).collect();
+        if each.is_empty() {
+            each.extend(Some(digits(run)).filter(long));
+        }
+        out.extend(each.into_iter().map(|d| (before.to_string(), d, after.to_string())));
+    }
+    out
 }
 
 /// What a sentence that only takes up the one before it says at most ([`said_weight`]).
@@ -5734,6 +5817,33 @@ fn begins_word(low: &str, w: &str) -> bool {
 const PHONE_ASKED: &[&str] = &[
     "電話", "电话", "聯絡方式", "联系方式", "手機", "手机", "連絡先", "전화", "연락처", "휴대폰", "phone", "mobile", "contact number", "número de contacto", "número de contato", "numéro de contact", "numero di contatto", "kontaktnummer", "contactnummer", "numer kontaktowy", "kontaktní číslo", "kontaktné číslo", "контактный номер", "контактний номер", "telefon", "telefón", "teléf", "téléphone", "portable", "handy", "rückruf", "telemóvel", "celular", "recapito",
     "телефон", "τηλέφων", "утасны", "טלפון", "هاتف", "الجوال", "جوال", "موبایل", "موبائل", "تلفن", "تماس", "فون", "फोन", "फ़ोन", "मोबाइल", "ফোন", "মোবাইল", "điện thoại", "nomor hp", "เบอร์", "โทร", "ເບີ", "ဖုန်း", "ទូរស័ព្ទ", "simu", "puhelin",
+];
+/// More words the owner may call a phone by in an answer.
+const PHONE_TOO: &[&str] = &[
+    "cell", "whatsapp", "telefoon", "gsm", "mobil", "móvil", "τηλεφών", "κινητ", "sđt", "ਫ਼ੋਨ", "ਫੋਨ", "ફોન", "போன்", "தொலைபேசி", "ఫోన్", "ಫೋನ್", "ഫോൺ", "දුරකථන", "ෆෝන්", "ስልክ", "հեռախոս", "ტელეფონ",
+];
+/// Numbers of another kind, beginnings where words bend.
+const NOT_PHONE: &[&str] = &[
+    "訂單", "订单", "訂購", "會員", "会员", "單號", "单号", "預約編號", "预约编号", "訂位代號", "序號", "序列号", "病歷", "病历", "護照", "护照", "身分證", "身份證", "身份证", "統編", "帳號", "账号", "保單", "保单", "發票", "发票", "注文番号", "予約番号", "会員", "受付番号", "診察券", "伝票", "口座", "주문", "회원", "예약번호", "예약 번호", "접수", "송장", "계좌",
+    "order", "member", "booking", "reservation", "reference", "confirmation", "invoice", "tracking", "customer", "client number", "client id", "account", "passport", "policy", "licen", "serial", "part number", "case number", "id number", "id card", "ticket", "pedido", "socio", "miembro", "reserva", "referencia", "factura", "cuenta", "pasaporte", "póliza", "expediente", "commande", "membre", "adhérent", "réservation", "référence",
+    "facture", "compte", "passeport", "dossier", "bestell", "mitglied", "buchung", "kundennummer", "rechnung", "vorgang", "konto", "sendung", "encomenda", "sócio", "referência", "fatura", "número da conta", "ordine", "tessera", "prenotazione", "riferimento", "fattura", "bestelling", "bestelnum", "lidnummer", "boeking", "klantnummer", "factuur", "zamówien", "rezerwac", "faktur",
+    "objednáv", "člensk", "rezervac", "zákazn", "заказ", "брон", "счет", "счёт", "полис", "паспорт", "замовлен", "рахун", "παραγγελ", "κράτησ", "sipariş", "üye", "rezervasyon", "fatura", "הזמנה", "חבר", "الطلب", "طلب", "العضوية", "الحجز", "سفارش", "عضویت", "आर्डर", "ऑर्डर", "सदस्य", "अर्डर", "অর্ডার", "সদস্য", "đơn hàng", "mã đơn", "hội viên", "thành viên", "mã đặt",
+    "pesanan", "anggota", "ahli", "คำสั่งซื้อ", "ออเดอร์", "สมาชิก", "การจอง", "oda", "mwanachama", "tilau", "jäsen", "захиалг", "beställ", "medlem", "bokning", "ordre", "rendelés", "foglalás", "comand", "narudžb", "naročil", "поръчк", "užsakym", "pasūt", "tellimus", "porosi",
+];
+/// Somebody else's phone, or another one: the owner is asked for it.
+const OTHER_PHONE: &[&str] = &[
+    "緊急", "紧急", "家屬", "家属", "家人", "親友", "亲友", "親屬", "亲属", "朋友", "司機", "司机", "太太", "老婆", "老公", "您先生", "你先生", "媽媽", "妈妈", "爸爸", "母親", "母亲", "父親", "父亲", "兒子", "儿子", "女兒", "女儿", "小孩", "孩子", "監護", "监护", "同事", "陪同", "另一", "另外一", "其他", "其它", "別的", "别的", "備用", "备用", "第二",
+    "ご家族", "家族", "運転手", "ドライバー", "別の", "他の", "ほかの", "もう一つ", "もうひとつ", "予備", "付き添い", "保護者", "奥様", "ご主人", "お母", "お父", "お子", "友人", "긴급", "비상", "가족", "보호자", "기사", "운전", "다른", "예비", "추가 연락처", "추가 전화", "추가 번호", "배우자", "아내", "남편", "어머니", "아버지", "자녀", "친구",
+    "emergency", "next of kin", "family", "relative", "driver", "another", "alternat", "second number", "second phone", "second contact", "other number", "other phone", "other contact", "other person", "backup", "wife", "husband", "spouse", "partner", "mother", "father", "mom's", "mum's", "your mom", "your mum", "dad's", "your dad", "his dad", "her dad", "son's", "daughter", "child", "kid", "parent", "guardian", "friend", "colleague", "neighbo",
+    "emergencia", "familiar", "pariente", "conductor", "otro núm", "otro tel", "otro contacto", "otra persona", "alternativ", "segundo núm", "segundo tel", "segundo contacto", "esposa", "esposo", "marido", "madre", "padre", "hijo", "hija", "amigo", "amiga", "acompañante", "urgence", "famille", "proche", "chauffeur", "conducteur", "autre", "deuxième", "conjoint", "femme", "votre mari", "son mari", "mère", "père", "fils", "fille", "enfant", "un ami", "votre ami",
+    "notfall", "angehörig", "familienmitglied", "fahrer", "andere", "ander tel", "ander num", "zweit", "ehefrau", "ehemann", "mutter", "vater", "sohn", "tochter", "freundin", "freundes", "begleit", "emergência", "parente", "motorista", "outro", "outra", "mãe", "do pai", "seu pai", "filho", "filha", "acompanhante", "emergenza", "autista", "conducente", "altro", "altra", "secondo num", "secondo tel", "secondo contatto", "moglie", "marito", "figlio", "figlia", "amico", "amica",
+    "noodgeval", "noodnummer", "noodcontact", "familielid", "bestuurder", "tweede", "alternatief", "moeder", "vader", "zoon", "dochter", "awaryj", "nagły", "rodzin", "krewn", "kierowc", "inny", "inne", "innego", "drugi", "żon", "męż", "matk", "ojc", "syna", "córk", "nouzov", "tísňov", "rodin", "příbuzn", "řidič", "jiný", "jiné", "jiného", "druh", "náhradn", "manžel", "núdzov", "príbuzn", "vodič", "iný", "iné",
+    "экстренн", "родствен", "близк", "водител", "друг", "второй", "второго", "вторая", "втори", "запасн", "жен", "муж", "матер", "мам", "отц", "сын", "дочер", "екстрен", "родич", "близьк", "воді", "інш", "дружин", "чоловік", "батьк", "έκτακτ", "ανάγκη", "συγγεν", "οδηγ", "άλλ", "δεύτερ", "εναλλακτικ", "acil", "yakın", "aile", "sürücü", "şoför", "başka", "diğer", "ikinci", "eşi", "eşin", "annesi", "annen", "babası", "baban",
+    "חירום", "משפח", "נהג", "טלפון אחר", "מספר אחר", "מישהו אחר", "נוסף", "طوارئ", "أقارب", "قريبك", "العائلة", "سائق", "آخر", "بديل", "زوج", "والد", "اضطراری", "بستگان", "راننده", "دیگر", "همسر", "ایمرجنسی", "ہنگامی", "رشتہ", "ڈرائیور", "دوسر", "متبادل", "आपात", "इमरजेंसी", "रिश्तेदार", "परिवार", "ड्राइवर", "दूसर", "अन्य", "वैकल्पिक", "पत्नी", "पति", "জরুরি", "আত্মীয়", "পরিবার", "ড্রাইভার", "চালক", "অন্য", "আরেক", "বিকল্প",
+    "khẩn cấp", "người thân", "người nhà", "gia đình", "tài xế", "khác", "thứ hai", "dự phòng", "vợ", "chồng", "mẹ", "bố", "darurat", "kecemasan", "keluarga", "sopir", "supir", "pemandu", "lain", "kedua", "istri", "suami", "waris", "ฉุกเฉิน", "ญาติ", "ครอบครัว", "คนขับ", "อื่น", "สำรอง", "ที่สอง", "ສຸກເສີນ", "ຍາດ", "ຄົນຂັບ", "ອື່ນ", "အရေးပေါ်", "မိသားစု", "ယာဉ်မောင်း", "အခြား", "တခြား",
+    "អាសន្ន", "សាច់ញាតិ", "គ្រួសារ", "អ្នកបើកបរ", "ផ្សេង", "ទីពីរ", "dharura", "jamaa", "familia", "dereva", "mwingine", "nyingine", "mbadala", "hätä", "omai", "lähiomai", "kuljetta", "muu", "toinen", "toisen", "яаралтай", "ар гэр", "жолооч", "өөр дугаар", "өөр утас", "хоёр дахь", "нөөц",
+    "nödkontakt", "nödsitu", "nödfall", "närmast", "anhör", "förare", "annan", "annat", "andra", "nødkontakt", "nødstil", "nødsitu", "pårør", "fører", "anden", "andet", "annen", "annet", "vészhelyzet", "hozzátartoz", "sofőr", "másik", "urgenț", "rudă", "șofer", "altă", "alt num", "alt tel", "hitn", "nujn", "rodbin", "obitelj", "porodic", "vozač", "voznik", "drugi", "drugo", "druga", "drugog", "хитн", "возач", "спешн", "роднин", "шофьор", "skubi", "artim", "giminai", "vairuot", "kito", "kitas", "ārkārtas", "tuvinie", "vadītāj", "cits", "citu", "cita persona", "häda", "lähedas", "teine", "teise",
+    "emergjenc", "urgjenc", "afërm", "tjetër", "emergènci", "urgènci", "altre", "larrialdi", "senide", "gidari", "beste telefono", "beste zenbaki",
 ];
 const NAME_ASKED: &[&str] = &[
     "姓名", "名字", "全名", "貴姓", "贵姓", "稱呼", "称呼", "大名", "名前", "氏名", "フルネーム", "성함", "이름", "name", "nombre", "apellido", "votre nom", "quel nom", "le nom", "son nom", "nom complet", "prénom", "nome", "sobrenome", "cognome", "имя", "фамили", "зовут",

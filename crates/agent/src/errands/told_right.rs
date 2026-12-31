@@ -28,11 +28,21 @@ const CANCEL: &[&str] = &[
 ];
 /// Moving it to another time.
 const MOVE: &[&str] = &[
-    "改期", "改到", "改成", "改約", "改约", "換到", "换到", "延後", "延后", "延期", "提前", "変更", "ずら", "日時を変", "변경", "옮기", "옮겨", "미루", "미뤄", "바꾸", "바꿔", "resched", "postpone", "move ", "move it", "change", "push back", "cambiar", "cambia ", "mover", "reprogram", "aplaz", "posponer", "déplac", "reporter", "changer",
+    "改期", "改到", "改成", "改約", "改约", "更改", "變更", "变更", "改時間", "改时间", "改日期", "調整時間", "调整时间", "調整預約", "调整预约", "調整日期", "调整日期", "換到", "换到", "延後", "延后", "延期", "提前", "変更", "ずら", "日時を変", "변경", "옮기", "옮겨", "미루", "미뤄", "바꾸", "바꿔", "resched", "postpone", "move ", "move it", "change", "push back", "cambiar", "cambia ", "mover", "reprogram", "aplaz", "posponer", "déplac", "reporter", "changer",
     "décal", "modifier", "verschieb", "verleg", "umbuch", "ändern", "remarc", "mudar", "alterar", "adiar", "spost", "rimand", "verzet", "verplaats", "verskuif", "flytt", "omboka", "fära til", "siirt", "siirr", "muuta", "lükka", "áthely", "módosít", "przeło", "przenie", "zmien", "přesun", "přelož", "změn", "presun", "prelož",
     "prestav", "premakn", "pomer", "промен", "премест", "перенес", "перенос", "перезапис", "перанес", "perkel", "pārcel", "zhvendos", "αλλάξ", "μεταφέρ", "ertele", "değiştir", "dəyiş", "გადატან", "გადავიტან", "տեղափոխ", "להזיז", "לשנות", "לדחות", "تأجيل", "تغيير", "تغییر", "جابجا", "تبدیل", "बदल", "আগে", "পিছিয়ে", "পরিবর্তন",
     "ਬਦਲ", "બદલ", "மாற்ற", "మార్చ", "ಬದಲ", "മാറ്റ", "වෙනස්", "මාරු", "เลื่อน", "เปลี่ยน", "ເລື່ອນ", "ປ່ຽນ", "ប្ដូរ", "ប្តូរ", "ပြောင်း", "đổi", "dời", "ubah", "pindah", "tukar", "ilipat", "baguhin", "badilisha", "ahirisha", "ቀይር", "өөрчил", "хойшлуул", "ауыстыр", "өзгерт", "canviar", "ajorn", "aldatu", "schimb",
 ];
+/// More of its words, that say something else in an errand ("adjust my glasses", "change the
+/// tyres"): only for what the AI says when it is known to call for this.
+const ALSO_MOVE: &[&str] = &[
+    "調整", "调整", "挪", "移到", "改一下", "改個", "改个", "往後", "往后", "往前", "リスケ", "早め", "延ばし", "延期", "振り替え", "振替", "移動", "移し", "조정", "앞당", "연기", "늦추", "당기", "rearrange", "adjust", "alter ", "amend", "modify", "shift", "bring forward", "push it", "different time", "different day", "another time", "another day", "modific", "ajust", "reagend", "trasladar", "adelantar", "atrasar",
+    "antecip", "trocar", "avancer", "repouss", "reprogramm", "umlegen", "umzulegen", "vorverleg", "vorzieh", "anpass", "abänder", "änder", "verschob", "verlegen", "cambiare", "anticip", "posticip", "riprogramm", "wijzig", "verander", "aanpass", "verschuiv", "vervroeg", "verzetten", "ändra", "boka om", "senarelägg", "tidigarelägg", "ændre", "rykke", "endre", "vaihta", "aikaista", "nihuta", "átten", "változtat", "elhalaszt",
+    "zmian", "przesu", "posun", "přehod", "zmen", "измен", "передвин", "сдвин", "скоррект", "змін", "зсун", "пересун", "отлож", "pomak", "pomjer", "promijen", "promen", "izmijen", "izmen", "odgod", "spremen", "muta", "mută", "amân", "decal", "pakeis", "nukel", "mainī", "pārlik", "ndrysho", "shty", "μεταθ", "τροποπ", "μετακιν", "değişik", "kaydır", "öne al", "keçir", "تعديل", "أعدل", "نقل", "أغير", "أؤجل", "عوض", "جابه‌جا", "آگے", "بدل", "שינוי", "להקדים",
+    "आगे बढ़", "संशोध", "বদল", "แก้ไข", "ปรับ", "ย้าย", "ຍ້າຍ", "chuyển", "lùi", "hoãn", "điều chỉnh", "mengubah", "merubah", "diubah", "mengganti", "ganti", "jadwal ulang", "menjadwalkan ulang", "memindah", "geser", "menunda", "menukar", "anjak", "tunda", "kubadilisha", "kuahirisha", "kusogeza",
+];
+/// The appointment there already is, with a word of [`BOOK`] in it.
+const THERE_ALREADY: &[&str] = &["的預約", "的预约", "預約的", "预约的", "預約時間", "预约时间", "預約日期", "预约日期", "有預約", "有预约", "有個預約", "有个预约", "原預約", "原预约", "的訂位", "的订位", "訂位時間", "订位时间", "有訂位", "有订位"];
 /// Asking for a new one: the ways the AI opens such a call.
 const BOOK: &[&str] = &[
     "預約", "预约", "訂位", "订位", "預訂", "预订", "掛號", "挂号", "予約をお願い", "予約したい", "予約を取", "ご予約を", "예약하고", "예약을 하", "예약을 부탁", "예약을 잡", "book a", "book an", "book the", "to book", "arrange", "make an appointment", "make a reservation", "make a booking", "schedule a", "schedule an", "set up a", "reserve a", "to reserve", "get an appointment",
@@ -97,7 +107,8 @@ enum Read {
 /// What `said`, the AI's opening, makes of `deed`. `errand`: what it was sent to say.
 fn opened_with(said: &str, deed: universal::VisitKind, errand: &str) -> Read {
     use universal::VisitKind::{Book, Cancel, Move};
-    let (cancel, moved, book) = (names(said, CANCEL), names(said, MOVE), names(said, BOOK));
+    let new = THERE_ALREADY.iter().fold(said.to_string(), |s, w| s.replace(w, " "));
+    let (cancel, moved, book) = (names(said, CANCEL), names(said, MOVE) || names(said, ALSO_MOVE), names(&new, BOOK));
     match deed {
         Cancel if cancel => Read::Right,
         Move if moved || cancel => Read::Right,
@@ -140,6 +151,120 @@ fn other_day<'a>(said: &'a str, meant: &[NaiveDate], task: &str, today: NaiveDat
         let days: Vec<NaiveDate> = said_day::dated(s, today).into_iter().chain(counted.into_iter().map(|n| today + Duration::days(n))).collect();
         days.iter().any(|d| !fits(d) && (*d - today).num_days() <= 60)
     })
+}
+
+/// Asking or wishing: a day in such a sentence is theirs to answer with another one.
+const ASKS: &[&str] = &[
+    "請問", "请问", "想問", "想问", "問一下", "问一下", "詢問", "询问", "想知道", "想確認", "想确认", "希望", "想要", "想請", "想请", "想約", "想约", "需要", "伺い", "お尋ね", "でしょうか", "たいの", "たいと", "たいです", "여쭤", "여쭙", "문의", "궁금", "싶", "알려", "ask", "inquir", "enquir", "wonder", "know if", "know whether", "find out", "would like", "'d like", "want", "need", "looking for", "hoping", "check if", "check whether",
+    "pregunt", "saber si", "quisiera", "quiere", "quiero", "querría", "gustaría", "necesit", "demander", "savoir si", "voudrai", "souhait", "aimerai", "besoin", "frag", "wissen, ob", "wissen ob", "möchte", "hätte gern", "brauch", "pergunt", "gostaria", "quer ", "queria", "precis", "chieder", "sapere se", "vorrei", "vorrebbe", "bisogno", "vraag", "vragen", "weten of", "wil graag", "zou graag", "pyta", "zapyta", "chciał", "czy ", "zept", "chtěl", "opýta", "chcel",
+    "спрос", "узнать", "уточнить", "хотел", "хотим", "нужн", "запита", "дізнат", "хотів", "потріб", "ρωτήσ", "ήθελα", "θα ήθελ", "sormak", "öğrenmek", "istiyor", "לשאול", "לברר", "רוצה", "أسأل", "أستفسر", "أريد", "يريد", "بپرس", "می‌خواه", "پوچھ", "چاہ", "पूछ", "जानना", "चाह", "জিজ্ঞ", "জানতে", "চাই", "hỏi", "muốn", "cho biết", "tanya", "ingin", "mau ", "nak ", "สอบถาม", "อยาก", "ต้องการ", "kuuliza", "ningependa", "angependa", "fråga", "vill ", "spørge", "spørre", "vil gerne", "vil gjerne", "kysy", "haluai", "kérdez", "szeret", "întreb", "vrea", "dori",
+];
+/// With another day in their sentence: it is one of their own, not the errand's said back.
+const DAY_OF_THEIRS: &[&str] = &[
+    "才有", "才能", "才會", "才会", "才可以", "才行", "才開", "才开", "才在", "方便", "有空", "可以嗎", "可以吗", "好不好", "要不要", "有開", "有开", "營業", "营业", "公休", "店休", "有休息", "比較好", "比较好", "方がい", "ほうがい", "休み", "定休", "営業", "空い", "都合", "しか", "좋겠", "나을", "나아", "휴무", "쉬는", "쉽니다", "영업", "가능", "better", "instead", "prefer", "rather", "open", "closed", "available", "'m free", "suit", "how about", "what about", "busy",
+    "mejor", "prefier", "prefer", "cerrad", "abiert", "abrimos", "libre", "dispon", "plutôt", "mieux", "préfér", "fermé", "ouvert", "occup", "lieber", "besser", "geschlossen", "geöffnet", "offen", "melhor", "fechad", "abert", "livre", "meglio", "chius", "apert", "libero", "liever", "beter", "gesloten", "geopend", "лучше", "закрыт", "открыт", "свобод", "удоб", "только", "краще", "зачинен", "відчинен", "вільн", "тільки", "lepiej", "zamkn", "otwart", "czynne", "woln", "dopiero",
+    "raději", "zavřen", "otevřen", "voln", "tốt hơn", "đóng cửa", "mở cửa", "rảnh", "lebih baik", "tutup", "buka", "ปิด", "เปิด", "ว่าง", "สะดวก", "ดีกว่า", "أفضل", "مغلق", "مفتوح", "متاح", "فقط", "daha iyi", "kapalı", "açık", "müsait", "ancak", "बेहतर", "बंद", "खुला", "खाली", "hellre", "bättre", "stängt", "öppet", "καλύτερα", "κλειστ", "ανοιχτ", "millor", "tancat", "obert",
+];
+
+/// What a line has to say of the days of an errand that asks or passes something on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OfDays<'a> {
+    Nothing,
+    Right,
+    /// Another day, and theirs to name: an answer, or the AI taking theirs up.
+    Theirs,
+    /// The errand's day said wrong, in this sentence.
+    Wrong(&'a str),
+}
+
+/// The errand's days on a call, for [`days_told`].
+struct Meant<'a> {
+    days: &'a [NaiveDate],
+    task: &'a str,
+    place: &'a CallPlace,
+    today: NaiveDate,
+}
+
+/// `s` asks something, or says what is wished for.
+fn asks_for(s: &str) -> bool {
+    crate::end_call::ends_on_question(s) || names(s, ASKS)
+}
+
+/// `line` begins with a yes ("OK, Friday then").
+fn takes_it_up(line: &str) -> bool {
+    use crate::agreed::{reply_to_offer, OfferReply};
+    let first = line.trim().split([',', '.', '!', '，', '。', '！', '、', '،']).next().unwrap_or_default();
+    [first, first.split_whitespace().next().unwrap_or_default()].iter().any(|p| reply_to_offer(p, None, None) == OfferReply::Yes)
+}
+
+/// Each line of `talk`. A day of theirs that is not the errand's is an answer, unless the AI
+/// has told them the errand's day (told, not asked) and they say it back as another one.
+/// `heard`: they hear the AI, no recording; `own`: days that are right as well, the owner's
+/// answers on the call.
+fn days_told<'a>(talk: &'a [(bool, String)], m: &Meant, heard: bool, mut own: Vec<NaiveDate>) -> Vec<OfDays<'a>> {
+    let named = |t: &str| said_day::days_of(t, m.today);
+    let meant = |d: &NaiveDate| m.days.contains(d);
+    // A week on is the same weekday, said another way.
+    let known = |own: &[NaiveDate], d: &NaiveDate| own.iter().any(|o| (*d - *o).num_days() % 7 == 0);
+    let (mut told, mut right_before, mut asked) = (false, false, false);
+    let mut before = String::new();
+    let mut out = Vec::new();
+    for (i, (theirs, t)) in talk.iter().enumerate() {
+        let days = named(t);
+        let right = days.iter().any(meant);
+        let mut read = if right { OfDays::Right } else { OfDays::Nothing };
+        if *theirs {
+            let other = other_day(t, m.days, m.task, m.today);
+            let new = days.iter().any(|d| !meant(d) && !known(&own, d));
+            let back = told && new && !right && (!asked || takes_it_up(t)) && !universal::negates(t) && ![MOVE, ALSO_MOVE, DAY_OF_THEIRS].iter().any(|words| names(t, words));
+            match other {
+                Some(s) if back => read = OfDays::Wrong(s),
+                _ => {
+                    if heard {
+                        let earlier = m.place.named(&[&before]);
+                        own.extend(m.place.named(&[&before, t]).into_iter().filter(|d| !earlier.contains(d)));
+                        own.extend(&days);
+                        if super::call_days::names_weekend(t) {
+                            use chrono::Datelike;
+                            own.extend((0..7).map(|n| m.today + Duration::days(n)).filter(|d| d.weekday().num_days_from_monday() >= 5));
+                        }
+                    }
+                    if other.is_some() && !right {
+                        read = OfDays::Theirs;
+                    }
+                }
+            }
+        } else {
+            if i > 0 && talk[i - 1].0 {
+                asked = false;
+            }
+            for s in sentences(t) {
+                let asking = asks_for(s);
+                let of = named(s);
+                if let Some(wrong) = other_day(s, m.days, m.task, m.today) {
+                    let theirs = of.iter().all(|d| meant(d) || known(&own, d));
+                    // "And on Saturday?", once they have been asked about the errand's day.
+                    if theirs || (heard && right_before && crate::end_call::ends_on_question(s)) {
+                        read = if read == OfDays::Nothing { OfDays::Theirs } else { read };
+                    } else if !matches!(read, OfDays::Wrong(_)) {
+                        read = OfDays::Wrong(wrong);
+                    }
+                }
+                asked |= asking;
+                told |= !asking && of.iter().any(meant);
+                right_before |= of.iter().any(meant);
+            }
+        }
+        out.push(read);
+        before.push(' ');
+        before.push_str(t);
+    }
+    out
+}
+
+/// The days the owner named on the call themselves.
+fn days_answered(e: &Errand, place: &CallPlace) -> Vec<NaiveDate> {
+    super::answers_given(&e.questions).chain(e.owner_instructions.iter().map(String::as_str)).flat_map(|a| place.own_days(a)).collect()
 }
 
 fn day_list(days: &[NaiveDate]) -> String {
@@ -262,9 +387,11 @@ fn one_thing(question: &str) -> bool {
         && !AND.iter().any(|w| words.contains(&format!(" {w} ")))
         && said_weight(q) <= ONE_THING_WEIGHT
 }
-
 /// Letters the AI has said before its opening is taken for whole.
 const OPENING_WEIGHT: usize = 45;
+
+/// The patient, in a question for their phone.
+const PATIENT: &[&str] = &["病人", "病患", "患者", "환자", "patient", "pacien", "pazient", "patiënt", "пациент", "пацієнт", "bệnh nhân", "pasien", "pesakit", "ผู้ป่วย", "คนไข้", "المريض", "بیمار", "مریض", "मरीज", "রোগী", "hastanın", "potilas", "ασθεν", "מטופל"];
 
 impl CallHooks {
     /// Who said what on the call so far (true: the other side), in order.
@@ -308,6 +435,10 @@ impl CallHooks {
         if number.is_empty() || names(question, NAME_ASKED) || !names(question, PHONE_ASKED) || !one_thing(question) || !at.covers(question, "") {
             return None;
         }
+        // Where the visit is for somebody else, the patient is not the owner.
+        if names(question, PATIENT) && crate::preflight::for_someone_unnamed(&e.task) {
+            return None;
+        }
         Some(json!({
             "answer": number,
             "owner_available": true,
@@ -317,13 +448,13 @@ impl CallHooks {
 
     /// `question` asks for the number beside other things: it is given at once, not waited for.
     pub fn number_beside(&self, question: &str) -> Option<String> {
-        let number = self.number_to_give().filter(|_| names(question, PHONE_ASKED))?;
+        let number = self.number_to_give().filter(|_| names(question, PHONE_ASKED) && !super::asks_other_phone(&question.to_lowercase()))?;
         Some(format!("The phone number they want is among the details you may give out: {number}. Give it to them now, then say that you are asking about the rest."))
     }
 
     /// For the note with an answer of the owner's: the number is not among what is open.
     pub(super) fn number_is_known(&self) -> String {
-        self.number_to_give().map(|n| format!(" The number to call back is not open, whatever was asked: it is {n}. When they want a number, give that one; never say that you do not have it.")).unwrap_or_default()
+        self.number_to_give().map(|n| format!(" The number to call back is not open, whatever was asked: it is {n}. When they want the number to call back, give that one; never say that you do not have it. It is no order or member number and nobody else's phone, such as an emergency contact's: never give it for one of those.")).unwrap_or_default()
     }
 
     /// What the AI has said wrong of itself, of what the call is for or of the day, now that
@@ -373,7 +504,17 @@ impl CallHooks {
             let place = place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset());
             let task = format!("{} {}", b.task, if b.task.trim().is_empty() { b.public_task.as_str() } else { "" });
             let meant = days_meant(&place, &task);
-            if let Some((said, _)) = place.now.filter(|_| place.sure).and_then(|now| other_day(&reply, &meant, &task, now.date()).map(|s| (s, now))) {
+            // The AI's turn in one piece: a sentence may lie over two lines.
+            let mut told_so = talk[..last].to_vec();
+            told_so.push((false, reply.clone()));
+            let wrong = place.now.filter(|_| place.sure).and_then(|now| {
+                let m = Meant { days: &meant, task: &task, place: &place, today: now.date() };
+                match days_told(&told_so, &m, !recording, days_answered(&e, &place)).pop() {
+                    Some(OfDays::Wrong(said)) => Some(said),
+                    _ => None,
+                }
+            });
+            if let Some(said) = wrong {
                 told.day = true;
                 at_once = true;
                 notes.push(format!("You said «{}». The day you were given is {}: say now, in one short sentence, that you named the wrong day, and say the right one by its weekday and date.", quoted(said), day_list(&meant)));
@@ -394,12 +535,10 @@ impl CallHooks {
         let today = place.now.filter(|_| place.sure)?.date();
         let meant = days_meant(&place, &b.task);
         let talk = self.talk();
-        // Of a day they have been told.
         let at = talk.iter().rposition(|(theirs, _)| *theirs)?;
-        if !talk[..at].iter().any(|(theirs, t)| !theirs && !said_day::days_of(t, today).is_empty()) {
-            return None;
-        }
-        let said = quoted(other_day(&talk[at].1, &meant, &b.task, today)?);
+        let m = Meant { days: &meant, task: &b.task, place: &place, today };
+        let Some(OfDays::Wrong(said)) = days_told(&talk[..=at], &m, true, days_answered(&e, &place)).pop() else { return None };
+        let said = quoted(said);
         told.their_day = true;
         Some(format!("{SYSTEM} They said «{said}». The day in what you passed on is {}. If they mean that day, they have it wrong: say so kindly now, and say the right one by its weekday and date, before anything else. If they speak of something of their own, answer that. {}", day_list(&meant), CALL_LANGUAGE.get()))
     }
@@ -420,9 +559,10 @@ pub(super) fn left_wrong(e: &Errand, place: &CallPlace, dialogue: &str, lang: La
     let meant = days_meant(place, &b.task);
     let answered = talk.iter().skip_while(|(theirs, _)| *theirs).any(|(theirs, _)| *theirs);
     if b.only_asks || !answered {
-        // The last word on a day, whoever said it.
-        let last = talk.iter().rev().find(|(_, t)| said_day::days_of(t, today).iter().any(|d| *d != today) || other_day(t, &meant, &b.task, today).is_some());
-        if let Some(said) = last.and_then(|(_, t)| other_day(t, &meant, &b.task, today)) {
+        // The last word on the errand's day, whoever said it: a day of theirs is an answer.
+        let m = Meant { days: &meant, task: &b.task, place, today };
+        let said = days_told(&talk, &m, answered, days_answered(e, place)).into_iter().rev().find(|d| matches!(d, OfDays::Right | OfDays::Wrong(_)));
+        if let Some(OfDays::Wrong(said)) = said {
             let days: Vec<String> = meant.iter().map(|d| super::weekday_and_date(lang, *d).unwrap_or_else(|| d.format("%A %Y-%m-%d").to_string())).collect();
             out.push(day_line(lang, said, &days.join(", ")));
         }
@@ -457,6 +597,9 @@ fn day_line(lang: Lang, said: &str, day: &str) -> String {
         _ => format!("Another day than yours was named on the call: \"{said}\". Yours is {day}."),
     }
 }
+
+#[cfg(test)]
+mod theirs_tests;
 
 #[cfg(test)]
 mod tests {
