@@ -205,6 +205,10 @@ impl AnswerOut {
         self.wrong = Some(note);
     }
 
+    pub(super) fn number_is_wrong(&self) -> bool {
+        self.wrong.is_some()
+    }
+
     /// Something is said before the line closes on a goodbye; `theirs`: they said it, and
     /// only a wrong number keeps them.
     pub(super) fn before_goodbye(&self, theirs: bool) -> bool {

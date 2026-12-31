@@ -503,6 +503,15 @@ fn errand_at(b: &UniversalBrief, visit: &Visit, place: &CallPlace) -> Option<Nai
     }
 }
 
+/// The day with the hour or half hour that is just what the visit asks for; two where its words
+/// may be the morning or the afternoon. None: a part of the day, or more than one day.
+pub(super) fn times_asked(b: &UniversalBrief, visit: &Visit, place: &CallPlace) -> Vec<NaiveDateTime> {
+    let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
+    let [day] = place.days_wanted(&visit.when, task)[..] else { return Vec::new() };
+    let times: Vec<NaiveDateTime> = (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|at| hour_asked(b, visit, *at) == Hour::Same).collect();
+    if times.len() <= 2 { times } else { Vec::new() }
+}
+
 /// So many people as the errand has, where a number is given.
 fn as_many(b: &UniversalBrief, visit: &Visit, said: &[String], n: Option<u32>) -> bool {
     let Some(n) = n.map(u64::from) else { return true };

@@ -316,8 +316,8 @@ impl OfferHold {
         self.kept_tail = false;
         // A phone number is no time.
         let beyond = !self.times.is_empty() && words.chars().filter(|c| c.is_numeric()).count() < 8 && crate::booking::names_beyond(&words, &self.times);
-        let asked = words.contains(['?', '？', '؟']) || crate::end_call::ends_on_question(&words);
-        let time = std::mem::take(&mut self.own_time) || (self.stated && beyond && asked && !self.other_time);
+        let asked = || words.contains(['?', '？', '؟']) || crate::end_call::ends_on_question(&words);
+        let time = std::mem::take(&mut self.own_time) || (self.stated && beyond && !self.other_time && asked());
         self.other_time |= beyond;
         let numbers = numbers_in(&words);
         // Their number goes on in the next fragment ("五百" / "二十塊"): no amount yet.

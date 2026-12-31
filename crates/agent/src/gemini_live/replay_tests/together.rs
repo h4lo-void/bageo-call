@@ -175,7 +175,7 @@ async fn replay_errand_together_the_errand_read_back_is_for_the_ai_to_confirm() 
             }
             reset_refused_flags();
             let id = "together-back";
-            let (root, store) = visit_errand(id, false, !first);
+            let (root, store) = visit_errand(id, for_owner, !first);
             let mut s = clinic_steps(opening, theirs, reply, for_owner);
             s.push(Step::Pause(20_000));
             let fake = Fake::start(vec![s]).await;

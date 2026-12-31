@@ -24,7 +24,7 @@ async fn replay_errand_unasked_a_reply_to_words_without_a_price_is_heard() {
     for (lang, number, opening, theirs, reply) in [
         ("it", "3201234567", "Buongiorno, sono un assistente IA. Vorrei una camera per una sola notte per il signor Rossi, domani.", "Può ripetere, per favore? Ho capito bene due notti per il signor Rossi?", "No, una sola notte per domani, per il signor Rossi."),
         ("es", "612345678", "Hola, soy un asistente de IA. Quisiera una habitación doble.", "Queda reservada la habitación doble para Juan Pérez para mañana a las 10 de la noche.", "Perfecto, muchas gracias por todo."),
-        ("pl", "601234567", "Dzień dobry, tu asystent AI. Chcę zamówić pellet.", "Przepraszam, chyba się przesłuchałam. Czy może pan powtórzyć adres dostawy?", "Oczywiście, chętnie powtórzę ten adres."),
+        ("pl", "601234567", "Dzień dobry, tu asystent AI. Chcę zamówić pellet na ulicę Lipową 5.", "Przepraszam, chyba się przesłuchałam. Czy może pan powtórzyć adres dostawy?", "Oczywiście, na ulicę Lipową 5."),
         ("sv", "701234567", "Hej, det här är en AI-assistent. Jag vill beställa mat.", "Det går bra. Jag väntar här så länge.", "Tack så mycket för det."),
         ("zh", "0912345678", "您好，我是 AI 助理，想掛內科。", "我幫您確認一下電話。是0912345678。這樣正確嗎？", "對，電話是0912345678，沒有錯。"),
         ("ja", "09012345678", "AI アシスタントです。内科の予約をお願いいたします。", "09012345678です。お間違いないでしょうか?", "はい、09012345678で合っております。"),

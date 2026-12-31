@@ -438,6 +438,18 @@ impl CallHooks {
         talk[at + 1..].iter().any(|(theirs, _)| !theirs) && !talk[at + 1..].iter().any(|(_, t)| given(t)) && !given(&talk[at + 1..].iter().filter(|(theirs, _)| !theirs).map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" "))
     }
 
+    /// The day and hour the errand is for, as far as they are set; none else.
+    pub fn times_set(&self) -> Vec<chrono::NaiveDateTime> {
+        let Some(e) = self.store.get(&self.errand_id) else { return Vec::new() };
+        let Some(b) = e.brief.as_ref() else { return Vec::new() };
+        let times = b.set_times();
+        if !times.is_empty() {
+            return times;
+        }
+        let place = place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset());
+        b.visit.as_ref().map(|v| super::as_asked::times_asked(b, v, &place)).unwrap_or_default()
+    }
+
     /// The AI has read the number out right at least twice: it need not once more.
     pub(super) fn number_said_twice(&self) -> bool {
         self.own_number().is_some_and(|own| self.talk().iter().filter(|(theirs, t)| !theirs && own.reads_right(t)).count() > 1)

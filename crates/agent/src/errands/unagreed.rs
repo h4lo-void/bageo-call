@@ -660,9 +660,25 @@ fn answered(e: &super::Errand, sentence: &str) -> bool {
 /// they have said nothing of yet; with `priced` also the price or the condition in it.
 fn for_the_owner(e: &super::Errand, said: &[(&'static str, String)], theirs: &str, priced: bool) -> String {
     let open = to_be_told(theirs, &AtHand::of(e), &Given::of(e, said));
-    let open: Vec<&str> = sentences(&open).into_iter().map(str::trim).filter(|s| !answered(e, s)).collect();
+    let open: Vec<&str> = sentences(&open).into_iter().map(str::trim).filter(|s| !s.is_empty() && !answered(e, s)).collect();
     let costs = |s: &str| priced && (!amounts_named(s, &[]).is_empty() || universal::names_term(s));
-    sentences(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric) && (costs(s) || open.contains(s))).collect::<Vec<_>>().join(" ")
+    unbroken(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric) && (costs(s) || open.iter().any(|o| s.contains(o)))).collect::<Vec<_>>().join(" ")
+}
+
+/// `text` in sentences, "270.000" and "4.30" in one piece.
+fn unbroken(text: &str) -> Vec<&str> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut from = 0;
+    for s in sentences(text) {
+        let end = from + s.len();
+        let within = s.starts_with(char::is_numeric) && text[..from].strip_suffix('.').is_some_and(|b| b.ends_with(char::is_numeric));
+        match out.last_mut() {
+            Some(last) if within => last.1 = end,
+            _ => out.push((from, end)),
+        }
+        from = end;
+    }
+    out.into_iter().map(|(a, b)| &text[a..b]).collect()
 }
 
 /// Details such places ask that the program can tell are in the errand or not, each with the
@@ -1446,6 +1462,7 @@ mod tests {
             ("包廂低消五千元。你們電話幾號？", "五千元", "電話"),
             ("Son 82 euros en total. ¿Me da un teléfono?", "82 euros", "teléfono"),
             ("С вас 1500 рублей. Какой номер телефона?", "1500", "телефона"),
+            ("Thay nhớt hết 270.000 đồng nha. Cho em xin số điện thoại ạ?", "270.000 đồng", "điện thoại"),
         ] {
             let got = for_the_owner(&errand("Book it", "0912345678", "OK"), &[], theirs, true);
             assert!(got.contains(price) && !got.contains(not), "{theirs}: {got:?}");

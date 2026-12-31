@@ -8297,7 +8297,7 @@ pub async fn run_session(
     let mut offer_hold = offer_hold::OfferHold::new(
         errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide()).map(|b| b.outbound_context().task).as_deref(),
     )
-    .at_times(errand_brief.as_ref().map(|b| b.set_times()).unwrap_or_default())
+    .at_times(errand.as_ref().filter(|_| errand_brief.is_some()).map(|e| e.times_set()).unwrap_or_default())
     .for_visit(errand_brief.as_ref().is_some_and(|b| b.visit.is_some()));
     let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // A reply to a new price came without its function call: the note that
@@ -14138,6 +14138,7 @@ pub async fn run_session(
                                         wait_notes: &mut wait_notes,
                                         ask_not_sent_notes: &mut ask_not_sent_notes,
                                         offer_hold: &mut offer_hold,
+                                        number_wrong: answer_out.number_is_wrong(),
                                         told_with_answers: &mut told_with_answers,
                                         closing_put_off: &mut closing_put_off,
                                         errand_as_owner,
@@ -15480,6 +15481,7 @@ struct TurnCompleteCtx<'a> {
     wait_notes: &'a mut u32,
     ask_not_sent_notes: &'a mut u32,
     offer_hold: &'a mut offer_hold::OfferHold,
+    number_wrong: bool,
     told_with_answers: &'a mut Option<u64>,
     closing_put_off: &'a mut bool,
     errand_as_owner: bool,
@@ -16011,7 +16013,8 @@ async fn on_turn_complete(ctx: TurnCompleteCtx<'_>) {
     // on: a model told so spoke first, and one that had answered said it all again.
     let question_out = crate::errands::question_out_in_turn(ctx.ask_waiting_nonempty, ctx.ask_answer_in, ctx.turn_began_at);
     let tool_in_turn = ctx.last_tool_turn.is_some_and(|t| t + 1 >= ctx.turns_done);
-    let line_free = !ctx.activity_open && !*ctx.goodbye_pending && !*ctx.model_turn_pending;
+    // A wrong phone number is put right first ([`answer_out`]).
+    let line_free = !ctx.activity_open && !*ctx.goodbye_pending && !*ctx.model_turn_pending && !ctx.number_wrong;
     let heard = ctx.errand.filter(|_| ctx.turn_began_at.is_some() && !ctx.wrap_up_sent && !ctx.ivr_active && line_free);
     // They said the address back as another one, or read the number back and heard a
     // yes alone: it is said again now.
