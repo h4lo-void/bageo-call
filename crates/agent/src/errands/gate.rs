@@ -352,9 +352,9 @@ impl Gate {
             return Ok(fields);
         }
         let new_quantity = p.quantity.is_some_and(|n| {
-            !b.limits.iter().any(|l| {
-                matches!(&l.kind, LimitRule::Quantity { exact: Some(q), .. } if *q == n)
-            })
+            !b.limits
+                .iter()
+                .any(|l| matches!(&l.kind, LimitRule::Quantity { exact: Some(q), .. } if *q == n))
         });
         if fields.is_empty()
             || !unchanged
