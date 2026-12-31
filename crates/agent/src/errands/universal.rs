@@ -2925,9 +2925,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         && !place.not_chosen.is_empty()
         && confirmed.as_ref().is_some_and(|(line, _)| super::as_said::settles_on(&place.not_chosen, side_of(lines[line - 1]).1) || texts.iter().any(|t| super::as_said::settles_on(&place.not_chosen, t)));
     let agreed = agreed || (!gone && !(differs && owners_yes.is_empty()) && taken.is_empty() && !price_open && !not_chosen && yeses.iter().any(|s| !s.trim().starts_with(no)));
-    // By the record the owner said no to what they named or offered last: no reading of their
-    // words makes a yes of that. What is done just as the errand asked needed none.
-    let refused = record.refused() && !asked && !as_agreed && !ai_may_decide();
+    // By the record the owner said no to what they named or offered last, or answered its
+    // card in words that are neither a yes nor a no: no reading of their words makes a yes
+    // of that. What is done just as the errand asked needed none.
+    let refused = record.no_yes() && !asked && !as_agreed && !ai_may_decide();
     let agreed = agreed && !refused;
     let said_yes_to_it = said_yes_to_it && !refused;
     let priced_at = quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).map(|q| q.line).min();

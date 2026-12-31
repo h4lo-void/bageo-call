@@ -223,6 +223,11 @@ impl ByRecord {
     pub(super) fn refused(&self) -> bool {
         self.leave == Some(Leave::No)
     }
+
+    /// The owner was asked and gave no yes: a no, or words to a card that are neither.
+    pub(super) fn no_yes(&self) -> bool {
+        matches!(self.leave, Some(Leave::No | Leave::Unsettled))
+    }
 }
 
 /// [`ByRecord`] of the call that is ruled on.

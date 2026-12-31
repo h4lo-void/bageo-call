@@ -468,6 +468,9 @@ pub(crate) enum Leave {
     No,
     /// Something of theirs has no yes.
     Open,
+    /// The owner answered a card in words that are neither a yes nor a no, and no yes has
+    /// come since: asked, and not agreed.
+    Unsettled,
 }
 
 /// Only reads, for whoever writes the result: nothing here changes the record.
@@ -480,7 +483,11 @@ impl Consent {
                 Event::OwnerSaid { no, .. } => Some(*no),
                 _ => None,
             });
-            return if last == Some(true) { Leave::No } else { Leave::Open };
+            return match last {
+                Some(true) => Leave::No,
+                _ if self.last_to_a_card().1 => Leave::Unsettled,
+                _ => Leave::Open,
+            };
         }
         let needed = self.events.iter().any(|e| matches!(e, Event::Terms { .. } | Event::Offer { verdict: Verdict::AskOwner | Verdict::Unsettled, .. }));
         // A yes given "whenever" closes what they named; for the result a no after it takes it
@@ -489,7 +496,7 @@ impl Consent {
         let free = if no {
             Leave::No
         } else if unsettled {
-            Leave::Open
+            Leave::Unsettled
         } else if needed {
             Leave::Yes
         } else {
@@ -506,6 +513,7 @@ impl Consent {
         match last {
             Some((_, Reply::No)) => Leave::No,
             Some((i, Reply::Yes)) if !unsettled && !self.events[i..].iter().any(|e| matches!(e, Event::OwnerSaid { no: true, .. })) => Leave::Yes,
+            _ if unsettled => Leave::Unsettled,
             _ => Leave::Open,
         }
     }
@@ -530,7 +538,7 @@ impl Consent {
                 }
                 Event::Answer { offer, reply, .. } if card || offer.is_some() => {
                     no = *reply == Reply::No;
-                    unsettled = matches!(reply, Reply::Other | Reply::Expired);
+                    unsettled = *reply == Reply::Other;
                 }
                 Event::OwnerSaid { no: true, .. } => no = true,
                 Event::Answer { yes, named, .. } | Event::OwnerSaid { yes, named, .. } if !yes.is_empty() || named.iter().any(|n| on_card.contains(n)) => no = false,
