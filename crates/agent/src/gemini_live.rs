@@ -8299,12 +8299,14 @@ pub async fn run_session(
         errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide()).map(|b| b.outbound_context().task).as_deref(),
     )
     .at_times(errand.as_ref().filter(|_| errand_brief.is_some()).map(|e| e.times_set()).unwrap_or_default())
-    .for_visit(errand_brief.as_ref().is_some_and(|b| b.visit.is_some()));
+    .for_visit(errand_brief.as_ref().is_some_and(|b| b.visit.is_some()))
+    .on_day(errand.as_ref().and_then(|e| e.day_there()));
     // The floor of an errand's voice (voice_floor): off unless switched on.
     let mut voice_floor = errand.as_ref().filter(|_| crate::errands::consent::on() && !crate::errands::universal::ai_may_decide()).zip(errand_brief.as_ref().filter(|b| !b.only_asks)).map(|(e, b)| {
         crate::errands::consent::forget(serial);
         let mut known = voice_floor::Known::new(&b.outbound_context().task, e.times_set(), b.visit.is_some(), &b.public_facts.callback_number, e.own_number());
         known.own_voice = errand_as_owner;
+        known.today = e.day_there();
         voice_floor::VoiceFloor::new(known)
     });
     // The questions in which the program put the other side's own words to the owner, and

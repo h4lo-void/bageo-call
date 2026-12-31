@@ -79,6 +79,9 @@ pub(super) struct Known {
     pub task: String,
     /// The AI speaks as the owner themselves.
     pub own_voice: bool,
+    /// The day it is at the place called: "tomorrow" in their words counts from it. None:
+    /// the day here.
+    pub today: Option<chrono::NaiveDate>,
 }
 
 impl Known {
@@ -91,7 +94,7 @@ impl Known {
             numbers.extend(parts.iter().map(|n| n * MILLI));
         }
         let money = money_mentions(task).iter().flat_map(|m| numbers_in(m)).collect();
-        Known { numbers, money, times, visit, term_task: names_term(task), phone: digits_of(phone), own, task: task.to_string(), own_voice: false }
+        Known { numbers, money, times, visit, term_task: names_term(task), phone: digits_of(phone), own, task: task.to_string(), own_voice: false, today: None }
     }
 }
 
@@ -619,7 +622,7 @@ fn terms_in(words: &str, known: &Known) -> Option<(Vec<i128>, Vec<Vec<i128>>, bo
         || !money_mentions(words).is_empty()
         // Money with its number written out ("fifty dollars"): asked only where no digit says it.
         || (numbers_in(words).iter().all(|n| *n == MILLI) && amount_in_words(words));
-    let may = consent::names_cost(words) || (!known.term_task && names_term(words)) || names_condition(words, known.visit) || super::offer_hold::names_other_time(words, &known.times);
+    let may = consent::names_cost(words) || (!known.term_task && names_term(words)) || names_condition(words, known.visit) || super::offer_hold::names_other_time(words, &known.times, known.today);
     let soft = numbers.is_empty() && !priced;
     (!numbers.is_empty() || priced || may).then_some((numbers, money, more, priced || may, soft))
 }

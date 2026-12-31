@@ -4669,6 +4669,13 @@ impl CallHooks {
         Some((place, lines, said, answered))
     }
 
+    /// The day it is at the place this call goes to: what is said on it counts "tomorrow"
+    /// from there.
+    pub fn day_there(&self) -> Option<chrono::NaiveDate> {
+        let e = self.store.get(&self.errand_id)?;
+        place_of(&e, &e.sim_country, call_now()).today_there()
+    }
+
     /// Where and when this call is, and what the other side and the AI have said on it.
     fn call_said(&self) -> Option<(call_days::CallPlace, Vec<String>, Vec<String>)> {
         let e = self.store.get(&self.errand_id)?;
@@ -4678,7 +4685,7 @@ impl CallHooks {
             l.lines.iter().map(|x| (x.who, x.text.clone())).chain(l.open.iter().map(|o| (o.who, o.text.clone()))).collect()
         };
         let of = |who: &str| said.iter().filter(|(w, _)| *w == who).map(|(_, t)| t.clone()).collect();
-        Some((place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset()), of("callee"), of("ai")))
+        Some((place_of(&e, &e.sim_country, call_now()), of("callee"), of("ai")))
     }
 
     /// The owner's reply to an offer's question, for the call (plan §4.3):
@@ -7850,6 +7857,23 @@ fn owner_answers_but(e: &Errand, but: impl Fn(&Question) -> bool) -> Vec<(String
         .filter(|q| q.answered_by.as_deref() != Some(SUPERSEDED) && !but(q))
         .map(|q| (q.text.clone(), q.answer.clone().filter(|_| q.answered_by.as_deref() == Some("owner"))))
         .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The moment a call is at, for the test on this thread.
+    pub(crate) static CALL_NOW: std::cell::Cell<Option<chrono::DateTime<chrono::FixedOffset>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Now, by Bageo's clock, for the days of a call under way ([`place_of`]).
+fn call_now() -> chrono::DateTime<chrono::FixedOffset> {
+    #[cfg(test)]
+    {
+        if let Some(now) = CALL_NOW.with(|n| n.get()) {
+            return now;
+        }
+    }
+    chrono::Local::now().fixed_offset()
 }
 
 fn refs(texts: &[String]) -> Vec<&str> {

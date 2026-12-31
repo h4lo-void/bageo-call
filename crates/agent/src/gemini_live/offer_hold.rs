@@ -235,6 +235,8 @@ pub struct OfferHold {
     /// once on a call; handed to nobody yet.
     term_seen: bool,
     open_term: bool,
+    /// The day at the place called ([`Self::on_day`]); None: the day here.
+    today: Option<chrono::NaiveDate>,
 }
 
 impl OfferHold {
@@ -249,6 +251,17 @@ impl OfferHold {
         self.settled.clone_from(&times);
         self.times = times;
         self
+    }
+
+    /// The day it is at the place called: "tomorrow" in what is said on the call counts from
+    /// it, and not from the day here.
+    pub fn on_day(mut self, today: Option<chrono::NaiveDate>) -> Self {
+        self.today = today;
+        self
+    }
+
+    fn day_there(&self) -> chrono::NaiveDate {
+        self.today.unwrap_or_else(|| chrono::Local::now().date_naive())
     }
 
     /// The task is for a visit or a table.
@@ -322,10 +335,10 @@ impl OfferHold {
         // Composed, so a letter sent with separate marks reads as the same word.
         let words: String = std::mem::take(&mut self.words).nfc().collect();
         self.kept_tail = false;
-        let beyond = names_other_time(&words, &self.times);
-        let offered = self.stated && beyond && puts_forward(&words, &self.times) && (!self.other_time || self.new_times(&words).next().is_some());
+        let beyond = names_other_time(&words, &self.times, self.today);
+        let offered = self.stated && beyond && puts_forward(&words, &self.times, self.today) && (!self.other_time || self.new_times(&words).next().is_some());
         // "Booked for tomorrow at three" is the task's own, whatever the AI had asked.
-        let as_settled = || self.settled.iter().any(|t| crate::booking::names_time(&words, *t)) && !names_other_time(&words, &self.settled);
+        let as_settled = || self.settled.iter().any(|t| crate::booking::names_time(&words, *t)) && !names_other_time(&words, &self.settled, self.today);
         let time = (std::mem::take(&mut self.own_time) && !as_settled()) || offered;
         if offered {
             self.look_at_times(&words);
@@ -369,7 +382,7 @@ impl OfferHold {
     /// task's.
     fn new_times<'a>(&'a self, words: &str) -> impl Iterator<Item = chrono::NaiveDateTime> + 'a {
         let own = self.times.first().copied().unwrap_or_default();
-        let mut days = crate::appointments::said_day::days_of(words, chrono::Local::now().date_naive());
+        let mut days = crate::appointments::said_day::days_of(words, self.day_there());
         if days.is_empty() {
             days.push(own.date());
         }
@@ -385,12 +398,12 @@ impl OfferHold {
     fn look_at_times(&mut self, words: &str) {
         let named: Vec<_> = self.new_times(words).collect();
         self.times.extend(named);
-        self.other_time |= crate::booking::names_beyond(words, &self.times);
+        self.other_time |= crate::booking::names_beyond_on(words, &self.times, self.day_there());
     }
 
     /// The owner is asked `question`: the other times in it are no new ones after that.
     pub fn times_asked(&mut self, question: &str) {
-        if names_other_time(question, &self.times) {
+        if names_other_time(question, &self.times, self.today) {
             self.look_at_times(question);
         }
     }
@@ -674,7 +687,7 @@ impl OfferHold {
             // "Closed that day." "Then the 2nd at two?": a time nobody gave it. What they say to
             // that is an offer. A year, a date of birth or "for three days" it tells them is none.
             let known = [&self.times[..], &self.heard_times].concat();
-            if self.stated && !self.other_time && questions(&self.ai_said).into_iter().any(|s| names_other_time(&s, &known)) {
+            if self.stated && !self.other_time && questions(&self.ai_said).into_iter().any(|s| names_other_time(&s, &known, self.today)) {
                 self.own_time = true;
                 let said = std::mem::take(&mut self.ai_said);
                 self.look_at_times(&said);
@@ -715,28 +728,51 @@ fn questions(said: &str) -> Vec<String> {
 /// `words` ask about a time that is none of `known`: "half past eight?", or "only half past
 /// eight is left. Shall I put you down?", or say that one is free. When
 /// they open is none.
-fn puts_forward(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
+fn puts_forward(words: &str, known: &[chrono::NaiveDateTime], today: Option<chrono::NaiveDate>) -> bool {
     let all = crate::errands::sentences(words);
-    if words.split([',', '，', '、', '،', ';', '；', '.', '。']).any(|c| crate::errands::says_free(c) && names_other_time(c, known)) {
+    if words.split([',', '，', '、', '،', ';', '；', '.', '。']).any(|c| crate::errands::says_free(c) && names_other_time(c, known, today)) {
         return true;
     }
-    all.iter().enumerate().any(|(i, s)| all[i..].iter().take(2).any(|s| asks(s)) && names_other_time(s, known))
+    all.iter().enumerate().any(|(i, s)| all[i..].iter().take(2).any(|s| asks(s)) && names_other_time(s, known, today))
 }
 
 /// `words` name a day or an hour that is none of `known`; none known, or a phone number: no.
-pub(super) fn names_other_time(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
+pub(super) fn names_other_time(words: &str, known: &[chrono::NaiveDateTime], today: Option<chrono::NaiveDate>) -> bool {
     // The Vietnamese for "name" is read as ten, "this year" as this day, and a car's year is none.
     let words = words.to_lowercase().replace("tên", " ").replace("今年", " ");
     let of_a_year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()) && !known.iter().any(|t| t.format("%Y").to_string() == w);
     let words = &words.split_inclusive(|c: char| !c.is_ascii_digit()).map(|w| if of_a_year(w.trim_end_matches(|c: char| !c.is_ascii_digit())) { " " } else { w }).collect::<String>();
     let digits = words.split(|c: char| !(c.is_numeric() || c == ':')).filter(|w| !w.contains(':')).map(|w| w.chars().count()).sum::<usize>();
-    !known.is_empty() && digits < 8 && crate::booking::names_beyond(words, known)
+    !known.is_empty() && digits < 8 && crate::booking::names_beyond_on(words, known, today.unwrap_or_else(|| chrono::Local::now().date_naive()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::errands::universal::names_new_price;
+
+    /// "Tomorrow" in what is said on a call counts from the day at the place called, not from
+    /// the day here: at fixed days, with the two a day apart either way, over the year and
+    /// over the month.
+    #[test]
+    fn another_time_is_told_by_the_day_at_the_place_called() {
+        let at = |y: i32, m: u32, d: u32| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let mut wrong = Vec::new();
+        for (name, words, known, there, other) in [
+            ("their tomorrow, over the year", "Tomorrow at three is fine.", at(2031, 1, 1), at(2030, 12, 31), false),
+            ("the day here is one on", "Tomorrow at three is fine.", at(2031, 1, 1), at(2031, 1, 1), true),
+            ("their tomorrow, over the month", "明天下午三點可以。", at(2031, 2, 1), at(2031, 1, 31), false),
+            ("the place is a day ahead", "明天下午三點可以。", at(2031, 2, 2), at(2031, 2, 1), false),
+            ("the place is a day ahead, counted from here", "明天下午三點可以。", at(2031, 2, 2), at(2031, 1, 31), true),
+            ("just before midnight there", "Mañana a las tres está bien.", at(2031, 3, 1), at(2031, 2, 28), false),
+        ] {
+            let known = [known.and_hms_opt(15, 0, 0).unwrap()];
+            if names_other_time(words, &known, Some(there)) != other {
+                wrong.push(name);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
 
     /// Their turns on the 72 calls to a clinic, a garage or a restaurant of one run (simulated,
     /// the names and numbers made up), in order: `T` they, `A` what the AI asked, opened

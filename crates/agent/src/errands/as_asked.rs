@@ -246,8 +246,8 @@ fn clauses(text: &str) -> Vec<&str> {
 
 /// The hour either side named last in `lines` is not that of `at`: "three is gone, would half
 /// past four do?" and "yes" before a "done" that names none. (To move it takes both times.)
-fn another_hour(kind: VisitKind, lines: &[(bool, &str)], at: NaiveDateTime, known: &[u64]) -> bool {
-    let other = |c: &str| crate::booking::names_beyond(c, &[at]) || names_beyond_there(c, at) || numbers(c).iter().any(|n| *n <= 24 && !known.contains(n));
+fn another_hour(kind: VisitKind, lines: &[(bool, &str)], at: NaiveDateTime, known: &[u64], place: &CallPlace) -> bool {
+    let other = |c: &str| beyond_there(place, c, at) || names_beyond_there(c, at) || numbers(c).iter().any(|n| *n <= 24 && !known.contains(n));
     let is_it = |c: &str| crate::booking::names_time(c, at) || names_hour_there(c, at);
     let last = lines.iter().rev().find_map(|(theirs, t)| {
         let text = plain(t);
@@ -748,7 +748,7 @@ pub(super) fn came_to_another(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, co
     let own = party(b).map_or_else(|| own_counts(b, visit, ctx.owner_said), |n| vec![n]);
     let named = says_hour(said[line].1, at) || names_hour_there(said[line].1, at);
     let table = said[..=line].iter().rev().filter(|(theirs, _)| *theirs).map(|(_, t)| people(t)).find(|n| !n.is_empty()).unwrap_or_default();
-    (!named && another_hour(visit.kind, &said[..line], at, &known_numbers(b, ctx.owner_said, Some(at)))) || (!own.is_empty() && table.iter().any(|n| *n > 1 && !own.contains(n)))
+    (!named && another_hour(visit.kind, &said[..line], at, &known_numbers(b, ctx.owner_said, Some(at)), &ctx.place)) || (!own.is_empty() && table.iter().any(|n| *n > 1 && !own.contains(n)))
 }
 /// What each side said, true: theirs, [without_places].
 fn spoken(lines: &[&str]) -> Vec<(bool, String)> {
