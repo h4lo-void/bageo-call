@@ -97,7 +97,7 @@ object SmsForward {
     }
 
     /** Queue one received text; nothing is written while the switch is off. Not on the main thread. */
-    fun accept(ctx: Context, from: String, text: String, sentMs: Long, subId: Int) {
+    fun accept(ctx: Context, id: String, from: String, text: String, subId: Int) {
         var on = enabled(ctx)
         for (i in 1..3) {
             if (on != null) break
@@ -110,7 +110,7 @@ object SmsForward {
         }
         val now = System.currentTimeMillis()
         val item = SmsForwardQueue.Item(
-            id = SmsForwardQueue.id(from, text, sentMs, subId),
+            id = id,
             from = from,
             text = text,
             receivedMs = now,

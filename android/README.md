@@ -572,7 +572,7 @@ not open again 3 seconds later, the app ends the call.
 
 ## Optional SMS hook
 
-This hook is for a computer-linked phone. The standalone app does not use it: it receives texts itself, and only forwards them when *Forward received texts* is turned on (off by default).
+This is how it works on a computer-linked phone. The standalone app receives texts from Android itself and forwards them only when *Forward received texts* is turned on (off by default); there the hook writes no files, and only hands the app the texts that arrive after a restart before the first unlock. Without the hook those wait for the unlock.
 
 `SmsRilHook.kt` is an Xposed / LSPosed hook that stays **inactive unless an
 LSPosed-style framework is installed** and this app is enabled as a module for

@@ -3,7 +3,6 @@
 
 package com.pixelcallai.streamer
 
-import java.security.MessageDigest
 
 /** The rules of the text forwarding queue ([SmsForward]); no Android types. */
 object SmsForwardQueue {
@@ -26,11 +25,6 @@ object SmsForwardQueue {
     fun merge(parts: List<Pair<String, String>>): Pair<String, String> =
         parts.firstOrNull { it.first.isNotEmpty() }?.first.orEmpty() to parts.joinToString("") { it.second }
 
-    fun id(from: String, text: String, sentMs: Long, subId: Int): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update("$sentMs\u0000$subId\u0000$from\u0000$text".toByteArray(Charsets.UTF_8))
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
 
     fun prune(items: List<Item>, now: Long): List<Item> = items.filter { now - it.queuedMs < MAX_AGE_MS }
 

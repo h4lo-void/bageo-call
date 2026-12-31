@@ -156,7 +156,7 @@ A Telegram, Discord, Slack, or Matrix channel can turn on **Take commands from t
 
 ### Forward received texts (standalone phone app)
 
-*Settings ? Permissions and advanced ? Forward received texts*. Off by default; the phone app forwards nothing until you turn it on and allow it to receive texts. Each text the phone receives, **verification codes included**, then goes to your notification channels (the ones under *Notifications*, with *Also send notifications to chats* on). The app keeps no copy: a text waits in its private queue only until a channel took it (at most 100 texts, 3 days), and turning the switch off empties the queue. With no channel set up, nothing is forwarded or kept.
+*Settings → Permissions and advanced → Forward received texts*. Off by default; the phone app forwards nothing until you turn it on and allow it to receive texts. Each text the phone receives, **verification codes included**, then goes to your notification channels (the ones under *Notifications*, with *Also send notifications to chats* on). The app keeps no copy: a text waits in its private queue only until a channel took it (at most 100 texts, 3 days), and turning the switch off empties the queue. With no channel set up, nothing is forwarded or kept. After a restart, texts that arrive before the first unlock are forwarded right away only when the [SMS hook](../../android/README.md#optional-sms-hook) is active; otherwise they follow once the phone is unlocked.
 
 ## Summary & calendar
 

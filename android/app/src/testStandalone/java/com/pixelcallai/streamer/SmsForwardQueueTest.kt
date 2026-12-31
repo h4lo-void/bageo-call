@@ -21,11 +21,11 @@ class SmsForwardQueueTest {
     }
 
     @Test
-    fun idIsStableAndTellsTextsApart() {
-        val id = SmsForwardQueue.id("a", "b", 1L, 1)
-        assertEquals(id, SmsForwardQueue.id("a", "b", 1L, 1))
-        assertNotEquals(id, SmsForwardQueue.id("a", "b", 2L, 1))
-        assertNotEquals(id, SmsForwardQueue.id("a", "b", 1L, 2))
+    fun theSameTextBeforeAndAfterTheUnlockHasOneId() {
+        fun id(vararg parts: ByteArray) = SmsCapture.queueId(SmsCapture.pduKey(arrayOf(*parts)))
+        val held = id(byteArrayOf(1, 2), byteArrayOf(3))
+        assertEquals(held, id(byteArrayOf(1, 2), byteArrayOf(3)))
+        assertNotEquals(held, id(byteArrayOf(1), byteArrayOf(2, 3)))
     }
 
     @Test
