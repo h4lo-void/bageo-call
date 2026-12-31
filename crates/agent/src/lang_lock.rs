@@ -1037,7 +1037,7 @@ fn ext_script_of(said: &str) -> Option<bageo_packs::data::Script> {
     (total > 0 && best * 2 > total).then_some(SCRIPTS[idx])
 }
 /// The script of one letter, Chinese, Japanese and Korean included.
-fn script_of_letter(c: char) -> Option<bageo_packs::data::Script> {
+pub(crate) fn script_of_letter(c: char) -> Option<bageo_packs::data::Script> {
     use bageo_packs::data::Script;
     match c as u32 {
         0x3040..=0x30FF => Some(Script::Japanese),

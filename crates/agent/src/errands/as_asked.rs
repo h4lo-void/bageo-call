@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::call_days::{CallPlace, DayRead};
 use super::offer_reply::{number_words, other_terms, without_weekdays};
 use super::universal::{
-    ai_may_decide, charge_words, declines_offer, event_day, evidence, has_words, money_mentions, names_term, negates, numbers_in, owner_took, parse_local, says_hour, sentences, side_of, unread_time_limit, unspaced, without_no_charge, CommitState, LimitRule, Proposal,
+    ai_may_decide, charge_words, declines_offer, event_day, evidence, has_words, money_mentions, names_condition, names_term, negates, numbers_in, owner_took, parse_local, says_hour, sentences, side_of, unread_time_limit, unspaced, without_no_charge, without_waived, CommitState, LimitRule, Proposal,
     Side, UniversalBrief, VerifyCtx, Visit, VisitKind, MILLI,
 };
 use super::they_booked;
@@ -41,9 +41,9 @@ pub(super) struct Heard<'a> {
 }
 
 /// Somebody named money, a deposit or a charge in `text`.
-fn costs(text: &str) -> bool {
+pub(super) fn costs(text: &str) -> bool {
     // 「1 月 1 日元旦」 is no yen, and "ten minutes in advance" no money ahead.
-    let low = FREE.iter().fold(without_no_charge(text).replace("元旦", " "), |t, w| t.replace(w, " "));
+    let low = FREE.iter().fold(without_waived(&without_no_charge(text)).replace("元旦", " "), |t, w| t.replace(w, " "));
     let begins = |w: &str| low.match_indices(w).any(|(i, _)| !low[..i].chars().next_back().is_some_and(char::is_alphabetic));
     let charge = |w: &str| match w {
         "in advance" | "d'avance" => false,
@@ -80,8 +80,10 @@ fn says(low: &str, w: &str) -> bool {
 /// without the paper, and a transfer made early, are conditions.
 fn only_papers(conditions: &str) -> bool {
     let low = conditions.to_lowercase().replace("in advance", " early ").replace("d'avance", " avance ");
+    // "Please cancel a day ahead" costs nothing and asks for no yes.
+    let cancels = |c: &str| names_term(c) && !names_condition(c, true) && !costs(c) && !not_final(c);
     let paper = |c: &str| has_any(c, PAPERS) || (has_any(c, EARLY) && COMES.iter().any(|w| c.contains(w)));
-    low.split([';', '；', ',', '，', '、', '.', '。', '\n', '،']).filter(|c| c.chars().any(char::is_alphanumeric)).all(|c| paper(c) && !negates(c) && !costs(c) && !names_term(c) && !not_final(c))
+    low.split([';', '；', ',', '，', '、', '.', '。', '\n', '،']).filter(|c| c.chars().any(char::is_alphanumeric)).all(|c| cancels(c) || (paper(c) && !negates(c) && !costs(c) && !names_term(c) && !not_final(c)))
 }
 
 fn is_number(c: char) -> bool {
@@ -450,7 +452,7 @@ pub(super) fn offer_fits(b: &UniversalBrief, p: &Proposal, h: &Heard<'_>) -> boo
         || !free(p.unit_minor)
         || !as_many(b, visit, h.said, p.quantity)
         || !only_papers(&p.conditions)
-        || [&p.action, &p.notes].iter().any(|t| costs(t) || not_final(t) || (visit.kind != VisitKind::Cancel && names_term(t)) || (visit.kind == VisitKind::Book && other_terms(t, &own, p.at()).word))
+        || [&p.action, &p.notes].iter().any(|t| costs(t) || not_final(t) || (visit.kind != VisitKind::Cancel && names_condition(t, true)) || (visit.kind == VisitKind::Book && other_terms(t, &own, p.at()).word))
         || theirs.iter().any(|t| costs(t))
         || waits(&theirs)
     {

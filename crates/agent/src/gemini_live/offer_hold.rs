@@ -29,7 +29,9 @@
 //!   [`PRICE_WAIT`] once more for a call. With none again the program looks at
 //!   what they asked and at the first words of the reply ([`WORDS_WAIT`]): what
 //!   the owner has to answer it asks them itself, and the reply is not heard
-//!   ([`OfferHold::asked_instead`]); any other goes out.
+//!   ([`OfferHold::asked_instead`]). A price or a condition they cannot be asked about is
+//!   not agreed to either ([`OfferHold::kept_back`]). Any other goes out, and so does one that
+//!   only says that nothing is decided yet.
 //!
 //! Every other reply goes out as it comes: nothing waits a second for a call
 //! that may not come (that wait let a "yes" with no call through all the same,
@@ -61,7 +63,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, names_term, numbers_in, says_all_included, MILLI};
+use crate::errands::universal::{money_mentions, names_add_charge, names_condition, names_new_price, names_term, numbers_in, says_all_included, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -218,6 +220,10 @@ pub struct OfferHold {
     unheeded: Option<bool>,
     /// The task itself is about calling off, money back or money ahead.
     term_task: bool,
+    /// It is for a visit or a table ([`crate::errands::universal::UniversalBrief::visit`]).
+    visit: bool,
+    /// A reply was kept off the line then and nobody could be asked ([`Self::kept_back`]).
+    kept_back: Option<Instant>,
     /// A condition of theirs without an amount ("half of it if you cancel"): looked at
     /// once on a call; handed to nobody yet.
     term_seen: bool,
@@ -234,6 +240,12 @@ impl OfferHold {
     /// The times the task gives.
     pub fn at_times(mut self, times: Vec<chrono::NaiveDateTime>) -> Self {
         self.times = times;
+        self
+    }
+
+    /// The task is for a visit or a table.
+    pub fn for_visit(mut self, visit: bool) -> Self {
+        self.visit = visit;
         self
     }
 
@@ -327,7 +339,7 @@ impl OfferHold {
                 self.kept_tail = true;
             }
         }
-        let term = self.stated && !self.term_task && !self.term_seen && names_term(&crate::errands::universal::without_no_charge(&words));
+        let term = self.stated && !self.term_task && !self.term_seen && names_condition(&words, self.visit);
         if term {
             (self.term_seen, self.open_term) = (true, true);
         }
@@ -351,6 +363,7 @@ impl OfferHold {
             return false;
         }
         self.looked = true;
+        self.kept_back = None;
         let heard = !self.words.trim().is_empty();
         let told = self.told.take().is_some();
         let owed = std::mem::take(&mut self.owed);
@@ -447,6 +460,17 @@ impl OfferHold {
         };
     }
 
+    /// The held reply is not heard and nobody can be asked: their price or condition stays
+    /// open, and is looked at again when they say it again.
+    pub fn kept_back(&mut self, at: Instant) {
+        let (money, term) = (std::mem::take(&mut self.open_money), self.open_term);
+        self.asked_instead(at);
+        self.open_money = money;
+        self.open_term = term;
+        self.term_seen &= !term;
+        self.kept_back = Some(at);
+    }
+
     /// The turn just over went out though the model had been told to call a function first
     /// and called none ([`Self::unheeded`]). Once.
     pub fn take_unheeded(&mut self) -> Option<bool> {
@@ -464,7 +488,7 @@ impl OfferHold {
     /// its answer is on the way: they said goodbye with their price, and the
     /// line is not closed on the quiet before that answer is heard.
     pub fn busy(&self, at: Instant) -> bool {
-        self.held.is_some() || self.told.is_some_and(|t| at.duration_since(t) < TOLD_MAX)
+        self.held.is_some() || self.told.into_iter().chain(self.kept_back).any(|t| at.duration_since(t) < TOLD_MAX)
     }
 
     /// A message of the server's while a reply is being dropped: with audio or
@@ -676,6 +700,40 @@ mod tests {
         }
     }
 
+    /// A rule about cancelling that costs nothing is no condition of a visit; one with money,
+    /// a part of the price or no way out is. A deposit nobody wants is none on any call.
+    #[test]
+    fn a_rule_about_cancelling_is_no_condition_of_a_visit() {
+        for (said, visit, other) in [
+            ("幫您約好了，要取消請提前一天打來喔。", false, true), ("不能來的話請先取消喔。", false, true), ("Please cancel a day in advance.", false, true), ("If you cannot come, please cancel by phone.", false, true), ("キャンセルの際は前日までにご連絡ください。", false, true), ("취소하시려면 하루 전에 연락 주세요.", false, true),
+            ("Si necesita cancelar, avise un día antes.", false, true), ("Pour annuler, prévenez la veille.", false, true), ("Zum Stornieren bitte vorher anrufen.", false, true), ("Muốn hủy thì báo trước một ngày nhé.", false, true), ("หากต้องการยกเลิกกรุณาแจ้งล่วงหน้า", false, true),
+            ("取消要扣一半。", true, true), ("取消恕不退費。", true, true), ("約好之後不能取消喔。", true, true), ("Cancellations are charged in full.", true, true), ("It cannot be cancelled.", true, true), ("キャンセル料は半額です。", true, true), ("Bei Stornierung 50 % des Preises.", true, true), ("Una cancelación cuesta la mitad.", true, true), ("要取消要提前一天，可以嗎？", true, true),
+            ("不用訂金。", false, false), ("No deposit needed.", false, false), ("We don't ask for a deposit.", false, false), ("Sie brauchen keine Anzahlung.", false, false), ("No hace falta depósito.", false, false), ("デポジットは不要です。", false, false), ("Không cần đặt cọc.", false, false),
+            ("要先付訂金。", true, true), ("No deposit, no booking.", true, true), ("訂金恕不退還。", true, true), ("Without a deposit we cannot hold it.", true, true), ("We need a deposit.", true, true),
+        ] {
+            assert_eq!((names_condition(said, true), names_condition(said, false)), (visit, other), "{said}");
+        }
+    }
+
+    /// Nobody could be asked about a price: it is looked at again when they say it again, and
+    /// the line stays open for what the AI says instead.
+    #[test]
+    fn a_price_nobody_could_be_asked_about_stays_open() {
+        let t0 = Instant::now();
+        let mut h = stated();
+        for turns in [2, 3] {
+            hear(&mut h, "總共900塊，我登記囉？");
+            assert!(h.first_audio("好。", turn(turns), t0), "{turns}");
+            assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+            assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
+            assert!(h.first_audio("好的，沒問題", turn(turns), t0) && h.second().is_some());
+            h.kept_back(t0);
+            assert!(h.busy(t0) && h.owes_price() && !h.holding());
+            assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
+            assert!(!h.first_audio("還沒決定", turn(turns), t0), "what it says instead goes out");
+            h.turn_over(true, turns);
+        }
+    }
     /// The model hands an offer over.
     fn offer(h: &mut OfferHold, their_turns: u64) -> usize {
         h.function_called(their_turns, true, &[], false)

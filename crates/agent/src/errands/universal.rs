@@ -5028,6 +5028,63 @@ pub(crate) fn names_term(text: &str) -> bool {
     TERM_WORDS.iter().flat_map(|l| l.iter()).any(|w| low.contains(w))
 }
 
+/// "Not" and what is not needed, asked for or taken: with money ahead in the same clause,
+/// none is wanted ("no deposit needed").
+const WAIVED: &[(&[&str], &[&str])] = &[
+    (&["no", "not", "don't", "never", "without"], &["need", "requir", "necessary", "ask for", "take "]),
+    (&["no", "sin"], &["necesit", "necesar", "hace falta", "requier", "pedimos", "cobramos"]),
+    (&["pas", "aucun", "aucune"], &["besoin", "nécessaire", "demand", "obligatoire", "faut", "exig"]),
+    (&["kein", "keine", "keinen", "nicht"], &["nötig", "erforderlich", "notwendig", "brauch", "verlang", "nehmen"]),
+    (&["não", "nenhum"], &["precis", "necess", "cobr", "pedi", "exig"]),
+    (&["non", "nessun", "nessuna"], &["serv", "necess", "occorr", "chied", "richie"]),
+];
+/// The same where words stand without spaces, or in one phrase.
+const WAIVED_GLUED: &[&str] = &[
+    "不用", "不需", "不必", "無需", "无需", "免付", "免訂", "免订", "免收", "不收", "は不要", "いりません", "要りません", "必要ありません", "必要ございません", "いただいておりません", "필요 없", "필요없", "필요하지 않", "안 받", "받지 않", "không cần", "không phải", "ไม่ต้อง", "ไม่ได้เก็บ", "لا حاجة", "لا يلزم", "لا نطلب", "بدون عربون",
+];
+/// The clause goes on to what cannot be had without it.
+const NOT_WITHOUT: &[&str] = &["不能", "無法", "无法", "没法", "沒辦法", "cannot", "can't", "できません", "안 됩니다", "不退", "不還", "不还"];
+
+/// `text` without its clauses that say no money ahead is wanted ("不用訂金").
+pub(crate) fn without_waived(text: &str) -> String {
+    let waived = |c: &str| {
+        let low = c.to_lowercase().replace('\u{2019}', "'");
+        let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+        let not = WAIVED_GLUED.iter().any(|w| low.contains(w)) || WAIVED.iter().any(|(no, what)| no.iter().any(|w| has_words(&low, w)) && has(what));
+        has(TERM_WORDS[2]) && not && !has(TERM_WORDS[0]) && !has(NOT_WITHOUT) && !low.chars().any(char::is_numeric)
+    };
+    let all = clauses(text);
+    if all.iter().any(|c| waived(c)) { all.into_iter().filter(|c| !waived(c)).collect::<Vec<_>>().join(", ") } else { text.to_string() }
+}
+
+/// Ahead of the time, and no money ("cancel a day in advance").
+const AHEAD: &[&str] = &["in advance", "d'avance", "di anticipo", "con anticipo", "in anticipo"];
+/// A part of the price.
+const SHARES: &[&str] = &["%", "％", "一半", "半額", "半额", "半価", "半價", "半价", "三成", "五成", "兩成", "两成", "半分", "half of", "half the", "percent", "per cent", "por ciento", "por cento", "pour cent", "prozent", "per cento", "mitad", "moitié", "hälfte", "metade", "metà", "половин", "نصف", "ครึ่งหนึ่ง", "một nửa", "절반", "반액"];
+const IN_CASE: &[&str] = &["如果", "要是", "若", "的話", "的话", "もし", "場合", "if ", "si ", "wenn", "falls", "se ", "nếu", "ถ้า", "إذا", "если", "면"];
+
+/// `text` ties what is offered to something the owner has to know of before a yes
+/// ([names_term]). On a call for a visit (`visit`), "please ring a day ahead if you have to
+/// cancel" is none: every such place says it, it costs nothing and asks for no yes. With
+/// money in it, a part of the price, a question, or no cancelling at all, it is one.
+pub(crate) fn names_condition(text: &str, visit: bool) -> bool {
+    let low = without_waived(&without_no_charge(text)).to_lowercase();
+    if !visit {
+        return names_term(&low);
+    }
+    let low = AHEAD.iter().fold(low, |t, w| t.replace(w, " "));
+    let of = |s: &str, words: &[&str]| words.iter().any(|w| s.contains(w));
+    if !of(&low, TERM_WORDS[1]) || [0, 2, 3].iter().any(|k| of(&low, TERM_WORDS[*k])) || super::as_asked::costs(&low) || of(&low, SHARES) {
+        return names_term(&low);
+    }
+    let barred = |c: &String| {
+        let Some(at) = TERM_WORDS[1].iter().filter_map(|w| c.find(w)).min() else { return false };
+        // "If you cannot come, cancel first" bars nothing.
+        negates(c) && !(of(&c[..at], IN_CASE) && negates(&c[..at]) && !negates(&c[at..]))
+    };
+    sentences(&low).iter().filter(|s| of(s, TERM_WORDS[1])).any(|s| s.trim_end().ends_with(['?', '？', '؟']) || crate::end_call::ends_on_question(s) || clauses(s).iter().any(barred))
+}
+
 /// Said right before words of [without_no_charge], they turn them round ("沒辦法免運費").
 const CANNOT: &[&str] = &["不能", "不可以", "無法", "无法", "沒辦法", "没办法", "沒有辦法", "没有办法"];
 

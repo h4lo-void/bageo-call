@@ -9,6 +9,7 @@
 //! and that waits for one of the session's long timers (tens of seconds) then
 //! pauses tokio's clock ([`fast_clock`]), which jumps to the next timer.
 
+mod together;
 mod told_right;
 mod unagreed;
 mod unasked;

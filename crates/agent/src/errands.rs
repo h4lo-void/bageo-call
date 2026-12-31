@@ -3980,14 +3980,12 @@ impl CallHooks {
             let found = open_questions(lines(), &e.questions, own_name(&e).as_deref(), &AtHand::of(&e)).pop()?;
             if found.is_empty() { unagreed::left_beside_a_number(&lines().collect::<Vec<_>>(), &e.questions, &AtHand::of(&e)) } else { found }
         };
-        let facts = &e.brief.as_ref()?.public_facts;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
         // "0912345678, right?" is no question for the owner; what they ask beside it is.
         let phone = AtHand::of(&e).phone;
         let question = if reads_number(&theirs, &phone) { beside_the_number(&theirs, &question, &phone) } else { question };
         let answers: Vec<String> = answers_given(&e.questions).map(str::to_string).collect();
-        let own = [&facts.booking_name, &facts.owner_ref].into_iter().map(|n| n.trim()).any(|n| !n.is_empty() && reply.contains(n));
-        let own_name = own && answers.is_empty() && facts.extra.is_empty() && crate::preflight::for_someone_unnamed(&e.task);
+        let own_name = gives_own_name(&e, &reply);
         // With the owner already, or given up on: not a second time.
         let with_owner = e.questions.iter().any(|q| q.answer.is_none() && same_question(&q.text, &question));
         if question.is_empty() || with_owner || !self.store.owner_in_reach(&self.errand_id) {
@@ -8565,6 +8563,13 @@ fn questions_in(said: &str, reply: &str, named: bool, at_hand: &AtHand, details:
         }
     }
     out.trim_end().to_string()
+}
+
+/// `reply`, the AI's, gives the owner's name on an errand for someone else who is not named.
+fn gives_own_name(e: &Errand, reply: &str) -> bool {
+    let Some(facts) = e.brief.as_ref().map(|b| &b.public_facts) else { return false };
+    let own = [&facts.booking_name, &facts.owner_ref].into_iter().map(|n| n.trim()).any(|n| !n.is_empty() && reply.contains(n));
+    own && answers_given(&e.questions).next().is_none() && facts.extra.is_empty() && crate::preflight::for_someone_unnamed(&e.task)
 }
 
 /// The name the AI gives as its own on errand `e` (identity `owner`).

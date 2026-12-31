@@ -232,11 +232,23 @@ const CHECKS_TOO: &[&str] = &[
     "ninauliza", "ninamuuliza", "nitamuuliza", "naendelea kufuatilia", "ninaendelea kufuatilia", "nasubiri jibu", "nasubiri majibu", "itatanong", "titingnan", "nitauliza", "naangalia", "akan saya tanya", "saya cek", "saya semak", "galdetu", "ho consult", "comprovar", "сұрап", "асууя", "ልጠይቅ",
 ];
 
+/// Thanks, and what they are thanked for beside it: "thank you for confirming" checks nothing.
+const THANKS: &[&str] = &[
+    "感謝", "感谢", "謝謝", "谢谢", "多謝", "ありがとう", "恐れ入り", "감사", "고맙", "thank", "gracias", "merci", "remerci", "dank", "obrigad", "grazie", "ringrazi", "cảm ơn", "спасибо", "благодар", "дякую", "شكرا", "أشكر", "ขอบคุณ", "dziękuj", "děkuj", "ďakuj", "teşekkür", "terima kasih", "ευχαριστ", "gràcies", "tack", "mulțum", "köszön", "धन्यवाद", "asante",
+];
+const CONFIRMED: &[&str] = &["確認", "确认", "확인", "confirm", "xác nhận", "التأكيد", "تأكيد", "التأكد", "подтвержд", "bestätig", "ยืนยัน", "konfirmasi", "potwierdz", "potvrz", "potvrd", "checking"];
+
+/// `s` in lower case without what it thanks them for confirming.
+fn without_thanks(s: &str) -> String {
+    let low = s.to_lowercase();
+    low.split_inclusive([',', '，', '、', '،', ';']).map(|c| if THANKS.iter().any(|w| c.contains(w)) { CONFIRMED.iter().fold(c.to_string(), |t, w| t.replace(w, " ")) } else { c.to_string() }).collect()
+}
+
 /// `said`, the AI's, says that it will ask, check or confirm, or has them wait.
 pub fn says_it_checks(said: &str) -> bool {
     sentences(said).into_iter().filter(|s| !s.trim_end().ends_with(['?', '？', '؟'])).any(|s| {
-        let low = s.to_lowercase();
-        STILL_CHECKING.iter().chain(CHECKS_TOO).any(|w| low.contains(w)) || crate::end_call::asks_to_wait(s) || promises_to_check(s)
+        let low = without_thanks(s);
+        STILL_CHECKING.iter().chain(CHECKS_TOO).any(|w| low.contains(w)) || crate::end_call::asks_to_wait(&low) || promises_to_check(s)
     })
 }
 
@@ -254,7 +266,9 @@ const LACKS: &[&str] = &[
 /// `said` says that the AI does not have it or does not know ([`LACKS`]).
 fn lacks_it(said: &str) -> bool {
     let low = said.to_lowercase().replace('\u{2019}', "'");
-    LACKS.iter().any(|w| low.contains(w))
+    // 「沒有病人的詳細資料」
+    let no_details = ["沒有", "没有"].iter().filter_map(|w| low.find(w)).any(|i| ["資料", "资料", "資訊", "信息", "訊息"].iter().any(|d| low[i..].contains(d)));
+    no_details || LACKS.iter().any(|w| low.contains(w))
 }
 
 // ----- who is who
@@ -419,7 +433,7 @@ fn assertions(reply: &str) -> Vec<&str> {
 /// sentence with a number in it is left to [`unsourced`].
 pub fn invented(asked: &[&str], reply: &str, known: &[&str]) -> Vec<String> {
     let source: std::collections::HashSet<String> = known.iter().flat_map(|k| telling(k)).collect();
-    let open: std::collections::HashSet<String> = asked.iter().flat_map(|q| telling(q)).filter(|t| !source.contains(t)).collect();
+    let open: std::collections::HashSet<String> = asked.iter().flat_map(|q| telling(&without_tags(q))).filter(|t| !source.contains(t)).collect();
     if open.is_empty() {
         return Vec::new();
     }
@@ -446,17 +460,113 @@ fn small_talk(said: &str) -> bool {
     SMALL_TALK.iter().any(|w| low.contains(w))
 }
 
+/// Asking only whether it is so: words that name nothing themselves.
+const TAGS: &[&str] = &[
+    "so", "correct", "right", "then", "okay", "ok", "confirm", "confirmed", "true", "exactly", "just", "sure", "meant", "mean", "said", "want", "wanted", "would", "like", "correcto", "correcta", "cierto", "verdad", "entonces", "seguro", "exacto", "sería", "seria", "quiere", "donc", "alors", "exact", "exacte", "bien", "c'est", "noté", "voulez", "serait", "also", "richtig", "korrekt", "stimmt", "dann", "genau", "wäre", "möchten", "então", "certo", "correto", "isso", "seria", "quer",
+    "quindi", "allora", "giusto", "corretto", "esatto", "vero", "sarebbe", "dus", "klopt", "juist", "toch", "значит", "верно", "правильно", "итак", "точно", "отже", "вірно", "więc", "zgadza", "prawda", "takže", "správně", "ano", "yani", "doğru", "değil", "vậy", "đúng", "phải", "không", "nhé", "chứ", "إذن", "إذا", "صحيح", "يعني", "أليس", "كذلك", "doncs", "correcte", "oi", "सही", "ठीक", "मतलब", "jadi", "benar", "betul", "stämmer", "rätt", "siis", "tama", "sawa", "λοιπόν", "σωστά", "נכון", "אז", "clock", "uhr", "heures", "horas", "hodin", "giờ", "часа", "часов", "години", "الساعة", "बजे", "saat", "jam",
+    // Counted, after their number.
+    "people", "persons", "person", "guests", "personas", "personnes", "personen", "leute", "pessoas", "persone", "người", "человек", "человека", "orang", "kişi", "osób", "osoby",
+];
+const TAGS_GLUED: &[&str] = &[
+    "對嗎", "对吗", "對吧", "对吧", "對不對", "对不对", "是嗎", "是吗", "是吧", "沒錯吧", "没错吧", "沒錯", "没错", "正確", "正确", "所以", "那就", "就是", "跟您確認一下", "跟您确认一下", "確認一下", "确认一下", "您是說", "您是说", "這樣", "这样", "でお間違いない", "間違いない", "お間違え", "よろしい", "맞으시죠", "맞으세요", "맞습니까", "맞나요", "맞죠", "그러면", "그럼", "이시죠", "이죠", "ใช่ไหม", "ใช่มั้ย", "ใช่หรือไม่", "ถูกต้องไหม", "ถูกต้อง", "สรุปว่า", "นะคะ", "นะครับ", "คะ", "ครับ",
+];
+/// Han letters that name nothing: how it is asked, how a day and an hour are written.
+const PLAIN_HAN: &str = "是的就那了好請请喔哦嗎吗呢啊囉吧您你我們们幫帮這这一月號号日點点分時时半整要想對对在有個个位約约訂订預预定登記记排人名";
+
+/// `text` without what only asks whether it is so.
+fn without_tags(text: &str) -> String {
+    let low = TAGS_GLUED.iter().fold(text.to_lowercase().replace('\u{2019}', "'"), |t, w| t.replace(w, " "));
+    low.split_whitespace().filter(|w| !TAGS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()))).collect::<Vec<_>>().join(" ")
+}
+
+/// Letters beside a tag that still name nothing ("is that").
+const TAG_REST_MAX: usize = 8;
+
+/// What the AI was given, to tell what they only read back to it: the errand, the owner's
+/// answers and what the AI opened with, never what they said themselves.
+struct Given {
+    known: Vec<String>,
+    /// The days the errand is about, and today, there.
+    days: Vec<chrono::NaiveDate>,
+    today: Option<chrono::NaiveDate>,
+}
+
+impl Given {
+    fn of(e: &super::Errand, said: &[(&'static str, String)]) -> Self {
+        let ours: Vec<(&'static str, String)> = said.iter().skip_while(|(who, _)| *who != "ai").take_while(|(who, _)| *who == "ai").cloned().collect();
+        let place = super::place_of(e, &e.sim_country, chrono::Local::now().fixed_offset());
+        let today = place.now.filter(|_| place.sure).map(|n| n.date());
+        let task = e.brief.as_ref().map(|b| if b.task.trim().is_empty() { &b.public_task } else { &b.task }).unwrap_or(&e.task);
+        Given { known: sources(&ours, e), days: place.days_wanted(task, task), today }
+    }
+
+    /// `s` says nothing but what the AI was given (the day, the hour, how many, the name):
+    /// "so tomorrow at three, correct?". None: it names nothing ("correct?").
+    fn reads_back(&self, s: &str) -> Option<bool> {
+        use crate::appointments::said_day;
+        // In kana nothing else tells it from a question of its own.
+        if ["どれ", "どの", "どち", "どう", "どこ", "どな", "だれ", "なに", "なん", "いつ", "いくつ", "いくら", "くらい", "ぐらい"].iter().any(|w| s.contains(w)) {
+            return Some(false);
+        }
+        let rest = super::offer_reply::without_weekdays(&without_tags(s));
+        let half_day = |n: i128| if n > 12 * MILLI && n < 25 * MILLI { n - 12 * MILLI } else { n };
+        // 「一下」 counts nothing.
+        let one = rest.contains('1') || ["一位", "一人", "一個人", "一个人", "한 명", "one person"].iter().any(|w| rest.contains(w));
+        let numbers: Vec<i128> = numbers_in(&rest).into_iter().filter(|n| one || *n != MILLI).collect();
+        let days = self.today.map(|t| said_day::days_of(s, t)).unwrap_or_default();
+        let of_a_day = |w: &str| {
+            let on = |t: &str| self.today.is_some_and(|d| !said_day::days_of(t, d).is_empty() || !said_day::dated(t, d).is_empty());
+            on(w) || on(&format!("{w} 1")) || on(&format!("1 {w}")) || on(&format!("1. {w}"))
+        };
+        let on_the_day = !days.is_empty() && days.iter().all(|d| self.days.contains(d));
+        let kana = |c: char| ('\u{3040}'..='\u{309F}').contains(&c);
+        let glued = |c: char| matches!(c as u32, 0x3400..=0x9FFF | 0x30A0..=0x30FF | 0xAC00..=0xD7A3);
+        let has = |c: char| self.known.iter().any(|k| k.contains(c));
+        let letters: Vec<char> = rest.chars().filter(|c| glued(*c) && !PLAIN_HAN.contains(*c) && !"零〇二兩两三四五六七八九十百".contains(*c) && !(on_the_day && "星期週周禮礼拜曜木金土火水".contains(*c))).collect();
+        let source: std::collections::HashSet<String> = self.known.iter().flat_map(|k| tokens(k)).collect();
+        let words: Vec<&str> = rest.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty() && !w.chars().any(|c| glued(c) || kana(c) || c.is_numeric())).filter(|w| !(on_the_day && of_a_day(w))).collect();
+        let in_words = super::offer_reply::number_words;
+        let heard: Vec<i128> = self.known.iter().flat_map(|k| numbers_in(k).into_iter().chain(in_words(&k.to_lowercase()).into_iter().map(|n| i128::from(n) * MILLI))).map(half_day).collect();
+        // "At seven" of a task for 7 pm.
+        let given = |w: &str| { let n = in_words(w); !n.is_empty() && n.iter().all(|n| heard.contains(&half_day(i128::from(*n) * MILLI))) };
+        let counted = words.iter().any(|w| given(w));
+        let telling: Vec<String> = words.iter().filter(|w| !given(w)).flat_map(|w| tokens(w)).filter(|t| !COMMON.contains(t)).collect();
+        if !counted && numbers.is_empty() && days.is_empty() && letters.is_empty() && telling.is_empty() {
+            return None;
+        }
+        // Their "1" of January the first, once the day is right.
+        let dated = |n: &i128| on_the_day && days.iter().any(|d| [i128::from(chrono::Datelike::day(d)), i128::from(chrono::Datelike::month(d)), i128::from(chrono::Datelike::year(d))].contains(&(n / MILLI)));
+        let morning = ["am", "a.m"].iter().any(|w| universal::has_words(s, w)) && !self.known.iter().any(|k| universal::has_words(k, "am") || universal::has_words(k, "a.m"));
+        let same_day = days.is_empty() || on_the_day || (self.days.is_empty() && telling.iter().all(|t| source.contains(t)) && letters.iter().all(|c| has(*c)));
+        Some(same_day && !morning && numbers.iter().all(|n| heard.contains(&half_day(*n)) || dated(n)) && letters.iter().all(|c| has(*c)) && telling.iter().all(|t| source.contains(t)))
+    }
+}
+
 /// The sentences of `theirs` that ask for something the task may not have: not small talk,
-/// nor what is at hand, nor the errand read back to be confirmed (all it names is in `known`).
-fn to_be_told(theirs: &str, at_hand: &AtHand, known: &[&str]) -> String {
-    let source: std::collections::HashSet<String> = known.iter().flat_map(|k| telling(k)).collect();
+/// nor what is at hand, nor the errand read back to be confirmed ([`Given::reads_back`]).
+fn to_be_told(theirs: &str, at_hand: &AtHand, given: &Given) -> String {
     let names = at_hand.names.join(" ");
-    let asks = |s: &&str| asks_something(s) && !crate::stall_script::asks_if_ai(s);
+    let asks = |s: &str| asks_something(s) && !crate::stall_script::asks_if_ai(s);
     let mut out: Vec<&str> = Vec::new();
-    for s in sentences(theirs).into_iter().map(str::trim).filter(asks) {
-        let words = telling(s);
-        let read_back = words.len() >= 2 && words.iter().all(|w| source.contains(w)) && !at_hand.names_something(s);
+    let mut before: Option<&str> = None;
+    for s in sentences(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)) {
+        let last = before.replace(s);
+        if !asks(s) {
+            continue;
+        }
+        let same = given.reads_back(s);
+        let read_back = match same {
+            Some(all) => all && !at_hand.names_something(s),
+            // "Tomorrow at three. Is that correct?"
+            None => {
+                let left = said_weight(&without_tags(s));
+                left <= TAG_REST_MAX && left < said_weight(s) && last.is_none_or(|l| given.reads_back(l) != Some(false))
+            }
+        };
         if !read_back && !at_hand.covers(s, &names) && !small_talk(s) && !crate::end_call::asks_to_wait(s) {
+            if let (None, Some(l)) = (same, last.filter(|l| !out.contains(l))) {
+                out.push(l);
+            }
             out.push(s);
         }
     }
@@ -486,6 +596,23 @@ fn wants_unknown(asked: &str, known: &[&str]) -> bool {
     KINDS.iter().any(|k| names(&asked, k) && !names(&known, k))
 }
 
+/// Nothing is decided yet, or nothing is to be written down yet.
+const HOLDS_OFF: &[&str] = &[
+    "還沒決定", "还没决定", "尚未決定", "尚未决定", "還沒確定", "还没确定", "還不能確定", "还不能确定", "先不要", "先別", "先别", "まだ決ま", "まだ決め", "まだ確定", "아직 결정", "아직 정해지", "아직 확정", "not decided", "not been decided", "not yet decided", "hasn't decided", "not settled", "not confirmed yet", "don't book", "do not book", "don't register", "do not register", "don't place", "do not place", "please don't",
+    "noch nicht entschieden", "noch nicht fest", "noch nichts", "no está decidido", "todavía no", "aún no", "pas encore", "ainda não", "non è ancora", "ancora non", "nog niet", "nog niets", "jeszcze nie", "ještě není", "ešte nie", "ещё не реш", "еще не реш", "пока не реш", "ще не виріш", "henüz karar", "henüz kesin", "chưa quyết", "chưa chốt", "ยังไม่ได้ตัดสินใจ", "ยังไม่ตัดสินใจ", "belum diputuskan", "belum pasti", "لم يتقرر", "لم يُتخذ", "لم يتم اتخاذ", "अभी तय नहीं", "encara no", "încă nu", "még nem", "inte bestämt", "ikke bestemt", "ikke besluttet", "ei ole vielä",
+];
+
+/// Every part of `reply` says that nothing is decided or to be written down yet, or that it
+/// is being asked: that is what they are to hear, and it agrees to nothing.
+fn only_holds_off(reply: &str) -> bool {
+    let holds = |s: &str| {
+        let low = s.to_lowercase().replace('\u{2019}', "'");
+        HOLDS_OFF.iter().any(|w| low.contains(w))
+    };
+    let parts: Vec<&str> = reply.split(['。', '！', '？', '؟', '।', '!', '?', '.', '\n', '，', ',', '、', '،', ';', '；']).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
+    parts.iter().any(|p| holds(p)) && parts.iter().all(|p| holds(p) || says_it_checks(p))
+}
+
 /// What becomes of the reply the AI gave a second time without the function call it was
 /// told to make ([`CallHooks::instead_of`]).
 #[derive(Debug, PartialEq)]
@@ -496,6 +623,9 @@ pub enum Instead {
     Wait,
     /// The owner is asked this, and the reply is not heard.
     Ask(Value),
+    /// A price or a condition nobody has said yes to, and nobody can be asked: the reply is
+    /// not heard, and the AI says that it is not decided.
+    Undecided,
 }
 
 /// Told once the owner is being asked `question` in place of a reply of the AI's that
@@ -514,6 +644,13 @@ pub fn cannot_ask_client_content(as_owner: bool) -> String {
     crate::prompts::client_turn(&format!("[System note, not said by the other person] {text} {}", CALL_LANGUAGE.get()))
 }
 
+/// The same for a price or a condition of theirs that nobody has said yes to and nobody can
+/// be asked about now ([`Instead::Undecided`]).
+pub fn undecided_client_content(as_owner: bool) -> String {
+    let text = "The other side heard nothing of what you just began to say. What they have just named has a price or a condition in it: the person you call for has not said yes to it, and cannot be asked about it now. Tell the other side in one or two short sentences that you have noted it down and will pass it on, and that it is not decided yet, so nothing is to be booked, ordered or charged on it. When an answer you were given covers it, say that answer and nothing beyond it. Do not say yes to it, do not turn it down, and do not say that you are asking or checking.";
+    let text = if as_owner { universal::in_own_voice(text) } else { text.to_string() };
+    crate::prompts::client_turn(&format!("[System note, not said by the other person] {text} {}", CALL_LANGUAGE.get()))
+}
 /// Read with the AI's next words: it told them `said`, which nobody had told it. `asked`:
 /// the owner is being asked now; else they cannot be.
 pub fn put_right_context(as_owner: bool, said: &str, asked: bool) -> String {
@@ -537,7 +674,9 @@ pub(super) fn told_unsaid(said: &[(&'static str, String)], e: &super::Errand) ->
         let known = sources(&said[..i], e);
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
         let reply = without_number(reply, &phone);
-        let mut found = invented(&asked_before_line(said, i), &reply, &known);
+        let given = Given::of(e, said);
+        let asked: Vec<&str> = asked_before_line(said, i).into_iter().filter(|q| given.reads_back(q) != Some(true)).collect();
+        let mut found = invented(&asked, &reply, &known);
         let theirs = said[..i].iter().rfind(|(who, _)| *who == "callee").map_or("", |(_, t)| t.as_str());
         if found.is_empty() && unsourced(theirs, &reply, &known).is_some() {
             // "The dog is called Woof", and they put Woof down.
@@ -706,22 +845,32 @@ impl CallHooks {
 
     /// The model was told to call a function first and called none again; `reply`: its words
     /// so far (`whole`: all of them), held off the line. `priced`: money or a condition of
-    /// theirs is with nobody. What the owner has to answer goes to them from here.
-    pub fn instead_of(&self, reply: &str, whole: bool, priced: bool) -> Instead {
+    /// theirs is with nobody. What the owner has to answer goes to them from here, if it can now
+    /// (`free`: no question is with them and nobody is leaving).
+    pub fn instead_of(&self, reply: &str, whole: bool, priced: bool, free: bool) -> Instead {
         let Some(e) = self.store.get(&self.errand_id).filter(|e| e.brief.is_some()).map(|e| e.for_its_call()) else { return Instead::Go };
-        if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || self.question_open() || !self.store.owner_in_reach(&self.errand_id) {
-            return Instead::Go;
-        }
         let theirs = self.store.last_said(&self.errand_id);
         let ask = |q: &str| self.own_question(&e, q, false).map_or(Instead::Go, Instead::Ask);
         if priced && !self.owner_said_yes(&e) {
-            return ask(&Self::their_words(&theirs));
+            // "Not decided yet, please do not write it down" is what they are to hear: the owner
+            // is asked once it is out ([`CallHooks::to_ask_itself`]).
+            if only_holds_off(reply) {
+                return if whole { Instead::Go } else { Instead::Wait };
+            }
+            if !whole && said_weight(reply) < super::LEFT_REPLY_LEAST {
+                return Instead::Wait;
+            }
+            // A yes to it is never heard, whether the owner can be asked or not.
+            return free.then(|| self.own_question(&e, &Self::their_words(&theirs), false)).flatten().map_or(Instead::Undecided, Instead::Ask);
+        }
+        if !free || self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || self.question_open() || !self.store.owner_in_reach(&self.errand_id) {
+            return Instead::Go;
         }
         let said = self.store.all_said(&self.errand_id);
         let known = sources(&said, &e);
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
         let at_hand = AtHand::of(&e);
-        let open = to_be_told(&theirs, &at_hand, &known);
+        let open = to_be_told(&theirs, &at_hand, &Given::of(&e, &said));
         if open.is_empty() {
             return Instead::Go;
         }
@@ -750,12 +899,17 @@ impl CallHooks {
     pub fn to_ask_now(&self, promises: bool) -> Option<(Option<Value>, Option<String>)> {
         let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?.for_its_call();
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
+        // The owner's name for a child's: the AI is told whose it is ([`CallHooks::to_pass_on`]).
+        if super::gives_own_name(&e, &reply) {
+            return None;
+        }
         let said = self.store.all_said(&self.errand_id);
         let known = sources(&said, &e);
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
         let at_hand = AtHand::of(&e);
+        let given = Given::of(&e, &said);
         let end = said.iter().rposition(|(who, _)| *who == "callee")? + 1;
-        let asked = asked_before_line(&said, end);
+        let asked: Vec<&str> = asked_before_line(&said, end).into_iter().filter(|q| given.reads_back(q) != Some(true)).collect();
         if let Some(c) = invented(&asked, &without_number(&reply, &at_hand.phone), &known).into_iter().find(|c| !foreign(c, &e)) {
             {
                 let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
@@ -777,9 +931,9 @@ impl CallHooks {
         if !promises {
             return None;
         }
-        let open = to_be_told(&theirs, &at_hand, &known);
+        let open = to_be_told(&theirs, &at_hand, &given);
         let open = if open.is_empty() {
-            asked.iter().rev().take(4).map(|q| to_be_told(q, &at_hand, &known)).find(|q| !q.is_empty() && !e.questions.iter().any(|k| same_question(&k.text, q)))?
+            asked.iter().rev().take(4).map(|q| to_be_told(q, &at_hand, &given)).find(|q| !q.is_empty() && !e.questions.iter().any(|k| same_question(&k.text, q)))?
         } else {
             open
         };
@@ -826,8 +980,9 @@ impl CallHooks {
 
     /// The question the program sends to the owner itself: the AI was told to call for it
     /// and did not, and told the other side that it checks, or (`priced`) left a price of
-    /// theirs with nobody. Their own words, so that no condition is missing.
-    pub fn to_ask_itself(&self, priced: bool) -> Option<Value> {
+    /// theirs with nobody. Their own words, so that no condition is missing. `lacks`: also
+    /// when it said that it does not have what they asked.
+    pub fn to_ask_itself(&self, priced: bool, lacks: bool) -> Option<Value> {
         if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || self.question_open() {
             return None;
         }
@@ -836,7 +991,7 @@ impl CallHooks {
         let asks = |s: &str| asks_something(s) || !money_mentions(s).is_empty() || universal::names_term(s);
         // Once they have said yes, only a question is still theirs: a price said again is not.
         let still = sentences(&theirs).into_iter().any(asks_something) || (!self.owner_said_yes(&e) && sentences(&theirs).into_iter().any(asks));
-        if !(priced || says_it_checks(&reply) || lacks_it(&reply)) || !still {
+        if !(priced || says_it_checks(&reply) || (lacks && lacks_it(&reply))) || !still {
             return None;
         }
         self.own_question(&e, &Self::their_words(&theirs), false)
@@ -1108,6 +1263,60 @@ mod tests {
         }
     }
 
+    /// "Not decided, please do not write it down" may go out as it is; with a yes, a price or
+    /// anything else in it the owner's question comes first.
+    #[test]
+    fn n1_a_reply_that_only_holds_off_is_told_from_one_that_agrees() {
+        for said in ["還沒決定，請先不要登記。", "It is not decided yet. Please don't book it.", "Todavía no está decidido.", "Das ist noch nicht entschieden, ich frage kurz nach.", "まだ決まっておりません。", "Это ещё не решено.", "아직 결정되지 않았습니다.", "Chưa quyết định ạ."] {
+            assert!(only_holds_off(said), "{said}");
+        }
+        for said in ["好，還沒決定。", "還沒決定，不過五百可以。", "Not decided yet, but 500 is fine.", "De acuerdo.", "Encore merci, c'est parfait.", "はい、お願いします。", ""] {
+            assert!(!only_holds_off(said), "{said}");
+        }
+    }
+
+    /// Thanks for confirming promise nothing.
+    #[test]
+    fn n3_thanks_for_confirming_is_no_promise_to_check() {
+        for said in ["感謝您的確認。", "Thank you for confirming.", "ご確認ありがとうございます。", "확인해 주셔서 감사합니다.", "Gracias por confirmar.", "Cảm ơn bạn đã xác nhận."] {
+            assert!(!says_it_checks(said), "{said}");
+        }
+        for said in ["謝謝，我確認一下。", "Thank you, I'm checking that now.", "ありがとうございます、確認いたします。"] {
+            assert!(says_it_checks(said), "{said}");
+        }
+    }
+
+    /// The errand read back names nothing new, however it is asked.
+    #[test]
+    fn n3_the_errand_read_back_asks_nothing_of_the_owner() {
+        let errand = |task: &str| super::super::Errand { task: task.into(), brief: Some(universal::prepare(None, task, task, "Alex Lee", "0912345678", "")), ..Default::default() };
+        for (task, theirs, open) in [
+            ("Book a table for two tomorrow at 7 pm", "Two people, tomorrow at 7, right?", false),
+            ("Book a table for two tomorrow at 7 pm", "Tomorrow at seven. Is that correct?", false),
+            ("Book a table for two tomorrow at 7 pm", "Three people, tomorrow at 7, right?", true),
+            ("Book a table for two tomorrow at 7 pm", "Tomorrow at 7, with the tasting menu, right?", true),
+            ("Book a table for two tomorrow at 7 pm", "Tomorrow at 8. Is that correct?", true),
+            ("訂明天晚上七點兩位", "明天晚上七點兩位，對嗎？", false),
+            ("訂明天晚上七點兩位", "所以是明天晚上七點沒錯吧？", false),
+            ("訂明天晚上七點兩位", "所以是明天晚上七點四位對嗎？", true),
+            ("訂明天晚上七點兩位", "要坐靠窗對嗎？", true),
+            ("내일 오후 3시 진료 예약", "내일 오후 3시 맞으시죠?", false),
+            ("내일 오후 3시 진료 예약", "내일 오후 4시 맞으시죠?", true),
+            ("Запиши меня к врачу завтра в 15:00", "Значит, завтра в 15:00, верно?", false),
+            ("Запиши меня к врачу завтра в 15:00", "Значит, завтра в 16:00, верно?", true),
+            ("明日の午後3時に内科を予約して", "明日の午後3時でよろしいですか？", false),
+            ("明日の午後3時に内科を予約して", "午後3時からどのくらいかかりますか？", true),
+            ("Reserva mañana a las 9 para 4", "Mañana a las 9 para 4, ¿verdad?", false),
+        ] {
+            let e = errand(task);
+            let given = Given::of(&e, &[]);
+            assert_eq!(!to_be_told(theirs, &AtHand::of(&e), &given).is_empty(), open, "{task} / {theirs}");
+        }
+        // What they offered themselves is not the errand's.
+        let e = errand("Book a table for two tomorrow at 7 pm");
+        let said = [("ai", "Hello, a table for two tomorrow at 7 pm, please.".to_string()), ("callee", "Only 9 is free.".to_string())];
+        assert!(!to_be_told("So 9, right?", &AtHand::of(&e), &Given::of(&e, &said)).is_empty());
+    }
     /// Who the call is for, and whom the AI speaks to.
     #[test]
     fn b6_the_script_says_whose_words_the_task_is_in_and_what_to_do_without_a_name() {

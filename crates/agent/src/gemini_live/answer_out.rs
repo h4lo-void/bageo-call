@@ -25,6 +25,20 @@ const QUIET: Duration = Duration::from_millis(2_500);
 /// An answer that comes while the one before is being told waits no longer than this.
 pub(super) const HELD_MAX: Duration = Duration::from_secs(8);
 
+/// A reply cut off after this much of it was heard.
+const HEARD_ENOUGH: f64 = 0.9;
+
+/// `said` ends where a sentence does.
+fn ends_whole(said: &str) -> bool {
+    said.trim_end().ends_with(['.', '!', '?', '。', '！', '？', '।', '۔', '؟', '။', '։'])
+}
+
+/// What most letters of `text` are written in, Japanese and Chinese as one.
+fn writing(text: &str) -> Option<bageo_packs::data::Script> {
+    use bageo_packs::data::Script;
+    crate::lang_lock::main_script(text).map(|(s, _)| if s == Script::Japanese { Script::Han } else { s })
+}
+
 #[derive(Debug, Default)]
 pub(super) struct AnswerOut {
     answer: Option<String>,
@@ -36,6 +50,8 @@ pub(super) struct AnswerOut {
     cut_now: bool,
     /// By a function of its own: what comes after the answer to that is another reply.
     called: bool,
+    /// Said to its end before that function was called, and still being heard.
+    playing: bool,
     number: bool,
     fixes: Vec<String>,
     fix_now: bool,
@@ -62,6 +78,9 @@ impl AnswerOut {
 
     /// A reply is heard on the line from here on.
     pub(super) fn begun(&mut self) {
+        if std::mem::take(&mut self.playing) {
+            self.settle();
+        }
         self.telling = self.answer.is_some();
         (self.cut_now, self.called) = (false, false);
         if self.noted.take().is_some() {
@@ -72,16 +91,25 @@ impl AnswerOut {
     }
 
     /// The model called a function in the reply under way, with `heard` said. `played`: none
-    /// of that is still to be heard. A sentence said to its end is a reply like any other.
+    /// of that is still to be heard. A sentence said to its end is a reply like any other; in
+    /// another writing than the answer's, where its words tell nothing, also while its sound
+    /// still plays, unless that is cut off after all ([`Self::cut`]).
     pub(super) fn called(&mut self, heard: &str, played: bool, own: Option<&Own>) {
-        if played && heard.trim_end().ends_with(['.', '!', '?', '。', '！', '？', '।', '۔', '؟', '။', '։']) {
+        let whole = ends_whole(heard);
+        if played && whole {
             self.over(heard, own);
+        } else if whole && self.elsewhere(heard) && !own.is_some_and(|own| own.broken_off(heard)) {
+            self.playing = true;
         } else {
             self.cut(heard, None, own);
         }
         self.called = true;
     }
 
+    /// `said` is in another writing than the answer it passes on.
+    fn elsewhere(&self, said: &str) -> bool {
+        self.answer.as_deref().is_some_and(|a| matches!((writing(a), writing(said)), (Some(a), Some(b)) if a != b))
+    }
     /// Sound after that belongs to a reply of its own.
     pub(super) fn goes_on(&self) -> bool {
         self.called
@@ -97,12 +125,16 @@ impl AnswerOut {
     pub(super) fn cut(&mut self, said: &str, share: Option<f64>, own: Option<&Own>) {
         let heard = share.map_or(said, |s| crate::heard::heard_part(said, s));
         self.cut_now = true;
+        self.playing = false;
+        // Nearly all of it was heard, and its words cannot be compared with the answer's.
+        let enough = ends_whole(said) && share.is_none_or(|s| s >= HEARD_ENOUGH) && self.elsewhere(said) && !says_it_waits(said);
         self.number |= own.is_some_and(|own| own.broken_off(heard) || (own.reads_right(said) && !own.reads_right(heard)));
-        self.broke_off |= self.telling && !self.answer.as_deref().is_some_and(|a| tells_all(a, heard));
+        self.broke_off |= self.telling && !enough && !self.answer.as_deref().is_some_and(|a| tells_all(a, heard));
     }
 
     /// The reply under way is over, `said` in it.
     pub(super) fn over(&mut self, said: &str, own: Option<&Own>) {
+        self.playing = false;
         if own.is_some_and(|own| own.reads_right(said)) {
             self.number = false;
         }
@@ -112,7 +144,8 @@ impl AnswerOut {
         self.telling = false;
         let told = self.answer.as_deref().is_some_and(|a| tells_all(a, said));
         // "I am still waiting for the answer" tells nobody anything.
-        if told || !says_it_waits(said) {
+        // In another writing nothing more can be told: it is asked for once.
+        if told || !says_it_waits(said) || (self.notes > 0 && self.elsewhere(said)) {
             self.settle();
         } else {
             self.broke_off = true;
@@ -236,6 +269,46 @@ mod tests {
         a.given(ANSWER);
         a.cut("I am checking on", None, None);
         assert!(!a.owes());
+    }
+
+    /// The owner typed in another writing than the call is in: said to its end, the answer is
+    /// told, and what was cut off is asked for once.
+    #[test]
+    fn told_right_an_answer_in_another_writing_is_not_said_twice() {
+        let now = Instant::now();
+        for (answer, said, half, waits) in [
+            ("小型犬", "It's a small dog.", "It's a", "A small dog, and I'm asking about the weight."),
+            ("small dog", "Это маленькая собака.", "Это", "Маленькая собака, а про вес я сейчас уточняю."),
+            ("작은 개", "Es un perro pequeño.", "Es un", "Un perro pequeño, y estoy consultando el peso."),
+            ("собака маленькая", "是小型犬。", "是小", "是小型犬，體重我正在詢問。"),
+        ] {
+            let given = || {
+                let mut a = AnswerOut::default();
+                a.given(answer);
+                a.begun();
+                a
+            };
+            let mut a = given();
+            a.called(said, false, None);
+            assert!(!a.owes(), "{said}: its sound still plays");
+            a.begun();
+            a.over(waits, None);
+            assert!(!a.owes(), "{said}: told");
+            let mut a = given();
+            a.cut(said, Some(0.95), None);
+            assert!(!a.owes(), "{said}: they cut in at its very end");
+            let mut a = given();
+            a.called(said, false, None);
+            a.cut(said, Some(0.3), None);
+            assert!(a.owes(), "{said}: cut off by the function after all");
+            let mut a = given();
+            a.cut(half, None, None);
+            assert_eq!(a.due(false, false, now), Some(false), "{half}");
+            a.told(false, false, now);
+            a.begun();
+            a.over(waits, None);
+            assert!(!a.owes(), "{waits}: asked for once");
+        }
     }
 
     #[test]
