@@ -348,6 +348,12 @@ impl Own {
         slip(number_in(reply, self)?)
     }
 
+    /// `said` has as many digits as this number has in one of the ways it is said: none of
+    /// it is missing, nor was it read as something else.
+    pub fn as_long_as(&self, said: &str) -> bool {
+        self.ways.iter().any(|way| way.len() == said.len())
+    }
+
     /// `text` has this very number in it, whole.
     pub fn reads_right(&self, text: &str) -> bool {
         matches!(number_in(text, self), Some(Number::Theirs { off: 0, .. }))

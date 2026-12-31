@@ -301,6 +301,8 @@ pub fn says_it_waits(said: &str) -> bool {
 pub struct Owed {
     pub answer: Option<String>,
     pub number: Option<String>,
+    /// They asked for the number and have heard nothing of it; else it broke off.
+    pub not_given: bool,
     pub fixes: Vec<String>,
 }
 
@@ -321,7 +323,9 @@ impl Owed {
                 quoted(answer)
             ));
         }
-        if let Some(number) = &self.number {
+        if let Some(number) = self.number.as_ref().filter(|_| self.not_given) {
+            out.push_str(&format!(" They asked for the phone number to call back and you have not given it: say it now, from its first digit to its last, slowly and in short groups: {number}. It is among the details you may give out, and they may not be able to go on without it."));
+        } else if let Some(number) = &self.number {
             out.push_str(&format!(" The phone number broke off as you read it out: say it again from its first digit to its last, slowly and in short groups, never from the middle: {number}. Not if they have said it back whole and right."));
         }
         format!("{out} {}", CALL_LANGUAGE.get())
@@ -342,14 +346,17 @@ pub fn with_first(mut response: Value, first: Option<String>) -> Value {
     response
 }
 
-/// The note on the number to call back (`slip`). `aloud`: the AI has read out a wrong one;
-/// else they said a wrong one back and it let that pass.
-pub fn number_note(slip: &crate::said_number::Slip, aloud: bool, number: &str) -> String {
+/// What the AI is to put right of the number to call back (`slip`), once what it is saying
+/// has been heard to its end. `aloud`: it has read out a wrong one; else they said a wrong
+/// one back and it let that pass.
+pub fn number_fix(slip: &crate::said_number::Slip, aloud: bool, number: &str) -> String {
     let said = crate::extract::phone_readback_display(&slip.said);
-    if aloud {
-        return format!("{SYSTEM} You have just read the phone number out wrong ({said}). Say now, in one short sentence, that the number is another one, and say the right one whole, from its first digit, slowly and in short groups: {number}. Then wait for their word; no goodbye before that. {}", CALL_LANGUAGE.get());
-    }
-    format!("{SYSTEM} They read the phone number back to you with a mistake in it ({said}), and it was not put right. Tell them now that it is another one, and say the right one whole, from its first digit, slowly and in short groups: {number}. Then wait for their word; no goodbye before that. {}", CALL_LANGUAGE.get())
+    let what = if aloud {
+        format!("You have just read the phone number out wrong ({said}). Say now, in one short sentence, that the number is another one,")
+    } else {
+        format!("They read the phone number back to you with a mistake in it ({said}), and it was not put right. Tell them now that it is another one,")
+    };
+    format!("{what} and say the right one whole, from its first digit, slowly and in short groups: {number}. Then wait for their word; no goodbye before that. Nobody has confirmed the wrong one: never say so.")
 }
 
 /// What the program has put right on one call, each thing once.
@@ -418,6 +425,30 @@ impl CallHooks {
     pub fn number_taken_wrong(&self, own: &Own) -> Option<(crate::said_number::Slip, usize)> {
         let talk = self.talk();
         crate::said_number::taken_down_wrong(&talk, own).map(|s| (s, talk.iter().filter(|(theirs, _)| *theirs).count()))
+    }
+
+    /// They have asked for the number to call back, and what the AI has said since has
+    /// nothing of it. Not while their question has no answer at all yet.
+    pub fn number_wanted(&self, own: &Own) -> bool {
+        let talk = self.talk();
+        let asks = |t: &str| sentences(t).into_iter().any(|s| names(s, PHONE_ASKED) && super::unagreed::asks_something(s) && !super::asks_other_phone(&s.to_lowercase()) && s.chars().filter(|c| c.is_numeric()).count() < 5);
+        let Some(at) = talk.iter().rposition(|(theirs, t)| *theirs && asks(t)) else { return false };
+        // They said it themselves since: they have it.
+        let given = |t: &str| own.reads_right(t) || own.said_wrong(t, true).is_some() || own.broken_off(t);
+        talk[at + 1..].iter().any(|(theirs, _)| !theirs) && !talk[at + 1..].iter().any(|(_, t)| given(t)) && !given(&talk[at + 1..].iter().filter(|(theirs, _)| !theirs).map(|(_, t)| t.as_str()).collect::<Vec<_>>().join(" "))
+    }
+
+    /// The AI has read the number out right at least twice: it need not once more.
+    pub(super) fn number_said_twice(&self) -> bool {
+        self.own_number().is_some_and(|own| self.talk().iter().filter(|(theirs, t)| !theirs && own.reads_right(t)).count() > 1)
+    }
+
+    /// They have said goodbye, and the AI's answer to that names a number (an hour, a day)
+    /// that was not in it: it puts them right, and the line stays open for their word.
+    pub fn answers_goodbye_with_news(&self) -> bool {
+        let Some((theirs, reply)) = self.store.last_exchange(&self.errand_id) else { return false };
+        let theirs = universal::numbers_in(&theirs);
+        universal::numbers_in(&reply).iter().any(|n| *n > universal::MILLI && !theirs.contains(n))
     }
 
     /// The program has the AI say the number again: [`CallHooks::to_read_back`] need not.

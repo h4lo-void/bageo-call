@@ -10,6 +10,7 @@
 //! pauses tokio's clock ([`fast_clock`]), which jumps to the next timer.
 
 mod together;
+mod only_money;
 mod told_right;
 mod unagreed;
 mod unasked;
@@ -8142,7 +8143,8 @@ async fn replay_words_in_place_of_the_question_to_the_owner_are_not_heard() {
     reset_refused_flags();
     let id = "clinic-talk";
     let (root, store) = clinic_errand(id, true, true, "", "");
-    let (_, opening, asked, reply, _) = CLINIC_CALLS[0];
+    let (_, opening, _, _, _) = CLINIC_CALLS[0];
+    let (asked, reply) = ("The first visit is 40 dollars. Shall I put you down?", "Yes, that is fine with us.");
     let mut s = clinic_steps(opening, asked, reply, true);
     s.push(Step::Await("clientContent", 3));
     s.extend(short_turn("Please hold on once more."));
@@ -9400,12 +9402,10 @@ async fn replay_offer_hold_the_yes_before_the_function_call_is_never_heard() {
     }
 }
 
-/// No price in their words and no function call. Their first answer to what
-/// the AI calls for: the model is asked once whether it is an offer, and what
-/// it says then goes out, well under the second every such reply used to
-/// wait. After that a reply goes out as it comes and nothing is asked again.
+/// No price in their words and no function call, as their first answer to what the
+/// AI calls for or later: the reply goes out as it comes and nothing is asked again.
 #[tokio::test]
-async fn replay_offer_hold_only_the_first_answer_without_a_price_is_asked_for() {
+async fn replay_offer_hold_an_answer_without_a_price_is_never_asked_for() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let id = "hold-none";
@@ -9415,11 +9415,6 @@ async fn replay_offer_hold_only_the_first_answer_without_a_price_is_asked_for() 
     s.push(Step::Pause(100));
     s.push(Step::Send(in_text("有的有的，請問要什麼口味？")));
     let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
-    s.push(Step::Send(model_audio(200)));
-    s.push(Step::Send(out_text("都可以，")));
-    s.push(Step::Await("clientContent", 2));
-    s.push(Step::Send(interrupted()));
-    s.push(Step::Send(turn_complete()));
     s.extend(short_turn("都可以，請問有哪些？"));
     s.push(Step::Pause(600));
     s.push(Step::Send(in_text("有原味和巧克力，哪一種呢？")));
@@ -9444,9 +9439,9 @@ async fn replay_offer_hold_only_the_first_answer_without_a_price_is_asked_for() 
     let _ = std::fs::remove_dir_all(&root);
     report("offer_hold_none", &fake, &r, force);
     eprintln!("REPLAY offer_hold_none first_ms={} after_ms={}", late.as_millis(), late_after.as_millis());
-    assert!(again && late < Duration::from_millis(800), "{late:?}");
+    assert!(again && late < Duration::from_millis(250), "{late:?}");
     assert!(free && late_after < Duration::from_millis(250), "{late_after:?}");
-    assert_eq!(asked, 1, "asked once, for the first answer only");
+    assert_eq!(asked, 0, "for neither");
     assert!(words.contains("都可以，請問有哪些") && words.contains("原味，謝謝") && words.matches("都可以").count() == 1, "{words}");
 }
 

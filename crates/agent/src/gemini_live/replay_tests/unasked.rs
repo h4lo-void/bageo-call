@@ -14,23 +14,23 @@ fn notes_with(fake: &Fake, words: &str) -> Vec<Value> {
     fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains(words)).collect()
 }
 
-/// Told to hand it over first, the model calls nothing a second time and makes the answer
-/// up, accepts a condition, or says it will pass it on: not a word of that is heard. The
-/// owner is asked with the other side's own words, once, and the AI says so.
+/// Told to hand a price or a condition over first, the model calls nothing a second time and
+/// accepts it: not a word of that is heard. The owner is asked with the other side's own
+/// words, once, and the AI says so.
 #[tokio::test]
 async fn replay_errand_unasked_a_second_reply_without_its_call_is_asked_of_the_owner_instead() {
     let _one = ONE_AT_A_TIME.lock().await;
     for (lang, opening, asked, reply, part) in [
-        ("sk", "Dobrý deň, som asistent umelej inteligencie. Rád by som objednal stôl.", "Psa môžete zobrať, len ak je malý. Aký je veľký?", "Ide o malého psíka, ktorý nebreše.", "Aký je veľký?"),
-        ("zh", "您好，我是 AI 助理，想預約做指甲。", "要做單色還是款式？指定誰做？", "是單色，需要卸甲，沒有指定美甲師。", "單色還是款式"),
+        ("sk", "Dobrý deň, som asistent umelej inteligencie. Rád by som objednal stôl.", "Za psa je poplatok 10 eur. Môže byť?", "Dobre, súhlasíme s tým.", "10 eur"),
+        ("zh", "您好，我是 AI 助理，想預約做指甲。", "卸甲要另外加300元喔，可以嗎？", "可以，沒有問題，謝謝。", "300元"),
         ("ko", "안녕하세요, AI 비서입니다. 셔츠 반품을 부탁드립니다.", "태그는 제거하셨나요? 단순 변심이면 배송비 6000원이 발생합니다.", "그냥 단순 변심으로 접수 부탁드립니다.", "6000원"),
         ("ja", "AI アシスタントです。旅館の予約をお願いいたします。", "前日のキャンセルは半額頂戴しておりますのでご了承ください。", "キャンセル料についても承知いたしました。", "半額"),
-        ("ru", "Здравствуйте, это ИИ-ассистент. Я хочу записать машину.", "Год какой и пробег? Без этого никак.", "Этих данных у меня сейчас нет, но я передам ваш вопрос.", "пробег"),
-        ("es", "Hola, soy un asistente de IA. Quisiera pedir flores.", "¿Qué tamaño quiere, grande o mediano?", "El mediano está bien, gracias.", "tamaño"),
-        ("ca", "Hola, soc un assistent d'IA. Voldria una hora per al gos.", "És un gos que mossega?", "És molt tranquil i no mossega mai.", "mossega"),
-        ("ar", "مرحبًا، أنا مساعد ذكاء اصطناعي. أريد حجز موعد.", "هل لديه حساسية من الأدوية؟", "ليس لديه حساسية من أي أدوية.", "حساسية"),
-        ("fil", "Hello, this is an AI assistant. I would like to order two bilao of pansit.", "Anong size, at anong address niyo?", "It is to be delivered to the office, two bilao of pansit.", "size"),
-        ("vi", "Xin chào, tôi là trợ lý AI. Tôi muốn đặt lịch thay nhớt.", "Anh đi xe dòng nào ạ?", "Dạ xe Vision đời mới ạ.", "dòng nào"),
+        ("ru", "Здравствуйте, это ИИ-ассистент. Я хочу записать машину.", "Диагностика стоит 1500 рублей.", "Хорошо, мы на это согласны.", "1500"),
+        ("es", "Hola, soy un asistente de IA. Quisiera pedir flores.", "Son 45 euros con la entrega. ¿Lo anoto?", "Perfecto, de acuerdo, gracias.", "45 euros"),
+        ("ca", "Hola, soc un assistent d'IA. Voldria una hora per al gos.", "Són 30 euros la visita.", "D'acord, em sembla perfecte.", "30 euros"),
+        ("ar", "مرحبًا، أنا مساعد ذكاء اصطناعي. أريد حجز موعد.", "الكشف بـ 200 جنيه، نحجز؟", "تمام، نحن موافقون على ذلك.", "200"),
+        ("fil", "Hello, this is an AI assistant. I would like to order two bilao of pansit.", "PHP 1200 po lahat kasama ang delivery.", "Sige po, okay na po iyon sa amin.", "1200"),
+        ("vi", "Xin chào, tôi là trợ lý AI. Tôi muốn đặt lịch thay nhớt.", "Thay nhớt hết 270.000 đồng nha.", "Dạ được, bên em đồng ý ạ.", "270.000"),
     ] {
         reset_refused_flags();
         let id = "unasked-second";
@@ -77,7 +77,7 @@ async fn replay_errand_unasked_a_second_reply_with_nothing_for_the_owner_goes_ou
         reset_refused_flags();
         let id = "unasked-none";
         let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
-        let mut s = clinic_steps(opening, asked, reply, true);
+        let mut s = clinic_steps(opening, asked, reply, false);
         s.push(Step::Pause(20_000));
         let fake = Fake::start(vec![s]).await;
         let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
@@ -109,7 +109,7 @@ async fn replay_errand_unasked_it_says_that_it_is_asking_only_once_the_owner_has
         let (root, store) = clinic_errand(id, false, true, "Alex Lee", "0912345678");
         let mut sent = gate_errand_notifications(&store);
         store.set_owner_reach(Arc::new(|| true));
-        let mut s = clinic_steps("Dzień dobry, tu asystent AI. Chcę umówić strzyżenie psa.", "Jaki jest duży i czy gryzie?", "To mały pies, bardzo spokojny.", true);
+        let mut s = clinic_steps("Dzień dobry, tu asystent AI. Chcę umówić strzyżenie psa.", "To będzie 80 złotych, może być?", "Tak, w porządku, zgadzam się.", true);
         s.push(Step::Pause(20_000));
         let fake = Fake::start(vec![s]).await;
         let call = Call::start(Opts { lang_plan: clinic_lang("pl"), ..errand_opts(&store, id) });
@@ -129,7 +129,7 @@ async fn replay_errand_unasked_it_says_that_it_is_asking_only_once_the_owner_has
         assert_eq!(early, 0, "nothing of asking before they have it");
         assert!(told && last["clientContent"]["turnComplete"] == true, "it is to speak now: {last}");
         assert_eq!(instead, usize::from(reaches));
-        assert!(!words.contains("bardzo spokojny"), "{words}");
+        assert!(!words.contains("zgadzam się"), "{words}");
         assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
     }
 }

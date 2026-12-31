@@ -44,6 +44,8 @@ pub(super) struct AnswerOut {
     answer: Option<String>,
     /// The reply under way began knowing the answer.
     telling: bool,
+    /// It came in after their last words: what the AI says next is about it.
+    fresh: bool,
     /// It broke off, or said something else.
     broke_off: bool,
     /// In this very reply: its end settles nothing.
@@ -53,8 +55,13 @@ pub(super) struct AnswerOut {
     /// Said to its end before that function was called, and still being heard.
     playing: bool,
     number: bool,
+    /// They asked for the number and were answered without it.
+    wanted: bool,
     fixes: Vec<String>,
     fix_now: bool,
+    /// The number to call back was read out or taken down wrong: what to say. Nobody hangs up
+    /// on that.
+    wrong: Option<String>,
     /// The note on it went out then, and no reply has begun since; whether it asked for one.
     noted: Option<(Instant, bool)>,
     notes: u32,
@@ -69,11 +76,29 @@ impl AnswerOut {
             return;
         }
         self.telling = false;
+        self.fresh = true;
         match &self.answer {
             Some(a) if a == answer => {}
             Some(a) if self.broke_off => self.answer = Some(format!("{a} / {answer}")),
             _ => (self.answer, self.broke_off, self.notes) = (Some(answer.to_string()), false, 0),
         }
+    }
+
+    /// Words of theirs came in.
+    pub(super) fn they_spoke(&mut self) {
+        self.fresh = false;
+    }
+
+    /// The next reply has an answer of the owner's to pass on: one that came in since they
+    /// last spoke, or that broke off.
+    pub(super) fn answer_next(&self) -> bool {
+        self.answer.is_some() && (self.fresh || self.broke_off)
+    }
+
+    /// Whether they still want the number to call back
+    /// ([`crate::errands::CallHooks::number_wanted`]).
+    pub(super) fn wants_number(&mut self, wanted: bool) {
+        self.wanted = wanted;
     }
 
     /// A reply is heard on the line from here on.
@@ -85,9 +110,13 @@ impl AnswerOut {
         (self.cut_now, self.called) = (false, false);
         if self.noted.take().is_some() {
             // Read before this reply: said once, not with every note.
-            self.fixes.clear();
-            self.fix_now = false;
+            self.fixes_told();
         }
+    }
+
+    fn fixes_told(&mut self) {
+        self.fixes.clear();
+        (self.fix_now, self.wrong) = (false, None);
     }
 
     /// The model called a function in the reply under way, with `heard` said. `played`: none
@@ -154,8 +183,8 @@ impl AnswerOut {
 
     /// They said `theirs`: what they have right already is not said again.
     pub(super) fn they_said(&mut self, theirs: &str, own: Option<&Own>) {
-        if self.number && own.is_some_and(|own| own.reads_right(theirs)) {
-            self.number = false;
+        if (self.number || self.wrong.is_some()) && own.is_some_and(|own| own.reads_right(theirs)) {
+            (self.number, self.wrong) = (false, None);
         }
         if self.broke_off && self.answer.as_deref().is_some_and(|a| tells_all(a, theirs)) {
             self.settle();
@@ -171,9 +200,20 @@ impl AnswerOut {
         self.fixes.push(fix.note);
     }
 
+    /// The number to call back was read out or taken down wrong.
+    pub(super) fn number_wrong(&mut self, note: String) {
+        self.wrong = Some(note);
+    }
+
+    /// Something is said before the line closes on a goodbye; `theirs`: they said it, and
+    /// only a wrong number keeps them.
+    pub(super) fn before_goodbye(&self, theirs: bool) -> bool {
+        self.owes() && (self.wrong.is_some() || (!theirs && self.goodbyes < GOODBYES_MAX))
+    }
+
     /// Something is still to be said.
     pub(super) fn owes(&self) -> bool {
-        self.notes < NOTES_MAX && (self.broke_off || self.number || !self.fixes.is_empty())
+        self.notes < NOTES_MAX && (self.broke_off || self.number || self.wanted || self.wrong.is_some() || !self.fixes.is_empty())
     }
 
     /// The note for it at `now`: whether it asks for a turn at once. None: nothing, or it is
@@ -186,6 +226,8 @@ impl AnswerOut {
             return (quiet && self.goodbyes < GOODBYES_MAX).then_some(true);
         }
         match self.noted {
+            // Once nobody talks, not with their next words.
+            None if self.wrong.is_some() => quiet.then_some(true),
             None => Some(quiet && self.fix_now),
             Some((at, false)) => (quiet && now.duration_since(at) >= QUIET).then_some(true),
             Some((_, true)) => None,
@@ -194,7 +236,7 @@ impl AnswerOut {
 
     /// What to say, `number` being the one to call back.
     pub(super) fn owed(&self, number: Option<String>) -> Owed {
-        Owed { answer: self.answer.clone().filter(|_| self.broke_off), number: number.filter(|_| self.number), fixes: self.fixes.clone() }
+        Owed { answer: self.answer.clone().filter(|_| self.broke_off), number: number.filter(|_| self.number || self.wanted), not_given: !self.number, fixes: self.fixes.iter().chain(&self.wrong).cloned().collect() }
     }
 
     /// The model was told.
@@ -203,8 +245,7 @@ impl AnswerOut {
         self.notes += 1;
         self.goodbyes += u32::from(goodbye);
         if at_once {
-            self.fixes.clear();
-            self.fix_now = false;
+            self.fixes_told();
         }
     }
 
@@ -309,6 +350,38 @@ mod tests {
             a.over(waits, None);
             assert!(!a.owes(), "{waits}: asked for once");
         }
+    }
+
+    /// They asked for the number and heard nothing of it: owed until they have.
+    #[test]
+    fn told_right_a_number_they_asked_for_is_owed_until_it_is_given() {
+        let now = Instant::now();
+        let mut a = AnswerOut::default();
+        a.wants_number(true);
+        assert_eq!(a.due(true, true, now), Some(true), "no goodbye before it");
+        let owed = a.owed(Some("0912345678".into()));
+        assert!(owed.text(true).contains("you have not given it") && owed.text(true).contains("0912345678"));
+        a.told(true, true, now);
+        a.begun();
+        a.wants_number(false);
+        assert_eq!(a.due(true, true, now), None);
+    }
+
+    /// What the owner answered is what the AI says next, until they have said something else.
+    #[test]
+    fn told_right_an_answer_is_next_until_they_speak_or_it_was_told() {
+        let mut a = AnswerOut::default();
+        assert!(!a.answer_next());
+        a.given(ANSWER);
+        assert!(a.answer_next());
+        a.they_spoke();
+        assert!(!a.answer_next(), "the reply answers them as well");
+        a.begun();
+        a.cut("Alex would like", None, None);
+        assert!(a.answer_next(), "it broke off");
+        a.begun();
+        a.over("A queen bed, card on arrival, and no breakfast, please.", None);
+        assert!(!a.answer_next(), "told");
     }
 
     #[test]

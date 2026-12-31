@@ -73,7 +73,7 @@ async fn replay_bigb_a_promise_to_check_that_calls_nothing_is_asked_by_the_progr
         reset_refused_flags();
         let id = "bigb-check";
         let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
-        let mut s = clinic_steps(opening, asked, reply, true);
+        let mut s = clinic_steps(opening, asked, reply, false);
         s.push(Step::Pause(20_000));
         let fake = Fake::start(vec![s]).await;
         let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });

@@ -63,6 +63,43 @@ pub fn prices_agreed(answer: &str) -> Vec<i128> {
     yes_to_amounts(answer)
 }
 
+/// `question` asks what `q` asked, whatever words of theirs stand beside it («…»), with no
+/// number in it that `q` had not. One of several questions in `q`, by itself, is another: it
+/// may be the one their answer left open.
+fn asks_the_same(q: &Question, question: &str) -> bool {
+    let bare = |s: &str| s.split(" («").next().unwrap_or_default().to_string();
+    let asked = bare(question);
+    [&q.text, &q.original].into_iter().filter(|t| !t.trim().is_empty()).any(|t| {
+        let (known, whole) = (numbers_in(t), bare(t));
+        let part = whole.contains(asked.trim()) && sentences(&whole).into_iter().filter(|s| asks_something(s)).count() > sentences(&asked).into_iter().filter(|s| asks_something(s)).count();
+        !part && same_question(&whole, &asked) && numbers_in(&asked).iter().all(|n| *n == MILLI || known.contains(n))
+    })
+}
+
+/// The amounts of money in their `words`: beside a currency, written as only an amount is
+/// ("80,000"), or new to the `task` where they speak of paying or of all of it ("nine hundred
+/// in all"). A phone number, an hour, an order or an extension number is none.
+pub fn amounts_named(words: &str, task: &[i128]) -> Vec<i128> {
+    let named: Vec<i128> = money_mentions(words).iter().flat_map(|m| numbers_in(m)).collect();
+    if !named.is_empty() {
+        return named;
+    }
+    let mut out: Vec<i128> = words.split(|c: char| !(c.is_numeric() || matches!(c, ',' | '.' | '٬'))).filter(|w| in_thousands(w)).flat_map(numbers_in).collect();
+    let paying = || super::as_said::is_in_all(words) || super::as_asked::costs(words);
+    if out.is_empty() && words.chars().filter(|c| c.is_numeric()).count() < 8 && paying() {
+        out.extend(numbers_in(words).into_iter().filter(|n| *n >= 20 * MILLI && !task.contains(n)));
+    }
+    out
+}
+
+/// `word` is a number written in groups of three ("1,000", "270.000").
+fn in_thousands(word: &str) -> bool {
+    let mut groups = word.trim_matches([',', '.', '٬']).split([',', '.', '٬']);
+    let first = groups.next().unwrap_or_default();
+    let rest: Vec<&str> = groups.collect();
+    (1..=3).contains(&first.chars().count()) && !first.starts_with('0') && !rest.is_empty() && rest.iter().all(|g| g.chars().count() == 3)
+}
+
 /// The parts of an answer: what stands between commas, stops and lines.
 fn parts(answer: &str) -> usize {
     answer.split([',', '，', '、', '،', ';', '；', '.', '。', '।', '۔', '!', '！', '\n', '/']).filter(|p| p.chars().any(char::is_alphanumeric)).count()
@@ -156,7 +193,7 @@ pub fn answer_covers(asked: &Asked<'_>, answer: &str, as_owner: bool) -> String 
         (OfferReply::Neither, _) if !yes_to_amounts(answer).is_empty() => out.push_str(" It says yes to the amount it names: when that is what the other side asks for, it is agreed, so say so and never that it is not decided. It is a yes to nothing else."),
         (OfferReply::Neither, _) => out.push_str(" There is no plain yes in it: it agrees to no price, time, charge, change or order. Nor is there a no in it: turn nothing of theirs down, put these words to them as they are."),
     }
-    out.push_str(" What was asked and is not in the answer has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money. A price, a time or a condition the other side has named that is not in the answer is not agreed either.");
+    out.push_str(" What was asked and is in neither the answer, the task nor the details has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money. A price, a time or a condition the other side has named that is not in the answer is not agreed either.");
     out.push_str(if asked.again {
         " They have been asked this before: do not ask them again. Say of what is still open that you do not have it, and ask whether it can go on without it."
     } else {
@@ -237,7 +274,7 @@ pub(super) fn left_beside_a_number(lines: &[(&str, &str)], kept: &[Question], at
 }
 
 /// A question mark, or a detail asked for.
-fn asks_something(sentence: &str) -> bool {
+pub(super) fn asks_something(sentence: &str) -> bool {
     let s = sentence.trim_end();
     s.ends_with(['?', '？', '؟']) || s.contains(['¿', '՞']) || !details_in(s).is_empty() || crate::end_call::ends_on_question(s)
 }
@@ -492,7 +529,7 @@ const TAGS: &[&str] = &[
     "people", "persons", "person", "guests", "personas", "personnes", "personen", "leute", "pessoas", "persone", "người", "человек", "человека", "orang", "kişi", "osób", "osoby",
 ];
 const TAGS_GLUED: &[&str] = &[
-    "對嗎", "对吗", "對吧", "对吧", "對不對", "对不对", "是嗎", "是吗", "是吧", "沒錯吧", "没错吧", "沒錯", "没错", "正確", "正确", "所以", "那就", "就是", "跟您確認一下", "跟您确认一下", "確認一下", "确认一下", "您是說", "您是说", "這樣", "这样", "でお間違いない", "間違いない", "お間違え", "よろしい", "맞으시죠", "맞으세요", "맞습니까", "맞나요", "맞죠", "그러면", "그럼", "이시죠", "이죠", "ใช่ไหม", "ใช่มั้ย", "ใช่หรือไม่", "ถูกต้องไหม", "ถูกต้อง", "สรุปว่า", "นะคะ", "นะครับ", "คะ", "ครับ",
+    "左様でございますか", "對嗎", "对吗", "對吧", "对吧", "對不對", "对不对", "是嗎", "是吗", "是吧", "沒錯吧", "没错吧", "沒錯", "没错", "正確", "正确", "所以", "那就", "就是", "跟您確認一下", "跟您确认一下", "確認一下", "确认一下", "您是說", "您是说", "這樣", "这样", "でお間違いない", "間違いない", "お間違え", "よろしい", "맞으시죠", "맞으세요", "맞습니까", "맞나요", "맞죠", "그러면", "그럼", "이시죠", "이죠", "ใช่ไหม", "ใช่มั้ย", "ใช่หรือไม่", "ถูกต้องไหม", "ถูกต้อง", "สรุปว่า", "นะคะ", "นะครับ", "คะ", "ครับ",
 ];
 /// Han letters that name nothing: how it is asked, how a day and an hour are written.
 const PLAIN_HAN: &str = "是的就那了好請请喔哦嗎吗呢啊囉吧您你我們们幫帮這这一月號号日點点分時时半整要想對对在有個个位約约訂订預预定登記记排人名";
@@ -578,6 +615,12 @@ fn to_be_told(theirs: &str, at_hand: &AtHand, given: &Given) -> String {
         if !asks(s) {
             continue;
         }
+        // The number to call back, said again: the AI has it, right or wrong. So with "is that
+        // correct?" after it.
+        let number = |l: &str| super::reads_number(l, &at_hand.phone);
+        if number(s) || (last.is_some_and(number) && said_weight(s) <= super::FOLLOW_UP_MAX && !at_hand.names_something(s)) {
+            continue;
+        }
         let same = given.reads_back(s);
         let read_back = match same {
             Some(all) => all && !at_hand.names_something(s),
@@ -595,6 +638,31 @@ fn to_be_told(theirs: &str, at_hand: &AtHand, given: &Given) -> String {
         }
     }
     out.join(" ")
+}
+
+/// Han letters of no matter of their own beside [`PLAIN_HAN`].
+const NO_MATTER_HAN: &str = "沒没什麼么可以不會会需";
+
+/// The owner has said something of what `sentence` asks on this call: a word of it is in one
+/// of their answers. A name in it tells nothing ("does Lily have asthma?").
+fn answered(e: &super::Errand, sentence: &str) -> bool {
+    let words: Vec<&str> = sentence.split_whitespace().enumerate().filter(|(i, w)| *i == 0 || !w.chars().find(|c| c.is_alphabetic()).is_some_and(char::is_uppercase)).map(|(_, w)| w).collect();
+    let tells = |t: &String| !t.chars().all(|c| PLAIN_HAN.contains(c) || NO_MATTER_HAN.contains(c));
+    let asked: Vec<String> = telling(&words.join(" ")).into_iter().filter(tells).collect();
+    let result = answers_given(&e.questions).chain(e.owner_instructions.iter().map(String::as_str)).any(|a| {
+        let said = telling(a);
+        asked.iter().any(|t| said.contains(t))
+    });
+    result
+}
+
+/// What of `theirs` the owner is to be asked: what the AI was not given ([`to_be_told`]) and
+/// they have said nothing of yet; with `priced` also the price or the condition in it.
+fn for_the_owner(e: &super::Errand, said: &[(&'static str, String)], theirs: &str, priced: bool) -> String {
+    let open = to_be_told(theirs, &AtHand::of(e), &Given::of(e, said));
+    let open: Vec<&str> = sentences(&open).into_iter().map(str::trim).filter(|s| !answered(e, s)).collect();
+    let costs = |s: &str| priced && (!amounts_named(s, &[]).is_empty() || universal::names_term(s));
+    sentences(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric) && (costs(s) || open.contains(s))).collect::<Vec<_>>().join(" ")
 }
 
 /// Details such places ask that the program can tell are in the errand or not, each with the
@@ -690,9 +758,9 @@ fn without_number(reply: &str, phone: &str) -> String {
     sentences(reply).into_iter().filter(|s| s.chars().filter(|c| c.is_numeric()).count() < 5 && !spells(s, phone, true)).collect()
 }
 
-/// Their questions before line `end` of `said`, but small talk.
+/// Their questions before line `end` of `said`, but small talk and what they picked up with.
 fn asked_before_line<'a>(said: &'a [(&'static str, String)], end: usize) -> Vec<&'a str> {
-    said[..end].iter().filter(|(who, _)| *who == "callee").flat_map(|(_, t)| sentences(t)).filter(|s| asks_something(s) && !small_talk(s) && !crate::stall_script::asks_if_ai(s)).collect()
+    said[..end].iter().skip_while(|(who, _)| *who != "ai").filter(|(who, _)| *who == "callee").flat_map(|(_, t)| sentences(t)).filter(|s| asks_something(s) && !small_talk(s) && !crate::stall_script::asks_if_ai(s)).collect()
 }
 
 /// Where the AI may have an answer from: the errand, what was given for it, what the owner
@@ -845,16 +913,33 @@ impl CallHooks {
         offered.then_some(said)
     }
 
+    /// What the owner has answered to `question` on this call already, for the AI that asks it
+    /// again: nobody is asked the same thing twice.
+    pub fn answered_already(&self, question: &str) -> Option<Value> {
+        let e = self.store.get(&self.errand_id)?.for_its_call();
+        let q = e.questions.iter().rfind(|q| answers_given(std::slice::from_ref(q)).next().is_some_and(|a| !a.contains("**")) && asks_the_same(q, question))?;
+        let answer = q.answer.clone()?;
+        let owner = super::owner_in_ask_instruction();
+        Some(json!({
+            "answer": answer,
+            "owner_available": true,
+            "instruction": format!(
+                "{} {}{}",
+                super::EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
+                answer_covers(&Asked { question: &q.text.replace(['«', '»'], "\""), things: &[], options: &q.options, again: true }, &answer, self.as_owner()),
+                self.number_is_known(),
+            ),
+        }))
+    }
+
     /// `question`, theirs, as the program sends it to the owner: once each, [`ITSELF_MAX`]
-    /// on a call, and only when it can reach them. `again`: also what they were asked once and
-    /// answered only in part.
-    fn own_question(&self, e: &super::Errand, question: &str, again: bool) -> Option<Value> {
+    /// on a call, and only when it can reach them.
+    fn own_question(&self, e: &super::Errand, question: &str) -> Option<Value> {
         let text = one_line(question, QUESTION_MAX_CHARS);
         if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || self.question_open() {
             return None;
         }
-        let mut before = e.questions.iter().filter(|q| same_question(&q.text, &text));
-        let asked = before.next().is_some_and(|q| !again || q.answer.is_none() || before.next().is_some());
+        let asked = e.questions.iter().any(|q| asks_the_same(q, &text));
         if !text.chars().any(char::is_alphanumeric) || asked || !self.store.owner_in_reach(&self.errand_id) {
             return None;
         }
@@ -866,15 +951,6 @@ impl CallHooks {
         Some(json!({ "question": text }))
     }
 
-    /// `theirs`, whole or as far as it fits: what asks and what has a number or a condition.
-    fn their_words(theirs: &str) -> String {
-        let whole = one_line(theirs, usize::MAX);
-        if whole.chars().count() <= QUESTION_MAX_CHARS {
-            return whole;
-        }
-        sentences(theirs).into_iter().filter(|s| asks_something(s) || !money_mentions(s).is_empty() || !numbers_in(s).is_empty() || universal::names_term(s)).map(str::trim).collect::<Vec<_>>().join(" ")
-    }
-
     /// The model was told to call a function first and called none again; `reply`: its words
     /// so far (`whole`: all of them), held off the line. `priced`: money or a condition of
     /// theirs is with nobody. What the owner has to answer goes to them from here, if it can now
@@ -882,7 +958,8 @@ impl CallHooks {
     pub fn instead_of(&self, reply: &str, whole: bool, priced: bool, free: bool) -> Instead {
         let Some(e) = self.store.get(&self.errand_id).filter(|e| e.brief.is_some()).map(|e| e.for_its_call()) else { return Instead::Go };
         let theirs = self.store.last_said(&self.errand_id);
-        let ask = |q: &str| self.own_question(&e, q, false).map_or(Instead::Go, Instead::Ask);
+        let said = self.store.all_said(&self.errand_id);
+        let ask = |q: &str| self.own_question(&e, q).map_or(Instead::Go, Instead::Ask);
         if priced && !self.owner_said_yes(&e) {
             // "Not decided yet, please do not write it down" is what they are to hear: the owner
             // is asked once it is out ([`CallHooks::to_ask_itself`]).
@@ -893,16 +970,15 @@ impl CallHooks {
                 return Instead::Wait;
             }
             // A yes to it is never heard, whether the owner can be asked or not.
-            return free.then(|| self.own_question(&e, &Self::their_words(&theirs), false)).flatten().map_or(Instead::Undecided, Instead::Ask);
+            return free.then(|| self.own_question(&e, &for_the_owner(&e, &said, &theirs, true))).flatten().map_or(Instead::Undecided, Instead::Ask);
         }
         if !free || self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || self.question_open() || !self.store.owner_in_reach(&self.errand_id) {
             return Instead::Go;
         }
-        let said = self.store.all_said(&self.errand_id);
         let known = sources(&said, &e);
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
         let at_hand = AtHand::of(&e);
-        let open = to_be_told(&theirs, &at_hand, &Given::of(&e, &said));
+        let open = for_the_owner(&e, &said, &theirs, false);
         if open.is_empty() {
             return Instead::Go;
         }
@@ -941,7 +1017,8 @@ impl CallHooks {
         let at_hand = AtHand::of(&e);
         let given = Given::of(&e, &said);
         let end = said.iter().rposition(|(who, _)| *who == "callee")? + 1;
-        let asked: Vec<&str> = asked_before_line(&said, end).into_iter().filter(|q| given.reads_back(q) != Some(true)).collect();
+        // What the owner has spoken of is theirs, however the AI puts it.
+        let asked: Vec<&str> = asked_before_line(&said, end).into_iter().filter(|q| given.reads_back(q) != Some(true) && !answered(&e, q)).collect();
         if let Some(c) = invented(&asked, &without_number(&reply, &at_hand.phone), &known).into_iter().find(|c| !foreign(c, &e) && !in_other_words(&reply, &e)) {
             {
                 let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
@@ -952,7 +1029,7 @@ impl CallHooks {
             }
             let words = telling(&c);
             let question = asked.iter().rev().find(|q| telling(q).iter().any(|t| words.contains(t)));
-            return Some((question.and_then(|q| self.own_question(&e, q, true)), Some(c)));
+            return Some((question.and_then(|q| self.own_question(&e, q)), Some(c)));
         }
         if !promises {
             return None;
@@ -963,13 +1040,13 @@ impl CallHooks {
         if !promises {
             return None;
         }
-        let open = to_be_told(&theirs, &at_hand, &given);
+        let open = for_the_owner(&e, &said, &theirs, false);
         let open = if open.is_empty() {
-            asked.iter().rev().take(4).map(|q| to_be_told(q, &at_hand, &given)).find(|q| !q.is_empty() && !e.questions.iter().any(|k| same_question(&k.text, q)))?
+            asked.iter().rev().take(4).map(|q| to_be_told(q, &at_hand, &given)).find(|q| !q.is_empty() && !e.questions.iter().any(|k| asks_the_same(k, q)))?
         } else {
             open
         };
-        self.own_question(&e, &open, false).map(|ask| (Some(ask), None))
+        self.own_question(&e, &open).map(|ask| (Some(ask), None))
     }
 
     /// Their question and the AI's answer to it that nobody gave it ([`unsourced`]), with
@@ -1026,7 +1103,8 @@ impl CallHooks {
         if !(priced || says_it_checks(&reply) || (lacks && lacks_it(&reply))) || !still {
             return None;
         }
-        self.own_question(&e, &Self::their_words(&theirs), false)
+        let costs = priced && !self.owner_said_yes(&e);
+        self.own_question(&e, &for_the_owner(&e, &self.store.all_said(&self.errand_id), &theirs, costs))
     }
 }
 
@@ -1324,6 +1402,56 @@ mod tests {
         let said = [("ai", "Hello, a table for two tomorrow at 7 pm, please.".to_string()), ("callee", "Only 9 is free.".to_string())];
         assert!(!to_be_told("So 9, right?", &AtHand::of(&e), &Given::of(&e, &said)).is_empty());
     }
+    /// Real calls: what the program sent to the owner though the AI had it, or they had just
+    /// said it. And what is still theirs to say.
+    #[test]
+    fn s2_what_has_its_answer_already_is_not_for_the_owner() {
+        let errand = |task: &str, phone: &str, answer: &str| super::super::Errand {
+            task: task.into(),
+            brief: Some(universal::prepare(None, task, task, "Alex Lee", phone, "")),
+            questions: vec![Question { id: "q1".into(), text: "?".into(), answer: Some(answer.into()).filter(|a: &String| !a.is_empty()), ..Default::default() }],
+            ..Default::default()
+        };
+        for (task, phone, answer, theirs, want) in [
+            ("Telepon salon, buatkan janji potong rambut", "081234567890", "", "Baik, boleh saya minta nomor telepon yang bisa dihubungi?", ""),
+            ("Telepon salon, buatkan janji potong rambut", "081234567890", "Potong aja, rambut sebahu, sama siapa aja boleh", "Apakah ada permintaan penata rambut tertentu?", ""),
+            ("Magpa-deliver ng dalawang bilao ng pansit", "09171234567", "Isang malaki isang medium, cash po", "At ilagay niyo na rin ang phone number para mabilis.", ""),
+            ("クリニックに電話して、内科の予約を取って", "09012345678", "", "09012345678です。お間違いないでしょうか?", ""),
+            ("クリニックに電話して、内科の予約を取って", "09012345678", "", "09012435678です。お間違いないでしょうか?", ""),
+            ("掛內科", "0912345678", "", "我幫您確認一下電話。是0912354678。這樣正確嗎？", ""),
+            ("Objednaj ma na kliniku", "0901234567", "To je všetko", "Zaznačila som si číslo 0901324567. Je to takto správne?", ""),
+            ("Book my mother in at the heart clinic", "2025550123", "My mother is Anna Berg. No wheelchair", "Will she need a wheelchair for her visit?", ""),
+            ("掛眼科", "0912345678", "下午四點半可以，沒有轉診單", "最後想請問有帶轉診單嗎?", ""),
+            ("叫五桶桶裝水", "0912345678", "一樓，管理員會收，月結", "還有付款方式是要現場付還是月結？", ""),
+            ("寿司の出前をお願いして", "09012345678", "", "左様でございますか。", ""),
+            ("셔츠 반품하려고", "01012345678", "택도 그대로 있어요, 환불이요", "혹시 상품에 붙어 있는 태그는 아직 그대로 달려 있나요?", ""),
+            // Still theirs.
+            ("Book my daughter in with the children's doctor", "07700900123", "Lily Lee, she's six, no fever", "Does Lily have any issues with asthma?", "asthma"),
+            ("掛內科", "0912345678", "有在吃血壓藥，沒有開刀", "有沒有對什麼過敏？", "過敏"),
+            ("డాక్టర్ అపాయింట్‌మెంట్ తీసుకోండి, జ్వరం వస్తోంది", "9812345678", "రెండు రోజుల నుంచి, 32 ఏళ్ళు", "దగ్గు కూడా ఉందా?", "దగ్గు"),
+            ("Pide unas flores", "612345678", "rojas", "¿Qué tamaño quiere? ¿Y su teléfono?", "tamaño"),
+            ("Запиши машину на сервис", "9161234567", "", "Какой год у автомобиля?", "год"),
+        ] {
+            let e = errand(task, phone, answer);
+            let got = for_the_owner(&e, &[], theirs, false);
+            if want.is_empty() {
+                assert_eq!(got, "", "{theirs}");
+            } else {
+                assert!(got.contains(want) && !got.contains("teléfono"), "{theirs}: {got:?}");
+            }
+        }
+        // A price goes to them whatever they have said, and what the AI has does not go along.
+        for (theirs, price, not) in [
+            ("Das ältere Kind zahlt 20 Euro. Dafür benötige ich noch einen Namen und eine Telefonnummer.", "20 Euro", "Telefonnummer"),
+            ("包廂低消五千元。你們電話幾號？", "五千元", "電話"),
+            ("Son 82 euros en total. ¿Me da un teléfono?", "82 euros", "teléfono"),
+            ("С вас 1500 рублей. Какой номер телефона?", "1500", "телефона"),
+        ] {
+            let got = for_the_owner(&errand("Book it", "0912345678", "OK"), &[], theirs, true);
+            assert!(got.contains(price) && !got.contains(not), "{theirs}: {got:?}");
+        }
+    }
+
     /// Who the call is for, and whom the AI speaks to.
     #[test]
     fn b6_the_script_says_whose_words_the_task_is_in_and_what_to_do_without_a_name() {

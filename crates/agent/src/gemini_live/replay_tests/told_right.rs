@@ -130,7 +130,9 @@ impl Call {
 async fn replay_told_right_the_ai_puts_its_own_wrong_number_right() {
     let _one = ONE_AT_A_TIME.lock().await;
     for (lang, number, opening, reply, wrong) in [
-        ("es", "612345678", "Hola, soy un asistente de IA. Quisiera una habitación.", "El teléfono de contacto es el 612 34478.", true),
+        ("es", "612345678", "Hola, soy un asistente de IA. Quisiera una habitación.", "El teléfono de contacto es el 612 345 687.", true),
+        // Shorter than the number: half of it may only not have been read here.
+        ("es", "612345678", "Hola, soy un asistente de IA. Quisiera una habitación.", "El teléfono de contacto es el 612 34478.", false),
         ("ml", "9812345678", "ഞാൻ ഒരു AI അസിസ്റ്റന്റാണ്. ഒരു അപ്പോയിന്റ്മെന്റ് വേണം.", "ഫോൺ നമ്പർ ഒൻപത് പൂജ്യം ഒന്ന് രണ്ട് മൂന്ന് നാല് അഞ്ച് ആറ് ഏഴ് എട്ട് പൂജ്യം ആണ്.", true),
         ("en", "2025550123", "Hello, this is an AI assistant. I would like to book a visit.", "It is 202 555 0113.", true),
         ("zh", "0912345678", "您好，我是 AI 助理，想掛內科。", "電話是零九一二、三四五、六八七。", true),
@@ -160,7 +162,7 @@ async fn replay_told_right_the_ai_puts_its_own_wrong_number_right() {
         let (r, force) = call.hang_up().await;
         let _ = std::fs::remove_dir_all(&root);
         report("told_number", &fake, &r, force);
-        assert_eq!(got.len(), usize::from(wrong), "{lang} {reply}: {got:?}");
+        assert_eq!(got.len(), usize::from(wrong), "{lang} {reply}: {got:?} {:?}", client_texts(&fake, 0));
         assert!(got.iter().all(|(t, now)| *now && t.contains(number)) && put_right, "{lang}: {got:?}");
     }
 }

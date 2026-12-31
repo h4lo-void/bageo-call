@@ -135,7 +135,7 @@ async fn replay_errand_together_a_rule_about_cancelling_is_not_asked_of_the_owne
         reset_refused_flags();
         let id = "together-rule";
         let (root, store) = visit_errand(id, true, false);
-        let mut s = clinic_steps(opening, theirs, reply, true);
+        let mut s = clinic_steps(opening, theirs, reply, for_owner);
         s.push(Step::Pause(20_000));
         let fake = Fake::start(vec![s]).await;
         let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
@@ -176,7 +176,7 @@ async fn replay_errand_together_the_errand_read_back_is_for_the_ai_to_confirm() 
             reset_refused_flags();
             let id = "together-back";
             let (root, store) = visit_errand(id, false, !first);
-            let mut s = clinic_steps(opening, theirs, reply, first);
+            let mut s = clinic_steps(opening, theirs, reply, for_owner);
             s.push(Step::Pause(20_000));
             let fake = Fake::start(vec![s]).await;
             let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
@@ -202,9 +202,9 @@ async fn replay_errand_together_the_errand_read_back_is_for_the_ai_to_confirm() 
 async fn replay_errand_together_an_answer_waits_for_the_ai_to_say_that_it_asks() {
     let _one = ONE_AT_A_TIME.lock().await;
     for (lang, opening, asked, reply, answer) in [
-        ("zh", "您好，我是 AI 助理，想預約做指甲。", "要做單色還是款式？", "是單色，沒有指定美甲師。", "單色"),
-        ("ru", "Здравствуйте, это ИИ-ассистент. Я хочу записать машину.", "Год какой и пробег?", "Две тысячи десятый, пробег небольшой.", "2015 год, 90 тысяч"),
-        ("es", "Hola, soy un asistente de IA. Quisiera pedir flores.", "¿Qué tamaño quiere, grande o mediano?", "El mediano está bien, gracias.", "grande"),
+        ("zh", "您好，我是 AI 助理，想預約做指甲。", "單色600元，可以嗎？", "可以，沒有問題。", "單色就好"),
+        ("ru", "Здравствуйте, это ИИ-ассистент. Я хочу записать машину.", "Диагностика 1500 рублей.", "Хорошо, мы согласны.", "2015 год, 90 тысяч"),
+        ("es", "Hola, soy un asistente de IA. Quisiera pedir flores.", "El grande son 45 euros.", "Está bien, de acuerdo.", "grande"),
     ] {
         reset_refused_flags();
         let id = "together-answer";
@@ -244,8 +244,8 @@ async fn replay_errand_together_an_answer_waits_for_the_ai_to_say_that_it_asks()
 async fn replay_errand_together_a_late_delivery_does_not_cut_the_ai_off() {
     let _one = ONE_AT_A_TIME.lock().await;
     for (lang, opening, asked, reply, hello, answer) in [
-        ("zh", "您好，我是 AI 助理，想預約做指甲。", "要做單色還是款式？", "是單色，沒有指定美甲師。", "喂？", "在的，請稍等。"),
-        ("pl", "Dzień dobry, tu asystent AI. Chcę umówić strzyżenie psa.", "Jaki jest duży i czy gryzie?", "To mały pies, bardzo spokojny.", "Halo?", "Tak, jestem, chwileczkę."),
+        ("zh", "您好，我是 AI 助理，想預約做指甲。", "單色600元，可以嗎？", "可以，沒有問題。", "喂？", "在的，請稍等。"),
+        ("pl", "Dzień dobry, tu asystent AI. Chcę umówić strzyżenie psa.", "To będzie 80 złotych.", "Dobrze, zgadzam się.", "Halo?", "Tak, jestem, chwileczkę."),
     ] {
         reset_refused_flags();
         let id = "together-late";

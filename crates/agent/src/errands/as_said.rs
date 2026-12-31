@@ -324,6 +324,11 @@ fn any_of(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| has_words(&low, w))
 }
 
+/// Their words say that something is all of it.
+pub(super) fn is_in_all(words: &str) -> bool {
+    any_of(words, IN_ALL)
+}
+
 /// Their words name the price of one, and no total.
 pub(super) fn is_for_one(words: &str) -> bool {
     any_of(words, FOR_ONE) && !any_of(words, IN_ALL)

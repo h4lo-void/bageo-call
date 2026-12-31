@@ -3950,7 +3950,7 @@ impl CallHooks {
         let e = self.store.get(&self.errand_id).filter(|e| e.brief.is_some())?;
         let number = AtHand::of(&e).phone;
         let (theirs, reply) = self.store.last_exchange(&self.errand_id)?;
-        if !reads_number(&theirs, &number) || self.read_back.load(Ordering::Relaxed) {
+        if !reads_number(&theirs, &number) || self.read_back.load(Ordering::Relaxed) || self.number_said_twice() {
             return None;
         }
         // In digits, in words, or as it gave it before ("zéro six, douze, trente-quatre").
@@ -5834,12 +5834,12 @@ fn begins_word(low: &str, w: &str) -> bool {
 /// that registers people asks, in lower case, beginnings where words bend. Only to
 /// tell a sentence that asks for nothing else; a language not here is asked about.
 const PHONE_ASKED: &[&str] = &[
-    "電話", "电话", "聯絡方式", "联系方式", "手機", "手机", "連絡先", "전화", "연락처", "휴대폰", "phone", "mobile", "contact number", "número de contacto", "número de contato", "numéro de contact", "numero di contatto", "kontaktnummer", "contactnummer", "numer kontaktowy", "kontaktní číslo", "kontaktné číslo", "контактный номер", "контактний номер", "telefon", "telefón", "teléf", "téléphone", "portable", "handy", "rückruf", "telemóvel", "celular", "recapito",
-    "телефон", "τηλέφων", "утасны", "טלפון", "هاتف", "الجوال", "جوال", "موبایل", "موبائل", "تلفن", "تماس", "فون", "फोन", "फ़ोन", "मोबाइल", "ফোন", "মোবাইল", "điện thoại", "nomor hp", "เบอร์", "โทร", "ເບີ", "ဖုန်း", "ទូរស័ព្ទ", "simu", "puhelin",
+    "電話", "电话", "聯絡方式", "联系方式", "手機", "手机", "連絡先", "telepon", "전화", "연락처", "휴대폰", "phone", "mobile", "contact number", "número de contacto", "número de contato", "numéro de contact", "numero di contatto", "kontaktnummer", "contactnummer", "numer kontaktowy", "kontaktní číslo", "kontaktné číslo", "контактный номер", "контактний номер", "telefon", "telefón", "teléf", "téléphone", "portable", "handy", "rückruf", "telemóvel", "celular", "recapito",
+    "телефон", "τηλέφων", "утасны", "טלפון", "هاتف", "الجوال", "جوال", "موبایل", "موبائل", "تلفن", "تماس", "فون", "फोन", "फ़ोन", "मोबाइल", "ফোন", "মোবাইল", "điện thoại", "nomor hp", "เบอร์", "โทร", "ເບີ", "ဖုန်း", "ទូរស័ព្ទ", "simu", "puhelin", "ਫ਼ੋਨ", "ਫੋਨ", "ફોન", "போன்", "தொலைபேசி", "ఫోన్", "ಫೋನ್", "ഫോൺ", "දුරකථන", "ෆෝන්", "ስልክ", "հեռախոս", "ტელეფონ",
 ];
 /// More words the owner may call a phone by in an answer.
 const PHONE_TOO: &[&str] = &[
-    "cell", "whatsapp", "telefoon", "gsm", "mobil", "móvil", "τηλεφών", "κινητ", "sđt", "ਫ਼ੋਨ", "ਫੋਨ", "ફોન", "போன்", "தொலைபேசி", "ఫోన్", "ಫೋನ್", "ഫോൺ", "දුරකථන", "ෆෝන්", "ስልክ", "հեռախոս", "ტელეფონ",
+    "cell", "whatsapp", "telefoon", "gsm", "mobil", "móvil", "τηλεφών", "κινητ", "sđt",
 ];
 /// Numbers of another kind, beginnings where words bend.
 const NOT_PHONE: &[&str] = &[
