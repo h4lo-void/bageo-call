@@ -11358,9 +11358,11 @@ pub async fn run_session(
                                     // The model handed what they named to nobody, or asked the owner about
                                     // something else: their own words go to the owner from here, with a
                                     // yes and a no to press. A question about something else gives way.
+                                    let mut asks_itself = false;
                                     if let Some(theirs) = floor.take_ask().filter(|_| own_ask.is_none() && !goodbye_pending) {
                                         own_ask = e.their_words_card(&theirs).map(|q| (q, None));
                                         theirs_card_next = own_ask.is_some();
+                                        asks_itself = own_ask.is_some();
                                         info!("Gemini Live errand serial={serial} — what they named was handed to nobody: the program asks the owner asked={}", own_ask.is_some());
                                     }
                                     match take {
@@ -11375,6 +11377,9 @@ pub async fn run_session(
                                             continue;
                                         }
                                         voice_floor::Take::Tell(note) => {
+                                            // The program asks the owner itself now: the model is not
+                                            // told to hand the same thing over as well.
+                                            let note = if asks_itself { floor.asks_itself_note() } else { note };
                                             info!("Gemini Live errand reply serial={serial} — something of theirs waits for the owner's yes and the reply may not go out as it is: not heard, the model is told what may be said");
                                             send_errand_note(&mut sink, serial, note, "gemini errand floor send").await;
                                             last_activity_at = tokio::time::Instant::now();

@@ -273,8 +273,12 @@ impl Consent {
             Event::Asked { shows, theirs: true, .. } => Some(shows.clone()),
             _ => None,
         });
+        // A number of the card said back with anything but a yes to it ("fine, but 600 is too
+        // much") is no yes to what it showed: their words count as words to any question do.
+        let stands = || shown.as_ref().is_none_or(|s| super::offer_reply::price_stands(words, &s.iter().map(|n| vec![*n]).collect::<Vec<_>>(), None, false));
         let yes = pressed.or_else(|| match crate::agreed::reply_to_offer(words, None, Some(crate::locale::notify_lang())) {
             _ if crate::agreed::says_no_outright(words) => Some(false),
+            crate::agreed::OfferReply::Yes if !stands() => None,
             crate::agreed::OfferReply::Yes => Some(true),
             crate::agreed::OfferReply::No => Some(false),
             _ => None,

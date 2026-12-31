@@ -42,7 +42,7 @@
 use unicode_normalization::UnicodeNormalization;
 
 use crate::errands::consent::{self, Consent, Event, Standing};
-use crate::errands::unagreed::{amount_in_words, takes_it};
+use crate::errands::unagreed::{amount_in_words, takes_it, unbroken};
 use crate::errands::universal::{money_mentions, names_add_charge, names_condition, names_term, numbers_in, MILLI};
 use crate::said_number::Own;
 
@@ -222,7 +222,23 @@ impl VoiceFloor {
     /// Their words in which they named what is open, the latest turns of them.
     fn their_named(&self) -> Option<String> {
         let all = self.named.iter().map(|(_, t)| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
-        Some(all).filter(|t| !t.is_empty()).or_else(|| Some(self.answering.trim().to_string()).filter(|t| !t.is_empty()))
+        Some(all).filter(|t| !t.is_empty()).map(|t| self.to_agree(&t)).or_else(|| Some(self.answering.trim().to_string()).filter(|t| !t.is_empty()))
+    }
+
+    /// Of `theirs`, what the owner has to say yes to: the sentences in which the program
+    /// finds a number nobody had said, an amount, or a word for a charge, a condition or
+    /// another time ([`terms_in`]), and what they state beside them. A question of theirs
+    /// with none of that in it (an age, a name, how to pay) is not the owner's to agree to
+    /// and stays off their card. Their words as they said them, and all of them where no
+    /// sentence tells by itself: nothing is left out for the card to be short.
+    fn to_agree(&self, theirs: &str) -> String {
+        let all: Vec<&str> = unbroken(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)).collect();
+        let terms = |s: &str| terms_in(s, &self.known).is_some();
+        if !all.iter().any(|s| terms(s)) {
+            return theirs.trim().to_string();
+        }
+        let asks = |s: &str| s.ends_with(['?', '？', '؟']);
+        all.into_iter().filter(|s| terms(s) || !asks(s)).collect::<Vec<_>>().join(" ")
     }
 
     /// A turn of the model's is over. It said that the owner has to be asked and handed
@@ -547,7 +563,6 @@ impl VoiceFloor {
             Why::Again => " They have heard twice already that the person has to be asked.",
             Why::Unheard | Why::Theirs => "",
         };
-        const NEVER: &str = "In it: no amount, time or other number of theirs, no telephone number, and no yes to what they offered.";
         let may = if standing == Standing::Asking {
             // The owner has it: after that many reminders the answer is waited for in quiet.
             if kept > KEPT_MAX {
@@ -569,6 +584,21 @@ impl VoiceFloor {
         let text = format!("The other side heard nothing of what you just began to say.{because} {may}");
         let text = if self.known.own_voice { crate::errands::universal::in_own_voice(&text) } else { text };
         Take::Tell(crate::prompts::client_turn(&format!("[System note, not said by the other person] {text}")))
+    }
+}
+
+/// What no reply may have while something of theirs waits for the owner's yes.
+const NEVER: &str = "In it: no amount, time or other number of theirs, no telephone number, and no yes to what they offered.";
+
+impl VoiceFloor {
+    /// What the model is told of a reply that was not heard when the program puts their
+    /// words to the owner itself ([`Self::take_ask`], and the question could be sent): told
+    /// to hand them over as well, it sent a second card for the same thing two seconds
+    /// later, and the owner's answer to the first one was lost.
+    pub(super) fn asks_itself_note(&self) -> String {
+        let text = format!("The other side heard nothing of what you just began to say. What they have just named is being put to the person you call for by the program itself, in their own words: do not call check_proposal or ask_owner for it now, their answer will come to you. To the other side you may say in one short sentence, in the language of this call, that you have to ask the person first. {NEVER}");
+        let text = if self.known.own_voice { crate::errands::universal::in_own_voice(&text) } else { text };
+        crate::prompts::client_turn(&format!("[System note, not said by the other person] {text}"))
     }
 }
 

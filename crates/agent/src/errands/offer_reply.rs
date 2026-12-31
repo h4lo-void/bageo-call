@@ -28,6 +28,22 @@ const LIMITS: &[&str] = &[
     "上限", "最多", "至多", "頂多", "顶多", "以內", "以内", "以下", "不超過", "不超过", "不要超過", "不要超过", "別超過", "最大", "最高", "이하", "최대", "이내", "ไม่เกิน", "สูงสุด", "at most", "at the most", "max", "maximum", "no more than", "not more than", "or less", "tops", "limit", "como mucho", "como máximo", "máximo", "no más de", "límite",
     "au plus", "au maximum", "pas plus de", "limite", "höchstens", "maximal", "nicht mehr als", "no máximo", "não mais de", "على الأكثر", "كحد أقصى", "بحد أقصى", "لا أكثر من", "tối đa", "không quá", "не больше", "не более", "максимум", "не дороже", "щонайбільше", "maksimal", "maksymalnie", "paling banyak", "en fazla", "al massimo", "massimo", "hooguit",
 ];
+/// More words for "no more than so much", for [`price_stands`] alone: beside the price of the
+/// card they keep it, where [LIMITS] in an answer is something the card did not say.
+const UP_TO: &[&str] = &[
+    "上濟", "上加", "袂使超過", "毋通超過", "唔好超過", "唔可以超過", "最多係", "まで", "以内で", "까지", "up to", "not over", "not above", "hasta", "tope", "jusqu'à", "bis zu", "bis", "até", "fino a", "tot", "до", "nie więcej niż", "najwyżej", "iki", "ne daugiau", "daugiausia", "līdz", "ne vairāk", "kuni", "enintään", "korkeintaan", "högst", "højst", "høyst", "maks",
+    "nejvýše", "maximálně", "najviac", "legfeljebb", "cel mult", "maxim", "най-много", "највише", "najviše", "το πολύ", "μέχρι", "en çok", "azami", "לכל היותר", "מקסימום", "עד", "حداکثر", "تا", "لحد", "لغاية", "زیادہ سے زیادہ", "ज़्यादा से ज़्यादा", "ज्यादा से ज्यादा", "अधिकतम", "तक", "ਵੱਧ ਤੋਂ ਵੱਧ", "ਤੱਕ", "সর্বোচ্চ", "পর্যন্ত",
+    "அதிகபட்சம்", "వరకు", "గరిష్టంగా", "hindi hihigit", "hanggang", "tidak lebih", "paling mahal", "sampai", "hingga", "isizidi", "mpaka",
+];
+/// The price is not taken as it is: too much, or to be brought down. Any one of these in an
+/// answer and its price stands with nobody. A help only: what is in no list is no yes either
+/// ([`price_stands`]).
+const TOO_MUCH: &[&str] = &[
+    "太貴", "太贵", "好貴", "好贵", "很貴", "很贵", "貴了", "贵了", "有點貴", "有点贵", "傷貴", "傷濟", "太濟", "咁貴", "貴得滯", "太多", "便宜", "折扣", "打折", "算少", "高い", "高すぎ", "高過ぎ", "安く", "割引", "まけて", "비싸", "비쌉", "할인", "깎아", "แพง", "ลด", "too much", "too expensive", "expensive", "pricey", "too high", "overpriced", "steep", "cheaper", "discount", "lower",
+    "less than", "demasiado", "caro", "cara", "muy alto", "más barato", "rebaja", "descuento", "trop cher", "trop chère", "trop", "cher", "chère", "moins cher", "réduction", "remise", "zu teuer", "teuer", "zu viel", "zu hoch", "günstiger", "billiger", "rabatt", "muito caro", "caro demais", "mais barato", "desconto", "troppo", "costoso", "sconto",
+    "дорого", "слишком", "дешевле", "скидк", "задорого", "занадто", "знижк", "غالي", "غالية", "غال", "كثير", "خصم", "تخفيض", "أرخص", "đắt", "mắc", "rẻ hơn", "giảm giá", "mahal", "kemahalan", "diskon", "murah", "pahalı", "indirim", "za drogo", "drogo", "taniej", "te duur", "duur", "korting", "för dyrt", "dyrt", "for dyrt", "liian", "kallis",
+    "per brangu", "brangu", "pārāk dārgi", "dārgi", "liiga kallis", "příliš", "drahé", "drahý", "túl drága", "drága", "prea scump", "scump", "скъпо", "прескъпо", "preskupo", "skupo", "ακριβό", "ακριβά", "יקר", "گران", "مہنگا", "مہنگی", "महंगा", "महँगा", "महंगी", "ज़्यादा है", "ज्यादा है", "ਮਹਿੰਗਾ", "ਮਹਿੰਗੀ", "ਜ਼ਿਆਦਾ ਹੈ", "দামি", "বেশি দাম", "விலை அதிகம்", "ఎక్కువ", "ghali",
+];
 /// One, and no more.
 const ONLY_ONE: &[&str] = &[
     "하나만", "한 개만", "한개만", "한 명만", "一つだけ", "ひとつだけ", "一個だけ", "only one", "just one", "one only", "solo uno", "solo una", "sólo uno", "sólo una", "seulement un", "seulement une", "un seul", "une seule", "nur ein", "nur eine", "nur einen", "nur eins", "só um", "só uma", "apenas um", "apenas uma", "อันเดียว", "ที่เดียว", "واحد فقط", "واحدة فقط", "chỉ một", "только один", "только одну",
@@ -68,6 +84,27 @@ const ARRIVES: &[&str] = &[
 ];
 /// Beside [OF_THE_CLOCK], before the hour.
 const BEFORE_THE_HOUR: &[&str] = &["alle", "verso le", "a las", "a la", "às", "as", "at", "um", "gegen", "around", "about", "by", "vers", "à", "в", "о", "к", "الساعة", "lúc", "jam", "o", "om", "a les"];
+
+#[cfg(test)]
+thread_local! {
+    /// The owner's day for the test on this thread.
+    pub(super) static OWNER_TODAY: std::cell::Cell<Option<NaiveDate>> = const { std::cell::Cell::new(None) };
+}
+
+/// The day where the owner is. What they type themselves ("tomorrow at three is fine")
+/// counts from it, also on a call to a place where it is another day: it is their own
+/// calendar they read. The card they answer has the date of the place in figures; where their
+/// word and that date do not meet (their tomorrow is the day after there), the answer names
+/// another day than the card, is no yes to it, and they are asked once more.
+fn owner_today() -> NaiveDate {
+    #[cfg(test)]
+    {
+        if let Some(day) = OWNER_TODAY.with(|d| d.get()) {
+            return day;
+        }
+    }
+    chrono::Local::now().date_naive()
+}
 
 /// What an answer has that is not on the card.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +209,7 @@ fn beside_the_price(part: &str, prices: &[i128]) -> Option<String> {
 /// fine"), or begins with a yes and names it.
 fn takes_the_hour(part: &str, at: NaiveDateTime) -> bool {
     let lang = Some(notify_lang());
-    let today = chrono::Local::now().date_naive();
+    let today = owner_today();
     let of_the_day = |w: &str| said_day::counted(w).into_iter().any(|n| today + chrono::Duration::days(n) == at.date());
     let undated = part.split_whitespace().filter(|w| !of_the_day(w)).collect::<Vec<_>>().join(" ");
     let words: Vec<&str> = part.split_whitespace().collect();
@@ -189,6 +226,37 @@ fn takes_the_price(said: &str, at: NaiveDateTime, prices: &[i128]) -> bool {
     let ends_on_yes = |p: &str| !refuses(&[p], at, &[], lang) && p.char_indices().any(|(i, c)| (i == 0 || is_han(c) || p[..i].ends_with(' ')) && agreed_alone(&p[i..], None, lang));
     let alone = rest.iter().all(|p| is_courtesy(p)) || rest.iter().any(|p| ends_on_yes(p));
     takes(said, at, |p| beside_the_price(p, prices).is_some_and(|left| (alone && is_courtesy(&left)) || agreed_alone(&left, None, lang)))
+}
+
+/// The owner's own `words` to a card leave its `prices` (each with its readings) standing: no
+/// word in them is one for too much, and every part that names one of the prices either is a
+/// yes by itself, is the price and nothing else beside a yes, or keeps it as the most to pay
+/// ("600 at most"). `no`: they begin as a no, and then only the last of these will do.
+///
+/// "Three is fine, but 600 is too much" has the numbers of the card and is no yes to it. What
+/// a part says of the price is told by the lists of yes, of limits and of too much; in a
+/// language that is in none of them the price stands with nobody, and the owner is asked
+/// once more. That is the safe side: a yes to the price is never read out of its number alone.
+pub(super) fn price_stands(words: &str, prices: &[Vec<i128>], at: Option<NaiveDateTime>, no: bool) -> bool {
+    let lang = Some(notify_lang());
+    let all: Vec<i128> = prices.iter().flatten().copied().collect();
+    let low = words.to_lowercase();
+    if TOO_MUCH.iter().any(|w| has_words(&low, w)) {
+        return false;
+    }
+    let named = |p: &str| {
+        let worded = number_words(&p.to_lowercase()).into_iter().map(|n| i128::from(n) * MILLI);
+        numbers_in(p).into_iter().chain(worded).any(|n| all.contains(&n))
+    };
+    pieces(words).into_iter().filter(|p| named(p)).all(|p| {
+        let low = p.to_lowercase();
+        let at_most = LIMITS.iter().chain(UP_TO).any(|w| has_words(&low, w));
+        let taken = || {
+            reply_to_offer(p, at, lang) == OfferReply::Yes
+                || beside_the_price(p, &all).is_some_and(|left| !left.chars().any(char::is_alphanumeric) || is_courtesy(&left) || agreed_alone(&left, None, lang))
+        };
+        at_most || (!no && taken())
+    })
 }
 
 /// `answer` to `question` keeps something back, whatever yes is in it: a no, a "but", a doubt,
@@ -297,7 +365,9 @@ fn only_the_hour(said: &str, card: &str, at: NaiveDateTime) -> bool {
 
 /// The owner takes another hour than that of `at`, which the other side offered beside it on
 /// the same day ("nine or ten").
-pub(super) fn other_hour_taken(answer: &str, at: NaiveDateTime, theirs: &[String]) -> Option<NaiveDateTime> {
+pub(super) fn other_hour_taken(answer: &str, at: NaiveDateTime, theirs: &[String], there: Option<NaiveDate>) -> Option<NaiveDateTime> {
+    // Their "tomorrow" counts from the day it is where they are.
+    let there = there.unwrap_or_else(owner_today);
     let lang = Some(notify_lang());
     if answer.contains(['?', '？', '؟']) || asks_them(answer) || reply_to_offer(answer, None, lang) == OfferReply::No {
         return None;
@@ -313,7 +383,7 @@ pub(super) fn other_hour_taken(answer: &str, at: NaiveDateTime, theirs: &[String
                 all.push(t);
             }
         }
-        if crate::booking::names_beyond(s, &all) {
+        if crate::booking::names_beyond_on(s, &all, there) {
             return None;
         }
         let taken: Vec<NaiveDateTime> = all[1..].iter().copied().filter(|t| pieces(answer).into_iter().any(|p| takes_hour(p, *t, lang))).collect();
@@ -629,7 +699,7 @@ pub(super) fn other_terms(answer: &str, card: &str, at: Option<NaiveDateTime>) -
     let other_tongues = named_beside_a_yes(answer, Some(notify_lang()));
     let moves = as_it_is == low && other_tongues.iter().any(|(moves, _, _)| *moves) && !named_beside_a_yes(card, Some(notify_lang())).iter().any(|(moves, _, _)| *moves);
     let word = new(CHANGES, &as_it_is) || moves || new(LIMITS, &low) || (!on.contains(&MILLI) && new(ONLY_ONE, &low)) || part;
-    let hour = at.is_some_and(|at| (OF_THE_CLOCK.iter().any(|w| has_words(&low, w)) || clock_hours(answer).next().is_some()) && crate::booking::names_beyond(answer, &[at]));
+    let hour = at.is_some_and(|at| (OF_THE_CLOCK.iter().any(|w| has_words(&low, w)) || clock_hours(answer).next().is_some()) && crate::booking::names_beyond_on(answer, &[at], owner_today()));
     let day = names_another_day(answer, card, at, other_tongues.iter().flat_map(|(_, days, _)| days));
     let worded = number_words(&low).into_iter().chain(other_tongues.iter().flat_map(|(_, _, nums)| nums.iter().map(|n| u64::from(*n))));
     let numbers = without_weekdays(answer);
@@ -774,7 +844,7 @@ pub(super) fn number_words(low: &str) -> Vec<u64> {
 /// `answer` names a day, and it is not that of `at` nor one on the `card`. `weekdays`: those
 /// found in the languages the lists of days do not have.
 fn names_another_day<'a>(answer: &str, card: &str, at: Option<NaiveDateTime>, weekdays: impl Iterator<Item = &'a u32>) -> bool {
-    let today = chrono::Local::now().date_naive();
+    let today = owner_today();
     let mut known: Vec<NaiveDate> = at.map(|t| t.date()).into_iter().collect();
     known.extend(said_day::days_of(card, today));
     // "See you tomorrow", to an offer that names no day.
@@ -1067,6 +1137,85 @@ mod tests {
                 wrong.push(format!("{words}: {got:?} {told}"));
             }
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The numbers of a card said back are no yes to its price ("three is fine, but 600 is too
+    /// much"): the price has to be taken in words, be all its part says beside a yes, or be
+    /// kept as the most to pay. The nine languages Bageo is in, Arabic, Punjabi, Taiwanese,
+    /// Cantonese, and others it calls in. Where no list has the words, it stands with nobody.
+    #[test]
+    fn a_price_said_back_stands_only_where_it_is_taken() {
+        let p = |n: i128| vec![vec![n * MILLI]];
+        let mut wrong = Vec::new();
+        // Not content with it: no yes, whether they begin with one or with a no.
+        for (words, price) in [
+            ("三點可以，但六百太貴", 600), ("三点可以，但是600太贵了", 600), ("3 is fine, but 600 is too much", 600), ("3時は大丈夫ですが、600は高いです", 600), ("3시는 괜찮은데, 600은 비싸요", 600), ("A las 3 está bien, pero 600 es muy caro", 600), ("15 h d'accord, mais 600 c'est trop cher", 600),
+            ("15 Uhr passt, aber 600 ist zu teuer", 600), ("Às 3 tudo bem, mas 600 é caro demais", 600), ("บ่ายสามได้ แต่ 600 แพงไป", 600), ("الساعة 3 تمام، لكن 600 غالي", 600), ("3 ਵਜੇ ਠੀਕ ਹੈ, ਪਰ 600 ਮਹਿੰਗਾ ਹੈ", 600), ("三點會使，毋過六百傷貴", 600), ("三點得，但係六百太貴", 600),
+            ("15 valandą tinka, bet 70 per brangu", 70), ("В 3 нормально, но 600 дорого", 600), ("3 olur, ama 600 pahalı", 600), ("3 giờ được, nhưng 600 đắt quá", 600), ("3 बजे ठीक है, पर 600 महंगा है", 600), ("Jam 3 boleh, tapi 600 mahal", 600), ("Saa 3 sawa, lakini 600 ni ghali", 600), ("Klockan 3 går bra, men 600 är för dyrt", 600),
+            // A language none of the lists has a word of: the price stands with nobody.
+            ("3 ondo, baina 600 gehiegi da", 600), ("3 jó, de 600 zzz", 600),
+        ] {
+            for no in [false, true] {
+                if price_stands(words, &p(price), None, no) {
+                    wrong.push(format!("stands (no={no}): {words}"));
+                }
+            }
+        }
+        // The most to pay is the price of the card: it stands, also after a no.
+        for (words, price) in [
+            ("毋同意。我欲明仔載下晡三點，上濟六百元。", 600), ("不同意。我要明天下午三點，最多六百元。", 600), ("No. Tomorrow at three, 600 at most.", 600), ("Ne. Man reikia rytoj 17 valandą, ne kitu laiku, ir iki 70 eurų.", 70), ("Non. Demain à 15 h, 600 au maximum.", 600), ("Nein. Morgen um 15 Uhr, höchstens 600.", 600),
+            ("No. Mañana a las 3, como máximo 600.", 600), ("ਨਹੀਂ। ਕੱਲ੍ਹ 3 ਵਜੇ, ਵੱਧ ਤੋਂ ਵੱਧ 600।", 600), ("唔同意。聽日三點，最多六百蚊。", 600), ("لا. غدا الساعة 3، 600 على الأكثر.", 600), ("いいえ。明日の3時、600円まで。", 600), ("아니요. 내일 3시, 최대 600.", 600),
+        ] {
+            for no in [false, true] {
+                if !price_stands(words, &p(price), None, no) {
+                    wrong.push(format!("does not stand (no={no}): {words}"));
+                }
+            }
+        }
+        // The price and nothing else in its part, beside a yes; no price named at all: the
+        // rest of the answer is for the others to read.
+        for words in ["好，三點，600", "OK, 3 pm, 600.", "好", "可以", "現金", "Yes, 4 pm the day after is fine. Cancel tomorrow's."] {
+            if !price_stands(words, &p(600), None, false) {
+                wrong.push(format!("does not stand: {words}"));
+            }
+        }
+        // After a no the bare price is none that is kept.
+        for words in ["不要，600", "No. 600."] {
+            if price_stands(words, &p(600), None, true) {
+                wrong.push(format!("stands after a no: {words}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The owner's own "tomorrow" counts from their day, fixed here: a call to where it is
+    /// still the day before has that day's date on its card, and their word for another day
+    /// is no yes to it. The date on the card said back is.
+    #[test]
+    fn the_owners_tomorrow_is_counted_from_their_own_day() {
+        let day = |y: i32, m: u32, d: u32| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let mut wrong = Vec::new();
+        for (name, owner, card_day, answer, other) in [
+            // The same day on both sides, over the year and over the month.
+            ("alike, new year", day(2026, 12, 31), day(2027, 1, 1), "明天可以", false),
+            ("alike, new month", day(2027, 1, 31), day(2027, 2, 1), "tomorrow is fine", false),
+            ("alike, the day after", day(2026, 12, 31), day(2027, 1, 2), "後天可以", false),
+            // The owner is a day ahead of the place: the card of its tomorrow is their today.
+            ("ahead, their tomorrow", day(2027, 1, 1), day(2027, 1, 1), "明天可以", true),
+            ("ahead, their today", day(2027, 1, 1), day(2027, 1, 1), "今天可以", false),
+            // Past midnight for the owner, before it at the place.
+            ("past midnight", day(2027, 2, 1), day(2027, 2, 1), "tomorrow is fine", true),
+        ] {
+            OWNER_TODAY.with(|d| d.set(Some(owner)));
+            let at = card_day.and_hms_opt(15, 0, 0).unwrap();
+            let card = format!("對方提議：預約 · {}。這次同意嗎？", at.format("%Y-%m-%d %H:%M"));
+            let got = other_terms(answer, &card, Some(at)).day;
+            if got != other {
+                wrong.push(format!("{name}: {answer} names another day: {got}"));
+            }
+        }
+        OWNER_TODAY.with(|d| d.set(None));
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

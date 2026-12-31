@@ -231,6 +231,15 @@ fn others_counted(b: &UniversalBrief, visit: &Visit, said: &[String], t: &str, k
     people(t).iter().any(|n| !own.contains(n) && (*n > 1 || more)) || numbers(t).iter().any(|n| *n >= 60 && !known.contains(n))
 }
 
+/// [`crate::booking::names_beyond`] of words said on the call: "tomorrow" in them counts from
+/// the day it is at the place called, which may not be the day here.
+fn beyond_there(place: &CallPlace, text: &str, at: NaiveDateTime) -> bool {
+    match place.today_there() {
+        Some(today) => crate::booking::names_beyond_on(text, &[at], today),
+        None => crate::booking::names_beyond(text, &[at]),
+    }
+}
+
 fn clauses(text: &str) -> Vec<&str> {
     text.split([',', '，', '。', '.', ';', '；', '!', '！', '?', '？', '\n', '،', '؟']).collect()
 }
@@ -435,7 +444,7 @@ fn owner_on(h: &Heard<'_>, at: NaiveDateTime) -> Own {
     for (q, a) in pairs {
         let days = h.place.days_named(q);
         let times = crate::booking::names_time(q, at) || names_hour_there(q, at);
-        let other_hour = crate::booking::names_beyond(q, &[at]) && !times;
+        let other_hour = beyond_there(h.place, q, at) && !times;
         // "Were you here today?" is about no day of theirs.
         let only_today = days.iter().all(|d| Some(*d) == h.place.today_there());
         let other = other_hour || (!days.is_empty() && !days.contains(&at.date()) && (!only_today || times));
@@ -519,7 +528,7 @@ fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime
         Hour::Within => {
             let first = h.lines.iter().find(|(_, t)| names_it(t));
             let known = known_numbers(b, h.said, Some(at));
-            let another = |t: &str| crate::booking::names_beyond(t, &[at]) || names_beyond_there(t, at) || numbers(t).iter().any(|n| *n <= 24 && !known.contains(n));
+            let another = |t: &str| beyond_there(h.place, t, at) || names_beyond_there(t, at) || numbers(t).iter().any(|n| *n <= 24 && !known.contains(n));
             first.is_some_and(|(theirs, _)| *theirs) && !h.lines.iter().any(|(theirs, t)| *theirs && another(t))
         }
     }
@@ -632,7 +641,7 @@ pub(super) fn offer_fits(b: &UniversalBrief, p: &Proposal, h: &Heard<'_>) -> boo
         !h.place.another_day(h.lines, at)
             && !theirs.iter().any(|t| others_counted(b, visit, h.said, t, &known))
             && !last.iter().any(|t| {
-                let other = visit.kind == VisitKind::Book && crate::booking::names_beyond(t, &[at]);
+                let other = visit.kind == VisitKind::Book && beyond_there(h.place, t, at);
                 other || numbers(t).iter().any(|n| !known.contains(n)) || goes_to_look(t, Some(at)) || (visit.kind != VisitKind::Cancel && takes_off(t, Some(at)))
             })
             && time_fits(b, visit, h, at, Reads::OnCall)
@@ -646,7 +655,7 @@ pub(super) fn offer_fits(b: &UniversalBrief, p: &Proposal, h: &Heard<'_>) -> boo
         }
         // The offer has no time, and the errand has one: nobody named another.
         None => {
-            p.time_local.trim().is_empty() && h.place.counts_alike() && errand_at(b, visit, h.place).is_some_and(|at| !theirs.iter().any(|t| crate::booking::names_beyond(t, &[at]) || names_beyond_there(t, at)) && fits(at))
+            p.time_local.trim().is_empty() && h.place.counts_alike() && errand_at(b, visit, h.place).is_some_and(|at| !theirs.iter().any(|t| beyond_there(h.place, t, at) || names_beyond_there(t, at)) && fits(at))
         }
     }
 }

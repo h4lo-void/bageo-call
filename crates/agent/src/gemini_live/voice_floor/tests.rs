@@ -955,3 +955,45 @@ fn what_they_asked_for_while_it_waited_is_kept_for_the_yes() {
     assert!(c.a("Alex Lee."));
     assert!(c.floor.waited().is_none());
 }
+
+/// visit-nan-01, delivery-zh-TW-01, rush-yue-01 (press-1): the card the program sent the
+/// owner had all they said in it, the dog's age and weight, who comes down for the food, and
+/// whether anybody has an allergy. It keeps the sentences with what there is to say yes to,
+/// in their own words; a question of theirs with no number, amount or condition in it stays
+/// off. Where no sentence tells by itself, all of it stays.
+#[test]
+fn the_programs_card_has_what_there_is_to_agree_to_and_not_what_they_ask_beside_it() {
+    let mut wrong = Vec::new();
+    for (task, hour, theirs, has, lacks) in [
+        ("共我約明仔載下晡三點，𤆬狗仔去注射。", 15, "好喔。 請問狗狗外多歲啊？ 體重外多重呢？ 注射費用是六百箍喔。", vec!["注射費用是六百箍"], vec!["外多歲", "體重"]),
+        ("幫我訂明天中午十二點的便當，三個排骨兩個雞腿，送到幸福路100號5樓。", 12, "排骨有啦。 五個便當520，免運費。 誰要下來拿？", vec!["五個便當520，免運費"], vec!["誰要下來拿"]),
+        ("幫我訂聽晚八點四位。", 20, "食兩個鐘夠唔夠？ 有無人敏感？", vec!["食兩個鐘夠唔夠"], vec!["有無人敏感"]),
+        ("Book a haircut tomorrow at 3 pm.", 15, "That will be 45 dollars. What is your name?", vec!["45 dollars"], vec!["What is your name"]),
+        ("Reserva un corte mañana a las 6 de la tarde.", 18, "Son 35000 pesos. ¿Con cuál barbero?", vec!["35000 pesos"], vec!["barbero"]),
+    ] {
+        let floor = VoiceFloor::new(Known::new(task, vec![day(1, hour)], true, "0912345678", None));
+        let card = floor.to_agree(theirs);
+        if has.iter().any(|w| !card.contains(w)) || lacks.iter().any(|w| card.contains(w)) {
+            wrong.push(format!("{theirs}: {card}"));
+        }
+    }
+    // Nothing in any one sentence that the program can tell: their words whole.
+    let floor = VoiceFloor::new(Known::new("Book a table for tomorrow at 7 pm.", vec![day(1, 19)], true, "0912345678", None));
+    let whole = "Is the terrace all right? Will you be celebrating something?";
+    if floor.to_agree(whole) != whole {
+        wrong.push(format!("not whole: {}", floor.to_agree(whole)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// visit-nan-01 (press-1): told twice to hand the price over, the model was told so a third
+/// time while the program sent the owner their words itself; two seconds later the model's
+/// own card took the place of that one, and the answer to it was lost. When the program asks,
+/// the model is told that, and not to hand the same thing over as well.
+#[test]
+fn when_the_program_asks_itself_the_model_is_not_told_to_hand_it_over_too() {
+    let floor = VoiceFloor::new(Known::new("共我約明仔載下晡三點，𤆬狗仔去注射。", vec![day(1, 15)], true, "0912345678", None));
+    let note = floor.asks_itself_note();
+    assert!(note.contains("do not call check_proposal or ask_owner for it now") && note.contains("you have to ask the person first") && !note.contains("Hand it over"), "{note}");
+    assert!(note.contains("no telephone number") && note.contains("no yes to what they offered"), "{note}");
+}

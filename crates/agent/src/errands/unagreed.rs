@@ -91,7 +91,8 @@ pub fn amounts_named(words: &str, task: &[i128]) -> Vec<i128> {
     if out.is_empty() && words.chars().filter(|c| c.is_numeric()).count() < 8 && paying() {
         // "On January 1, 2027, all is booked."
         let year = i128::from(chrono::Datelike::year(&chrono::Local::now()));
-        let of_date = [year, year + 1].map(|y| y * MILLI);
+        // Whichever side of the new year the place called is on: it may be a day behind here.
+        let of_date = [year - 1, year, year + 1].map(|y| y * MILLI);
         out.extend(numbers_in(words).into_iter().filter(|n| *n >= 20 * MILLI && !task.contains(n) && !of_date.contains(n)));
     }
     out
@@ -704,7 +705,7 @@ fn for_the_owner(e: &super::Errand, said: &[(&'static str, String)], theirs: &st
 }
 
 /// `text` in sentences, "270.000" and "4.30" in one piece.
-fn unbroken(text: &str) -> Vec<&str> {
+pub(crate) fn unbroken(text: &str) -> Vec<&str> {
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut from = 0;
     for s in sentences(text) {

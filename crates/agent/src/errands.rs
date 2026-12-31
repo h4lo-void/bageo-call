@@ -4698,7 +4698,7 @@ impl CallHooks {
         // The other of two hours they offered: it is theirs to give, and a yes to that one.
         let other = match (&reply, p.at()) {
             (universal::OwnerReply::Said(words), Some(at)) if offer_reply::prices_on(&q.text).is_empty() => {
-                self.call_said().and_then(|(_, theirs, _)| offer_reply::other_hour_taken(words, at, &theirs)).map(|t| (words.clone(), t))
+                self.call_said().and_then(|(place, theirs, _)| offer_reply::other_hour_taken(words, at, &theirs, place.today_there())).map(|t| (words.clone(), t))
             }
             _ => None,
         };
@@ -4714,6 +4714,26 @@ impl CallHooks {
             if consent::on() && self.within_the_card(words, q, p, false) {
                 reply = universal::OwnerReply::Agreed(words.clone());
             }
+        }
+        // With the voice floor on: a yes that names the price of the card with anything but
+        // a yes to it ("three is fine, but 600 is too much") is none. Their words are passed
+        // on, nothing is agreed, and what comes of it is asked once more.
+        if let universal::OwnerReply::Agreed(words) = &reply {
+            if consent::on() && !offer_reply::price_stands(words, &Self::card_prices(q), p.at(), false) {
+                reply = universal::OwnerReply::Said(words.clone());
+            }
+        }
+        // With the voice floor on: a no in their own words to a card with nothing to pay
+        // that names its hour and no number that is not on it ("No. I want just the day after
+        // at four", to that very hour). Whether that turns the hour down or insists on it no
+        // list tells in every language: it is no refusal on record and no yes. Their words
+        // go to the other side, and what comes of it is asked once more.
+        let echoes = match &reply {
+            universal::OwnerReply::Refused(w) if consent::on() && self.echoes_the_card(w, q, p) => Some(w.clone()),
+            _ => None,
+        };
+        if let Some(w) = &echoes {
+            reply = universal::OwnerReply::Said(w.clone());
         }
         let yes = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Agreed(_));
         let reply_words = match &reply {
@@ -4801,8 +4821,23 @@ impl CallHooks {
         if within {
             told["agreed"] = json!("on_conditions");
             told["instruction"] = json!(Self::WITHIN_THE_CARD);
+        } else if echoes.is_some() {
+            told["instruction"] = json!(Self::ECHOES_THE_CARD);
         }
         own_voice(self.as_owner(), told)
+    }
+
+    /// What the call hears when the owner's own words to a card with nothing to pay begin as
+    /// a no and name only what is on it ([`Self::echoes_the_card`]).
+    const ECHOES_THE_CARD: &'static str = "This is what the person you call for said about that offer. It begins as a no and names the very time that was offered, so it may turn that time down or insist on just that time: do not decide which. Nothing is agreed and nothing is declined. Tell the other side now what the person said, in their words, and ask whether that is how it can be. Do not give the name or the telephone number yet, and do not say that it is booked or that it is declined. When the other side answers, hand what they offer to check_proposal once more, so that the person is asked again.";
+
+    /// The owner's own `words` to the card `q` of the offer `p`, which has nothing to pay,
+    /// name its hour and no number that is not on it.
+    fn echoes_the_card(&self, words: &str, q: &universal::OwnerQuestion, p: &universal::Proposal) -> bool {
+        use chrono::Timelike;
+        let Some(at) = p.at() else { return false };
+        let hours: Vec<i128> = [at.hour(), at.hour() % 12].into_iter().map(|h| i128::from(h) * universal::MILLI).collect();
+        Self::card_prices(q).is_empty() && consent::within(words, &offer_reply::numbers_on(&q.text, Some(at)), &[], &[], &hours, false)
     }
 
     /// The owner's own `words` to the card `q` of the offer `p` want nothing but what the
@@ -4825,10 +4860,18 @@ impl CallHooks {
             Some(e) => [universal::numbers_in(&e.task), hours(&times)].concat(),
             None => Vec::new(),
         };
-        let bare = q.text.split(" · ").filter(|s| s.contains('.') && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))).map(str::to_string);
-        let prices: Vec<Vec<i128>> = bare.chain(universal::money_mentions(&q.text)).map(|m| universal::numbers_in(&m)).filter(|n| n.iter().any(|n| *n > 0)).collect();
+        let prices = Self::card_prices(q);
         let of_offer = if let Some(t) = at { hours(&[t]) } else { hours(&times) };
-        consent::within(words, &offer_reply::numbers_on(&q.text, at), &task, &prices, &of_offer, no)
+        // The numbers of the card said back are no yes to its price: "three is fine, but 600
+        // is too much" has them all. The price has to be taken in words, or kept as the most
+        // to pay; else the owner is asked once more.
+        consent::within(words, &offer_reply::numbers_on(&q.text, at), &task, &prices, &of_offer, no) && offer_reply::price_stands(words, &prices, at, no)
+    }
+
+    /// What the card `q` has to be paid, each amount with its readings; "0.00" is nothing.
+    fn card_prices(q: &universal::OwnerQuestion) -> Vec<Vec<i128>> {
+        let bare = q.text.split(" · ").filter(|s| s.contains('.') && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))).map(str::to_string);
+        bare.chain(universal::money_mentions(&q.text)).map(|m| universal::numbers_in(&m)).filter(|n| n.iter().any(|n| *n > 0)).collect()
     }
 
     /// The day and hour the errand is for, when it is one, the offer `p` names no time of
@@ -4840,8 +4883,10 @@ impl CallHooks {
         if !p_time.trim().is_empty() || !consent::on() {
             return None;
         }
-        let theirs = self.call_said().map(|(_, theirs, _)| theirs).unwrap_or_default();
-        (!theirs.iter().any(|t| crate::booking::names_beyond(t, &[at]))).then_some(at)
+        // "Tomorrow" in their words is counted from the day it is where they are.
+        let (today, theirs) = self.call_said().map(|(place, theirs, _)| (place.today_there(), theirs)).unwrap_or_default();
+        let today = today.unwrap_or_else(|| chrono::Local::now().date_naive());
+        (!theirs.iter().any(|t| crate::booking::names_beyond_on(t, &[at], today))).then_some(at)
     }
 
     /// The offer `p` as the owner said yes to it: at the other hour, when they took that one.
