@@ -1189,7 +1189,7 @@ class Forwarder:
 
         The check is cached (SIM_RETRY_SEC, shorter when it did not answer) and run again
         when the phone comes back. A hit does not read the queue, the inbox, or report
-        hook status: that edition notifies on its own. When the check could not tell yet,
+        hook status: that edition forwards texts itself, only if its owner turned that on. When the check could not tell yet,
         a phone known to be standalone — or one never seeded yet — also waits rather than
         having its queue wiped before its edition is known.
         """

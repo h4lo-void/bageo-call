@@ -5,6 +5,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Forwarding received texts, off until the owner turns it on (SmsForward). -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- Android 14+ refuses a job that waits for a network without it (SmsForwardJob). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Bookings in the phone's own calendar (PhoneCalendar); asked for when the owner turns it on. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
@@ -235,6 +239,22 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- Received texts for SmsForward; BROADCAST_SMS keeps other apps from faking one. -->
+        <receiver
+            android:name=".SmsForwardReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS"
+            android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".SmsForwardJob"
+            android:exported="false"
+            android:directBootAware="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Only Android sends these (from its own process), so other apps cannot reach it. -->
         <receiver

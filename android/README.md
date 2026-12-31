@@ -431,6 +431,8 @@ Do not disable `com.android.phone`: that is the telephony stack itself.
 | `RECEIVE_BOOT_COMPLETED` | Start again after a reboot. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Ask for the battery optimization exemption. |
 | `MANAGE_OWN_CALLS` | Declared; not used by the current code. |
+| `ACCESS_NETWORK_STATE` | Standalone only: Android 14 and newer ask for it before a forwarded text may wait for a network (`SmsForwardJob`). |
+| `RECEIVE_SMS` | Standalone only: forward received texts to the notification channels (`SmsForwardReceiver`, `SmsForwardJob`), off until *Forward received texts* is turned on. The module grants it at boot and when the phone switches to AI mode; the switch asks for it otherwise. The computer-linked app does not declare it. |
 | `SEND_SMS` | Send a text when the agent asks (`send_sms`, for example to reply to an appointment request). The module grants it at boot and when the phone switches to AI mode; the setup screen does not ask for it. |
 
 SIMs are still matched strictly by Android's subscription id (`sub_id`, covered by
@@ -570,6 +572,8 @@ answer. There is no reconnect within a call: if the connection closes or fails a
 not open again 3 seconds later, the app ends the call.
 
 ## Optional SMS hook
+
+This is how it works on a computer-linked phone. The standalone app receives texts from Android itself and forwards them only when *Forward received texts* is turned on (off by default); there the hook writes no files, and only hands the app the texts that arrive after a restart before the first unlock. Without the hook those wait for the unlock.
 
 `SmsRilHook.kt` is an Xposed / LSPosed hook that stays **inactive unless an
 LSPosed-style framework is installed** and this app is enabled as a module for

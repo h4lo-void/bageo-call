@@ -654,7 +654,8 @@ pub fn format_incoming_sms_notification(
 /// Handle `{"type":"incoming_sms", ...}` sent by the phone over `CONTROL_IDLE`.
 /// Stores the message into `SmsStore`, records a recent notice, and pushes it to
 /// configured notification channels. The phone app keeps no texts
-/// ([`sms_store::SmsStore::off`]): it is taken (so nothing sends it again) and dropped.
+/// ([`sms_store::SmsStore::off`]): with `sms_forward` on it only goes to the channels
+/// ([`crate::sms_relay`]), else it is taken (so nothing sends it again) and dropped.
 pub(crate) async fn handle_incoming_sms(state: &AppState, serial: &str, msg: &Value) -> Value {
     let id = msg
         .get("id")
@@ -662,13 +663,7 @@ pub(crate) async fn handle_incoming_sms(state: &AppState, serial: &str, msg: &Va
         .unwrap_or("")
         .trim();
     if state.sms.is_off() {
-        return json!({
-            "type": "incoming_sms_ack",
-            "id": id,
-            "ok": true,
-            "stored": false,
-            "notified": false,
-        });
+        return crate::sms_relay::forward(&state.settings_store, &state.settings, &state.http, msg).await;
     }
     if !state.settings_store.snapshot().sms_receive {
         tracing::info!("incoming sms ignored: receiving texts is turned off");

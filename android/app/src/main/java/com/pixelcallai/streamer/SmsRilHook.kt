@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.BlockedNumberContract
+import android.provider.Telephony
 import android.telephony.SmsMessage
 import dalvik.system.BaseDexClassLoader
 import dalvik.system.DexFile
@@ -180,10 +181,32 @@ class SmsRilHook : IXposedHookLoadPackage {
                     }
                 }
             }
-            drop(text, SmsCapture.pduKey(kept.pdus), sub, held = true)
+            if (BuildConfig.STANDALONE) {
+                handToApp(kept.pdus, format, sub)
+            } else {
+                drop(text, SmsCapture.pduKey(kept.pdus), sub, held = true)
+            }
         } catch (t: Throwable) {
             XposedBridge.log("SmsRil: locked fail ${t.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * The phone-only app gets texts from Android itself, but not before the first unlock: the
+     * text goes to it in the same broadcast Android sends later. It knows both by their parts,
+     * and takes neither while its owner has forwarding off.
+     */
+    private fun handToApp(pdus: Array<*>, format: String?, sub: Int) {
+        val app = currentApp() ?: return
+        val parts = pdus.filterIsInstance<ByteArray>().toTypedArray()
+        val intent = Intent(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
+            .setClassName(BuildConfig.APPLICATION_ID, APP_RECEIVER)
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            .putExtra("pdus", parts as java.io.Serializable)
+        if (format != null) intent.putExtra("format", format)
+        if (sub >= 0) intent.putExtra("android.telephony.extra.SUBSCRIPTION_INDEX", sub)
+        app.sendBroadcast(intent, android.Manifest.permission.RECEIVE_SMS)
+        XposedBridge.log("SmsRil: locked text handed to the app")
     }
 
     private fun call(obj: Any, name: String): Any? = try {
@@ -193,7 +216,8 @@ class SmsRilHook : IXposedHookLoadPackage {
     }
 
     private fun capture(args: Array<Any?>?, checkBlocked: Boolean) {
-        if (args == null) return
+        // The phone-only app gets these from Android, and nothing reads the queue there.
+        if (args == null || BuildConfig.STANDALONE) return
         try {
             val intent = args.firstOrNull { it is Intent } as Intent?
             val got: Triple<Array<*>, String?, Int> = when {
@@ -519,6 +543,7 @@ class SmsRilHook : IXposedHookLoadPackage {
         const val PHONE_PACKAGE = "com.android.phone"
         const val BASE_CLASS = "com.android.internal.telephony.InboundSmsHandler"
         const val STATUS_NAME = "pixel-sms-hook.json"
+        const val APP_RECEIVER = "com.pixelcallai.streamer.SmsForwardReceiver"
         const val DE_CACHE = "/data/user_de/0/com.android.phone/cache"
         const val PROBE_NUMBER = "+15550000000"
         val KNOWN_SUBCLASSES = listOf(
