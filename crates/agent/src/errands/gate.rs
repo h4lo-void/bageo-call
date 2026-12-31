@@ -94,6 +94,7 @@ struct Round {
     offer: Offer,
     required: Result<Vec<Field>, Decision>,
     cards: Vec<Card>,
+    delivery: Delivery,
 }
 
 impl Round {
@@ -177,7 +178,7 @@ impl Gate {
         self.brief.commit_guard.owner_approved = false;
         self.brief.record_proposal(p);
         let required = self.requirements(&offer, heard);
-        self.rounds.push(Round { offer, required, cards: Vec::new() });
+        self.rounds.push(Round { offer, required, cards: Vec::new(), delivery: Delivery::default() });
         Some(self.version())
     }
 
@@ -344,5 +345,221 @@ impl Offer {
             }
             Field::Detail => false,
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Registration<'a> {
+    Name(&'a str),
+    Phone(&'a str),
+    Extra(&'a str, &'a str),
+}
+
+/// No arbitrary text slot on a non-committing action. The renderer has to
+/// take values from the same version that authorized its action.
+#[derive(Clone, Copy)]
+pub(crate) enum Action<'a> {
+    Ask,
+    Clarify,
+    RelayItem(&'a str),
+    Register(Registration<'a>),
+    Accept,
+    Refuse,
+    Asking(&'a str),
+    NotSettled,
+    Close,
+}
+
+#[derive(Default)]
+struct Delivery {
+    last: u64,
+    playing: Option<u64>,
+    accepted: Option<u64>,
+    phone_started: bool,
+    phone_sent: Option<u64>,
+    matched: Option<u64>,
+    registered: Option<u64>,
+    confirmed: Option<u64>,
+    withdrawn: bool,
+}
+
+/// A single-use receipt minted *before* sending any samples. An owner reply
+/// after an unauthorized utterance cannot turn it into authorized delivery.
+pub(crate) struct Playback {
+    version: Version,
+    start: u64,
+    phone: bool,
+    accepts: bool,
+}
+
+/// Only audible, final evidence concerning this exact proposal. Use a new
+/// observation for a change, even when they also say it is already booked.
+pub(crate) enum Callee<'a> {
+    Readback(&'a str),
+    Confirmed,
+    Withdrawn,
+}
+
+fn digits(value: &str) -> Option<String> {
+    let mut out = String::new();
+    for c in value.trim().chars() {
+        if let Some(d) = crate::extract::typed_digit(c) {
+            out.push(d);
+        } else if !(c.is_whitespace() || matches!(c, '-' | '－' | '(' | ')') || (c == '+' && out.is_empty())) {
+            return None;
+        }
+    }
+    (7..=15).contains(&out.len()).then_some(out)
+}
+
+fn same_phone(owner: &str, given: &str) -> bool {
+    // Require all digits in the chosen representation. In particular never
+    // treat a missing leading digit as an optional trunk or country code.
+    digits(owner).is_some_and(|n| digits(given).as_ref() == Some(&n))
+}
+
+impl Gate {
+    fn known(&self, data: Registration<'_>) -> bool {
+        let facts = &self.brief.public_facts;
+        match data {
+            Registration::Name(name) => !name.trim().is_empty() && facts.booking_name == name,
+            Registration::Phone(n) => same_phone(&facts.callback_number, n),
+            Registration::Extra(key, value) => !key.trim().is_empty() && !value.trim().is_empty()
+                && facts.extra.iter().any(|(k, v)| k == key && v == value),
+        }
+    }
+
+    pub(crate) fn decide(&self, version: Version, action: Action<'_>, now: DateTime<FixedOffset>) -> Decision {
+        if !self.live(version) {
+            return Decision::Deny;
+        }
+        let allow = |ok| if ok { Decision::Allow } else { Decision::Deny };
+        match action {
+            Action::Ask | Action::Clarify | Action::Close => return Decision::Allow,
+            Action::RelayItem(item) => return allow(!item.trim().is_empty() && self.original.item == item),
+            _ => {}
+        }
+        let Some(r) = self.rounds.last() else { return Decision::Clarify };
+        let d = &r.delivery;
+        let permission = r.permission(now);
+        match action {
+            Action::Asking(id) => allow(r.cards.iter().any(|q| q.id == id && q.response == Response::Waiting)),
+            Action::NotSettled => allow(permission != Decision::Allow && d.registered.is_none()),
+            Action::Refuse => allow(permission == Decision::Refused && d.registered.is_none()),
+            Action::Accept | Action::Register(_) => {
+                if d.withdrawn || d.registered.is_some() {
+                    return Decision::ExistingOnly;
+                }
+                if permission != Decision::Allow {
+                    return permission;
+                }
+                match action {
+                    Action::Register(data) if !self.known(data) => Decision::Ask(Field::Detail),
+                    Action::Accept if d.accepted.is_some() => Decision::ExistingOnly,
+                    _ => Decision::Allow,
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Sequence numbers are assigned by the call at the audio boundary, in
+    /// the same order for both speakers. Only commitment-bearing actions need
+    /// a receipt. An interruption cancels the previous unfinished one.
+    pub(crate) fn begin(&mut self, version: Version, action: Action<'_>, seq: u64, now: DateTime<FixedOffset>) -> Option<Playback> {
+        if !matches!(action, Action::Register(_) | Action::Accept)
+            || self.decide(version, action, now) != Decision::Allow
+        {
+            return None;
+        }
+        let d = &mut self.rounds.last_mut()?.delivery;
+        if seq <= d.last {
+            return None;
+        }
+        d.last = seq;
+        d.playing = Some(seq);
+        let phone = matches!(action, Action::Register(Registration::Phone(_)));
+        if phone {
+            d.phone_started = true;
+            d.phone_sent = None;
+            d.matched = None;
+        }
+        Some(Playback { version, start: seq, phone, accepts: matches!(action, Action::Accept) })
+    }
+
+    pub(crate) fn finish(&mut self, play: Playback, seq: u64, complete: bool, now: DateTime<FixedOffset>) -> bool {
+        if !self.live(play.version) {
+            return false;
+        }
+        let Some(r) = self.rounds.last_mut() else { return false };
+        if r.delivery.playing != Some(play.start) {
+            return false;
+        }
+        r.delivery.playing = None;
+        if !complete || seq <= r.delivery.last || r.permission(now) != Decision::Allow {
+            return false;
+        }
+        let d = &mut r.delivery;
+        d.last = seq;
+        if play.phone {
+            d.phone_sent = Some(seq);
+        }
+        if play.accepts {
+            d.accepted = Some(seq);
+        }
+        let g = &mut self.brief.commit_guard;
+        g.state = CommitState::PossibleCommit;
+        g.proposal_id = r.offer.proposal.proposal_id.clone();
+        g.revision = play.version.brief;
+        g.attempt = self.attempt;
+        true
+    }
+
+    pub(crate) fn heard(&mut self, version: Version, seq: u64, event: Callee<'_>, now: DateTime<FixedOffset>) -> bool {
+        if !self.live(version) {
+            return false;
+        }
+        let Some(r) = self.rounds.last_mut() else { return false };
+        let allowed = r.permission(now) == Decision::Allow;
+        let d = &mut r.delivery;
+        if seq <= d.last {
+            return false;
+        }
+        d.last = seq;
+        d.playing = None;
+        match event {
+            Callee::Readback(number) => {
+                d.phone_started = true;
+                d.matched = (d.phone_sent.is_some()
+                    && same_phone(&self.brief.public_facts.callback_number, number)).then_some(seq);
+                if d.matched.is_none() {
+                    d.confirmed = None;
+                }
+            }
+            Callee::Confirmed => {
+                d.registered = Some(seq);
+                let phone_ok = (!r.offer.needs_phone && !d.phone_started) || d.matched.is_some();
+                d.confirmed = (allowed && !d.withdrawn && d.accepted.is_some() && phone_ok).then_some(seq);
+            }
+            Callee::Withdrawn => {
+                d.withdrawn = true;
+                d.confirmed = None;
+            }
+        }
+        if d.registered.is_some() {
+            self.brief.commit_guard.state = if d.confirmed.is_some() {
+                CommitState::ConfirmedCommit
+            } else {
+                CommitState::PossibleCommit
+            };
+        }
+        true
+    }
+
+    /// A later offer or correction supersedes the earlier proof. The old
+    /// record stays available for reporting what the other side already did.
+    pub(crate) fn confirmed(&self) -> Option<(&Offer, u64)> {
+        let r = self.rounds.last()?;
+        Some((&r.offer, r.delivery.confirmed?))
     }
 }
