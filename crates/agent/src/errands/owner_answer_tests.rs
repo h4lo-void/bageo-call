@@ -298,7 +298,7 @@ impl Line {
         let said: Vec<String> = answers.into_iter().filter_map(|(_, a)| a).chain(e.owner_instructions.clone()).collect();
         let (label, zone) = (|o: &str| format!("<{o}>"), |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600));
         let dialogue = format!("接聽：{task}\n對方：{theirs}\n接聽：OK.");
-        let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &answered, dialogue: &dialogue, owner_lang: "zh-TW", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: place_of(&e, "", chrono::Local::now().fixed_offset()) };
+        let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &answered, dialogue: &dialogue, owner_lang: "zh-TW", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: place_of(&e, "", chrono::Local::now().fixed_offset()), consent: None };
         let reply = json!({"outcome": "done", "summary": "OK.", "details": "", "confirmed": {"line": 2, "quote": theirs}, "accepted": true, "quotes": quotes, "commitments": [{"line": 3, "quote": "OK.", "text": "x", "kind": "booking", "action": "", "owner_yes": ""}]});
         universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome
     }
@@ -540,7 +540,7 @@ fn u7_an_order_at_an_open_price_is_not_done() {
         for only_asks in [false, true] {
             let b = universal::UniversalBrief { revision: 1, task: task.into(), public_task: task.into(), only_asks, asks_first: !only_asks, ..Default::default() };
             let dialogue = format!("接聽：{task}\n對方：{theirs}\n接聽：OK.");
-            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &dialogue, owner_lang: "zh-TW", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default() };
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &dialogue, owner_lang: "zh-TW", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default(), consent: None };
             let reply = json!({"outcome": "done", "summary": "OK.", "confirmed": {"line": 2, "quote": theirs}, "accepted": false, "quotes": quoted(theirs, total, currency)});
             let r = universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome;
             assert_eq!(r.outcome == "done", only_asks, "{task} {only_asks}: {r:?}");

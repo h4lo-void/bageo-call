@@ -7,6 +7,7 @@
 use super::*;
 use universal::{ProposalVerdict, Visit, VisitKind};
 
+mod by_record;
 mod last_word;
 mod not_asked;
 mod one_ruling;

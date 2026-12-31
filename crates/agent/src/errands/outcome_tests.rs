@@ -509,7 +509,7 @@ fn e4_what_is_put_down_is_held_against_what_was_agreed_to() {
             let place = call_days::CallPlace { now: day.and_hms_opt(12, 0, 0), sure: true, bases: vec![day], asked_on: Some(day), currency: "TWD".into(), ..Default::default() };
             let (label, zone) = (|o: &str| format!("<{o}>"), |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600));
             let said = ["好".to_string()];
-            let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &said, dialogue: &dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place };
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &said, dialogue: &dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place, consent: None };
             let quote = format!("January 2nd at {hour}");
             let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": "I have booked it"}, "accepted": true, "quotes": [{"line": 2, "quote": format!("{total} dollars"), "total": total, "currency": "TWD", "includes_all_fees": true}],
                 "event": {"line": 2, "quote": quote, "start": format!("2030-01-02T{hour}"), "tz": "Asia/Taipei", "title": "x"}});
@@ -589,7 +589,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
     let label = |o: &str| format!("<{o}>");
     let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
     let read = |b: &universal::UniversalBrief, lang: &str, said: &[String], dialogue: &str, reply: Value| {
-        let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default() };
+        let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default(), consent: None };
         universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap()
     };
     let quote = |currency: &str| json!([{"line": 1, "quote": "兩盒總共900元", "total": 900, "currency": currency, "includes_all_fees": false}]);
@@ -650,7 +650,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
 fn read_result(b: &universal::UniversalBrief, lang: &str, said: &[String], dialogue: &str, reply: Value) -> Outcome {
     let label = |o: &str| format!("<{o}>");
     let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
-    let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default() };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default(), consent: None };
     universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome
 }
 

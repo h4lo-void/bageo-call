@@ -39,7 +39,7 @@ fn ruled(b: &universal::UniversalBrief, was: &Was<'_>, lines: &str, answered: &[
     let label = |o: &str| format!("<{o}>");
     let clock = was.clock;
     let zone = move |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600).filter(|_| clock);
-    let ctx = universal::VerifyCtx { brief: b, owner_said: &said, owner_answered: &answered, dialogue: lines, owner_lang: was.lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: was.unheard, place };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: &said, owner_answered: &answered, dialogue: lines, owner_lang: was.lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: was.unheard, place, consent: None };
     universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome
 }
 

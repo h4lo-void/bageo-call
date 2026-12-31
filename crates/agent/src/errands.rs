@@ -2236,6 +2236,9 @@ struct Live {
     late_due: bool,
     /// The call as the result read it, kept while [`Live::late`] is open.
     over: Option<CallOver>,
+    /// What the owner said yes to on the call under way or just over ([`consent`]), as its
+    /// hooks write it: there for the result when the hooks are gone. Not kept over a restart.
+    consent: Option<Arc<Mutex<consent::Consent>>>,
 }
 
 /// See [`Live::late`].
@@ -3544,12 +3547,14 @@ impl ErrandStore {
         // Retry recreates Live, but the earlier question buttons still exist.
         // Keep the q<number> format and reserve a separate range per attempt.
         let prior = self.get(id).map_or(0, |e| e.attempts.saturating_sub(1));
+        let record = Arc::new(Mutex::new(consent::Consent::default()));
         let (spoken, script_lang, script_plan) = {
             let mut all = self.live();
             let l = all.entry(id.to_string()).or_default();
             l.asks = l.asks.max(u64::from(prior) * u64::from(ASKS_PER_CALL_MAX));
             l.say = Some(tx);
             l.vm_silent = false;
+            l.consent = Some(record.clone());
             (l.spoken, l.script_lang, l.script_plan.clone())
         };
         if !record_id.is_empty() {
@@ -3570,7 +3575,7 @@ impl ErrandStore {
             told_right: Mutex::new(told_right::Told::default()),
             last_offer: Mutex::new(None),
             agreed_offer: Mutex::new(None),
-            consent: Mutex::new(consent::Consent::default()),
+            consent: record,
             script_plan,
             spoken,
             script_lang,
@@ -3705,6 +3710,18 @@ impl ErrandStore {
         self.live().entry(id.to_string()).or_default().ai_missed = missed;
     }
 
+    /// The record of what the owner said yes to on errand `id`'s last call ([`consent`]).
+    /// None with the voice floor off, where nothing writes it whole, and after a restart:
+    /// the result is then read from the words alone, as it was before there was a record.
+    fn consent_of(&self, id: &str) -> Option<consent::Consent> {
+        if !consent::on() {
+            return None;
+        }
+        let record = self.live().get(id).and_then(|l| l.consent.clone())?;
+        let copy = record.lock().unwrap_or_else(|p| p.into_inner()).copy();
+        Some(copy)
+    }
+
     fn yes_unheard(&self, id: &str, one_answer: bool) -> bool {
         let all = self.live();
         let Some(l) = all.get(id) else { return false };
@@ -3836,8 +3853,9 @@ pub struct CallHooks {
     last_offer: Mutex<Option<universal::Proposal>>,
     /// The offer the owner said yes to last, whole.
     agreed_offer: Mutex<Option<universal::Proposal>>,
-    /// What the owner has said yes to on this call, in order ([`consent`]).
-    consent: Mutex<consent::Consent>,
+    /// What the owner has said yes to on this call, in order ([`consent`]). The store holds
+    /// it too ([`Live::consent`]), for the result.
+    consent: Arc<Mutex<consent::Consent>>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
     /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
@@ -7887,7 +7905,7 @@ const GIVEN_RESULT: &str = "\nA mark in 〔 〕 stands for an address or a date 
 /// program ([universal::parse_and_verify_outcome]); an answer that does not
 /// read or reads garbled is asked once more; none: the owner's, with the
 /// call's record, never dialed again.
-async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::UniversalBrief, dialogue: &str, call_summary: &str, unheard: bool, late: bool) -> (Outcome, universal::Effects) {
+async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::UniversalBrief, dialogue: &str, call_summary: &str, unheard: bool, late: bool, record: Option<&consent::Consent>) -> (Outcome, universal::Effects) {
     let lang = locale::notify_lang();
     let w = words(lang);
     let unreadable = || universal::unreadable_outcome(w.no_result.clone(), clip(&clean_text(call_summary), 800));
@@ -7923,13 +7941,13 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     // All the model was given, and the names it may know: a writing in none of it is a slip.
     let heard = format!("{user}\n{}\n{}", e.who(), b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n"));
     let mut slipped: Option<(Outcome, universal::Effects)> = None;
-    let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, owner_answered: &owner_answered, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who(), yes_unheard, place };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: &owner_said, owner_answered: &owner_answered, dialogue, owner_lang: lang.code(), label: &label, zone: &zone, event_title: e.who(), yes_unheard, place, consent: record };
     let mut tries = 0;
     let (total, pauses) = result_waits();
     let planned = crate::summary::planned(cb.settings);
     // For tests only, and only where a folder is named for it: the read is kept in a file.
     let kept = |reply: &str, model: &str| {
-        rejudge::Read { e, home: &home, now: now.fixed_offset(), lang, dialogue, yes_unheard, late, system: &system, user: &user, reply, model }.keep();
+        rejudge::Read { e, home: &home, now: now.fixed_offset(), lang, dialogue, yes_unheard, late, system: &system, user: &user, reply, model, record }.keep();
         universal::parse_and_verify_outcome(reply, &ctx)
     };
     // The call is over: a busy service is waited for, not given up on.
@@ -8400,7 +8418,9 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
     let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up);
     store.update(id, |e| e.quote_left = quote_left);
     let declined = store.late_answer(id).is_some_and(|(no, _)| late && no);
-    let (mut r, effects) = universal_result(cb, e, brief, dialogue, call_summary, !late && store.yes_unheard(id, one_answer) && !left_with_it(brief, dialogue), late).await;
+    // What the owner said yes to on the call, where its record is there: it goes before any reading of their words.
+    let record = store.consent_of(id);
+    let (mut r, effects) = universal_result(cb, e, brief, dialogue, call_summary, !late && store.yes_unheard(id, one_answer) && !left_with_it(brief, dialogue), late, record.as_ref()).await;
     if effects.as_asked {
         store.update(id, |e| e.quote_left = false);
         drop_offer_cards(store, id);
@@ -16963,7 +16983,7 @@ mod tests {
         let env = rig.env(vec![]);
         let cb = env.cb();
         let brief = crate::preflight::universal_brief("訂位", None, &Default::default(), "", &Default::default());
-        universal_result(&cb, &Errand::default(), &brief, "對方：好的", "", false, false).await
+        universal_result(&cb, &Errand::default(), &brief, "對方：好的", "", false, false, None).await
     }
 
     #[tokio::test]

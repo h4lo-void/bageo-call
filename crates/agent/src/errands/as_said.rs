@@ -65,7 +65,7 @@ fn without_phone(text: &str) -> String {
 }
 
 /// `text` is in a language whose hours [`says_hour`] and [`number_words`] read.
-fn is_read(text: &str) -> bool {
+pub(super) fn is_read(text: &str) -> bool {
     let known = |c: char| matches!(c as u32, 0x0E00..=0x0E7F | 0x3040..=0x30FF | 0x3400..=0x9FFF | 0xAC00..=0xD7A3);
     text.chars().filter(|c| known(*c)).count() > 3 || number_words(&text.to_lowercase()).iter().any(|n| *n > 1) || !said_day::counted(text).is_empty()
 }
