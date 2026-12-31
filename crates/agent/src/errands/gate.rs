@@ -131,6 +131,7 @@ pub(crate) struct Gate {
     attempt: u32,
     call: Uuid,
     before_offer: Vec<Card>,
+    request: Option<u64>,
     rounds: Vec<Round>,
     ended: bool,
 }
@@ -141,7 +142,7 @@ impl Gate {
     }
 
     fn new(brief: UniversalBrief, original: Subject, attempt: u32) -> Self {
-        Self { brief, original, attempt, call: Uuid::new_v4(), before_offer: Vec::new(), rounds: Vec::new(), ended: false }
+        Self { brief, original, attempt, call: Uuid::new_v4(), before_offer: Vec::new(), request: None, rounds: Vec::new(), ended: false }
     }
 
     pub(crate) fn version(&self) -> Version {
@@ -164,6 +165,10 @@ impl Gate {
         self.rounds.last().map_or(&self.before_offer, |r| &r.cards)
     }
 
+    pub(crate) fn offer(&self, version: Version) -> Option<&Offer> {
+        self.live(version).then_some(&self.rounds.last()?.offer)
+    }
+
     /// A full replacement, including when the new terms are incomplete.
     /// Only the program advances the quote. A stale tool result cannot do so.
     pub(super) fn observe(&mut self, base: Version, mut offer: Offer, heard: &Heard<'_>) -> Option<Version> {
@@ -183,7 +188,14 @@ impl Gate {
         self.brief.commit_guard.owner_approved = false;
         self.brief.record_proposal(p);
         let required = self.requirements(&offer, heard);
-        self.rounds.push(Round { offer, required, cards: Vec::new(), delivery: Delivery::default() });
+        let mut delivery = Delivery::default();
+        if self.rounds.is_empty() && required.as_ref().is_ok_and(Vec::is_empty) {
+            // They can settle an exact request on their first reply. Never
+            // apply this evidence to a changed offer, even if later restored.
+            delivery.request = self.request;
+            delivery.last = self.request.unwrap_or_default();
+        }
+        self.rounds.push(Round { offer, required, cards: Vec::new(), delivery });
         Some(self.version())
     }
 
@@ -341,7 +353,8 @@ impl Gate {
         let guard = &mut self.brief.commit_guard;
         if response == Response::No {
             guard.say_no(p, vec![id.to_owned()]);
-        } else if response == Response::Yes && r.permission(now) == Decision::Allow {
+        } else if response == Response::Yes && r.delivery.registered.is_none()
+            && !r.delivery.withdrawn && r.permission(now) == Decision::Allow {
             let ids = r.cards.iter().filter(|q| q.response == Response::Yes).map(|q| q.id.clone()).collect();
             // Permission is not delivery. Mark PossibleCommit only at playout.
             guard.say_yes(p, ids, false, self.attempt);
@@ -388,6 +401,7 @@ pub(crate) enum Registration<'a> {
 pub(crate) enum Action<'a> {
     Ask,
     Clarify,
+    RequestVisit,
     RelayItem(&'a str),
     Register(Registration<'a>),
     Accept,
@@ -400,6 +414,7 @@ pub(crate) enum Action<'a> {
 #[derive(Default)]
 struct Delivery {
     last: u64,
+    request: Option<u64>,
     playing: Option<u64>,
     accepted: Option<u64>,
     phone_started: bool,
@@ -463,6 +478,11 @@ impl Gate {
         let allow = |ok| if ok { Decision::Allow } else { Decision::Deny };
         match action {
             Action::Ask | Action::Clarify | Action::Close => return Decision::Allow,
+            Action::RequestVisit => return allow(self.rounds.is_empty() && self.request.is_none()
+                && !self.brief.only_asks && !self.brief.commit_guard.do_not_call_again
+                && self.brief.commit_guard.state == CommitState::None
+                && !self.brief.public_task.trim().is_empty()
+                && self.brief.visit.as_ref().is_some_and(|v| Some(v.kind) == self.original.kind)),
             Action::RelayItem(item) => return allow(!item.trim().is_empty() && self.original.item == item),
             Action::Asking(id) => return allow(self.cards().iter().any(|q| q.id == id && q.response == Response::Waiting)),
             _ => {}
@@ -488,6 +508,16 @@ impl Gate {
             }
             _ => unreachable!(),
         }
+    }
+
+    /// The renderer sent the complete original visit request, before any
+    /// offer. Asking about availability alone never produces this receipt.
+    pub(crate) fn requested(&mut self, version: Version, seq: u64, now: DateTime<FixedOffset>) -> bool {
+        if seq == 0 || self.decide(version, Action::RequestVisit, now) != Decision::Allow {
+            return false;
+        }
+        self.request = Some(seq);
+        true
     }
 
     /// Sequence numbers are assigned by the call at the audio boundary, in
@@ -566,7 +596,8 @@ impl Gate {
             Callee::Confirmed => {
                 d.registered = Some(seq);
                 let phone_ok = (!r.offer.needs_phone && !d.phone_started) || d.matched.is_some();
-                d.confirmed = (allowed && !d.withdrawn && d.accepted.is_some() && phone_ok).then_some(seq);
+                let conveyed = d.accepted.is_some() || d.request.is_some();
+                d.confirmed = (allowed && !d.withdrawn && conveyed && phone_ok).then_some(seq);
             }
             Callee::Withdrawn => {
                 d.withdrawn = true;

@@ -385,6 +385,7 @@ fn registration_before_approval_and_replaced_audio_cannot_be_backdated() {
     assert!(g.sent(v, "q", Field::Price, PRICE, now()));
     assert!(g.heard(v, 2, Callee::Confirmed, now()));
     assert!(g.answer(v, "q", Answer::Accept, now()));
+    assert!(!g.brief.commit_guard.owner_approved);
     assert_eq!(g.decide(v, Action::Accept, now()), Decision::ExistingOnly);
     assert!(g.confirmed().is_none());
 
@@ -397,5 +398,28 @@ fn registration_before_approval_and_replaced_audio_cannot_be_backdated() {
     assert!(!g.finish(play, 2, true, now()));
     assert!(!g.heard(v, 3, Callee::Confirmed, now()));
     assert_eq!(g.decide(next, PHONE, now()), Decision::Ask(Field::Price));
+    assert!(g.confirmed().is_none());
+}
+
+#[test]
+fn an_immediate_confirmation_requires_the_actual_original_request() {
+    for sent in [false, true] {
+        let (mut g, offer) = visit("tomorrow at 15:00");
+        if sent {
+            assert!(g.requested(g.version(), 1, now()));
+        }
+        let v = observe(&mut g, offer, "Tomorrow at 15:00", Lang::En);
+        assert!(!g.requested(v, 2, now()));
+        assert!(g.heard(v, 3, Callee::Confirmed, now()));
+        assert_eq!(g.confirmed().is_some(), sent);
+    }
+
+    let (mut g, mut offer) = visit("tomorrow at 15:00");
+    assert!(g.requested(g.version(), 1, now()));
+    offer.proposal.conditions = "Members only".into();
+    let v = observe(&mut g, offer, "Tomorrow at 15:00", Lang::En);
+    assert!(g.sent(v, "terms", Field::Terms, "visit Members only", now()));
+    assert!(g.answer(v, "terms", Answer::Accept, now()));
+    assert!(g.heard(v, 3, Callee::Confirmed, now()));
     assert!(g.confirmed().is_none());
 }
