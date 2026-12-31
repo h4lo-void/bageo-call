@@ -510,7 +510,15 @@ fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime
     }
     let names_it = |t: &str| says_hour(t, at) || names_hour_there(t, at);
     let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
-    if !h.place.days_wanted(&visit.when, task).contains(&at.date()) || h.place.day_unsure(&visit.when) {
+    // "Tomorrow", where nobody knows which day it is there: after the call their own words
+    // may name the very date ("el viernes 1 de enero"), which is that day whichever day it
+    // is there. Read from the day before, the day and the day after the owner's.
+    let dated = || {
+        let today = h.place.today_there();
+        let on_any = |t: &str| today.is_some_and(|d| (-1..=1).all(|n| said_day::days_of(t, d + chrono::Duration::days(n)).contains(&at.date())));
+        reads == Reads::Result && h.lines.iter().any(|(theirs, t)| *theirs && on_any(t))
+    };
+    if !h.place.days_wanted(&visit.when, task).contains(&at.date()) || (h.place.day_unsure(&visit.when) && !dated()) {
         return false;
     }
     match hour_asked(b, visit, at, reads) {
@@ -666,8 +674,17 @@ fn settles(visit: &Visit, lines: &[(bool, &str)], line: usize, quote: &str, at: 
         let s = fold(s);
         !s.is_empty() && (s.contains(&words) || words.contains(&s))
     };
+    // A caption may write what they state as a question ("¿Cita confirmada para el viernes a
+    // las 3? Que tenga un buen día. Adiós."): where they take leave after it in the same
+    // breath and ask nothing more, they wait for no answer, and it is what they state.
+    let all = sentences(whole);
+    let leaves = all.last().is_some_and(|s| !asks(s)) && all.iter().rposition(|s| asks(s)).is_some_and(|q| all[q + 1..].iter().any(|s| crate::agreed::took_leave(s)));
     // "It is in our book, and what is the name?" has both in one sentence.
-    let stated = |s: String| if asks(&s) { s.rfind(['，', ',', '、', '،']).map(|i| s[..i].to_string()).filter(booked) } else { Some(s) };
+    let stated = |s: String| match asks(&s) {
+        true if leaves => Some(s.replace(['?', '？', '؟', '¿'], "")),
+        true => s.rfind(['，', ',', '、', '،']).map(|i| s[..i].to_string()).filter(booked),
+        false => Some(s),
+    };
     let said: Vec<String> = sentences(whole).into_iter().filter(&quoted).filter_map(stated).filter(&quoted).collect();
     let hour = |t: &str| at.is_some_and(|at| says_hour(t, at) || names_hour_there(t, at));
     let cancel = visit.kind == VisitKind::Cancel;
