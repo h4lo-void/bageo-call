@@ -2232,6 +2232,10 @@ struct Live {
     late_answer: Option<LateNo>,
     /// Such answers that came while the call goes on after all: the AI has yet to hear them.
     late_told: VecDeque<LateTold>,
+    /// With the voice floor on: the questions the owner had been shown when another one took
+    /// their place on the call, and that they have not answered. An answer to one of them is
+    /// still theirs ([`say`]).
+    replaced: Vec<LateAsk>,
     /// That answer came after the result was written: it is read again.
     late_due: bool,
     /// The call as the result read it, kept while [`Live::late`] is open.
@@ -2279,6 +2283,8 @@ struct LateTold {
     asked: LateAsk,
     /// The owner's words as they typed them.
     text: String,
+    /// The question had given way to another one on the call ([`Live::replaced`]).
+    replaced: bool,
 }
 
 /// See [`Live::over`].
@@ -4149,7 +4155,7 @@ impl CallHooks {
     /// waited for, one at a time, as the note for it: the other side had only sounded as if
     /// they were leaving.
     pub fn take_late_answer(&self) -> Option<String> {
-        let LateTold { asked, text } = {
+        let LateTold { asked, text, replaced } = {
             let mut all = self.store.live();
             let l = all.get_mut(&self.errand_id)?;
             let told = l.late_told.pop_front()?;
@@ -4180,6 +4186,14 @@ impl CallHooks {
                 ),
             })
         };
+        // A question that another one had taken the place of: on record as what the owner said
+        // on the call. A yes only where it was the other side's own words and nothing has been
+        // named or offered since; an offer's card is read as ever, against the offer as it stands.
+        if replaced && asked.offer.is_none() && consent::on() {
+            let theirs = universal::is_offer_card(&asked.options);
+            let pressed = universal::card_choice(&text, locale::notify_lang());
+            self.with_consent(|c| c.replaced_answered(theirs, pressed, &text));
+        }
         info!(errand = self.errand_id.as_str(), question = asked.id.as_str(), "errand question: the answer to an earlier one goes to the call");
         Some(late_answer_client_content(&response))
     }
@@ -4295,6 +4309,14 @@ impl CallHooks {
                 return Err(json!({"error": "unavailable"}));
             };
             if let Some(mut prev) = l.pending.take() {
+                // With the voice floor on: one the owner has been shown stays theirs to answer.
+                // The owner pressed its yes a second after the next card came, and was told
+                // three times that it could not be sent.
+                if consent::on() && prev.answer.is_some() && (prev.delivered || l.delivered.contains(&prev.id)) {
+                    let kept = prev.as_late(&l.offer);
+                    l.replaced.retain(|q| q.id != kept.id);
+                    l.replaced.push(kept);
+                }
                 if let Some(tx) = prev.answer.take() {
                     let _ = tx.send(Reply::Superseded);
                 }
@@ -4422,7 +4444,7 @@ impl CallHooks {
             (None, Some(shown)) => Some(shown),
             (sent, None) => sent,
         };
-        Ok(AskTicket { qid, question: as_asked, things, options, rx, wait, delivery, notified })
+        Ok(AskTicket { qid, question: as_asked, sent: question, things, options, rx, wait, delivery, notified })
     }
 
     #[cfg(test)]
@@ -4433,7 +4455,7 @@ impl CallHooks {
     /// Wait for the answer. Report background delivery to the call as soon as
     /// a notification channel took the question.
     pub async fn ask_wait_with_delivery(&self, ticket: AskTicket, on_delivery: impl FnOnce()) -> Value {
-        let AskTicket { qid, question, things, options, rx, wait, delivery, notified } = ticket;
+        let AskTicket { qid, question, things, options, rx, wait, delivery, notified, .. } = ticket;
         let owner = owner_in_ask_instruction();
         let used_notification = notified;
         // Reached at once only with no proof to wait for (a chat took it);
@@ -4725,9 +4747,11 @@ impl CallHooks {
         // With the voice floor on: a yes that names the price of the card with anything but
         // a yes to it ("three is fine, but 600 is too much") is none. Their words are passed
         // on, nothing is agreed, and what comes of it is asked once more.
+        let mut price_open = false;
         if let universal::OwnerReply::Agreed(words) = &reply {
             if consent::on() && !offer_reply::price_stands(words, &Self::card_prices(q), p.at(), false) {
                 reply = universal::OwnerReply::Said(words.clone());
+                price_open = true;
             }
         }
         // With the voice floor on: a no in their own words to a card with nothing to pay
@@ -4830,6 +4854,12 @@ impl CallHooks {
             told["instruction"] = json!(Self::WITHIN_THE_CARD);
         } else if echoes.is_some() {
             told["instruction"] = json!(Self::ECHOES_THE_CARD);
+        }
+        // Their words are for the other side to answer: once it has, the offer handed over
+        // again, the same or another, is put to the owner anew and does not just bring this
+        // answer back.
+        if echoes.is_some() || price_open {
+            told["put_to_them"] = json!(true);
         }
         own_voice(self.as_owner(), told)
     }
@@ -5181,6 +5211,9 @@ fn by_identity(as_owner: bool, owner: &str, assistant: &crate::prompt_book::Text
 pub struct AskTicket {
     qid: String,
     question: String,
+    /// The question as it went to the owner: with the other side's words that hold a number
+    /// the AI left out of it ([`unagreed::with_their_terms`]).
+    sent: String,
     /// Each thing the question asks, and its choices, as the AI wrote them.
     things: Vec<String>,
     options: Vec<String>,
@@ -5192,6 +5225,11 @@ pub struct AskTicket {
 }
 
 impl AskTicket {
+    /// The question as the owner sees it, their terms beside it.
+    pub fn sent(&self) -> &str {
+        &self.sent
+    }
+
     /// The question already reached a live route without waiting on a send.
     pub fn reached_owner(&self) -> bool {
         self.rx.is_some() && self.delivery.is_none()
@@ -10210,6 +10248,9 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     if let Some(qid) = question_id.filter(|qid| late_question(store, id, qid).is_some()) {
         return answer_late(store, &e, qid, &text);
     }
+    if let Some(qid) = question_id.filter(|qid| e.status == ON_CALL && store.live().get(id).is_some_and(|l| l.replaced.iter().any(|q| q.id == *qid))) {
+        return answer_replaced(store, &e, qid, &text);
+    }
     if e.status != ON_CALL {
         return Err(if question_id.is_some() { "question_closed" } else { "not_on_call" });
     }
@@ -10269,6 +10310,44 @@ fn keep_said(store: &ErrandStore, id: &str, text: &str, qid: Option<&str>) -> St
     kept.map_or_else(|| "•••".to_string(), |k| mask_id_numbers(&k))
 }
 
+/// The owner's answer to a question of errand `e` that another one took the place of on the
+/// call before they had answered it ([`Live::replaced`], with the voice floor on). Where the
+/// question that is open asks just the same (the same offer, or the same words and choices),
+/// it is the answer to that one. Else it is what the owner said on the call: the AI hears it
+/// with the question it answers ([`CallHooks::take_late_answer`]), it is kept with their
+/// instructions, and it is a yes to nothing that is open now.
+fn answer_replaced(store: &ErrandStore, e: &Errand, qid: &str, text: &str) -> Result<(), &'static str> {
+    let kept = keep_said(store, &e.id, text, Some(qid));
+    let same = {
+        let mut all = store.live();
+        let l = all.get_mut(&e.id).filter(|l| !l.cancel && l.say.as_ref().is_some_and(|line| !line.is_closed())).ok_or("question_closed")?;
+        let at = l.replaced.iter().position(|q| q.id == qid).ok_or("question_closed")?;
+        let newer = l.asking().map(|p| p.as_late(&l.offer)).filter(|newer| l.replaced[at].answers(newer));
+        let asked = l.replaced.remove(at);
+        match newer {
+            // A choice by its place: the card may be worded anew.
+            Some(newer) => Some((newer.id.clone(), asked.options.iter().position(|o| o == text).and_then(|i| newer.options.get(i)).cloned().unwrap_or_else(|| text.to_string()))),
+            None => {
+                l.line("owner", text);
+                l.late_told.push_back(LateTold { asked, text: text.to_string(), replaced: true });
+                None
+            }
+        }
+    };
+    match same {
+        Some((newer, text)) => say(store, &e.id, &text, Some(&newer)),
+        None => {
+            store.update(&e.id, |e| {
+                if e.owner_instructions.len() < 32 {
+                    e.owner_instructions.push(kept);
+                }
+            });
+            info!(errand = e.id.as_str(), question = qid, "errand question: the owner answered one that another had taken the place of; it goes to the call as their words");
+            Ok(())
+        }
+    }
+}
+
 /// The choices of question `qid` of errand `id` when the other side left before
 /// the owner had answered it, and they still may.
 pub fn late_question(store: &ErrandStore, id: &str, qid: &str) -> Option<Vec<String>> {
@@ -10322,7 +10401,7 @@ fn answer_late(store: &ErrandStore, e: &Errand, qid: &str, text: &str) -> Result
         l.answered_seq = Some(asked.seq);
         if on_call {
             l.late_answer = Some((declined, l.seq));
-            l.late_told.push_back(LateTold { asked: asked.clone(), text: text.to_string() });
+            l.late_told.push_back(LateTold { asked: asked.clone(), text: text.to_string(), replaced: false });
         }
         (asked, on_call)
     };

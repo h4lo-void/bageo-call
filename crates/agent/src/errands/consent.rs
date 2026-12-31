@@ -290,6 +290,25 @@ impl Consent {
         }
     }
 
+    /// The owner answered a question that another one had taken the place of on the call
+    /// before they did. `theirs`: it was the other side's own words, put to them by the
+    /// program, with a yes (`pressed`) and a no. Where nothing has been named, offered or
+    /// answered since that card went out, what it showed is what is still open, and the answer
+    /// is one to it ([`Self::theirs_answered`]). Else the owner has spoken, and it is a yes to
+    /// nothing: the question that took its place has its own answer to come.
+    pub(crate) fn replaced_answered(&mut self, theirs: bool, pressed: Option<bool>, words: &str) {
+        if self.over() {
+            return;
+        }
+        let shown = self.events.iter().rposition(|e| matches!(e, Event::Asked { theirs: true, .. }));
+        let same = theirs && shown.is_some_and(|i| !self.events[i..].iter().any(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. } | Event::Answer { .. } | Event::OwnerSaid { .. })));
+        if same {
+            self.theirs_answered(pressed, words);
+        } else {
+            self.events.push(Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new() });
+        }
+    }
+
     /// The owner said in their own `words` what they want of the offer `id`, and nothing in
     /// them is other than what its card and the errand say ([`within`]): a yes on just
     /// those conditions.

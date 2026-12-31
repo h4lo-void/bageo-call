@@ -8313,6 +8313,8 @@ pub async fn run_session(
     // that the next one it sends is such.
     let mut theirs_cards: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut theirs_card_next = false;
+    // What each of the model's own questions showed the owner, by its numbers.
+    let mut ask_shows: std::collections::HashMap<String, Vec<i128>> = std::collections::HashMap::new();
     /// What the call hears when the owner pressed the yes, or the no, under the other side's
     /// own words.
     const THEIRS_YES: &str = "The person you call for was shown what the other side said, in their own words, and said yes to it: you may accept just that now, once, and tell them so; nobody is being asked any more. Nothing else is agreed: when they add to it or change it, hand that to check_proposal before you answer it.";
@@ -11908,6 +11910,16 @@ pub async fn run_session(
                                             if let Some((q, p)) = proposal.as_ref() {
                                                 e.note_offer(&ticket, q, p);
                                             }
+                                            // What the owner sees of the model's own question: with the other
+                                            // side's words that hold a number it left out. Shown that, they
+                                            // have been asked about it.
+                                            if proposal.is_none() {
+                                                let shows = crate::errands::universal::numbers_in(ticket.sent());
+                                                if let Some(floor) = voice_floor.as_mut() {
+                                                    e.with_consent(|c| floor.asked_as_sent(&shows, c));
+                                                }
+                                                ask_shows.insert(key.clone(), shows);
+                                            }
                                             if leaving {
                                                 ask_leaving_until = Some(tokio::time::Instant::now() + crate::errands::LEAVING_HOLD);
                                             }
@@ -14369,7 +14381,7 @@ pub async fn run_session(
                     Some(ToolEvent::AskDelivered { gen, key, id }) => {
                         ask_not_delivered.remove(&key);
                         if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some()) {
-                            let shows = ask_questions.get(&key).map(|q| crate::errands::universal::numbers_in(q)).unwrap_or_default();
+                            let shows = ask_shows.get(&key).cloned().unwrap_or_else(|| ask_questions.get(&key).map(|q| crate::errands::universal::numbers_in(q)).unwrap_or_default());
                             e.with_consent(|c| c.delivered(shows, theirs_cards.contains(&key)));
                         }
                         // With the owner now: a turn that starts from here may say so.
