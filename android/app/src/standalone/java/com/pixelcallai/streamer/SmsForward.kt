@@ -126,8 +126,9 @@ object SmsForward {
     }
 
     /**
-     * After a settings change, or when the app comes on screen: switched off empties the
-     * queue; texts still waiting are scheduled again (a force stop cancels the job).
+     * When the app's process starts, after a settings change, or when the app comes on screen:
+     * switched off empties the queue; texts still waiting are scheduled again (a force stop
+     * cancels the job).
      */
     fun resume(ctx: Context) {
         val on = enabled(ctx) ?: return

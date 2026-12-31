@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Forwarding received texts, off until the owner turns it on (SmsForward). -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- Android 14+ refuses a job that waits for a network without it (SmsForwardJob). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Bookings in the phone's own calendar (PhoneCalendar); asked for when the owner turns it on. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />

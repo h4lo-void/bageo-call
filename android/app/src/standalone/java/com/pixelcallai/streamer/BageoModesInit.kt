@@ -13,7 +13,8 @@ import com.pixelcallai.streamer.live.FloatSurface
 /**
  * Runs once when the app's process starts (it serves no data): starts the floating call
  * window ([FloatSurface.install]), makes Bageo's own mode once Bageo has Do Not Disturb
- * access, and keeps it in step with every mode switch ([DedicatedDndManager.onModeApplied]).
+ * access, keeps it in step with every mode switch ([DedicatedDndManager.onModeApplied]), and
+ * sends on texts still waiting to be forwarded ([SmsForward.resume]).
  * Standalone only.
  */
 class BageoModesInit : ContentProvider() {
@@ -31,6 +32,11 @@ class BageoModesInit : ContentProvider() {
                 DedicatedDndManager.onModeApplied(ctx, PhoneModeManager.reconcileLocalMirror(ctx))
             } catch (t: Throwable) {
                 Log.w("BageoModesInit", "Bageo mode set-up failed: ${t.message}")
+            }
+            try {
+                SmsForward.resume(ctx)
+            } catch (t: Throwable) {
+                Log.w("BageoModesInit", "waiting texts not resumed: ${t.javaClass.simpleName}")
             }
         }, "bageo-mode-init").start()
         return true

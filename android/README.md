@@ -431,6 +431,7 @@ Do not disable `com.android.phone`: that is the telephony stack itself.
 | `RECEIVE_BOOT_COMPLETED` | Start again after a reboot. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Ask for the battery optimization exemption. |
 | `MANAGE_OWN_CALLS` | Declared; not used by the current code. |
+| `ACCESS_NETWORK_STATE` | Standalone only: Android 14 and newer ask for it before a forwarded text may wait for a network (`SmsForwardJob`). |
 | `RECEIVE_SMS` | Standalone only: forward received texts to the notification channels (`SmsForwardReceiver`, `SmsForwardJob`), off until *Forward received texts* is turned on. The module grants it at boot and when the phone switches to AI mode; the switch asks for it otherwise. The computer-linked app does not declare it. |
 | `SEND_SMS` | Send a text when the agent asks (`send_sms`, for example to reply to an appointment request). The module grants it at boot and when the phone switches to AI mode; the setup screen does not ask for it. |
 
