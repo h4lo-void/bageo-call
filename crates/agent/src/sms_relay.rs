@@ -82,7 +82,7 @@ pub(crate) async fn forward(
         sent.push(id.to_string());
         let excess = sent.len().saturating_sub(SENT_MAX);
         sent.drain(..excess);
-        if let Err(e) = std::fs::write(&path, serde_json::to_vec(&sent).unwrap_or_default()) {
+        if let Err(e) = crate::errands::write_atomic(&path, &serde_json::to_vec(&sent).unwrap_or_default()) {
             tracing::warn!("sms forward: sent ids not saved: {e}");
         }
     }

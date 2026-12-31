@@ -2026,6 +2026,7 @@ class StandaloneUi(private val activity: Activity) {
             return reply.put("error", "too_large")
         }
         val answer = res ?: return reply.put("error", "no_answer")
+        SmsForward.resume(activity)
         return reply.put("status", answer.status).put("body", String(answer.body, Charsets.UTF_8))
     }
 

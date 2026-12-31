@@ -30,8 +30,8 @@ object SmsForward {
     /** Guards the queue file and [sending]. */
     val lock = Any()
 
-    /** A [SmsForwardJob] is working through the queue; scheduling again would stop it. */
-    var sending = false
+    /** The run of [SmsForwardJob] working through the queue; scheduling again would stop it. */
+    var sending: Any? = null
 
     /** The switch as the agent saved it; null when the file is there but cannot be read now. */
     fun enabled(ctx: Context): Boolean? {
@@ -96,9 +96,15 @@ object SmsForward {
         }
     }
 
-    /** Queue one received text; nothing is written while the switch is off. */
+    /** Queue one received text; nothing is written while the switch is off. Not on the main thread. */
     fun accept(ctx: Context, from: String, text: String, sentMs: Long, subId: Int) {
-        if (enabled(ctx) != true) {
+        var on = enabled(ctx)
+        for (i in 1..3) {
+            if (on != null) break
+            Thread.sleep(300)
+            on = enabled(ctx)
+        }
+        if (on != true) {
             resume(ctx)
             return
         }
@@ -139,7 +145,7 @@ object SmsForward {
 
     private fun schedule(ctx: Context) {
         synchronized(lock) {
-            if (sending) return
+            if (sending != null) return
             val jobs = ctx.getSystemService(JobScheduler::class.java) ?: return
             fun job(expedited: Boolean): JobInfo {
                 val builder = JobInfo.Builder(JOB_ID, ComponentName(ctx, SmsForwardJob::class.java))
@@ -149,12 +155,14 @@ object SmsForward {
                 if (expedited && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setExpedited(true)
                 return builder.build()
             }
-            // Out of expedited quota: an ordinary job, which Android may run later.
-            if (jobs.schedule(job(true)) != JobScheduler.RESULT_SUCCESS &&
-                jobs.schedule(job(false)) != JobScheduler.RESULT_SUCCESS
-            ) {
-                Log.w(TAG, "job not scheduled")
+            fun start(expedited: Boolean): Boolean = try {
+                jobs.schedule(job(expedited)) == JobScheduler.RESULT_SUCCESS
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "job refused: ${e.javaClass.simpleName}")
+                false
             }
+            // Out of expedited quota: an ordinary job, which Android may run later.
+            if (!start(true) && !start(false)) Log.w(TAG, "job not scheduled")
         }
     }
 }

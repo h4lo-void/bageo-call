@@ -20,8 +20,20 @@ class SmsForwardReceiver : BroadcastReceiver() {
             val (from, text) = SmsForwardQueue.merge(
                 parts.map { it.displayOriginatingAddress.orEmpty() to it.displayMessageBody.orEmpty() },
             )
-            val subId = intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, -1)
-            SmsForward.accept(context, from, text, parts.first().timestampMillis, subId)
+            val subId = intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, intent.getIntExtra("subscription", -1))
+            val sentMs = parts.first().timestampMillis
+            val app = context.applicationContext
+            // Files are read and written: not on the main thread.
+            val pending = goAsync()
+            Thread({
+                try {
+                    SmsForward.accept(app, from, text, sentMs, subId)
+                } catch (e: Exception) {
+                    Log.w("SmsForward", "text not queued: ${e.javaClass.simpleName}")
+                } finally {
+                    pending.finish()
+                }
+            }, "bageo-sms-received").start()
         } catch (e: Exception) {
             Log.w("SmsForward", "text not queued: ${e.javaClass.simpleName}")
         }
