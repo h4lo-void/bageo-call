@@ -785,7 +785,7 @@ async fn p5_an_answer_to_a_question_that_gave_way_is_taken_only_with_the_floor_o
         if on {
             assert_eq!(sent, Ok(()), "taken");
             assert!(note.contains("Window") && note.contains("Window seat or aisle?"), "the AI hears it with its question: {note}");
-            assert_eq!(events, vec![consent::Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new() }], "on record, a yes to nothing");
+            assert_eq!(events, vec![consent::Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new(), kept: Vec::new() }], "on record, a yes to nothing");
             assert_eq!(kept, vec!["Window".to_string()], "kept as what they said on the call");
             assert_eq!(say(&line.store, "a", "Window", Some("q1")), Err("question_closed"), "once");
         } else {

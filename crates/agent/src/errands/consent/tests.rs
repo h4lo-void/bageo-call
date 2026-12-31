@@ -226,6 +226,125 @@ fn off_unless_switched_on() {
     assert!(!ENABLED);
 }
 
+/// The floor on for the test on this thread, and off again after it.
+struct On;
+
+impl On {
+    fn new() -> Self {
+        ON_HERE.with(|on| on.set(true));
+        On
+    }
+}
+
+impl Drop for On {
+    fn drop(&mut self) {
+        ON_HERE.with(|on| on.set(false));
+    }
+}
+
+/// They named `theirs` with no word for money, a question showed it to the owner, and the
+/// owner answered `words`.
+fn answered(theirs: &[i128], words: &str) -> Consent {
+    let mut c = Consent::default();
+    c.terms(1, theirs.to_vec(), vec![], false, false);
+    c.note(Event::Asked { offer: None, shows: theirs.to_vec(), theirs: false });
+    c.owner_answered(None, None, words);
+    c
+}
+
+/// "Five boxes, 520": no word says that 520 is money. The owner naming it is a yes to it
+/// only where their words are one, or keep it as the most to pay; "520 is too much" is none,
+/// nor is an answer about something else. An hour or a number of people named is theirs as
+/// before. The nine languages Bageo is in, Arabic, Punjabi, Taiwanese, Cantonese, and
+/// others it calls in.
+#[test]
+fn a_number_that_may_be_money_is_agreed_only_by_a_yes_or_a_limit() {
+    let _on = On::new();
+    const N: i128 = 520_000;
+    let mut wrong = Vec::new();
+    // Too much: no yes. The number is still theirs to pass on, and the result has no yes either.
+    for words in [
+        "520 太貴", "520 有點多，便宜點", "520太贵了", "520 is too much", "520 is a bit steep", "520は高いです", "520은 비싸요", "520 es muy caro", "520 c'est trop cher", "520 ist zu teuer", "520 é caro demais", "520 غالي", "520 ਮਹਿੰਗਾ ਹੈ", "五百二十傷貴", "五百二十太貴喇",
+        "520 дорого", "520 pahalı", "520 đắt quá", "520 महंगा है", "520 mahal", "520 ni ghali", "520 แพงไป",
+        // No list has a word of it: named, and no yes that is known.
+        "520 gehiegi da", "520 hm", "520？", "520?",
+    ] {
+        let c = answered(&[N], words);
+        if c.standing() != Standing::Open || c.left_open() != Some((vec![N], false)) || !c.owner_numbers().contains(&N) || c.leave() != Leave::Open || c.yes_amounts().contains(&N) {
+            wrong.push(format!("too much: {words}: {:?} {:?} {:?}", c.standing(), c.left_open(), c.leave()));
+        }
+    }
+    // The most to pay, and it is what they named: agreed.
+    for words in [
+        "最多 520", "換魚排，超過 520 就不要", "超過五百二十元就不要", "不超过520", "520 at most", "Not if it is over 520", "520まで", "520を超えるならいりません", "최대 520", "520 넘으면 안 해요", "como máximo 520", "520 au maximum", "höchstens 520", "no máximo 520", "520 على الأكثر", "ਵੱਧ ਤੋਂ ਵੱਧ 520",
+        "上濟五百二十", "最多五百二十蚊", "超過五百二十就唔要", "не больше 520", "en fazla 520", "tối đa 520", "ज़्यादा से ज़्यादा 520", "paling banyak 520", "isizidi 520", "ไม่เกิน 520",
+    ] {
+        let c = answered(&[N], words);
+        if c.standing() != Standing::Free || c.leave() != Leave::Yes {
+            wrong.push(format!("the most to pay: {words}: {:?} {:?}", c.standing(), c.leave()));
+        }
+    }
+    // A yes to it in words, or the number and nothing else beside a yes.
+    for words in [
+        "520 可以", "好，520", "520可以", "520 is fine", "OK, 520.", "520で大丈夫です", "520 괜찮아요", "520 está bien", "520 d'accord", "520 passt", "520 tudo bem", "تمام، 520", "ਠੀਕ ਹੈ, 520", "會使，五百二十", "五百二十得", "Да, 520", "Tamam, 520", "Được, 520", "ठीक है, 520", "Boleh, 520", "Sawa, 520", "ได้, 520", "520 ondo",
+    ] {
+        let c = answered(&[N], words);
+        if c.standing() != Standing::Free || c.leave() != Leave::Yes {
+            wrong.push(format!("a yes: {words}: {:?} {:?}", c.standing(), c.leave()));
+        }
+    }
+    // A yes no list has, written after the number with no stop between: not known for one,
+    // and they are asked once more.
+    for words in ["五百二十會使", "520 zzz"] {
+        let c = answered(&[N], words);
+        if c.standing() != Standing::Open || c.left_open() != Some((vec![N], false)) {
+            wrong.push(format!("not known for a yes: {words}: {:?}", c.standing()));
+        }
+    }
+    // Only something else: the price has no answer, and the program is to ask about it.
+    for words in ["可以換魚排", "可以换鱼排", "Fish instead is fine", "魚フライで大丈夫です", "생선가스로 괜찮아요", "Pescado frito está bien", "Le poisson, d'accord", "Backfisch passt", "Peixe frito, tudo bem", "السمك تمام", "ਮੱਛੀ ਠੀਕ ਹੈ", "換魚排會使", "換魚排得", "Рыба нормально", "Balık olur", "Đổi cá được", "मछली ठीक है", "Ikan boleh", "Samaki sawa", "เปลี่ยนเป็นปลาได้"] {
+        let c = answered(&[N], words);
+        if c.standing() != Standing::Open || c.left_open() != Some((vec![N], true)) || c.leave() != Leave::Open {
+            wrong.push(format!("something else: {words}: {:?} {:?} {:?}", c.standing(), c.left_open(), c.leave()));
+        }
+    }
+    // An hour, a length of time, a number of people: named and no no, as before.
+    for (n, words) in [
+        (2, "兩點可以"), (2, "兩個鐘夠"), (4, "四個人"), (2, "两点可以"), (4, "四个人"), (2, "2 o'clock is fine"), (2, "2 hours will do."), (4, "4 people"), (2, "2時で大丈夫です"), (4, "4人です"), (2, "2시 괜찮아요"), (4, "4명이에요"), (2, "A las 2 está bien"), (4, "Somos 4"), (14, "14 h d'accord"), (4, "4 personnes"),
+        (14, "14 Uhr passt"), (4, "4 Personen"), (2, "Às 2 tudo bem"), (4, "4 pessoas"), (2, "الساعة 2 تمام"), (4, "4 أشخاص"), (2, "2 ਵਜੇ ਠੀਕ ਹੈ"), (4, "4 ਲੋਕ"), (2, "兩點會使"), (4, "四个人"), (2, "В 2 нормально"), (4, "4 человека"), (2, "2 olur"), (4, "4 kişi"), (2, "2 giờ được"), (4, "4 người"),
+        (2, "2 बजे ठीक है"), (4, "4 लोग"), (2, "Jam 2 boleh"), (4, "4 orang"), (2, "Saa 2 sawa"), (4, "Watu 4"), (2, "2 โมงได้"), (4, "4 คน"), (2, "2 ondo"), (4, "4 lagun"),
+    ] {
+        let c = answered(&[n * 1_000], words);
+        if c.standing() != Standing::Free {
+            wrong.push(format!("an hour or a count: {words}: {:?}", c.standing()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A yes to the hour is none to the price said beside it; each has its own, in one answer
+/// or in two. A no after them is a no.
+#[test]
+fn a_yes_to_the_hour_is_none_to_the_price_beside_it() {
+    let _on = On::new();
+    let theirs = [3_000, 520_000];
+    let mut c = answered(&theirs, "3 o'clock is fine");
+    assert_eq!(c.standing(), Standing::Open);
+    assert_eq!(c.left_open(), Some((theirs.to_vec(), false)));
+    c.owner_said("520 is fine");
+    assert_eq!(c.standing(), Standing::Free);
+    assert_eq!(answered(&theirs, "3 o'clock, 520 at most").standing(), Standing::Free);
+    let c = answered(&theirs, "No.");
+    assert_eq!((c.standing(), c.left_open()), (Standing::Open, None));
+    // Typed on the call: the same reading.
+    let mut c = Consent::default();
+    c.terms(1, vec![520_000], vec![], false, false);
+    c.owner_said("520 太貴");
+    assert_eq!(c.standing(), Standing::Open);
+    c.owner_said("最多 520");
+    assert_eq!(c.standing(), Standing::Free);
+}
+
 /// A question that does not show what they named puts it to nobody; their own words put
 /// to the owner by the program do, and the yes pressed under them is one to all they show.
 #[test]

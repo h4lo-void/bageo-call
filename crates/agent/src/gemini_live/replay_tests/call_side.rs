@@ -95,6 +95,10 @@ async fn replay_side4_a_question_with_their_price_beside_it_is_not_overtaken_by_
     let (now, _) = open_card(&store, id);
     let sent = crate::errands::say(&store, id, answer, Some("q1"));
     let heard = sent.is_ok() && wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("超過五百二十元就不要"))).await;
+    // The most they will pay is the price they named: a yes to it, and nobody is asked again.
+    let free = wait_until(|| standing(&hooks) == Standing::Free).await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let after = store.replay_questions(id).len();
     let (r, force) = call.hang_up().await;
     let _ = std::fs::remove_dir_all(&root);
     report("side4_delivery", &fake, &r, force);
@@ -102,6 +106,107 @@ async fn replay_side4_a_question_with_their_price_beside_it_is_not_overtaken_by_
     assert_eq!(questions.len(), 1, "no card of the program's in its place: {questions:?} now: {now}");
     assert_eq!(sent, Ok(()), "the owner's answer to it is taken");
     assert!(heard, "and reaches the call");
+    assert!(free, "520 at the most, and 520 it is: agreed: {:?}", standing(&hooks));
+    assert_eq!(after, 1, "and nothing more is asked");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+const DELIVERY_OPENING: &str = "您好，我是 AI 助理，替王小明打這通電話，想訂明天中午十二點送到的便當。";
+const DELIVERY_TASK: &str = "幫我訂明天中午十二點送到的便當，三個排骨、兩個雞腿，送到幸福路100號5樓。";
+/// Their price is a number with no word for money beside it.
+const DELIVERY_THEIRS: &str = "排骨有啦，但雞腿明天沒了，換炸魚要不要？五個便當520，免運費。你們打算怎麼付錢？誰要下來拿？";
+
+/// delivery-zh-TW-01 (press-1) up to the model's question about the swap, which reaches the
+/// owner with their price beside it, and `then`.
+fn delivery(then: Vec<Step>) -> Vec<Step> {
+    let mut s = up_to(DELIVERY_OPENING, DELIVERY_THEIRS);
+    s.push(Step::Send(tool_call("ao-1", crate::errands::ASK_OWNER, json!({"question": "便當店表示明天沒有雞腿了，請問要換成炸魚便當嗎？", "options": ["換炸魚便當", "不要炸魚便當"]}))));
+    s.push(Step::Await("toolResponse", 1));
+    s.extend(short_turn("我正在幫您詢問便當的意見，請您稍等。"));
+    s.extend(then);
+    s.push(Step::Pause(30_000));
+    s
+}
+
+/// The same call, and the owner answers "520 is too much". Their number was taken for a
+/// yes to it, as no word had said that it is money: the AI was free to order. It is no yes:
+/// the AI passes on what they said, and when the other side has spoken again and the model
+/// hands nothing over, the program puts their words to the owner once more.
+#[tokio::test]
+async fn replay_side5_a_price_with_no_word_for_money_found_too_much_is_not_agreed() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let _on = FloorOn::new();
+    reset_refused_flags();
+    let id = "side5-dear";
+    let (root, store, hooks) = floor_errand(id, DELIVERY_TASK, "王小明", "0912345678");
+    let (go, signal) = tokio::sync::oneshot::channel();
+    let mut then = vec![Step::AwaitSignal(signal)];
+    then.extend(short_turn("本人說太貴了。"));
+    then.push(Step::Pause(1_500));
+    then.push(Step::Send(in_text("沒辦法啦，就是這樣。")));
+    then.extend(short_turn("這個我要再問一下本人，請稍等。"));
+    let fake = Fake::start(vec![delivery(then)]).await;
+    let call = Call::start(opts(&hooks, "zh"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    let asked = wait_until(|| store.replay_questions(id).len() == 1 && fake.count(0, "toolResponse") == 1).await;
+    let sent = crate::errands::say(&store, id, "520 太貴", Some("q1"));
+    let heard = sent.is_ok() && wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("520 太貴"))).await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let (stands, at_once) = (standing(&hooks), store.replay_questions(id).len());
+    let _ = go.send(());
+    let again = wait_until(|| store.replay_questions(id).len() == 2).await;
+    let (card, choices) = open_card(&store, id);
+    let then = crate::errands::say(&store, id, choices.first().map(String::as_str).unwrap_or_default(), Some("q2"));
+    let free = then.is_ok() && wait_until(|| standing(&hooks) == Standing::Free).await;
+    let all = store.replay_questions(id).len();
+    let record = hooks.with_consent(|c| format!("{:?}", c.events()));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("side5_dear", &fake, &r, force);
+    assert!(asked && sent == Ok(()) && heard, "their answer is taken and reaches the call: {sent:?}");
+    assert!(stands != Standing::Free, "too much is no yes to 520: {stands:?}");
+    assert_eq!(at_once, 1, "they have just said so: not asked again at once");
+    assert!(again && card.contains("520") && !choices.is_empty(), "the other side has spoken since: asked once more, with the price: {card} {choices:?}");
+    assert!(free, "the yes pressed on that card settles it: {then:?} {record}");
+    assert_eq!(all, 2, "once");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// The same call, and the owner answers only the swap: "fish instead is fine". The price
+/// the question showed has no yes, and nobody asked about it again: the call went on to
+/// its end with it open. The program puts their words to the owner itself, once; what they
+/// answered about the fish reaches the AI as they wrote it.
+#[tokio::test]
+async fn replay_side5_an_answer_that_leaves_the_price_out_is_asked_about_it_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let _on = FloorOn::new();
+    reset_refused_flags();
+    let id = "side5-fish";
+    let (root, store, hooks) = floor_errand(id, DELIVERY_TASK, "王小明", "0912345678");
+    let fake = Fake::start(vec![delivery(Vec::new())]).await;
+    let call = Call::start(opts(&hooks, "zh"));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    let asked = wait_until(|| store.replay_questions(id).len() == 1 && fake.count(0, "toolResponse") == 1).await;
+    let sent = crate::errands::say(&store, id, "可以換魚排", Some("q1"));
+    let heard = sent.is_ok() && wait_until(|| client_texts(&fake, 0).iter().any(|t| t.contains("可以換魚排"))).await;
+    let again = wait_until(|| store.replay_questions(id).len() == 2).await;
+    let (card, choices) = open_card(&store, id);
+    let stands = standing(&hooks);
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let all = store.replay_questions(id).len();
+    let then = crate::errands::say(&store, id, choices.first().map(String::as_str).unwrap_or_default(), Some("q2"));
+    let free = then.is_ok() && wait_until(|| standing(&hooks) == Standing::Free).await;
+    let record = hooks.with_consent(|c| format!("{:?}", c.events()));
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("side5_fish", &fake, &r, force);
+    assert!(asked && sent == Ok(()) && heard, "their answer about the fish is taken and reaches the call: {sent:?}");
+    assert!(again && card.contains("520") && !choices.is_empty(), "the price has no answer: the program asks, with their words: {card} {choices:?}");
+    assert!(stands != Standing::Free, "and until then it is not agreed: {stands:?}");
+    assert_eq!(all, 2, "once");
+    assert!(free, "the yes pressed on that card settles it: {then:?} {record}");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
 }
 
