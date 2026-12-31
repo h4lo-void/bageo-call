@@ -454,11 +454,27 @@ fn without_details(said: &str, card: &str, at: Option<NaiveDateTime>) -> String 
             left.push(*c);
         }
     }
-    let left: String = left.into_iter().collect();
+    let left = without_time_ago(&left.into_iter().collect::<String>());
     if timed {
         return left;
     }
     left.split_inclusive([',', '，', '.', '。', '、', '\n']).map(|part| if ARRIVES.iter().any(|w| has_words(part, w)) { without_the_hour(part) } else { part.to_string() }).collect()
+}
+
+/// `said` without how long ago something was ("since two days ago"): no number of an offer.
+fn without_time_ago(said: &str) -> String {
+    let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    let count = |w: &str| !w.is_empty() && (w.chars().all(|c| c.is_ascii_digit()) || !number_words(w).is_empty());
+    let mut words: Vec<String> = said.split(' ').map(str::to_string).collect();
+    for i in 2..words.len() {
+        let unit = bare(&words[i - 1]);
+        if bare(&words[i]) == "ago" && ["day", "days", "week", "weeks", "month", "months", "year", "years"].contains(&unit.as_str()) && count(&bare(&words[i - 2])) {
+            words[i - 2].clear();
+            words[i - 1].clear();
+            words[i] = words[i].trim_start_matches(char::is_alphabetic).to_string();
+        }
+    }
+    words.join(" ")
 }
 
 /// `part`, in which they say when they arrive, without 「七點半」 and "in the evening".
@@ -737,6 +753,20 @@ mod tests {
 
     fn said(words: &str, p: &Proposal, lang: Lang) -> OwnerReply {
         owner_reply_at(&card(p, lang), &json!({"answer": words}), p.at(), |a, b| a == b)
+    }
+
+    #[test]
+    fn how_long_ago_is_no_term_of_the_offer() {
+        // A day of the month that is none of the numbers said.
+        let today = chrono::Local::now().date_naive();
+        let at = (3..40).map(|n| today + chrono::Duration::days(n)).find(|d| d.day() > 12).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        let card = format!("They offer: Visit · TWD 800.00 · {} 10:00. Accept it this time?", at.date());
+        for answer in ["since two days ago. ok with 800", "it began 3 weeks ago, 800 is fine"] {
+            assert_eq!(reply(answer, &card, Some(at)), OfferReply::Yes, "{answer}");
+        }
+        for answer in ["since two days ago", "ok with 800 for two"] {
+            assert_ne!(reply(answer, &card, Some(at)), OfferReply::Yes, "{answer}");
+        }
     }
 
     #[test]
