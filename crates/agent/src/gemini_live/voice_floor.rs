@@ -166,7 +166,7 @@ pub(super) struct VoiceFloor {
     ask: bool,
     /// Their words since the AI last began to speak, and what was found in them.
     theirs: String,
-    found: Option<(Vec<i128>, Vec<Vec<i128>>, bool)>,
+    found: Option<(Vec<i128>, Vec<Vec<i128>>, bool, bool)>,
     runs: usize,
     /// Their words the reply under way answers.
     answering: String,
@@ -214,17 +214,21 @@ impl VoiceFloor {
             }
         }
         self.runs = runs.len();
-        let (numbers, money, more, worded) = terms_in(&rest, &self.known)?;
+        let (numbers, money, more, worded, soft) = terms_in(&rest, &self.known)?;
         // Before the AI has said who calls, a bare number is their greeting's.
         if !self.stated && !worded {
             return None;
         }
-        let found = (numbers, money, more);
+        let found = (numbers, money, more, soft);
         if self.found.as_ref() == Some(&found) {
             return None;
         }
         self.found = Some(found.clone());
-        c.terms(self.rounds, found.0, found.1, found.2, false);
+        if soft {
+            c.soft_terms(self.rounds);
+        } else {
+            c.terms(self.rounds, found.0, found.1, found.2, false);
+        }
         match &mut self.turn {
             Turn::Flowing { muted, .. } if self.stated && !*muted => {
                 *muted = true;
@@ -243,9 +247,11 @@ impl VoiceFloor {
         }
         if m.called {
             // What the model asks the owner about is theirs to say yes to when it has a
-            // number in it nobody had said: the model read it out of their words.
-            if let Some((numbers, money, more, _)) = m.asks.and_then(|q| terms_in(q, &self.known)) {
-                c.terms(self.rounds, numbers, money, more, true);
+            // number in it nobody had said: the model read it out of their words. Only
+            // numbers: its own wording is not read for prices or conditions (the Korean
+            // for "this clinic" ends in the letters of the won).
+            if let Some((numbers, money, ..)) = m.asks.and_then(|q| terms_in(q, &self.known)).filter(|(numbers, ..)| !numbers.is_empty()) {
+                c.terms(self.rounds, numbers, money, false, true);
             }
             if matches!(self.turn, Turn::Dropping { .. }) {
                 // A reply being dropped ends where the model calls a function.
@@ -477,10 +483,10 @@ impl VoiceFloor {
 }
 
 /// The numbers `words` of theirs have that nobody said before, those of them named as
-/// money (each with its readings), whether they add a charge, and whether a word of the
-/// program's lists says so. None: nothing in them that the owner would have to say yes
+/// money (each with its readings), whether they add a charge, whether a word of the
+/// program's lists says so, and whether that is all: no number, no word for money. None: nothing in them that the owner would have to say yes
 /// to, as far as can be told.
-fn terms_in(words: &str, known: &Known) -> Option<(Vec<i128>, Vec<Vec<i128>>, bool, bool)> {
+fn terms_in(words: &str, known: &Known) -> Option<(Vec<i128>, Vec<Vec<i128>>, bool, bool, bool)> {
     // An amount named as money is news even when its number is the hour asked for ("15
     // dollars" for a table at 15:00): only the task's own money is none.
     let money: Vec<Vec<i128>> = money_mentions(words).iter().map(|m| numbers_in(m)).filter(|n| !n.is_empty() && !n.iter().any(|n| known.money.contains(n))).collect();
@@ -489,15 +495,13 @@ fn terms_in(words: &str, known: &Known) -> Option<(Vec<i128>, Vec<Vec<i128>>, bo
     numbers.sort_unstable();
     numbers.dedup();
     let more = names_add_charge(words);
-    let worded = more
+    let priced = more
         || !money_mentions(words).is_empty()
         // Money with its number written out ("fifty dollars"): asked only where no digit says it.
-        || (numbers_in(words).iter().all(|n| *n == MILLI) && amount_in_words(words))
-        || consent::names_cost(words)
-        || (!known.term_task && names_term(words))
-        || names_condition(words, known.visit)
-        || super::offer_hold::names_other_time(words, &known.times);
-    (!numbers.is_empty() || worded).then_some((numbers, money, more, worded))
+        || (numbers_in(words).iter().all(|n| *n == MILLI) && amount_in_words(words));
+    let may = consent::names_cost(words) || (!known.term_task && names_term(words)) || names_condition(words, known.visit) || super::offer_hold::names_other_time(words, &known.times);
+    let soft = numbers.is_empty() && !priced;
+    (!numbers.is_empty() || priced || may).then_some((numbers, money, more, priced || may, soft))
 }
 
 /// A digit as typed or as said one by one in Chinese.

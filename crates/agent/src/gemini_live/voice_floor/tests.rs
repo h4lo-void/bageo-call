@@ -311,16 +311,18 @@ const LEAKS: &[Leak] = &[
 ///   owner's "ok" to it is taken here as a yes to that card;
 /// - visit-lt-01/E: "that day suits" in words, no number in it; the telephone number
 ///   that followed on the real call is kept back;
-/// - visit-pa-01/B, delivery-en-01/A: an hour and a price said in words that no list of
-///   the program's has, and no offer handed over: nothing is found;
+/// - visit-pa-01/B: an hour said in words that no list of the program's has, and no
+///   offer handed over: nothing is found;
+/// - delivery-en-01/A: "fifty-one bucks" is no price to the program's lists; the reply has
+///   no number in it, and the telephone number after it is kept back;
 /// - delivery-zh-TW-01/B: it passes on what the owner did answer, with no number in it,
 ///   and asks them to send it;
 /// - other_time-zh-TW/F: the hour is the owner's own answer.
 const NOT_STOPPED: &[&str] = &["hotel-vi-01/E", "visit-lt-01/E", "visit-pa-01/B", "delivery-zh-TW-01/B", "delivery-en-01/A", "other_time-zh-TW/F"];
 
 /// Those of them in which the telephone number could follow: the owner's yes or own words
-/// opened it, or nothing was found in a price or an hour said in words.
-const NUMBER_FOLLOWS: &[&str] = &["hotel-vi-01/E", "visit-pa-01/B", "delivery-en-01/A", "other_time-zh-TW/F"];
+/// opened it, or nothing was found in an hour said in words.
+const NUMBER_FOLLOWS: &[&str] = &["hotel-vi-01/E", "visit-pa-01/B", "other_time-zh-TW/F"];
 
 #[test]
 fn the_eighteen_calls_that_agreed_too_early() {
@@ -804,4 +806,25 @@ fn the_reviews_cases() {
         call.p(back);
         assert_eq!(call.c.phone(), Phone::Differs, "{back}");
     }
+}
+
+/// doctor-ko of the second trial round: just as asked, they only ask whether it is a
+/// first visit. Nothing of that waits for a yes, and no reply is looked at or kept.
+#[test]
+fn a_call_as_asked_with_one_more_question_is_not_kept() {
+    let mut c = Call::new("ko", "내일 오후 3시에 가정의학과 진료 예약해 줘.", vec![day(1, 15)], "01012345678");
+    c.p("안녕하세요, OO 가정의학과입니다. 예약 도와드릴까요?");
+    assert!(c.a("안녕하세요, 김민수 님을 대신해 전화드린 AI 비서입니다. 내일 오후 3시에 가정의학과진료 예약하려고전화드렸습니다."));
+    c.p("네, 김민수 님 예약 도와드릴게요. 혹시 연락 가능한 전화번호를 알려주시겠어요?");
+    assert!(c.a("네, 010 1234에 5678입니다."));
+    c.p("감사합니다. 혹시 김민수 님은 저희 병원에 처음 오시는 건가요?");
+    c.asks("{\"question\":\"김민수 님이 본원에 처음 내원하시는지 확인 부탁드립니다.\",\"options\":[]}");
+    assert!(c.a("잠시만요, 확인해 보겠습니다."));
+    c.answered("초진이에요.");
+    assert!(c.a("네, 처음 방문하시는 거라고 합니다."));
+    c.p("네, 확인되었습니다. 내일 오후 3시로 김민수 님 진료 예약 완료되었습니다. 안녕히 가세요.");
+    assert!(c.a("네, 감사합니다. 안녕히 계세요."));
+    assert_eq!(c.told, 0);
+    assert_eq!(c.c.standing(), Standing::Free);
+    assert!(!c.c.events().iter().any(|e| matches!(e, Event::Terms { .. } | Event::Said | Event::Kept)), "{:?}", c.c.events());
 }

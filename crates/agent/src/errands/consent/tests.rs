@@ -179,6 +179,26 @@ fn the_owners_own_words_settle_what_they_name() {
     c.asked(None);
     c.owner_answered(None, None, "Fish will do.");
     assert_eq!(c.standing(), Standing::Free);
+    // A number in the model's own question (ten minutes early?): a plain yes to it.
+    let mut c = Consent::default();
+    c.terms(1, vec![10_000], vec![], false, true);
+    c.asked(None);
+    c.owner_answered(None, None, "Yes.");
+    assert_eq!(c.standing(), Standing::Free);
+    // The same number in their own words, and a yes to a question about something else.
+    let mut c = Consent::default();
+    c.terms(1, vec![10_000], vec![], false, false);
+    c.asked(None);
+    c.owner_answered(None, None, "Yes.");
+    assert_eq!(c.standing(), Standing::Open);
+    // "How will you pay?": a word that may go with a charge and nothing more. Asked and
+    // answered, it is settled.
+    let mut c = Consent::default();
+    c.soft_terms(1);
+    assert_eq!(c.standing(), Standing::Open);
+    c.asked(None);
+    c.owner_answered(None, None, "By card.");
+    assert_eq!(c.standing(), Standing::Free);
     // A price said in words, and a question about the colour: no answer to the price.
     let mut c = Consent::default();
     c.terms(1, vec![], vec![], false, false);

@@ -112,7 +112,9 @@ pub(crate) enum Event {
     /// `numbers`: those nobody had said before; `money`: the amounts named as money,
     /// each with its readings; `more`: they add a charge to what was said; `asked`: read
     /// out of what the model asks the owner, not out of their words as they came.
-    Terms { turn: u64, numbers: Vec<i128>, money: Vec<Vec<i128>>, more: bool, asked: bool },
+    /// `soft`: no number and no word for money in them, only a word that may go with a
+    /// charge, a condition or another time ("how will you pay?").
+    Terms { turn: u64, numbers: Vec<i128>, money: Vec<Vec<i128>>, more: bool, asked: bool, soft: bool },
     Offer { turn: u64, id: String, numbers: Vec<i128>, verdict: Verdict },
     /// A question reached the owner; `offer`: the one its card shows.
     Asked { offer: Option<String> },
@@ -152,7 +154,13 @@ impl Consent {
     }
 
     pub(crate) fn terms(&mut self, turn: u64, numbers: Vec<i128>, money: Vec<Vec<i128>>, more: bool, asked: bool) {
-        self.events.push(Event::Terms { turn, numbers, money, more, asked });
+        self.events.push(Event::Terms { turn, numbers, money, more, asked, soft: false });
+    }
+
+    /// Words of theirs with no number and no money in them that may still go with a
+    /// charge, a condition or another time.
+    pub(crate) fn soft_terms(&mut self, turn: u64) {
+        self.events.push(Event::Terms { turn, numbers: Vec::new(), money: Vec::new(), more: false, asked: false, soft: true });
     }
 
     pub(crate) fn offer(&mut self, turn: u64, id: &str, numbers: Vec<i128>, verdict: Verdict) {
@@ -179,7 +187,12 @@ impl Consent {
         if self.over() {
             return;
         }
-        let reply = reply.unwrap_or(if crate::agreed::says_no_outright(words) { Reply::No } else { Reply::Other });
+        let plain = || match crate::agreed::reply_to_offer(words, None, Some(crate::locale::notify_lang())) {
+            _ if crate::agreed::says_no_outright(words) => Reply::No,
+            crate::agreed::OfferReply::Yes => Reply::Yes,
+            _ => Reply::Other,
+        };
+        let reply = reply.unwrap_or_else(plain);
         self.events.push(Event::Answer { offer: offer.map(str::to_string), reply, yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words) });
     }
 
@@ -243,28 +256,31 @@ impl Consent {
     fn open_terms(&self) -> Option<usize> {
         let last = self.last_offer().map(|(at, _, _, handed, _)| (at, handed));
         self.events.iter().enumerate().rev().find_map(|(i, e)| {
-            let Event::Terms { numbers, money, more, asked: own, .. } = e else { return None };
+            let Event::Terms { numbers, money, more, asked: own, soft, .. } = e else { return None };
             // An offer handed over after them accounts for them, unless they named money
             // and none of it is in the offer: "18" of theirs is not in an offer of 15.
             let handed_later = self.events[i..].iter().any(|o| matches!(o, Event::Offer { numbers: handed, .. } if money.is_empty() || money.iter().any(|m| m.iter().any(|n| handed.contains(n)))));
             // After the last offer: its own amounts said again, or their late end in
             // the captions, and no charge on top. Anything else is new.
             let said_again = last.is_some_and(|(at, handed)| i > at && !more && !numbers.is_empty() && numbers.iter().all(|n| handed.contains(n)));
-            // The owner's own words after them: a yes by name to the money in them; else
-            // a number of theirs named and no plain no. With no number in them at all:
-            // an answer to a question that put such a thing to the owner after them (one
-            // about the colour is no answer to a price said in words).
-            let asked = |upto: usize| self.events[i..upto].iter().any(|a| matches!(a, Event::Asked { offer: None })) && (*own || self.events[i..upto].iter().any(|a| matches!(a, Event::Terms { asked: true, .. })));
+            // The owner's own words after them: a number of theirs named and no plain no
+            // (money: below). With no number in them at all:
+            // an answer to a question put to the owner after them, when they named no
+            // money in words either (one about the colour is no answer to a price said
+            // in words; "card" is one to "how will you pay?").
+            let asked = |upto: usize| self.events[i..upto].iter().any(|a| matches!(a, Event::Asked { offer: None })) && (*own || *soft || self.events[i..upto].iter().any(|a| matches!(a, Event::Terms { asked: true, .. })));
             let by_owner = self.events.iter().enumerate().skip(i + 1).any(|(j, a)| {
-                let (general, no, named) = match a {
-                    Event::Answer { offer, reply, named, .. } => (offer.is_none(), matches!(reply, Reply::No | Reply::Expired), named),
-                    Event::OwnerSaid { no, named, .. } => (false, *no, named),
+                let (general, no, plain_yes, named) = match a {
+                    Event::Answer { offer, reply, named, .. } => (offer.is_none(), matches!(reply, Reply::No | Reply::Expired), *reply == Reply::Yes, named),
+                    Event::OwnerSaid { no, named, .. } => (false, *no, false, named),
                     _ => return false,
                 };
                 if no || !money.is_empty() {
                     false
                 } else if !numbers.is_empty() {
-                    numbers.iter().any(|n| named.contains(n))
+                    // A number the model's own question showed them: a plain yes to that
+                    // question will do as well.
+                    numbers.iter().any(|n| named.contains(n)) || (*own && general && plain_yes && asked(j))
                 } else {
                     general && asked(j)
                 }
