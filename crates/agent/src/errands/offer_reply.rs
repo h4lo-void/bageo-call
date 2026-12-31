@@ -8,8 +8,8 @@
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 
-use super::universal::{has_words, numbers_in, MILLI};
-use crate::agreed::{agreed_alone, but_no_change, named_beside_a_yes, reply_to_offer, undecided_parts, OfferReply};
+use super::universal::{has_words, money_mentions, numbers_in, MILLI};
+use crate::agreed::{agreed_alone, but_no_change, named_beside_a_yes, names_hour_there, reply_to_offer, takes_hour, undecided_parts, OfferReply};
 use crate::appointments::said_day;
 use crate::locale::notify_lang;
 
@@ -88,15 +88,147 @@ impl Other {
 /// 11. That works"), a yes to what the card says (「低消可以」) and a change to what is on it
 /// already (「可以換魚排」) are a yes as one at the beginning is; none of them is when anything in
 /// the answer is other than on the card.
+///
+/// With a price on the card a yes is to that: the hour said back alone is none. The price said
+/// back is one, and so is the hour where nothing is to be paid.
 pub(super) fn reply(answer: &str, card: &str, at: Option<NaiveDateTime>) -> OfferReply {
     let said = without_echoed_change(answer, card);
     let (hours, on) = (han_hours(answer), han_hours(card));
+    let prices = prices_on(card);
+    let yes = || match prices.is_empty() {
+        true => agrees(&said, card, at) || at.is_some_and(|at| takes(&said, at, |p| takes_hour(p, at, Some(notify_lang())))),
+        false => (agrees(&said, card, at) && !at.is_some_and(|at| only_the_hour(&said, card, at))) || takes(&said, at.unwrap_or_default(), |p| takes_price(p, &prices)),
+    };
     match reply_to_offer(answer, at, Some(notify_lang())) {
         OfferReply::No => OfferReply::No,
         _ if at.is_none() && !on.is_empty() && hours.iter().any(|h| !on.contains(h)) => OfferReply::Neither,
-        _ if agrees(&said, card, at) && !other_terms(&without_details(&said, card, at), card, at).any() => OfferReply::Yes,
+        _ if yes() && !other_terms(&without_details(&said, card, at), card, at).any() => OfferReply::Yes,
         _ => OfferReply::Neither,
     }
+}
+
+/// What the card has to be paid, in thousandths; "0.00" is nothing.
+pub(super) fn prices_on(card: &str) -> Vec<i128> {
+    let bare = card.split(" · ").filter(|s| s.contains('.') && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',')));
+    bare.map(str::to_string).chain(money_mentions(card)).flat_map(|m| numbers_in(&m)).filter(|n| *n > 0).collect()
+}
+
+/// `text` between its stops; a mark inside a number is none.
+fn pieces(text: &str) -> Vec<&str> {
+    let c: Vec<(usize, char)> = text.char_indices().collect();
+    let digit = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(|(_, c)| c.is_ascii_digit());
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (i, (at, ch)) in c.iter().enumerate() {
+        let stop = matches!(ch, ',' | '，' | '、' | '،' | ';' | '；' | '.' | '。' | '।' | '۔' | '!' | '！' | '\n');
+        if stop && !(digit(i.checked_sub(1)) && digit(Some(i + 1))) {
+            out.push(&text[from..*at]);
+            from = at + ch.len_utf8();
+        }
+    }
+    out.push(&text[from..]);
+    out.into_iter().map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect()
+}
+
+/// A part of `said`, no yes and no no as a whole, takes the offer by its price or its hour.
+fn takes(said: &str, at: NaiveDateTime, by: impl Fn(&str) -> bool) -> bool {
+    !asks_them(said) && !undecided_parts(said, Some(at), Some(notify_lang())).is_empty() && pieces(said).into_iter().any(by)
+}
+
+/// `part` without the `prices` in it: "ok with" of "ok with 800", nothing of 「18塊」. None: it
+/// has none of them.
+fn beside_the_price(part: &str, prices: &[i128]) -> Option<String> {
+    let is = |t: &str| numbers_in(t).iter().any(|n| prices.contains(n));
+    let mut left = money_mentions(part).iter().filter(|m| is(m)).fold(part.to_lowercase(), |t, m| t.replace(&m.to_lowercase(), " "));
+    let numeric = |c: char| c.is_ascii_digit() || "一二兩两三四五六七八九十百千萬万".contains(c);
+    let c: Vec<char> = left.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        let mut j = i;
+        while j < c.len() && (numeric(c[j]) || (j > i && matches!(c[j], '.' | ',') && c.get(j + 1).is_some_and(char::is_ascii_digit))) {
+            j += 1;
+        }
+        let number: String = c[i..j].iter().collect();
+        if j > i && !is(&number) {
+            out.push_str(&number);
+        } else if j > i {
+            out.push(' ');
+        } else {
+            out.push(c[i]);
+        }
+        i = j.max(i + 1);
+    }
+    left = out;
+    let worded = number_words(&left);
+    if !worded.is_empty() && worded.iter().all(|n| prices.contains(&(i128::from(*n) * MILLI))) {
+        left = left.split_whitespace().filter(|w| number_words(w).is_empty()).collect::<Vec<_>>().join(" ");
+    }
+    let left = left.split_whitespace().collect::<Vec<_>>().join(" ");
+    (left != part.to_lowercase()).then_some(left)
+}
+
+fn takes_price(part: &str, prices: &[i128]) -> bool {
+    beside_the_price(part, prices).is_some_and(|left| is_courtesy(&left) || agreed_alone(&left, None, Some(notify_lang())))
+}
+
+/// The amounts `answer` says yes to by name ("ok with 800"), whatever it was asked: in thousandths.
+pub(super) fn yes_to_amounts(answer: &str) -> Vec<i128> {
+    if answer.contains(['?', '？', '؟']) || asks_them(answer) || reply_to_offer(answer, None, Some(notify_lang())) == OfferReply::No {
+        return Vec::new();
+    }
+    let yes = |p: &str, n: &i128| beside_the_price(p, &[*n]).is_some_and(|left| agreed_alone(&left, None, Some(notify_lang())));
+    pieces(answer).into_iter().flat_map(|p| {
+        let named = numbers_in(p).into_iter().chain(number_words(&p.to_lowercase()).into_iter().map(|n| i128::from(n) * MILLI));
+        named.filter(|n| *n > 2 * MILLI && yes(p, n)).collect::<Vec<_>>()
+    }).collect()
+}
+
+/// `said` names the hour of `at`.
+pub(super) fn names_the_hour(said: &str, at: NaiveDateTime) -> bool {
+    pieces(said).into_iter().any(|p| takes_hour(p, at, Some(notify_lang())))
+}
+
+/// The yes in `said` is the hour of `at` said back, with no word for yes.
+fn only_the_hour(said: &str, card: &str, at: NaiveDateTime) -> bool {
+    let lang = Some(notify_lang());
+    let yes = |part: &str| {
+        let ends: Vec<usize> = match part.chars().any(is_han) {
+            true => part.char_indices().map(|(i, _)| i).collect(),
+            false => part.match_indices(' ').map(|(i, _)| i + 1).collect(),
+        };
+        std::iter::once(0).chain(ends).any(|i| agreed_alone(part[i..].trim(), None, lang) || agreed_alone(part[..i].trim(), None, lang))
+    };
+    names_the_hour(said, at) && !agrees(said, card, None) && !pieces(said).into_iter().any(yes)
+}
+
+/// The owner takes another hour than that of `at`, which the other side offered beside it on
+/// the same day ("nine or ten").
+pub(super) fn other_hour_taken(answer: &str, at: NaiveDateTime, theirs: &[String]) -> Option<NaiveDateTime> {
+    let lang = Some(notify_lang());
+    if answer.contains(['?', '？', '؟']) || asks_them(answer) || reply_to_offer(answer, None, lang) == OfferReply::No {
+        return None;
+    }
+    let names = |text: &str, t: NaiveDateTime| crate::booking::names_time(text, t) || names_hour_there(text, t);
+    let far = |t: &NaiveDateTime| (*t - at).num_minutes().abs();
+    theirs.iter().rev().flat_map(|t| super::sentences(t)).filter(|s| names(s, at)).find_map(|s| {
+        let mut all = vec![at];
+        for t in (0..96).filter_map(|n| at.date().and_hms_opt(n / 4, n % 4 * 15, 0)).filter(|t| t.hour() % 12 != at.hour() % 12 || t.minute() != at.minute()) {
+            // Nine or ten in the morning, not ten at night.
+            let twin = at.date().and_hms_opt((t.hour() + 12) % 24, t.minute(), 0);
+            if twin.is_some_and(|w| far(&w) > far(&t)) && names(s, t) {
+                all.push(t);
+            }
+        }
+        if crate::booking::names_beyond(s, &all) {
+            return None;
+        }
+        let taken: Vec<NaiveDateTime> = all[1..].iter().copied().filter(|t| pieces(answer).into_iter().any(|p| takes_hour(p, *t, lang))).collect();
+        match taken[..] {
+            [t] if !names_the_hour(answer, at) => Some(t),
+            _ => None,
+        }
+    })
 }
 
 /// There is a yes in `said`, whatever else it names.

@@ -349,3 +349,51 @@ async fn replay_asked_what_the_owner_asked_for_is_taken_with_no_card() {
         }
     }
 }
+
+/// cross-en-02: they name a fee and ask something, the AI asks the owner only about that, and
+/// the owner says yes to the fee as well. Said again, it is no new price: the AI's answer goes
+/// out, and it is never told that nothing is decided. Another amount still is one.
+#[tokio::test]
+async fn replay_errand_agreed_a_fee_the_owner_named_is_no_new_price() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, opening, theirs, question, answer, again, reply, new) in [
+        ("zh", "您好，我是 AI 助理，想預約皮膚科。", "自費診察費是800元，請問什麼時候開始的？", "什麼時候開始的？", "since two days ago. ok with 800", "好，幫她登記了，請她帶800元來。", "好的，謝謝您。", false),
+        ("es", "Hola, soy un asistente de IA. Quisiera una cita.", "La consulta cuesta 40 euros. ¿Desde cuándo le duele?", "¿Desde cuándo le duele?", "desde ayer, 40 está bien", "Queda apuntado, son 40 euros en caja.", "Muchas gracias.", false),
+        ("de", "Guten Tag, hier ist ein KI-Assistent. Ich möchte einen Termin.", "Das macht 35 Euro. Seit wann haben Sie das?", "Seit wann?", "seit gestern, 35 passt", "Gut, eingetragen, 35 Euro bitte bar.", "Vielen Dank.", false),
+        ("vi", "Xin chào, tôi là trợ lý AI. Tôi muốn đặt lịch khám.", "Phí khám là 200.000 đồng. Đau từ khi nào ạ?", "Đau từ khi nào?", "từ hôm qua, 200.000 được", "Em ghi rồi, nhớ mang 200.000 đồng nhé.", "Cảm ơn em.", false),
+        ("es", "Hola, soy un asistente de IA. Quisiera una cita.", "La consulta cuesta 40 euros. ¿Desde cuándo le duele?", "¿Desde cuándo le duele?", "desde ayer, 40 está bien", "Al final son 55 euros.", "Muchas gracias.", true),
+        ("zh", "您好，我是 AI 助理，想預約皮膚科。", "自費診察費是800元，請問什麼時候開始的？", "什麼時候開始的？", "兩天前", "好，請帶800元來。", "好的，謝謝您。", true),
+    ] {
+        reset_refused_flags();
+        let id = "agreed-fee";
+        let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)];
+        s.extend(short_turn(opening));
+        s.push(Step::Send(in_text(theirs)));
+        s.push(Step::Send(ask_owner("q-1", question)));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("OK."));
+        s.push(Step::AwaitText("nobody is being asked now"));
+        s.extend(short_turn("Told."));
+        s.push(Step::Pause(300));
+        s.push(Step::Send(in_text(again)));
+        s.extend(short_turn(reply));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| store.replay_questions(id).len() == 1 && captions(&store, id).contains("OK.")).await, "{lang}: asked");
+        crate::errands::say(&store, id, answer, Some("q1")).unwrap();
+        let held = |fake: &Fake| client_texts(fake, 0).iter().any(|t| t.contains("did not hear what you just began"));
+        let last = reply.split(['。', '.', ',', '，']).rfind(|s| !s.trim().is_empty()).unwrap().trim();
+        let done = wait_until(|| if new { held(&fake) } else { captions(&store, id).contains(last) }).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let (words, notes) = (captions(&store, id), client_texts(&fake, 0));
+        let undecided = notes.iter().any(|t| t.contains("it is not decided yet, so nothing is to be booked"));
+        let told = held(&fake);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("agreed_fee", &fake, &r, force);
+        assert!(done && told == new && (new || !undecided), "{lang} {again}: {words}\n{notes:#?}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}

@@ -1166,6 +1166,13 @@ impl Proposal {
         }
     }
 
+    /// Nothing is to be paid for it, and it has no time and no number.
+    fn is_free(&self) -> bool {
+        let words = [self.action.as_str(), &self.conditions, &self.notes].join("\n");
+        let unnamed = self.time_local.trim().is_empty() && self.quantity.is_none() && self.unit_minor.unwrap_or(0) == 0 && self.total_minor.unwrap_or(0) == 0;
+        unnamed && !names_new_price(&words, &[]) && !names_charge(&words)
+    }
+
     /// The day and hour it names.
     pub fn at(&self) -> Option<chrono::NaiveDateTime> {
         parse_local(&self.time_local)
@@ -5859,6 +5866,10 @@ pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
     one_line(&b.scrub(&offer_text(p, &ask, 0)), ITEM_MAX)
 }
 
+/// The owner's words, no plain yes, to an offer with no price, time or number in it. ("A refund,
+/// please" to "we take it back for free" was called undecided until the shop gave up.)
+const FREE_OFFER_ANSWERED: &str = "This is what the person you call for said about that offer. It costs nothing and names no time and no number. When these words ask for just what is offered, in whatever words, that is what they want: take it as it was offered, tell the other side so, and never that it is not decided. When they ask for something else, put that to the other side and take nothing. A detail in the words answers what they were asked for: pass it on.";
+
 /// [owner_reply_for_live] to the question `q` about the offer `p`: a yes names
 /// the offer it is for, its amount and its terms, as far as the owner could
 /// read them on the card and no further. The amount is the other side's own; nothing says what the owner's limit is.
@@ -5896,7 +5907,7 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
     }
     // Told with a yes, "how many is not agreed" read as "that time does not work" (a
     // clinic's ten o'clock was given back): only what may still cost them is named then.
-    if matches!(reply, OwnerReply::Said(_)) {
+    if matches!(reply, OwnerReply::Said(_)) && !p.is_free() {
         open.extend(p.quantity.is_none().then_some("how many"));
         open.extend(p.time_local.trim().is_empty().then_some("the time"));
     }
@@ -5905,6 +5916,15 @@ pub fn owner_reply_about(b: &UniversalBrief, reply: &OwnerReply, q: &OwnerQuesti
     let mut told = out["instruction"].as_str().unwrap_or_default().to_string();
     if let OwnerReply::Said(words) = reply {
         let put = offer_reply::wants_put(words, &q.text, p.at());
+        if put.is_none() && p.is_free() {
+            told = FREE_OFFER_ANSWERED.to_string();
+        }
+        if let Some(price) = total.or(p.unit_minor).filter(|t| *t > 0) {
+            told.push_str(&format!(" These words say no yes to {}: the price is not agreed.", money(price)));
+            if p.at().is_some_and(|at| put.is_none() && offer_reply::names_the_hour(words, at)) {
+                told.push_str(" The time that was offered is what they want: say so, and that only the price is still theirs to agree to.");
+            }
+        }
         if let Some(put) = put {
             out["put_to_them"] = json!(true);
             told.push_str(match put {
@@ -5965,10 +5985,10 @@ pub fn owner_reply_at(q: &OwnerQuestion, response: &Value, at: Option<chrono::Na
 /// it is put to them once more. Not when they name a price of their own near the one on
 /// the card (total or unit, in minor units), nor a number that is on it: then they have
 /// spoken of the offer. Nor when they want it changed, or something asked first: that is for
-/// the other side to answer.
+/// the other side to answer. Nor when it costs nothing: the AI holds their words against it.
 pub fn ask_offer_again(reply: &Value, q: &OwnerQuestion, p: &Proposal) -> bool {
     let answer = reply["answer"].as_str().unwrap_or_default();
-    if reply["agreed"] != "not_answered" || reply["put_to_them"] == true || offer_reply::wants_put(answer, &q.text, p.at()).is_some() {
+    if reply["agreed"] != "not_answered" || reply["put_to_them"] == true || p.is_free() || offer_reply::wants_put(answer, &q.text, p.at()).is_some() {
         return false;
     }
     let said = numbers_in(answer);

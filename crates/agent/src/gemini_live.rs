@@ -14350,6 +14350,7 @@ pub async fn run_session(
                 let superseded = done.response.get("superseded").and_then(Value::as_bool) == Some(true);
                 if let Some(answer) = done.response["answer"].as_str().filter(|_| asked && !superseded) {
                     answer_out.given(answer);
+                    offer_hold.prices_agreed(&crate::errands::unagreed::prices_agreed(answer));
                 }
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));

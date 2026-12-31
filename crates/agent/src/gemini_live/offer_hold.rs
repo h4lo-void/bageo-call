@@ -580,6 +580,14 @@ impl OfferHold {
         self.owed = false;
     }
 
+    /// The owner said yes to these amounts by name: said again they are no new price.
+    pub fn prices_agreed(&mut self, amounts: &[i128]) {
+        self.open.retain(|n| !amounts.contains(n));
+        self.open_money.retain(|n| !amounts.contains(n));
+        self.money.extend(amounts);
+        self.known.extend(amounts);
+    }
+
     /// The note that asks for the offer could not be sent: the price is still
     /// owed its function call, and the next reply is asked for it.
     pub fn not_told(&mut self) {

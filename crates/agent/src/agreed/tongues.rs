@@ -1191,6 +1191,17 @@ pub(super) fn names_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> b
     tongues_of(text, lang).iter().any(|t| t.times(&t.sentences(text)).hour(at))
 }
 
+/// `text` is the hour of `at` and nothing against it, in one of them: each of its words is known there.
+pub(super) fn takes_hour(text: &str, at: NaiveDateTime) -> bool {
+    let script = text.chars().find_map(script_of);
+    let against = |k: &&Tok| k.kinds.iter().any(|k| matches!(k, Kind::No | Kind::Unsure | Kind::Hold | Kind::Open | Kind::Maybe | Kind::Wonders | Kind::Cancel | Kind::Move | Kind::Ask | Kind::Off | Kind::Moved));
+    TONGUES.iter().filter(|t| Some(t.script) == script).any(|t| {
+        let said = t.sentences(text);
+        let (toks, times) = (all(&said), t.times(&said));
+        !said.iter().any(|s| s.asks) && toks.iter().all(|k| k.known()) && toks.iter().any(|k| k.own) && !toks.iter().any(against) && times.hour(at) && !times.beyond(&[at])
+    })
+}
+
 /// See [`super::hour_on_call`].
 pub(super) fn hour_on_call(talk: &str, lines: &[&str], at: NaiveDateTime) -> Option<bool> {
     let list = tongues_of(talk, None);

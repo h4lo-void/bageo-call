@@ -933,6 +933,11 @@ pub fn names_hour_there(text: &str, at: NaiveDateTime) -> bool {
     tongues::names_hour(text, at, None)
 }
 
+/// `part` of an answer says the hour of `at` back, alone or with a yes.
+pub fn takes_hour(part: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    (crate::booking::names_time(part, at) && agrees(&[part], at, &[], true, lang)) || tongues::takes_hour(part, at)
+}
+
 /// One of `lines` names the hour of `at`, in the language of the whole `talk`; a telephone
 /// number read out names none. None: it is in none of the languages [`tongues`] has.
 pub fn hour_on_call(talk: &str, lines: &[&str], at: NaiveDateTime) -> Option<bool> {

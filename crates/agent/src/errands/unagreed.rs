@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Value};
 
-use super::offer_reply::other_terms;
+use super::offer_reply::{other_terms, yes_to_amounts};
 use super::universal::{self, money_mentions, numbers_in, MILLI};
 use super::{
     answers_given, details_in, one_line, promises_to_check, questions_in, said_weight, same_question, sentences, spells, AtHand, CallHooks, Question, ASKS_PER_CALL_MAX,
@@ -56,6 +56,11 @@ pub struct Asked<'a> {
 pub fn asked_before(questions: &[Question], qid: &str) -> bool {
     let Some(q) = questions.iter().rfind(|q| q.id == qid) else { return false };
     questions.iter().any(|o| o.id != qid && o.answer.is_some() && same_question(&o.text, &q.text))
+}
+
+/// The amounts an `answer` of the owner's says yes to by name, in thousandths.
+pub fn prices_agreed(answer: &str) -> Vec<i128> {
+    yes_to_amounts(answer)
 }
 
 /// The parts of an answer: what stands between commas, stops and lines.
@@ -131,7 +136,10 @@ pub fn answer_covers(asked: &Asked<'_>, answer: &str, as_owner: bool) -> String 
         let list: Vec<String> = asked.things.iter().enumerate().map(|(i, t)| format!("{}) {}", i + 1, quoted(t))).collect();
         out.push_str(&format!(" That is {} things: {}. Go through them one by one.", list.len(), list.join("; ")));
         if parts(answer) < asked.things.len() {
-            out.push_str(" The answer has fewer parts than that: at least one of them is likely still open.");
+            match left_out(asked, answer) {
+                Some((in_it, out_of_it)) => out.push_str(&format!(" They answered: {}. They did not answer: {}. Never answer that for them, not even that it is fine.", in_it.join("; "), out_of_it.join("; "))),
+                None => out.push_str(" The answer has fewer parts than that: at least one of them is likely still open."),
+            }
         }
     }
     if asked.options.len() > 1 && !names_a_choice(asked.options, answer) {
@@ -142,12 +150,13 @@ pub fn answer_covers(asked: &Asked<'_>, answer: &str, as_owner: bool) -> String 
     let took = chosen(asked.question, asked.options, answer);
     match (reply_to_offer(answer, None, Some(notify_lang())), took) {
         (OfferReply::No, _) => out.push_str(" It is a no."),
-        (_, Some(o)) => out.push_str(&format!(" That is the choice «{}»: they have chosen it, so go by it, and by nothing beyond it.", quoted(o))),
+        (_, Some(o)) => out.push_str(&format!(" That is the choice «{}»: they have chosen it, so go by it, and by nothing beyond it. Where the choice says it otherwise than they do, their own words count.", quoted(o))),
         (OfferReply::Yes, _) if other_terms(answer, &card, None).any() => out.push_str(" There is a yes in it, and with it something else than was asked (another day, time, number or limit): what was asked is not agreed as it was. Put what they want to the other side first."),
         (OfferReply::Yes, _) => out.push_str(" There is a yes in it: to what was asked, as it was asked, and to nothing else."),
+        (OfferReply::Neither, _) if !yes_to_amounts(answer).is_empty() => out.push_str(" It says yes to the amount it names: when that is what the other side asks for, it is agreed, so say so and never that it is not decided. It is a yes to nothing else."),
         (OfferReply::Neither, _) => out.push_str(" There is no plain yes in it: it agrees to no price, time, charge, change or order. Nor is there a no in it: turn nothing of theirs down, put these words to them as they are."),
     }
-    out.push_str(" What was asked and is not in the answer has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money.");
+    out.push_str(" What was asked and is not in the answer has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money. A price, a time or a condition the other side has named that is not in the answer is not agreed either.");
     out.push_str(if asked.again {
         " They have been asked this before: do not ask them again. Say of what is still open that you do not have it, and ask whether it can go on without it."
     } else {
@@ -155,6 +164,23 @@ pub fn answer_covers(asked: &Asked<'_>, answer: &str, as_owner: bool) -> String 
     });
     out.push_str(" This answer is in: nobody is being asked now, so never say that you are still asking, waiting or checking unless you have called ask_owner again.");
     if as_owner { universal::in_own_voice(&out) } else { out }
+}
+
+/// The things of `asked` that `answer`, with fewer parts than things, speaks of, and those it
+/// leaves out: told by the words only one of them has. None: they do not tell.
+fn left_out(asked: &Asked<'_>, answer: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let took = chosen(asked.question, asked.options, answer).map(String::as_str).unwrap_or_default();
+    let said: Vec<String> = [answer, took].into_iter().flat_map(tokens).collect();
+    let words: Vec<Vec<String>> = asked.things.iter().map(|t| tokens(t)).collect();
+    let own = |i: usize| words[i].iter().filter(|t| said.contains(t) && words.iter().enumerate().all(|(j, w)| j == i || !w.contains(t))).count();
+    let mut found: Vec<(usize, usize)> = (0..words.len()).map(|i| (own(i), i)).collect();
+    found.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    let n = parts(answer);
+    if n == 0 || found[n - 1].0 == 0 || found[n - 1].0 == found[n].0 {
+        return None;
+    }
+    let named = |list: &[(usize, usize)]| list.iter().map(|(_, i)| format!("«{}»", one_line(&asked.things[*i], SAY_MAX_CHARS).replace(['«', '»'], "\""))).collect();
+    Some((named(&found[..n]), named(&found[n..])))
 }
 
 // ----- their terms, in the owner's question
@@ -755,7 +781,31 @@ pub(super) fn made_up_note(as_owner: bool, said: &str) -> String {
 impl CallHooks {
     fn owner_said_yes(&self, e: &super::Errand) -> bool {
         let guard = e.brief.as_ref().map(|b| &b.commit_guard);
-        guard.is_some_and(|g| g.owner_approved) || e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id))).any(|q| answers_given(std::slice::from_ref(q)).any(|a| says_yes_to(&q.text, &q.options, a)))
+        guard.is_some_and(|g| g.owner_approved) || self.yes_to_their_price(e) || e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id))).any(|q| answers_given(std::slice::from_ref(q)).any(|a| says_yes_to(&q.text, &q.options, a)))
+    }
+
+    /// The owner has said yes, by name, to every amount in what the other side said last.
+    fn yes_to_their_price(&self, e: &super::Errand) -> bool {
+        let named = money_mentions(&self.store.last_said(&self.errand_id));
+        let guard = e.brief.as_ref().map(|b| &b.commit_guard);
+        let standing = e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id)));
+        let agreed: Vec<i128> = if named.is_empty() { Vec::new() } else { standing.filter_map(|q| q.answer.as_deref()).flat_map(yes_to_amounts).collect() };
+        !named.is_empty() && named.iter().all(|m| numbers_in(m).iter().any(|n| agreed.contains(n)))
+    }
+
+    /// For the note with an `answer` of the owner's: the price the other side named last, when
+    /// nothing they said is a yes to it.
+    pub(super) fn price_left(&self, answer: &str) -> String {
+        let Some(e) = self.store.get(&self.errand_id) else { return String::new() };
+        let priced = self.store.all_said(&self.errand_id).into_iter().rev().filter(|(who, _)| *who == "callee").find_map(|(_, t)| money_mentions(&t).pop());
+        let Some(price) = priced.filter(|_| !e.brief.as_ref().is_some_and(|b| b.commit_guard.owner_approved)) else { return String::new() };
+        let of_it = |list: Vec<i128>| numbers_in(&price).iter().any(|n| list.contains(n));
+        let answered = |q: &Question| q.answer.as_deref().is_some_and(|a| of_it(yes_to_amounts(a)) || (of_it(numbers_in(&q.text)) && says_yes_to(&q.text, &q.options, a)));
+        if of_it(numbers_in(&e.task)) || of_it(yes_to_amounts(answer)) || e.questions.iter().any(answered) {
+            return String::new();
+        }
+        let text = format!(" The other side named a price ({}), and the person you call for has said no yes to it: the price is not agreed. Hand it to check_proposal before you take anything at that price.", one_line(&price, SAY_MAX_CHARS));
+        if self.as_owner() { universal::in_own_voice(&text) } else { text }
     }
 
     /// What the AI has just taken or agreed to on a call that only asks, with no yes of the

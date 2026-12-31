@@ -4161,9 +4161,10 @@ impl CallHooks {
                 "answer": text,
                 "owner_available": true,
                 "instruction": format!(
-                    "{} {}{}",
+                    "{} {}{}{}",
                     EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
                     unagreed::answer_covers(&unagreed::Asked { question: &asked.text.replace(['«', '»'], "\""), things: &[], options: &asked.options, again }, &text, self.as_owner()),
+                    self.price_left(&text),
                     self.number_is_known(),
                 ),
             })
@@ -4505,9 +4506,10 @@ impl CallHooks {
             Some(a) => json!({
                 "owner_available": true,
                 "instruction": format!(
-                    "{} {}{}",
+                    "{} {}{}{}",
                     EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
                     unagreed::answer_covers(&unagreed::Asked { question: &asked, things: &things, options: &options, again: saved.as_ref().is_some_and(|e| unagreed::asked_before(&e.questions, &qid)) }, &a, self.as_owner()),
+                    self.price_left(&a),
                     self.number_is_known(),
                 ),
                 "answer": a,
@@ -4655,7 +4657,19 @@ impl CallHooks {
     pub fn proposal_answer(&self, q: &universal::OwnerQuestion, p: &universal::Proposal, response: &Value) -> Value {
         let lang = locale::notify_lang();
         let same = |a: &str, b: &str| a == b || a == locale::for_owner_in(lang, b);
-        let reply = universal::owner_reply_at(q, response, p.at(), same);
+        let mut reply = universal::owner_reply_at(q, response, p.at(), same);
+        // The other of two hours they offered: it is theirs to give, and a yes to that one.
+        let other = match (&reply, p.at()) {
+            (universal::OwnerReply::Said(words), Some(at)) if offer_reply::prices_on(&q.text).is_empty() => {
+                self.call_said().and_then(|(_, theirs, _)| offer_reply::other_hour_taken(words, at, &theirs)).map(|t| (words.clone(), t))
+            }
+            _ => None,
+        };
+        let taken = other.map(|(words, t)| {
+            reply = universal::OwnerReply::Agreed(words);
+            universal::Proposal { time_local: t.format("%Y-%m-%dT%H:%M").to_string(), ..p.clone() }
+        });
+        let p = taken.as_ref().unwrap_or(p);
         let yes = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Agreed(_));
         let decided = yes || matches!(reply, universal::OwnerReply::Declined | universal::OwnerReply::Refused(_));
         let mut brief = None;
@@ -10822,6 +10836,8 @@ pub(crate) mod terms_tests;
 
 #[cfg(test)]
 mod ask_only_tests;
+#[cfg(test)]
+mod owner_answer_tests;
 
 #[cfg(test)]
 mod tests {
