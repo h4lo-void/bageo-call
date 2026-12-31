@@ -685,7 +685,7 @@ pub(super) fn told_unsaid(said: &[(&'static str, String)], e: &super::Errand) ->
             found = assertions(&reply).into_iter().filter(|c| telling(c).iter().any(|t| taken.contains(t))).map(str::to_string).collect();
         }
         for c in found {
-            if out.len() < UNSAID_MAX && !foreign(&c, e) && !out.iter().any(|o| same_question(o, &c)) {
+            if out.len() < UNSAID_MAX && !foreign(&c, e) && !in_other_words(&reply, e) && !out.iter().any(|o| same_question(o, &c)) {
                 out.push(one_line(&c, SAY_MAX_CHARS));
             }
         }
@@ -731,6 +731,22 @@ fn foreign(said: &str, e: &super::Errand) -> bool {
     }).fold(std::collections::BTreeMap::<u32, usize>::new(), |mut m, k| { *m.entry(k).or_default() += 1; m }).into_iter().max_by_key(|(_, n)| *n).map(|(k, _)| k);
     let own = kind(said);
     let result = answers_given(&e.questions).any(|a| kind(a).is_some_and(|k| Some(k) != own));
+    result
+}
+
+/// Words of an answer that tell which language it is in.
+const ANSWER_WORDS_LEAST: usize = 3;
+
+/// The owner has answered in some words, and not one of them is in `reply`: they typed in
+/// another language of the same writing (English on a French call), and whether the reply is
+/// made of their answer cannot be told by its words.
+fn in_other_words(reply: &str, e: &super::Errand) -> bool {
+    let tongue = |t: &str| crate::urgency::read_language(t).map(|r| r.lang).or_else(|| crate::urgency::latin_told(t));
+    let (said, ours) = (telling(reply), tongue(reply));
+    let result = answers_given(&e.questions).any(|a| {
+        let words = telling(a);
+        words.len() >= ANSWER_WORDS_LEAST && !words.iter().any(|t| said.contains(t)) && (ours.is_none() || tongue(a) != ours)
+    });
     result
 }
 
@@ -910,7 +926,7 @@ impl CallHooks {
         let given = Given::of(&e, &said);
         let end = said.iter().rposition(|(who, _)| *who == "callee")? + 1;
         let asked: Vec<&str> = asked_before_line(&said, end).into_iter().filter(|q| given.reads_back(q) != Some(true)).collect();
-        if let Some(c) = invented(&asked, &without_number(&reply, &at_hand.phone), &known).into_iter().find(|c| !foreign(c, &e)) {
+        if let Some(c) = invented(&asked, &without_number(&reply, &at_hand.phone), &known).into_iter().find(|c| !foreign(c, &e) && !in_other_words(&reply, &e)) {
             {
                 let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
                 if told.unsourced.len() >= UNSOURCED_MAX || told.unsourced.iter().any(|q| same_question(q, &c)) {
@@ -1286,6 +1302,21 @@ mod tests {
         }
     }
 
+    /// The owner typed English on a French call: what the AI made of it is not made up. In one
+    /// language it can be told.
+    #[test]
+    fn n4_an_answer_typed_in_another_language_is_not_taken_for_none() {
+        let errand = |answer: &str| super::super::Errand { task: "Book a doctor".into(), questions: vec![Question { id: "q1".into(), answer: Some(answer.into()), ..Default::default() }], ..Default::default() };
+        for (answer, reply, other) in [
+            ("Anna Berg, first visit, blood pressure, nothing since yesterday", "Non, elle n'a aucune allergie médicamenteuse connue.", true),
+            ("Anna Berg, first visit, blood pressure, nothing since yesterday", "Es la primera vez que viene a la clínica.", true),
+            ("She has had a fever and a headache since yesterday", "No, she is not allergic to anything at all.", false),
+            ("Tiene fiebre y dolor de cabeza desde ayer", "No, ella no toma ninguna medicina para el corazón.", false),
+            ("Alex Lee", "Il n'a pas de fièvre.", false),
+        ] {
+            assert_eq!(in_other_words(reply, &errand(answer)), other, "{answer} / {reply}");
+        }
+    }
     /// The errand read back names nothing new, however it is asked.
     #[test]
     fn n3_the_errand_read_back_asks_nothing_of_the_owner() {
