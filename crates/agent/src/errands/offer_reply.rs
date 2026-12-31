@@ -9,7 +9,7 @@
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 
 use super::universal::{has_words, money_mentions, numbers_in, MILLI};
-use crate::agreed::{agreed_alone, but_no_change, named_beside_a_yes, names_hour_there, reply_to_offer, takes_hour, undecided_parts, OfferReply};
+use crate::agreed::{agreed_alone, but_no_change, named_beside_a_yes, names_hour_there, refuses, reply_to_offer, takes_hour, undecided_parts, OfferReply};
 use crate::appointments::said_day;
 use crate::locale::notify_lang;
 
@@ -96,7 +96,7 @@ pub(super) fn reply(answer: &str, card: &str, at: Option<NaiveDateTime>) -> Offe
     let (hours, on) = (han_hours(answer), han_hours(card));
     let prices = prices_on(card);
     let yes = || match prices.is_empty() {
-        true => agrees(&said, card, at) || at.is_some_and(|at| takes(&said, at, |p| takes_hour(p, at, Some(notify_lang())))),
+        true => agrees(&said, card, at) || at.is_some_and(|at| takes(&said, at, |p| takes_the_hour(p, at))),
         false => (agrees(&said, card, at) && !at.is_some_and(|at| only_the_hour(&said, card, at))) || takes(&said, at.unwrap_or_default(), |p| takes_price(p, &prices)),
     };
     match reply_to_offer(answer, at, Some(notify_lang())) {
@@ -168,6 +168,18 @@ fn beside_the_price(part: &str, prices: &[i128]) -> Option<String> {
     (left != part.to_lowercase()).then_some(left)
 }
 
+/// `part` says the hour of `at` back, its day named or not ("the day after tomorrow at ten is
+/// fine"), or begins with a yes and names it.
+fn takes_the_hour(part: &str, at: NaiveDateTime) -> bool {
+    let lang = Some(notify_lang());
+    let today = chrono::Local::now().date_naive();
+    let of_the_day = |w: &str| said_day::counted(w).into_iter().any(|n| today + chrono::Duration::days(n) == at.date());
+    let undated = part.split_whitespace().filter(|w| !of_the_day(w)).collect::<Vec<_>>().join(" ");
+    let words: Vec<&str> = part.split_whitespace().collect();
+    let begins = || !part.chars().any(is_han) && (1..=words.len().min(3)).any(|n| agreed_alone(&words[..n].join(" "), None, lang));
+    takes_hour(part, at, lang) || takes_hour(&undated, at, lang) || (crate::booking::names_time(part, at) && !refuses(&[part], at, &[], lang) && begins())
+}
+
 fn takes_price(part: &str, prices: &[i128]) -> bool {
     beside_the_price(part, prices).is_some_and(|left| is_courtesy(&left) || agreed_alone(&left, None, Some(notify_lang())))
 }
@@ -186,7 +198,7 @@ pub(super) fn yes_to_amounts(answer: &str) -> Vec<i128> {
 
 /// `said` names the hour of `at`.
 pub(super) fn names_the_hour(said: &str, at: NaiveDateTime) -> bool {
-    pieces(said).into_iter().any(|p| takes_hour(p, at, Some(notify_lang())))
+    pieces(said).into_iter().any(|p| takes_the_hour(p, at))
 }
 
 /// The yes in `said` is the hour of `at` said back, with no word for yes.
@@ -240,6 +252,7 @@ fn agrees(said: &str, card: &str, at: Option<NaiveDateTime>) -> bool {
     // "Have them throw in breakfast, please": that is what the please is for.
     let alone = |part: &str| !is_courtesy(part) && agreed_alone(part, at, lang);
     undecided_parts(said, at, lang).into_iter().any(|part| alone(part) || {
+        let part = part.split_once(' ').filter(|(w, _)| AND.contains(&w.to_lowercase().as_str())).map_or(part, |(_, rest)| rest);
         let rest = without_the_cards(part, card);
         rest != part && alone(rest.trim())
     })
@@ -269,7 +282,9 @@ fn without_the_cards(part: &str, card: &str) -> String {
         let ends: Vec<usize> = part.char_indices().map(|(i, c)| i + c.len_utf8()).skip(1).collect();
         return ends.into_iter().rev().find(|i| card.contains(&part[..*i].to_lowercase())).map_or(part, |i| &part[i..]).to_string();
     }
-    part.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() < 3 || !has_words(&card, w)).collect::<Vec<_>>().join(" ")
+    // "l'acompte" of a card with "acompte".
+    let bare = |w: &str| w.rsplit(['\'', '\u{2019}']).next().unwrap_or(w).to_string();
+    part.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() < 3 || !(has_words(&card, w) || has_words(&card, &bare(w)))).collect::<Vec<_>>().join(" ")
 }
 
 /// `answer` without a change to what the card says already: 「換魚排」 where it has 「炸魚便當」 and

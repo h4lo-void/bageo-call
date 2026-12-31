@@ -132,6 +132,34 @@ async fn t2_naming_the_price_or_the_time_of_the_card_is_agreed() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Real calls: the day is named with the hour, the yes comes first, or a deposit is fine after
+/// two things they do without. "After four" and "the deposit is too much" are none.
+#[tokio::test]
+async fn t2_a_yes_with_the_day_or_after_what_is_not_needed_is_agreed() {
+    let mut wrong = Vec::new();
+    for (at, conditions, answer, want) in [
+        ("10:00", "", "پس‌فردا ساعت ۱۰ صبح خوبه", true),
+        ("10:00", "", "Poimâine la 10 dimineața e bine", true),
+        ("16:30", "", "va bene alle 16:30 dello stesso giorno. non ho l'impegnativa", true),
+        ("19:00", "acompte demandé le jour même", "au nom de Marie Dupont, 0612345678. pas d'allergie, pas de chaise haute, et ok pour l'acompte", true),
+        ("10:00", "", "Klockan 11 i övermorgon går bra", false),
+        ("10:00", "", "Poimâine la 10 nu pot", false),
+        ("16:30", "", "va bene alle 17:30", false),
+        ("16:30", "", "non va bene alle 16:30", false),
+        ("19:00", "acompte demandé le jour même", "au nom de Marie Dupont. et non pour l'acompte", false),
+        ("19:00", "acompte demandé le jour même", "ok pour la table, pas d'acompte", false),
+        ("19:00", "acompte demandé le jour même", "au nom de Marie Dupont, pas d'allergie", false),
+    ] {
+        let line = Line::new();
+        let (q, p) = line.card("Visit", None, at, conditions).await;
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        if (told["agreed"] == "yes") != want {
+            wrong.push(format!("{answer} (want {want}): {}", told["agreed"]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// visit-fr-01: they offer nine or ten, the card has nine, and the owner takes ten.
 #[tokio::test]
 async fn t2_the_other_time_they_offered_is_agreed_when_the_owner_takes_it() {

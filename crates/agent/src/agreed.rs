@@ -907,11 +907,13 @@ fn reply_in_parts(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> 
     let turned = said.iter().flat_map(|s| &s.clauses).any(|c| c.is_but() || but.is_in(&c.spaced, "") || (c.pieces.is_some() && but.glued.iter().any(|b| c.compact.contains(b.as_str()))));
     let yes = deed == Some(true) || known(tongues::is_yes, first) || tongues::is_fine(first, lang) || agrees(&[*first], at, &[], true, lang);
     let as_it_is = |p: &str| !but_no_change(p).chars().any(char::is_alphanumeric);
-    let taken_back = turned || parts[1..].iter().any(|p| no(p) && !as_it_is(p));
-    match (yes, taken_back) {
-        (true, false) => (OfferReply::Yes, parts),
-        (false, false) => (OfferReply::Neither, parts),
-        _ => (OfferReply::Neither, Vec::new()),
+    let last_no = parts[1..].iter().rposition(|p| no(p) && !as_it_is(p)).map(|i| i + 1);
+    match (yes, last_no) {
+        _ if turned => (OfferReply::Neither, Vec::new()),
+        (true, None) => (OfferReply::Yes, parts),
+        (true, Some(_)) => (OfferReply::Neither, Vec::new()),
+        // "No allergies, no high chair, and the deposit is fine": what comes after the last no.
+        (false, last_no) => (OfferReply::Neither, parts[last_no.map_or(0, |i| i + 1)..].to_vec()),
     }
 }
 
