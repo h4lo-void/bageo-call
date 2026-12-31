@@ -102,7 +102,7 @@ static LISTS: LazyLock<Lists> = LazyLock::new(|| Lists {
 });
 
 /// `sentence` says that it is booked; or that it is not to be any more.
-fn says(sentence: &str) -> Option<bool> {
+pub(super) fn says(sentence: &str) -> Option<bool> {
     let l = &*LISTS;
     if sentence.trim_end().ends_with(['?', '？', '؟']) {
         return None;

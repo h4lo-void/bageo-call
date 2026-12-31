@@ -313,7 +313,7 @@ fn names_another_number(answer: &str, on: &[i128]) -> bool {
 }
 
 /// 「星期三三點」 is three o'clock, not thirty-three.
-fn without_weekdays(text: &str) -> String {
+pub(super) fn without_weekdays(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let of_week = "一二三四五六日天".contains(c) && ["星期", "禮拜", "礼拜", "週", "周"].iter().any(|w| out.ends_with(w));

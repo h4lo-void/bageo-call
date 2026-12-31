@@ -7,6 +7,8 @@
 use super::*;
 use universal::{ProposalVerdict, Visit, VisitKind};
 
+mod not_asked;
+
 /// One language: the errand, its words for when, and what the other side may say.
 struct Row {
     code: &'static str,
@@ -81,7 +83,7 @@ impl Call {
     }
 
     async fn offers(&self, time: &str, more: Value) -> ProposalVerdict {
-        let mut args = json!({"action": "x", "currency": "", "currency_explicit": false, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": time});
+        let mut args = json!({"action": "x", "currency": "", "currency_explicit": false, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": time, "differs": ""});
         for (k, v) in more.as_object().unwrap() {
             args[k] = v.clone();
         }
@@ -408,13 +410,14 @@ async fn as_asked_leaves_no_card_behind() {
     let mut call = Call::new(read(row.task, row.when, "book", &[], Some((row.when, "15:00"))));
     call.says(false, row.task);
     call.says(true, "三點滿了，四點半可以嗎？");
-    let args = json!({"action": "改四點半", "currency": "", "currency_explicit": false, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": at(1, "16:30")});
+    let args = json!({"action": "改四點半", "currency": "", "currency_explicit": false, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": at(1, "16:30"), "differs": "16:30"});
     let Some((ProposalVerdict::AskOwner(ask), p)) = call.hooks.check_proposal(&args).await else { panic!("theirs to decide") };
     let q = call.hooks.proposal_question(&ask, &p).unwrap();
     let ticket = call.hooks.ask_send(&q.ask_args(), Duration::from_millis(30)).unwrap_or_else(|r| panic!("{r}"));
     call.hooks.note_offer(&ticket, &q, &p);
     let none = call.hooks.ask_wait(ticket).await;
     call.hooks.proposal_answer(&q, &p, &none);
+    call.says(false, "請稍等。");
     call.says(true, "啊，剛好有人取消，明天下午三點可以了。");
     assert_eq!(call.offers(&at(1, "15:00"), json!({})).await, ProposalVerdict::AsAsked);
     call.says(true, row.booked);

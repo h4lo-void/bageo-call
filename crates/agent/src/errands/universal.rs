@@ -1099,6 +1099,8 @@ pub struct Proposal {
     pub local_currency: String,
     /// Cards before this one that only its wording set apart from it.
     pub reworded: u32,
+    /// The AI was asked how it differs from the task, and names nothing.
+    pub just_as_asked: bool,
 }
 
 /// What a later offer has that the one on the owner's card has not.
@@ -1144,6 +1146,7 @@ impl Proposal {
             conditions: whole("conditions"),
             local_currency: local.to_string(),
             reworded: 0,
+            just_as_asked: args.get("differs").and_then(Value::as_str).is_some_and(as_asked::is_nothing),
         }
     }
 
@@ -2171,7 +2174,8 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
         s.push_str(AGREED_RESULT);
     } else if let Some(visit) = brief.visit.as_ref().filter(|_| !ai_may_decide()) {
         s.push_str(VISIT_RESULT);
-        let needs = if visit.needs.is_empty() { "none".to_string() } else { visit.needs.iter().map(|n| format!("\"{}\"", one_line(n, ITEM_MAX))).collect::<Vec<_>>().join(", ") };
+        let needs = as_asked::needs_of(brief, visit);
+        let needs = if needs.is_empty() { "none".to_string() } else { needs.iter().map(|n| format!("\"{}\"", one_line(n, ITEM_MAX))).collect::<Vec<_>>().join(", ") };
         s.push_str(&format!("What the errand sets beside the day and the time: {needs}.\n"));
     } else if allowed.is_empty() {
         s.push_str("The owner let the AI decide nothing on its own: only ask and pass things on.\n");
@@ -6058,7 +6062,7 @@ fn cut_any_case(text: &str, needle: &str, with: &str) -> String {
 }
 
 /// A letter of a writing that does not put spaces between words.
-fn unspaced(c: char) -> bool {
+pub(super) fn unspaced(c: char) -> bool {
     matches!(script_of(c), Some(Script::Han | Script::Kana | Script::Hangul | Script::Thai)) || matches!(c as u32, 0x0E80..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF)
 }
 

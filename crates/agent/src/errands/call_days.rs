@@ -154,10 +154,11 @@ impl CallPlace {
         self.asked_on.is_some() && !dated && !from.iter().any(|d| *d + Duration::days(n) == day) && !owner_said.iter().any(named)
     }
 
-    /// The days `when` asks for, the owner's words for the day they want, by their calendar
-    /// and by that of the place. "The day after" is counted on from the day `task` names.
+    /// The days `when` asks for, the owner's words for the day they want, from the day they
+    /// wrote it: a call placed the day after, or to where it is still the day before, is for
+    /// the same day. "The day after" is counted on from the day `task` names.
     pub fn days_wanted(&self, when: &str, task: &str) -> Vec<NaiveDate> {
-        let bases: Vec<NaiveDate> = self.asked_on.into_iter().chain(self.now.map(|n| n.date())).collect();
+        let bases: Vec<NaiveDate> = self.asked_on.or(self.now.map(|n| n.date())).into_iter().collect();
         let on = steps(when);
         let mut out: Vec<NaiveDate> = Vec::new();
         for base in &bases {
@@ -194,6 +195,56 @@ impl CallPlace {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// The day there, or the owner's where that clock is not known.
+    pub fn today_there(&self) -> Option<NaiveDate> {
+        self.now.map(|n| n.date())
+    }
+
+    /// The owner's day during the call.
+    fn owner_today(&self) -> Option<NaiveDate> {
+        self.bases.first().copied().or(self.today_there())
+    }
+
+    /// "Tomorrow" is the same day now, there, and when the owner gave the errand.
+    pub fn counts_alike(&self) -> bool {
+        self.sure && self.asked_on.is_none_or(|d| Some(d) == self.today_there())
+    }
+
+    /// `when` counts from a day ("tomorrow"), and which day it is there is not known.
+    pub fn day_unsure(&self, when: &str) -> bool {
+        !self.sure && !said_day::counted(when).is_empty()
+    }
+
+    /// The days `text` of the call's names, by the day it is there.
+    pub fn days_named(&self, text: &str) -> Vec<NaiveDate> {
+        self.today_there().map(|today| said_day::days_of(text, today)).unwrap_or_default()
+    }
+
+    /// The days to come that the owner's words on the call name, by their own calendar.
+    pub fn owner_days(&self, text: &str) -> Vec<NaiveDate> {
+        self.owner_today().map(|today| said_day::days_of(text, today).into_iter().filter(|d| *d > today).collect()).unwrap_or_default()
+    }
+
+    /// The owner's words on the call name `day`.
+    pub fn owner_names(&self, text: &str, day: NaiveDate) -> bool {
+        self.owner_today().is_some_and(|today| said_day::days_of(text, today).contains(&day))
+    }
+
+    /// `text` of theirs names a day, and none of `wanted`; today is in passing.
+    pub fn another_than(&self, text: &str, wanted: &[NaiveDate]) -> bool {
+        let named: Vec<NaiveDate> = self.days_named(text).into_iter().filter(|d| Some(*d) != self.today_there() || wanted.contains(d)).collect();
+        !named.is_empty() && !named.iter().any(|d| wanted.contains(d) || wanted.contains(&(*d + Duration::days(7))))
+    }
+
+    /// The day named last on the call, theirs before the AI's (`lines`, true: theirs), is not
+    /// that of `at`: a "tomorrow" said a day after the owner wrote it is another day.
+    pub fn another_day(&self, lines: &[(bool, &str)], at: NaiveDateTime) -> bool {
+        let today = self.today_there();
+        let of_it = |t: &str| self.days_named(t).into_iter().filter(|d| Some(*d) != today || Some(at.date()) == today || universal::says_hour(t, at)).collect::<Vec<_>>();
+        let last = |side: bool| lines.iter().rev().filter(|(theirs, _)| *theirs == side).map(|(_, t)| of_it(t)).find(|d| !d.is_empty());
+        last(true).or_else(|| last(false)).is_some_and(|days| !days.iter().any(|d| *d == at.date() || *d + Duration::days(7) == at.date()))
     }
 
     /// `text` of the owner's names the day of `at`.

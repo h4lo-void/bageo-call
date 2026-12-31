@@ -686,6 +686,19 @@ pub async fn is_active_outbound_call(control: &ControlRegistry, serial: &str, ca
         || crate::fulfill::voicemail_callback_dialing(control, serial, caller_id).await
 }
 
+/// What the owner typed on the try that is over does not go with the next one: the errand as
+/// it stands is then no longer all they want ([as_asked]).
+fn keep_no_visit(e: &mut Errand) {
+    let last = e.history.last().map(|a| a.questions.as_slice()).unwrap_or_default();
+    let answered = last.iter().filter(|q| q.answered_by.as_deref() == Some("owner"));
+    let changed = answered.filter_map(|q| Some((q, q.answer.as_deref()?))).any(|(q, a)| universal::is_offer_card(&q.options) || as_asked::changed(&q.text, a));
+    if changed || !e.owner_instructions.is_empty() {
+        if let Some(b) = e.brief.as_mut() {
+            b.visit = None;
+        }
+    }
+}
+
 /// The try errand `e` is on is over with `result` and nobody picked up: kept
 /// in `history`, and the next try waits until `at`.
 fn next_try(e: &mut Errand, result: Outcome, at: chrono::DateTime<chrono::Local>) {
@@ -701,6 +714,7 @@ fn next_try(e: &mut Errand, result: Outcome, at: chrono::DateTime<chrono::Local>
         ended_at: now_stamp(),
         questions: std::mem::take(&mut e.questions),
     });
+    keep_no_visit(e);
     e.owner_instructions.clear();
     e.attempts += 1;
     e.status = QUEUED.to_string();
@@ -5301,10 +5315,15 @@ pub fn name_allowed_actions(setup: &mut Value, actions: &[String]) {
 pub fn hand_over_what_is_added(setup: &mut Value) {
     const ANY: &str = "Call this before you accept anything that commits the person you call for (an order, a booking, a fee, a change or a cancellation).";
     const ADDED: &str = "Call this before you accept anything that is not just what the task asks for: a price, a deposit, a fee or another condition, another day, time, number, place or thing, or a choice between several. Not for just what the task asks for, and not for the questions they ask you.";
+    const DIFFERS: &str = "What in it is not just as the task has it, in a few words: another day, time, number of people, person, department, branch, place or thing, something the task wants that they cannot do, something to pay or to do first, or a choice they leave to you. Empty only when nothing is.";
     let Some(fns) = setup.pointer_mut("/setup/tools/0/functionDeclarations").and_then(Value::as_array_mut) else { return };
     for f in fns.iter_mut().filter(|f| f["name"] == CHECK_PROPOSAL) {
         if let Value::String(s) = &mut f["description"] {
             *s = s.replace(ANY, ADDED).replace(&universal::in_own_voice(ANY), ADDED);
+        }
+        f["parameters"]["properties"]["differs"] = json!({"type": "STRING", "description": DIFFERS});
+        if let Some(required) = f["parameters"]["required"].as_array_mut() {
+            required.push(json!("differs"));
         }
     }
 }
@@ -6463,6 +6482,12 @@ fn call_habits<'a>(sim: &'a str, home: &'a str) -> &'a str {
 #[cfg(test)]
 pub(crate) fn replay_set_brief(store: &ErrandStore, id: &str, b: universal::UniversalBrief) {
     store.update(id, |e| e.brief = Some(b));
+}
+
+/// Errand `id` is a call to `number` (the Live replays).
+#[cfg(test)]
+pub(crate) fn replay_set_number(store: &ErrandStore, id: &str, number: &str) {
+    store.update(id, |e| e.number = number.to_string());
 }
 
 /// The language an errand's script speaks ([`script_lang`]).
@@ -9746,6 +9771,7 @@ pub async fn retry_with(env: &Env<'_>, id: &str, abroad_ok: bool) -> Result<Erra
             ended_at: e.updated_at.clone(),
             questions: std::mem::take(&mut e.questions),
         });
+        keep_no_visit(e);
         e.owner_instructions.clear();
         e.attempts += 1;
         e.status = QUEUED.to_string();
