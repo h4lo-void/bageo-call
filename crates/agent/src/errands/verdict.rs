@@ -160,22 +160,20 @@ pub(super) fn hour_theirs(lines: &[&str], at: NaiveDateTime, counts: &[u32], con
 /// The day they put it down for, where it is none of the owner's: the last one their words
 /// name from the line that settles it on, with those words. None where they name a day of
 /// the owner's too, where the owner's days do not read, with no clock of theirs, and for
-/// what only asks or calls something off. (A table asked for tomorrow night was put down
-/// for tonight, and the result said tomorrow.)
+/// anything but one visit to be made or moved. (A table asked for tomorrow night was put
+/// down for tonight, and the result said tomorrow.)
 pub(super) fn their_day(ctx: &VerifyCtx<'_>, lines: &[&str], confirmed: Option<&(usize, String)>) -> Option<(NaiveDate, String)> {
     let (b, place) = (ctx.brief, &ctx.place);
     let today = place.now.filter(|_| place.sure)?.date();
     let (from, _) = confirmed?;
-    if b.only_asks || b.visit.as_ref().is_some_and(|w| w.kind == VisitKind::Cancel) {
-        return None;
-    }
+    // One visit on one day: a stay of several nights or a delivery names other days of its own.
+    let visit = b.visit.as_ref().filter(|w| !b.only_asks && w.kind != VisitKind::Cancel)?;
     // "聽晚", "聽朝": tomorrow night and tomorrow morning as Cantonese joins them, which the
     // list of day words has only apart ("聽日").
     let own = format!("{}\n{}\n{}\n{}", b.task, b.public_task, ctx.owner_said.join("\n"), ctx.owner_answered.join("\n")).replace("聽晚", "聽日晚").replace("聽朝", "聽日朝");
     let mut wanted = place.own_days(&own);
     let set = b.limits.iter().filter_map(|l| if let LimitRule::Time { local, .. } = &l.kind { parse_local(local) } else { None });
-    let read = b.visit.as_ref().map(|visit| as_asked::times_read(b, visit, place, Reads::Result)).unwrap_or_default();
-    wanted.extend(set.chain(read).chain(b.commit_guard.agreed.as_ref().and_then(|a| parse_local(&a.time_local))).map(|t| t.date()));
+    wanted.extend(set.chain(as_asked::times_read(b, visit, place, Reads::Result)).chain(b.commit_guard.agreed.as_ref().and_then(|a| parse_local(&a.time_local))).map(|t| t.date()));
     if wanted.is_empty() {
         return None;
     }
@@ -288,7 +286,8 @@ pub(super) fn met(ctx: &VerifyCtx<'_>, s: &Sides<'_>, outcome: &mut String, reas
         *outcome = "need_owner".into();
         *reason = "missing_evidence".into();
     }
-    Met { waiting, told_and_waits, awaited, now_done, unheard, turned_down, held: s.booked.is_some() || (s.accepted && s.confirmed.is_some()) }
+    // By their own words only: the model has had an offer they only asked about as taken.
+    Met { waiting, told_and_waits, awaited, now_done, unheard, turned_down, held: s.booked.is_some() }
 }
 
 // ---------------------------------------------------------------- the one conclusion
