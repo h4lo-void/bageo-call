@@ -1698,7 +1698,7 @@ fn first_offer(brief: &UniversalBrief, p: &Proposal) -> Option<OwnerAsk> {
 
 /// An offer against the brief (plan §4.3, §9.2 L01–L17, §9.5). Every rule
 /// must pass for [ProposalVerdict::Allow].
-fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
+pub(super) fn check_offer(brief: &UniversalBrief, p: &Proposal) -> ProposalVerdict {
     let g = &brief.commit_guard;
     if matches!(g.state, CommitState::PossibleCommit | CommitState::ConfirmedCommit) {
         return ProposalVerdict::QueryExistingOnly;
@@ -5746,7 +5746,7 @@ impl OwnerQuestion {
 /// fits a choice's button (`room` letters more in the question): a long action
 /// is cut between words, then the conditions, the rest never. A question whose
 /// conditions are cut is not sent ([card_shows_terms]).
-fn offer_text(p: &Proposal, ask: &OwnerAsk, room: usize) -> String {
+fn offer_text(p: &Proposal, ask: &OwnerAsk, room: usize, asked_at: Option<chrono::NaiveDateTime>) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(t) = ask.total_minor.filter(|_| !ask.currency.is_empty() || ask.missing.contains(&Clarify::Currency)) {
         parts.push(format_money(t, &ask.currency).trim().to_string());
@@ -5756,6 +5756,9 @@ fn offer_text(p: &Proposal, ask: &OwnerAsk, room: usize) -> String {
     }
     if !p.time_local.trim().is_empty() {
         parts.push(one_line(&p.time_local, 40).replace('T', " "));
+    } else if let Some(at) = asked_at {
+        // The time the owner asked for, which nobody changed: what the offer is for.
+        parts.push(at.format("%Y-%m-%d %H:%M").to_string());
     }
     // "Rechazar: " and the like before it, " · " after it.
     let taken: usize = parts.iter().map(|t| graphemes(t) + 3).sum::<usize>() + 14;
@@ -5781,6 +5784,12 @@ fn offer_text(p: &Proposal, ask: &OwnerAsk, room: usize) -> String {
 /// The owner's question for an offer the program sent to them (plan §4.3):
 /// in `lang`, the limit and the offer written by the program. Never for the call.
 pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: crate::locale::Lang) -> OwnerQuestion {
+    owner_question_at(b, ask, p, lang, None)
+}
+
+/// [owner_question], with the time the owner asked for (`asked_at`) on the card of an
+/// offer that names none: the other side left it as it was.
+pub fn owner_question_at(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: crate::locale::Lang, asked_at: Option<chrono::NaiveDateTime>) -> OwnerQuestion {
     let w = owner_words(lang);
     let limit = b
         .money_limits()
@@ -5822,15 +5831,32 @@ pub fn owner_question(b: &UniversalBrief, ask: &OwnerAsk, p: &Proposal, lang: cr
             _ => format!("{why} {unsaid}"),
         }
     };
-    let offer = offer_text(p, ask, 0);
+    let offer = offer_text(p, ask, 0, asked_at);
     let text = |offer: &str| w.ask.replace("{offer}", offer).replace("{why}", &why);
     // The question has more room than a button.
     let room = super::QUESTION_MAX_CHARS.saturating_sub(graphemes(&text(&offer)));
     OwnerQuestion {
-        text: text(&offer_text(p, ask, room)),
+        text: text(&offer_text(p, ask, room, asked_at)),
         accept: w.accept.replace("{offer}", &offer),
         decline: w.decline.replace("{offer}", &offer),
     }
+}
+
+/// The other side's own `words` as the program puts them to the owner in `lang` when the
+/// AI handed them to nobody: quoted as they were said, with a yes and a no to press.
+pub fn their_words_card(words: &str, lang: crate::locale::Lang) -> OwnerQuestion {
+    let w = owner_words(lang);
+    let frame = w.ask.replace("{offer}", "«»").replace("{why}", w.not_authorized);
+    let shown = super::clip_words(&one_line(words, usize::MAX), super::QUESTION_MAX_CHARS.saturating_sub(graphemes(&frame)).max(16));
+    let short = super::clip_words(&shown, super::OPTION_MAX_CHARS.saturating_sub(16));
+    OwnerQuestion { text: frame.replace("«»", &format!("«{shown}»")), accept: w.accept.replace("{offer}", &short), decline: w.decline.replace("{offer}", &short) }
+}
+
+/// `answer` is the yes (true) or the no of a card in `lang`, as pressed.
+pub fn card_choice(answer: &str, lang: crate::locale::Lang) -> Option<bool> {
+    let w = owner_words(lang);
+    let is = |choice: &str| choice.split_once("{offer}").is_some_and(|(lead, _)| !lead.is_empty() && answer.starts_with(lead));
+    if is(w.decline) { Some(false) } else { is(w.accept).then_some(true) }
 }
 
 /// `options` are the two choices of an offer's card, in whichever language.
@@ -5866,7 +5892,7 @@ pub fn public_offer_summary(b: &UniversalBrief, p: &Proposal) -> String {
         limit_id: String::new(),
         missing: Vec::new(),
     };
-    one_line(&b.scrub(&offer_text(p, &ask, 0)), ITEM_MAX)
+    one_line(&b.scrub(&offer_text(p, &ask, 0, None)), ITEM_MAX)
 }
 
 /// The owner's words, no plain yes, to an offer with no price, time or number in it. ("A refund,

@@ -547,3 +547,118 @@ fn u7_an_order_at_an_open_price_is_not_done() {
         }
     }
 }
+
+/// A [`Line`] whose errand is `task`, set for the day of the cards at `hour`.
+fn line_at(task: &str, hour: u32) -> Line {
+    let line = Line::new();
+    line.store.update("a", |e| {
+        e.task = task.into();
+        if let Some(b) = e.brief.as_mut() {
+            b.limits.push(universal::Limit { id: "L1".into(), kind: universal::LimitRule::Time { local: format!("{}T{hour:02}:00", day()), tz: String::new(), window_end: String::new() }, source: "x".into() });
+        }
+    });
+    line
+}
+
+fn standing(line: &Line) -> consent::Standing {
+    line.hooks.with_consent(|c| c.standing())
+}
+
+/// visit-nan-01, visit-lt-01 with the voice floor on: the card of a price had no time on it,
+/// the owner typed "no, I want tomorrow at three, 600 at most", and the AI told the clinic
+/// the conditions did not fit. The card shows the time asked for while nobody changed it,
+/// and words that name its price and its hour and nothing else are passed on as theirs.
+#[tokio::test]
+async fn p3_the_card_shows_the_time_asked_for_and_wishes_that_fit_are_no_refusal() {
+    consent::ON_HERE.with(|on| on.set(true));
+    let mut wrong = Vec::new();
+    for (task, hour, theirs, action, price, answer, others) in [
+        ("共我約明仔載下晡三點，𤆬狗仔去注射。", 15, "無問題，針一支六百箍。按呢請問狗狗叫做啥物名？飼主的電話是外多？", "疫苗注射", (600, "TWD"), "毋同意。我欲明仔載下晡三點，上濟六百元。", vec!["毋同意。我欲明仔載下晡三點，上濟五百元。", "毋同意。我欲明仔載下晡四點，上濟六百元。", "毋同意。六百傷貴。", "毋同意。"]),
+        ("Užrašyk mane pas kirpėją rytoj 17 valandą, dažyti plaukus.", 17, "Supratau, tamsiai ruda tinka. Visas malonumas kainuos septyniasdešimt eurų. Kad galėčiau rezervuoti laiką, reikia kliento vardo ir telefono numerio.", "Plaukų dažymas", (70, "EUR"), "Ne. Man reikia rytoj 17 valandą, ne kitu laiku, ir iki 70 eurų.", vec!["Ne. Man reikia rytoj 17 valandą, ne kitu laiku, ir iki 60 eurų.", "Ne. 70 eurų per brangu.", "Ne."]),
+    ] {
+        let when = format!("{} {hour:02}:00", day());
+        let line = line_at(task, hour);
+        line.they(theirs);
+        let (q, p) = line.card(action, Some(price), "", "").await;
+        if !q.text.contains(&when) || !q.accept.contains(&when) {
+            wrong.push(format!("{action}: no {when} on the card: {q:?}"));
+        }
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        let say = told["instruction"].as_str().unwrap_or_default();
+        if told["agreed"] != "on_conditions" || !say.contains("Never say that the conditions do not fit") || standing(&line) != consent::Standing::Free || !line.guard().refused.is_empty() {
+            wrong.push(format!("{answer}: {told} {:?}", standing(&line)));
+        }
+        for other in others {
+            let line = line_at(task, hour);
+            line.they(theirs);
+            let (q, p) = line.card(action, Some(price), "", "").await;
+            let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": other}));
+            if told["agreed"] == "on_conditions" || told["agreed"] == "yes" || standing(&line) == consent::Standing::Free {
+                wrong.push(format!("{other}: {told}"));
+            }
+        }
+        // They offer another time: that is on the card, and the hour asked for fits nothing.
+        let line = line_at(task, hour);
+        line.they(theirs);
+        let (q, p) = line.card(action, Some(price), "09:00", "").await;
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        if q.text.contains(&when) || told["agreed"] == "on_conditions" || standing(&line) == consent::Standing::Free {
+            wrong.push(format!("{action} at another time: {q:?} {told}"));
+        }
+    }
+    // They named another hour themselves: the one asked for is not put on the card.
+    let line = line_at("Book a haircut at 15:00", 15);
+    line.they("That is 45 dollars, and we only have 16:30 free.");
+    let (q, _) = line.card("Haircut", Some((45, "USD")), "", "").await;
+    if q.text.contains("15:00") {
+        wrong.push(format!("the hour asked for on a card after they named another: {q:?}"));
+    }
+    // The switch off: the card is as it was.
+    consent::ON_HERE.with(|on| on.set(false));
+    let line = line_at("共我約明仔載下晡三點，𤆬狗仔去注射。", 15);
+    let (q, p) = line.card("疫苗注射", Some((600, "TWD")), "", "").await;
+    let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": "毋同意。我欲明仔載下晡三點，上濟六百元。"}));
+    if q.text.contains("15:00") || told["agreed"] == "on_conditions" {
+        wrong.push(format!("with the switch off: {q:?} {told}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// visit-pa-01 with the voice floor on: the owner typed "yes, 4 pm the day after is fine.
+/// Cancel tomorrow's." to the card of that hour. Punjabi has its words for yes; the second
+/// sentence, about the appointment that is moved, made the whole no answer, and name and
+/// number could not go out.
+#[tokio::test]
+async fn p3_a_yes_with_the_cards_hour_and_a_word_about_the_old_appointment_is_a_yes() {
+    let task = "ਕੱਲ੍ਹ ਸਵੇਰੇ 11 ਵਜੇ ਵਾਲੀ ਡਾਕਟਰ ਦੀ ਅਪਾਇੰਟਮੈਂਟ ਪਰਸੋਂ ਕਰਵਾ ਦਿਓ।";
+    let typed = "ਹਾਂ, ਪਰਸੋਂ ਸ਼ਾਮ 4 ਵਜੇ ਠੀਕ ਹੈ। ਕੱਲ੍ਹ ਵਾਲੀ ਰੱਦ ਕਰ ਦਿਓ।";
+    let mut wrong = Vec::new();
+    // As it was: the first sentence alone is a yes, the two together are none.
+    for (answer, want) in [("ਹਾਂ, ਪਰਸੋਂ ਸ਼ਾਮ 4 ਵਜੇ ਠੀਕ ਹੈ।", true), (typed, false)] {
+        let line = line_at(task, 11);
+        let (q, p) = line.card("Reschedule appointment", None, "16:00", "").await;
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        if (told["agreed"] == "yes") != want {
+            wrong.push(format!("switch off, {answer} (want {want}): {told}"));
+        }
+    }
+    consent::ON_HERE.with(|on| on.set(true));
+    for (answer, want) in [
+        (typed, true),
+        ("Yes, 4 pm is fine. Cancel the old one.", true),
+        ("好，四點可以。原本那個取消。", true),
+        ("ਹਾਂ, ਸ਼ਾਮ 5 ਵਜੇ ਠੀਕ ਹੈ। ਕੱਲ੍ਹ ਵਾਲੀ ਰੱਦ ਕਰ ਦਿਓ।", false),
+        ("ਸ਼ਾਮ 4 ਵਜੇ ਨਹੀਂ। ਕੱਲ੍ਹ ਵਾਲੀ ਰੱਦ ਕਰ ਦਿਓ।", false),
+        ("4 pm? Cancel the old one.", false),
+        ("Cancel the old one.", false),
+        ("4 pm is too late. Cancel it.", false),
+    ] {
+        let line = line_at(task, 11);
+        let (q, p) = line.card("Reschedule appointment", None, "16:00", "").await;
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        if (told["agreed"] == "yes") != want || line.guard().owner_approved != want || (standing(&line) == consent::Standing::Free) != want {
+            wrong.push(format!("{answer} (want {want}): {} {:?}", told["agreed"], standing(&line)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

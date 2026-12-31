@@ -473,7 +473,7 @@ fn still_off(h: &Heard<'_>) -> bool {
 /// `at` is when the owner wanted it: the day and the hour of the errand, or what they said
 /// themselves on the call. Where they left it open ("tomorrow afternoon"), the other side
 /// has to have named that one time and no other: a choice is the owner's.
-fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime) -> bool {
+pub(super) fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime) -> bool {
     match owner_on(h, at) {
         Own::This => return true,
         Own::Else => return false,
