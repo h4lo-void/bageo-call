@@ -258,7 +258,6 @@ pub(super) fn no_yes(q: &str, options: &[String], a: &str, task: &str) -> bool {
     }
     let of_them = sentences(q).iter().rfind(|s| asks(s)).is_some_and(|s| has_any(s, EVER) && numbers(s).is_empty() && !costs(s));
     let of_the_deal = || q.is_empty() || (!of_them && (costs(q) || hour_said(&q.to_lowercase()) || has_any(q, BOOKS) || !said_day::days_of(q, chrono::Local::now().date_naive()).is_empty()));
-
     match reply(a, q, None) {
         OfferReply::Yes => false,
         _ if asks_them(a) => true,

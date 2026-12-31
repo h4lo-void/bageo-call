@@ -2602,7 +2602,7 @@ fn prices_asked(lines: &[&str], quotes: &[CheckedQuote], now: Option<&(i64, Stri
 }
 
 /// The errand is about money to come back or goods to go back, and `words` name no charge.
-fn pays_back(task: &str, words: &str) -> bool {
+pub(super) fn pays_back(task: &str, words: &str) -> bool {
     let low = task.to_lowercase();
     [0, 3].iter().any(|k| TERM_WORDS[*k].iter().any(|w| low.contains(w))) && !names_charge(words) && !names_add_charge(words)
 }

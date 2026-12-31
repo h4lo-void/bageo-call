@@ -670,11 +670,11 @@ pub(super) fn owner_agreed(e: &super::Errand) -> Vec<i128> {
 /// "82 euros in all, is it her first visit?" is about the 82 euros.
 fn only_costs(sentence: &str, costs: impl Fn(&str) -> bool) -> String {
     let parts = super::offer_reply::pieces(sentence);
-    let kept: Vec<&str> = parts.iter().copied().filter(|p| costs(p) || !asks_something(p)).collect();
-    if kept.len() == parts.len() || !kept.iter().any(|p| costs(p)) {
+    if !parts.iter().any(|p| costs(p)) {
         return sentence.to_string();
     }
-    kept.join(if sentence.contains('，') { "，" } else { ", " })
+    let left = parts.iter().filter(|p| !costs(p) && asks_something(p)).fold(sentence.to_string(), |s, p| s.replacen(p, "", 1));
+    left.trim_matches([' ', ',', '，', '、', '،']).to_string()
 }
 
 /// What of `theirs` the owner is to be asked: with `priced` the price or the condition in it
@@ -890,11 +890,12 @@ pub(super) fn made_up_note(as_owner: bool, said: &str) -> String {
 
 impl CallHooks {
     /// The owner has said yes to what the other side said last: to every amount in it (one that
-    /// is said to be in another goes with that), or, with no money in it, to an offer or a question.
+    /// is said to be in another goes with that), or, with no money to pay in it, to an offer or a
+    /// question.
     fn owner_said_yes(&self, e: &super::Errand) -> bool {
         let theirs = self.store.last_said(&self.errand_id);
         let named = amounts_named(&theirs, &[]);
-        if !named.is_empty() {
+        if !named.is_empty() && !universal::pays_back(&e.task, &theirs) {
             let agreed = owner_agreed(e);
             return if universal::says_all_included(&theirs) { named.iter().any(|n| agreed.contains(n)) } else { named.iter().all(|n| agreed.contains(n)) };
         }
