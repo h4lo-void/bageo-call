@@ -9667,7 +9667,7 @@ pub fn open_question_id(store: &ErrandStore, id: &str) -> Option<String> {
 /// instruction, even while a question card is open — the card stays open.
 /// Either goes to the AI as typed (Live speaks the call's language). Err:
 /// `not_on_call`, `empty_text`, `text_too_long`, `question_closed` (that
-/// question was answered, timed out or is not the one waiting).
+/// question was answered, timed out or is not the one waiting, or the call is over).
 pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>) -> Result<(), &'static str> {
     let e = store.get(id).ok_or("not_found")?;
     let text = clean_text(text);
@@ -9682,7 +9682,7 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
         return answer_late(store, &e, qid, &text);
     }
     if e.status != ON_CALL {
-        return Err("not_on_call");
+        return Err(if question_id.is_some() { "question_closed" } else { "not_on_call" });
     }
     // Before the AI hears it: the first record or log line with it has a mark already.
     let kept = keep_said(store, id, &text, question_id);
@@ -11518,7 +11518,8 @@ mod tests {
         let first = old.ask_send(&json!({"question": "Window seat?"}), wait).unwrap();
         let prior = rig.store.live_view(id, 0).unwrap()["question"]["id"].as_str().unwrap().to_owned();
         cancel(&rig.env(vec![]), id).await.unwrap();
-        assert_eq!(say(&rig.store, id, "Yes", Some(&prior)), Err("not_on_call"));
+        assert_eq!(say(&rig.store, id, "Yes", Some(&prior)), Err("question_closed"));
+        assert_eq!(say(&rig.store, id, "Yes", None), Err("not_on_call"), "no question named");
         assert!(old.ask_send(&json!({"question": "Still there?"}), wait).is_err());
         let mut busy = phone("retry-test", &[(1, "tw")]);
         busy.busy = true;

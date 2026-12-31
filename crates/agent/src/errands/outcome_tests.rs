@@ -434,7 +434,7 @@ async fn an_answer_after_they_left_still_counts_for_the_result() {
         let q = &e.questions[0];
         assert!(!q.still_open && q.answered_by.as_deref() == Some("owner") && !e.quote_left, "{q:?}");
         assert!(seen.lock().unwrap().last().unwrap().contains("only after the other side had ended the call"));
-        assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Err("not_on_call"), "once");
+        assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Err("question_closed"), "once");
     }
 }
 

@@ -481,7 +481,7 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .msg.seek:focus-visible{outline:2px solid var(--accent);outline-offset:0}
 .chat.timed{padding-bottom:12px}
 .follow-now{position:sticky;bottom:calc(16px + var(--inset-bottom));z-index:3;display:flex;margin:8px auto 0;width:max-content;background:var(--text);color:var(--bg);box-shadow:0 4px 14px rgba(0,0,0,.18);animation:rise .3s var(--ease)}
-.msg .bub,.msg .bub .tr,.call-who,.call-sub,.ct-row .who,.ct-row .gist,.sum .plain,.sum .todo,.er-sum,.er-task,.er-head .who,.ptitle{unicode-bidi:plaintext}
+.msg .bub,.msg .bub .tr,.call-who,.call-sub,.ct-row .who,.ct-row .gist,.sum .plain,.sum .todo,.er-task,.er-head .who,.ptitle{unicode-bidi:plaintext}
 .trsw{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted);cursor:pointer}
 
 /* ---------- appointments ---------- */
@@ -594,14 +594,24 @@ audio{display:block;width:100%;height:40px;margin-top:8px}
 .er-q :is(input,textarea){background-color:var(--bg)}
 .er-say{display:flex;gap:8px;margin-top:10px}
 .er-say input{flex:1 1 auto;min-width:0}
+.er-say .btn{flex:0 0 auto}
+:is(.er-q .btns,.er-opts) .btn{max-width:100%;min-width:0;overflow-wrap:anywhere}
+/* A phone's width: the answer gets the whole line. */
+@media (max-width:480px){
+  .er-q .er-say{flex-wrap:wrap;justify-content:flex-end}
+  .er-q .er-say input{flex-basis:100%}
+}
+[dir=rtl] .er-q input:placeholder-shown{direction:rtl}
 .er-tell-l{display:block;font-weight:500;font-size:14px;margin-top:10px}
 .er-sum{margin-top:6px;white-space:pre-wrap}
 .er-unconf{color:var(--red)}
 .er-opts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .er-fu{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--fill)}
+.er-fu textarea{margin-top:8px;background-color:var(--bg)}
 .er-qa{padding:6px 0}
 .er-qa+.er-qa{border-top:.5px solid var(--line)}
 .er-qa-a{font-weight:500;margin-top:2px}
+.er-qa-a.muted{font-weight:400}
 .er-hist{padding:8px 0;border-top:.5px solid var(--line);font-size:14px}
 .er-acts{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:10px}
 .er-acts .er-del{margin-inline-start:auto}
@@ -7178,6 +7188,8 @@ const ER_OC_TAG = { done: "ok", partial: "warn", not_done: "bad", need_owner: "w
 const er = { list: [], state: "idle", error: "", seq: 0, busy: new Set(), sending: false };
 const erCards = new Map();
 const erLive = new Map();
+const erLate = new Map();
+const erAwait = new Map();
 const erExpanded = new Set();
 const erFollow = new Map();
 let erPick = null;
@@ -7775,6 +7787,7 @@ function renderErrands() {
     clear(box);
     erCards.clear();
     erLive.clear();
+    erLate.clear();
     if (er.state === "idle" || er.state === "loading") for (let i = 0; i < 2; i++) box.append(h("div", { class: "skel" }));
     else if (er.state === "error") box.append(h("div", { class: "empty" }, h("h3", { text: t("err_load", { msg: er.error }) })));
     else box.append(h("div", { class: "empty" }, h("h3", { text: t("er_empty_title") })));
@@ -7788,8 +7801,10 @@ function renderErrands() {
     const sig = erSig(e);
     let c = erCards.get(e.id);
     if (!c || c.sig !== sig) {
+      const was = c && c.el.contains(document.activeElement) ? document.activeElement : null;
       const el = errandCard(e);
       if (c && c.el.parentNode) c.el.replaceWith(el);
+      if (was) erRefocus(was, el);
       c = { sig, el };
       erCards.set(e.id, c);
     }
@@ -7797,7 +7812,14 @@ function renderErrands() {
     if (want !== c.el) box.insertBefore(c.el, want);
     prev = c.el;
   }
-  for (const [id, c] of erCards) if (!keep.has(id)) { c.el.remove(); erCards.delete(id); }
+  for (const [id, c] of erCards) if (!keep.has(id)) { c.el.remove(); erCards.delete(id); erLate.delete(id); }
+}
+// The cursor back to where it was in a card drawn anew.
+function erRefocus(was, el) {
+  const to = el.contains(was) ? was : [".er-q input", ".er-fu textarea"].filter((s) => was.matches(s)).map((s) => el.querySelector(s))[0];
+  if (!to || to.value !== was.value) return;
+  to.focus({ preventScroll: true });
+  if (to !== was) to.setSelectionRange(was.selectionStart, was.selectionEnd);
 }
 function errandCard(e) {
   const st = e.status;
@@ -7829,24 +7851,55 @@ function errandCard(e) {
     if (late) card.append(late);
     const res = erResult(e);
     if (res) card.append(res);
+    const asked = erAsked(e);
+    if (asked) card.append(asked);
   }
   card.append(erActions(e, busy));
   return card;
 }
+// The result is written once more with a late answer: the list is read until it is, for a minute at most.
+function erAwaitResult(id) {
+  const e = er.list.find((x) => x.id === id);
+  const w = erAwait.get(id);
+  if (e) erAwait.set(id, { was: JSON.stringify(e.result), left: (w ? w.left : 0) + 1, until: Date.now() + 60000 });
+}
+function erAwaiting() {
+  for (const [id, w] of erAwait) {
+    const e = er.list.find((x) => x.id === id);
+    const now = e ? JSON.stringify(e.result) : "";
+    if (e && now !== w.was) { w.was = now; w.left--; }
+    if (!e || w.left <= 0 || Date.now() > w.until) erAwait.delete(id);
+  }
+  return erAwait.size > 0;
+}
 // The other side left before the owner answered: the answer still counts for the result.
+// The latest one first, as on the call. Its box is kept while the card is drawn anew.
 function erLateQ(e) {
-  const q = (Array.isArray(e.questions) ? e.questions : []).find((x) => x.still_open);
-  if (!q) return null;
-  const answer = async (text, btn) => { if (await erSay(e.id, text, q.id, btn)) loadErrands(); };
-  const inp = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_q_ph"), dir: "auto" });
+  const q = (Array.isArray(e.questions) ? e.questions : []).filter((x) => x.still_open).pop();
+  if (!q) { erLate.delete(e.id); return null; }
+  const key = JSON.stringify([lang, q.id, q.untranslated, q.text, q.original, q.options]);
+  const had = erLate.get(e.id);
+  if (had && had.key === key) return had.el;
+  const st = erLive.get(e.id);
+  const old = had && had.qid === q.id ? had.el : st && st.els && st.question && st.question.id === q.id ? st.els.q : null;
+  const typed = old && old.querySelector(".er-say input");
+  const answer = async (text, btn) => {
+    if (await erSay(e.id, text, q.id, btn)) erAwaitResult(e.id);
+    loadErrands();
+  };
+  const inp = h("input", { type: "text", maxLength: 300, autocomplete: "off", placeholder: t("er_q_ph"), dir: "auto", value: typed ? typed.value : "" });
   const send = h("button", { type: "submit", class: "btn sm primary", text: t("er_send") });
   const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => String(o || "").trim());
-  return h("div", { class: "er-q" },
+  const asked = String(q.original || "").trim();
+  const el = h("div", { class: "er-q" },
     h("span", { class: "er-q-h", text: t("er_q_title") }),
     q.untranslated ? h("div", { class: "tag warn er-q-raw", text: t("er_q_raw") }) : null,
     h("b", { text: String(q.text || ""), dir: "auto" }),
+    asked && asked !== String(q.text || "").trim() ? h("div", { class: "muted small", text: asked, dir: "auto" }) : null,
     opts.length ? h("div", { class: "btns" }, opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o), dir: "auto", onclick: (ev) => answer(String(o), ev.currentTarget) }))) : null,
     h("form", { class: "er-say", onsubmit: (ev) => { ev.preventDefault(); const v = inp.value.trim(); if (v) answer(v, send); } }, inp, send));
+  erLate.set(e.id, { key, qid: q.id, el });
+  return el;
 }
 function erLiveState(id) {
   let st = erLive.get(id);
@@ -7950,7 +8003,9 @@ async function erSay(id, text, qid, btn) {
   const qOpen = !qid && !!(st0 && st0.question && st0.question.id && st0.question.id !== st0.answered);
   try {
     await erApi(erPath(id, "/say"), jsonBody("POST", qid ? { text, question_id: qid } : { text }));
-    toast(t(qOpen ? "m_live_note_sending" : "er_tell_sent"));
+    // After the call nobody is told: the answer is kept for the result.
+    const e = er.list.find((x) => x.id === id);
+    toast(t(e && !ER_ACTIVE.includes(e.status) ? "ct_saved" : qOpen ? "m_live_note_sending" : "er_tell_sent"));
     erPoll(id);
     return true;
   } catch (e) { if (e.status !== 401) toast(erErrText(e), true); return false; }
@@ -8128,10 +8183,65 @@ function erResult(e) {
   const opts = (Array.isArray(r.options) ? r.options : []).filter((o) => String(o || "").trim());
   if (opts.length || oc === "need_owner") {
     sec.append(h("div", { class: "er-opts" },
-      opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o) })),
-      h("button", { type: "button", class: "btn sm ghost", text: t("er_reply_own") })));
+      opts.map((o) => h("button", { type: "button", class: "btn sm", text: String(o), onclick: () => erOpenFollow(e.id, String(o)) })),
+      h("button", { type: "button", class: "btn sm ghost", text: t("er_reply_own"), onclick: () => erOpenFollow(e.id, "") })));
+  }
+  if (erFollow.has(e.id)) sec.append(erFollowForm(e));
+  return sec;
+}
+function erAsked(e) {
+  // A question the AI asked again before an answer came is shown once, as the newer one; one still open has its own box.
+  const list = (Array.isArray(e.questions) ? e.questions : []).filter((q) => q.answered_by !== "superseded" && !q.still_open);
+  if (!list.length) return null;
+  const sec = h("div", { class: "er-sec" }, h("h3", { text: t("er_asked") }));
+  for (const q of list) {
+    const mine = q.answered_by === "owner" && String(q.answer || "").trim();
+    const asked = String(q.original || "").trim();
+    sec.append(h("div", { class: "er-qa" },
+      h("div", { text: String(q.text || ""), dir: "auto" }),
+      // The question as the AI asked it, when the line above is its translation.
+      asked && asked !== String(q.text || "").trim() ? h("div", { class: "muted small", text: asked, dir: "auto" }) : null,
+      h("div", { class: "er-qa-a" + (mine ? "" : " muted"), dir: "auto", text: mine ? String(q.answer) : t(q.answered_by === "timeout" ? "er_ans_timeout" : "er_ans_absent") })));
   }
   return sec;
+}
+function erOpenFollow(id, text) {
+  erFollow.set(id, text);
+  renderErrands();
+  const c = erCards.get(id);
+  const ta = c && c.el.querySelector(".er-fu textarea");
+  if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+// "Reply, and have the AI call again": a new errand to the same number, as the same person.
+function erFollowForm(e) {
+  const ta = h("textarea", { rows: 3, maxLength: 1000, value: erFollow.get(e.id) || "", "aria-label": t("er_fu_title"), dir: "auto", oninput: (ev) => erFollow.set(e.id, ev.target.value) });
+  const go = h("button", { type: "submit", class: "btn sm primary", text: t("er_fu_go") });
+  return h("form", { class: "er-fu", onsubmit: async (ev) => {
+    ev.preventDefault();
+    const task = ta.value.trim();
+    if (!task) { ta.focus(); return; }
+    if (!erPhoneReady()) { toast(t("er_need_phone"), true); return; }
+    go.disabled = true;
+    try {
+      const body = { number: e.number, name: e.name || "", task, identity: e.identity === "owner" ? "owner" : "assistant", serial: native.serial || "", follow_up_of: e.id };
+      if (e.contact_id) body.contact_id = e.contact_id;
+      const d = await erApi("", jsonBody("POST", body));
+      erFollow.delete(e.id);
+      toast(t(d.errand && d.errand.status === "failed" ? "er_st_failed" : d.errand && d.errand.status === "queued" ? "er_queued" : "er_started"));
+      if (d.errand) erPut(d.errand);
+      renderErrands();
+      const c = d.errand && erCards.get(d.errand.id);
+      if (c) c.el.scrollIntoView({ block: "center" });
+      loadErrands();
+    } catch (err) {
+      if (err.status !== 401) toast(erErrText(err), true);
+    } finally {
+      go.disabled = false;
+    }
+  } },
+    h("b", { text: t("er_fu_title") }),
+    ta,
+    h("div", { class: "btns" }, go, h("button", { type: "button", class: "btn sm", text: t("cancel"), onclick: () => { erFollow.delete(e.id); renderErrands(); } })));
 }
 function erActions(e, busy) {
   const row = h("div", { class: "er-acts" });
@@ -12607,7 +12717,7 @@ setInterval(() => {
     paintVerdicts();
     for (const e of er.list) if (ER_ACTIVE.includes(e.status) && erLive.has(e.id)) erPoll(e.id);
     for (const st of erLive.values()) erTickQ(st);
-    if (erTicks % 5 === 0 && er.list.some(erOpen)) loadErrands();
+    if ((erTicks % 5 === 0 && er.list.some(erOpen)) || (erTicks % 2 === 0 && erAwaiting())) loadErrands();
     // The call link comes up a moment after the app opens: look again soon while it is down.
     if (erTicks % (erPhoneReady() ? 15 : 3) === 0) loadDevices();
   }
