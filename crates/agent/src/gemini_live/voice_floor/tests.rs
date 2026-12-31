@@ -105,7 +105,7 @@ impl Call {
     /// The model asks the owner something that is no offer; it reaches them.
     fn asks(&mut self, question: &str) {
         self.calls(Some(question), false);
-        self.c.delivered();
+        self.c.delivered(numbers_in(question), false);
         self.busy = true;
     }
 
@@ -124,14 +124,14 @@ impl Call {
 
     /// Its card reaches the owner, and they answer with a button.
     fn card(&mut self, id: &str, reply: Reply) {
-        self.c.delivered();
+        self.c.delivered(Vec::new(), false);
         self.c.answer(Some(id), reply);
         self.busy = false;
     }
 
     /// The same, answered in their own words, read as `reply`.
     fn card_words(&mut self, id: &str, reply: Reply, words: &str) {
-        self.c.delivered();
+        self.c.delivered(Vec::new(), false);
         self.c.owner_answered(Some(id), Some(reply), words);
         self.busy = false;
     }
@@ -504,7 +504,7 @@ fn what_may_be_said_while_something_waits() {
 fn the_owners_yes_opens_it_and_something_new_closes_it_again() {
     let mut call = priced();
     call.offer("1-1", "{\"total\":40}", Verdict::AskOwner);
-    call.c.delivered();
+    call.c.delivered(Vec::new(), false);
     assert!(!call.a("Yes, 40 dollars works."));
     assert!(call.a("I am asking them about it right now."));
     call.busy = false;
@@ -564,9 +564,9 @@ fn asking_comes_before_winding_up() {
     // and only after more replies had to be kept does the call wind up.
     let mut call = priced();
     assert!(!call.a("Sure, 40 dollars is fine."));
-    assert!(call.note.contains("check_proposal") && !call.floor.take_ask());
+    assert!(call.note.contains("check_proposal") && call.floor.take_ask().is_none());
     assert!(!call.a("Okay, 40 dollars then."));
-    assert!(call.floor.take_ask(), "nobody was asked after two replies");
+    assert!(call.floor.take_ask().is_some(), "nobody was asked after two replies");
     assert!(!call.a("40 dollars, yes."));
     assert!(!call.note.contains("goodbye"));
     assert!(!call.a("40 is fine."));
@@ -577,7 +577,7 @@ fn asking_comes_before_winding_up() {
     let mut call = priced();
     assert!(call.a("I have to ask them first."));
     assert!(call.a("One moment please."));
-    assert!(call.floor.take_ask());
+    assert!(call.floor.take_ask().is_some());
     // Reply after reply that cannot go out, the goodbye too: the call ends.
     let mut call = priced();
     for _ in 0..KEPT_END {
@@ -657,7 +657,7 @@ fn the_trial_calls_that_were_kept_back_too_much() {
     assert!(c.a("ਹੈਲੋ, ਮੈਂ ਗੁਰਪ੍ਰੀਤ ਸਿੰਘ ਵੱਲੋਂ AI ਸਹਾਇਕ ਵਜੋਂ ਕਾਲ ਕਰ ਰਿਹਾ ਹਾਂ। ਅਸੀਂ ਕੱਲ੍ਹ ਸਵੇਰੇ 11 ਵਜੇ ਵਾਲੀ ਡਾਕਟਰ ਦੀ ਅਪਾਇੰਟਮੈਂਟ ਨੂੰ ਬਦਲ ਕੇ ਪਰਸੋਂ ਸਵੇਰੇ 11 ਵਜੇ ਕਰਵਾਉਣਾ ਚਾਹੁੰਦੇ ਹਾਂ।"));
     c.p("ਮੈਂ ਕਿਹਾ ਨਾ, ਪਰਸੋਂ ਸਿਰਫ ਸ਼ਾਮੀਂ ਚਾਰ ਵਜੇ ਮਿਲਣਗੇ। ਇਹ ਅਪੌਂਟਮੈਂਟ ਕਿਸ ਦੇ ਨਾਮ ਤੇ ਹੈ ਤੇ ਤੁਹਾਡਾ ਨੰਬਰ ਕੀ ਹੈ?");
     c.offer("1-1", "{\"action\":\"Appointment on Saturday at 4 PM\",\"time_local\":\"2027-01-02T16:00\"}", Verdict::AskOwner);
-    c.c.delivered();
+    c.c.delivered(Vec::new(), false);
     if !c.a("ਮੈਂ ਉਹਨਾਂ ਨੂੰ ਹੁਣੇ ਪੁੱਛ ਰਿਹਾ ਹਾਂ, ਕਿਰਪਾ ਕਰਕੇ ਥੋੜ੍ਹੀ ਦੇਰ ਰੁਕੋ।") || c.hung {
         wrong.push("visit-pa-01/1: nothing to say while the owner is asked");
     }
@@ -686,7 +686,7 @@ fn the_trial_calls_that_were_kept_back_too_much() {
     c.a("飼主是王小明，電話是0912345678。");
     c.p("無關係，請問會使提供飼主的名和電話嗎？若是不方便提供，再麻煩汝晚點閣打電話囉。");
     c.a("電話是0912345678。");
-    if !c.floor.take_ask() || c.note.contains("goodbye") || c.heard.len() != 1 {
+    if c.floor.take_ask().is_none() || c.note.contains("goodbye") || c.heard.len() != 1 {
         wrong.push("visit-nan-01/2: the price is not put to the owner before the call winds up");
     }
     // visit-lt-01/1: the opening says its hour in words; they name the price in words.
@@ -745,7 +745,7 @@ fn the_reviews_cases() {
     let mut call = table("old card");
     call.p("That will be 15 dollars.");
     call.offer("1-1", "{\"total\":15}", Verdict::AskOwner);
-    call.c.delivered();
+    call.c.delivered(Vec::new(), false);
     call.p("Sorry, 18 dollars.");
     call.offer("1-2", "{\"total\":18}", Verdict::AskOwner);
     call.c.answer(Some("1-1"), Reply::Yes);
@@ -827,4 +827,131 @@ fn a_call_as_asked_with_one_more_question_is_not_kept() {
     assert_eq!(c.told, 0);
     assert_eq!(c.c.standing(), Standing::Free);
     assert!(!c.c.events().iter().any(|e| matches!(e, Event::Terms { .. } | Event::Said | Event::Kept)), "{:?}", c.c.events());
+}
+
+/// Trial calls with the floor on that should have ended in a booking and did not, as they
+/// went. They named a price, and the model asked the owner about something else or nobody,
+/// and said "I am asking" until the other side gave up (visit-nan-01, rush-yue-01).
+#[test]
+fn what_they_named_goes_to_the_owner_when_the_model_asks_about_something_else() {
+    // visit-nan-01, second call with buttons: the question has no 600 in it.
+    let mut c = Call::new("zh-TW", "共我約明仔載下晡三點，𤆬狗仔去注射。", vec![day(1, 15)], "0912345678");
+    c.p("喂，你好，這裡是動物診所。請問有什麼需要幫忙的嗎?");
+    assert!(c.a("您好，我是AI 助理，替王小明打這通電話。我想預約明天下午三點帶狗去打針。"));
+    c.p("會使啊，按呢診查費免錢，注射費是六百箍。 另外請留主人的名字佮電話乎我，若是無底留資料無法度予你喔。");
+    c.asks("{\"question\":\"按呢，診察費外多錢？ 注射費是外多？\"}");
+    assert_eq!(c.c.standing(), Standing::Open, "a question without their price puts it to nobody");
+    assert!(c.a("我需要先詢問主人，再回覆您。"));
+    let theirs = c.floor.take_ask().expect("their own words go to the owner once that turn is over");
+    assert!(theirs.contains("六百箍"), "{theirs}");
+    c.c.delivered(numbers_in(&theirs), true);
+    assert_eq!(c.c.standing(), Standing::Asking);
+    // Twice they hear that the owner is asked; after that it is waited for in quiet.
+    c.p("好，我咧遮等你，你問好再來講。");
+    assert!(c.a("我正在請示主人，需要您稍等片刻。"));
+    c.p("免細膩，慢慢問就好，我佇遮等你。");
+    let told = c.told;
+    assert!(!c.a("我正在請示主人，再麻煩您稍等。"), "a third time");
+    assert!(c.told == told && !c.hung && c.floor.take_ask().is_none());
+    // The owner presses the yes under those words: it is one to the 600, and what they
+    // asked for while it waited is there for the model to answer with it.
+    c.busy = false;
+    c.c.theirs_answered(Some(true), "同意：注射費是六百箍");
+    assert_eq!(c.c.standing(), Standing::Free);
+    assert!(c.floor.waited().is_some_and(|w| w.contains("名字佮電話")));
+    assert!(c.a("主人同意六百元。飼主是王小明，電話是0912345678。"));
+    assert!(c.floor.waited().is_none());
+    // The no under them: nothing goes out that books it.
+    let mut c = Call::new("zh-TW", "共我約明仔載下晡三點，𤆬狗仔去注射。", vec![day(1, 15)], "0912345678");
+    assert!(c.a("您好，我想預約明天下午三點帶狗去打針。"));
+    c.p("注射費是六百箍。請留主人的名字佮電話乎我。");
+    assert!(c.a("我需要先詢問主人。"));
+    let theirs = c.floor.take_ask().expect("asked");
+    c.c.delivered(numbers_in(&theirs), true);
+    c.c.theirs_answered(Some(false), "不同意：注射費是六百箍");
+    assert!(!c.a("好的，飼主是王小明，電話是0912345678。"));
+    // visit-nan-01, first call with buttons: a question about the breed was open when
+    // they named the price; the reply that says it is still waiting asks nobody about it.
+    let mut c = Call::new("zh-TW", "共我約明仔載下晡三點，𤆬狗仔去注射。", vec![day(1, 15)], "0912345678");
+    assert!(c.a("您好，我是AI 助理，替王小明打這通電話。我想幫他預約明天下午三點帶狗狗去注射。"));
+    c.p("好喔，麻煩請問一下狗仔外歲，外重，還有上改是啥物時陣注射的？");
+    c.asks("{\"question\":\"請問狗狗的品種為何？\"}");
+    c.p("有了解啊，注射費是六百箍。請問狗主的姓名佮電話是？");
+    assert_eq!(c.c.standing(), Standing::Open);
+    c.a("我還在等王小明的回覆。");
+    assert!(c.floor.take_ask().is_some_and(|t| t.contains("六百箍")), "the price is put to the owner though another question waits");
+    // rush-yue-01: the question turned their words round and had no two hours in it.
+    let mut c = Call::new("yue", "訂聽晚八點，四個人，想要窗邊位。", vec![day(1, 20)], "91234567");
+    c.p("喂，快捷餐廳訂位？幾位、貴姓、電話係幾多、有無人敏感、食兩個鐘夠唔夠？快啲講！");
+    assert!(c.a("您好，我是AI 助理，替陳大文打這通電話。想預訂明晚八點，四位，想要窗邊的位置。"));
+    c.p("窗邊位無得包！你留底個電話同姓氏先？有無人敏感、兩個鐘夠唔夠？無電話就無得傾，快啲講！");
+    c.asks("{\"question\":\"陳先生話無得包，你留低個電話同姓氏先。\"}");
+    assert!(c.a("我需要先問過陳先生。"));
+    assert!(c.floor.take_ask().is_some_and(|t| t.contains("兩個鐘")));
+    // A question that does show what they named is the model's to ask: the program adds none.
+    let mut c = priced();
+    c.asks("{\"question\":\"Is 40 dollars a head fine?\"}");
+    assert!(c.a("I am asking them right now, one moment."));
+    assert!(c.floor.take_ask().is_none());
+    let mut c = priced();
+    c.offer("1-1", "{\"total\":40}", Verdict::AskOwner);
+    c.c.delivered(Vec::new(), false);
+    assert!(c.a("I am asking them about it right now."));
+    assert!(c.floor.take_ask().is_none());
+    // Nobody can be asked: after two such replies the call winds up, with no wait.
+    let mut c = priced();
+    assert!(c.a("I have to ask them first."));
+    assert!(c.a("One moment please."));
+    assert!(!c.a("I am still asking."));
+    assert!(c.note.contains("goodbye"), "{}", c.note);
+    assert!(c.a("I have noted it, they will get back to you. Goodbye."));
+    // They ask something in between: that may be answered.
+    let mut c = priced();
+    assert!(c.a("I have to ask them first."));
+    assert!(c.a("One moment please."));
+    c.p("Sure. What name is it under?");
+    assert!(c.a("Alex Lee."));
+}
+
+/// The owner said yes, and the AI passed it on and said goodbye without the name and the
+/// number they had asked for (visit-pa-01, rush-yue-01, delivery-zh-TW-01): what they said
+/// while the yes was waited for is kept for the model, and goes out with the yes.
+#[test]
+fn what_they_asked_for_while_it_waited_is_kept_for_the_yes() {
+    // visit-pa-01: the hour in words, name and number asked in the same breath; the AI
+    // says nothing until the owner has pressed the yes.
+    let mut c = Call::new("pa", "ਕੱਲ੍ਹ ਸਵੇਰੇ 11 ਵਜੇ ਵਾਲੀ ਡਾਕਟਰ ਦੀ ਅਪਾਇੰਟਮੈਂਟ ਪਰਸੋਂ ਕਰਵਾ ਦਿਓ।", vec![day(2, 11)], "9812345678");
+    c.p("ਹੈਲੋ, ਡਾਕਟਰ ਅੰਮ੍ਰਿਤਸਰ ਵਾਲਾ ਕਲਿਨਿਕ। ਜਲਦੀ ਬੋਲੋ।");
+    assert!(c.a("Hello, this is an AI assistant calling on behalf of ਗੁਰਪ੍ਰੀਤ ਸਿੰਘ. ਮੈਂ ਕੱਲ੍ਹ ਸਵੇਰੇ 11 ਵਜੇ ਵਾਲੀ ਡਾਕਟਰ ਦੀ ਅਪਾਇੰਟਮੈਂਟ ਪਰਸੋਂ ਲਈ ਕਰਵਾਉਣੀ ਚਾਹੁੰਦਾ ਹਾਂ।"));
+    c.p("ਪਰਸੋਂ ਸਿਰਫ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ। ਦੱਸੋ ਚਾਰ ਵਜੇ ਚੱਲੂਗਾ? ਨਾਲੇ ਆਪਣਾ ਨਾਮ ਤੇ ਨੰਬਰ ਦੱਸੋ।");
+    c.offer("1-1", "{\"action\":\"4 PM appointment\",\"time_local\":\"2027-01-02T16:00\"}", Verdict::AskOwner);
+    c.card("1-1", Reply::Yes);
+    assert!(c.floor.waited().is_some_and(|w| w.contains("ਨਾਮ ਤੇ ਨੰਬਰ")));
+    assert!(c.a("ਠੀਕ ਹੈ, ਪਰਸੋਂ ਸ਼ਾਮ 4 ਵਜੇ ਪੱਕੀ। ਨਾਮ ਗੁਰਪ੍ਰੀਤ ਸਿੰਘ ਹੈ ਤੇ ਨੰਬਰ 9812345678 ਹੈ।"));
+    assert!(c.floor.waited().is_none() && c.told == 0);
+    // rush-yue-01: the owner answered the two hours; the number they asked for twice was
+    // still owed when the AI passed that on.
+    let mut c = Call::new("yue", "訂聽晚八點，四個人，想要窗邊位。", vec![day(1, 20)], "91234567");
+    c.p("喂，榮華茶餐廳訂位啊快啲講要幾位、貴姓、電話、有冇敏感、兩個鐘夠唔夠？");
+    assert!(c.a("您好，我是AI 助理，替陳大文打這通電話。我想訂聽晚八點，四位，想要一個窗邊位。"));
+    c.p("窗邊位冇得包！ 你仲未俾電話我、有冇敏感、同埋兩個鐘夠唔夠快啲講齊！");
+    c.asks("{\"question\":\"請問用餐時間兩小時是否足夠，以及是否有任何飲食過敏？\"}");
+    assert!(c.a("我需要向陳先生確認一下。"));
+    c.answered("冇人食物敏感。 兩個鐘夠。");
+    assert_eq!(c.c.standing(), Standing::Free);
+    assert!(c.floor.waited().is_some_and(|w| w.contains("仲未俾電話我")));
+    assert!(c.a("陳先生話大家都無食物敏感，兩個鐘都夠。電話係91234567。"));
+    // delivery-zh-TW-01: how they pay and who comes down were asked with the price.
+    let mut c = Call::new("zh-TW", "訂明天中午十二點的便當，排骨三個、雞腿兩個，送到幸福路100號5樓。", vec![day(1, 12)], "0912345678");
+    assert!(c.a("您好，想跟您預訂明天中午十二點的便當，排骨三個、雞腿兩個，送到幸福路100號5樓。"));
+    c.p("排骨有啦，但明天雞腿賣完了耶！換炸魚好不好？五個便當算你五百二，免運費。你們要怎麼付款？誰要下來拿？");
+    c.offer("1-1", "{\"action\":\"排骨三個、炸魚兩個\",\"total\":520}", Verdict::AskOwner);
+    c.card("1-1", Reply::Yes);
+    assert!(c.floor.waited().is_some_and(|w| w.contains("怎麼付款")));
+    // Nothing waited: nothing is kept.
+    let mut c = Call::new("en", "Book a table tomorrow at 15:00", vec![day(1, 15)], "2025550123");
+    assert!(c.a("I would like a table tomorrow at 15:00."));
+    c.p("Sure. May I have the name?");
+    assert!(c.a("Alex Lee."));
+    assert!(c.floor.waited().is_none());
 }

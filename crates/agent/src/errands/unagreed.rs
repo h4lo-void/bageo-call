@@ -31,6 +31,8 @@ const TAKE_BACK_MAX: usize = 2;
 const UNSOURCED_MAX: usize = 3;
 /// How many questions the program sends to the owner itself.
 const ITSELF_MAX: usize = 3;
+/// Letters of the other side's words that go to the owner whole ([`CallHooks::their_words_card`]).
+const THEIRS_WHOLE: usize = 120;
 
 /// What the program has said and done of this on one call.
 #[derive(Debug, Default)]
@@ -1140,6 +1142,29 @@ impl CallHooks {
         known.extend(answers_given(&e.questions));
         known.extend(earlier.iter().map(|(_, t)| t.as_str()));
         unsourced(&theirs, &reply, &known)
+    }
+
+    /// What the other side named (`theirs`, their own words) as the program puts it to the
+    /// owner with a yes and a no to press: the AI handed it to nobody, or asked them about
+    /// something else. The sentences with a number in them first, so that none is cut off.
+    /// A question that waits for the owner gives way to it. [`ITSELF_MAX`] on a call.
+    pub fn their_words_card(&self, theirs: &str) -> Option<Value> {
+        if self.no_answer.load(Ordering::Relaxed) || self.asked.load(Ordering::Relaxed) >= ASKS_PER_CALL_MAX || !self.store.owner_in_reach(&self.errand_id) {
+            return None;
+        }
+        let all: Vec<&str> = unbroken(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)).collect();
+        let numbered: Vec<&str> = all.iter().copied().filter(|s| !numbers_in(s).is_empty()).collect();
+        let whole = all.join(" ");
+        let words = if numbered.is_empty() || whole.chars().count() <= THEIRS_WHOLE { whole } else { numbered.join(" ") };
+        if words.is_empty() {
+            return None;
+        }
+        let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
+        if told.itself >= ITSELF_MAX {
+            return None;
+        }
+        told.itself += 1;
+        Some(universal::their_words_card(&words, notify_lang()).ask_args())
     }
 
     /// The question the program sends to the owner itself: the AI was told to call for it

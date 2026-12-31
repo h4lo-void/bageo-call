@@ -8307,6 +8307,16 @@ pub async fn run_session(
         known.own_voice = errand_as_owner;
         voice_floor::VoiceFloor::new(known)
     });
+    // The questions in which the program put the other side's own words to the owner, and
+    // that the next one it sends is such.
+    let mut theirs_cards: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut theirs_card_next = false;
+    /// What the call hears when the owner pressed the yes, or the no, under the other side's
+    /// own words.
+    const THEIRS_YES: &str = "The person you call for was shown what the other side said, in their own words, and said yes to it: you may accept just that now, once, and tell them so; nobody is being asked any more. Nothing else is agreed: when they add to it or change it, hand that to check_proposal before you answer it.";
+    const THEIRS_NO: &str = "The person you call for was shown what the other side said, in their own words, and said no to it: decline it politely and accept nothing in its place.";
+    /// With the owner's yes: what the other side asked for while it was waited for.
+    const WAITED_FOR: &str = "While this waited, the other side said: \"{theirs}\". In the same reply in which you tell them the answer, give them everything in those words they asked you for and have not been given, as far as you have it: the name, the telephone number, how it will be paid and the like. Do not say goodbye before they have it and have said that it is written down.";
     let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // A reply to a new price came without its function call: the note that
     // asks for the call is due.
@@ -11067,6 +11077,9 @@ pub async fn run_session(
                     Ok(ticket) => {
                         tool_seq += 1;
                         let key = format!("own#{tool_seq}");
+                        if std::mem::take(&mut theirs_card_next) && card.is_none() {
+                            theirs_cards.insert(key.clone());
+                        }
                         let reached = ticket.reached_owner();
                         if let Some((q, p)) = card.as_ref() {
                             e.note_offer(&ticket, q, p);
@@ -11342,9 +11355,12 @@ pub async fn run_session(
                                         note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                         play_head.request_flush();
                                     }
-                                    // Told to hand it over, the model asked nobody: the owner is asked from here.
-                                    if floor.take_ask() && own_ask.is_none() && ask_waiting.is_empty() {
-                                        own_ask = e.to_ask_itself(true, true).map(|q| (q, None));
+                                    // The model handed what they named to nobody, or asked the owner about
+                                    // something else: their own words go to the owner from here, with a
+                                    // yes and a no to press. A question about something else gives way.
+                                    if let Some(theirs) = floor.take_ask().filter(|_| own_ask.is_none() && !goodbye_pending) {
+                                        own_ask = e.their_words_card(&theirs).map(|q| (q, None));
+                                        theirs_card_next = own_ask.is_some();
                                         info!("Gemini Live errand serial={serial} — what they named was handed to nobody: the program asks the owner asked={}", own_ask.is_some());
                                     }
                                     match take {
@@ -14337,7 +14353,7 @@ pub async fn run_session(
                 }
             }
             event = tool_rx.recv() => {
-                let done = match event {
+                let mut done = match event {
                     Some(ToolEvent::Done(done)) => done,
                     Some(ToolEvent::NotSet(note)) => {
                         appt_late.push_back(note);
@@ -14346,7 +14362,8 @@ pub async fn run_session(
                     Some(ToolEvent::AskDelivered { gen, key, id }) => {
                         ask_not_delivered.remove(&key);
                         if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some()) {
-                            e.with_consent(|c| c.delivered());
+                            let shows = ask_questions.get(&key).map(|q| crate::errands::universal::numbers_in(q)).unwrap_or_default();
+                            e.with_consent(|c| c.delivered(shows, theirs_cards.contains(&key)));
                         }
                         // With the owner now: a turn that starts from here may say so.
                         if let Some(g) = &errand_gate {
@@ -14427,12 +14444,40 @@ pub async fn run_session(
                 // tells the model what to do instead). One that did is not in the gate.
                 // An offer's question is the owner's question too (check_proposal).
                 let owner_ask = done.name == crate::errands::ASK_OWNER || done.name == crate::errands::CHECK_PROPOSAL;
-                if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some() && done.name == crate::errands::ASK_OWNER) {
+                // A question that gave way to a newer one has no answer and ends no waiting.
+                let gave_way = done.response.get("superseded").and_then(Value::as_bool) == Some(true);
+                // Something of theirs waited for the owner when this answer came: an offer's
+                // card, their own words, or a question the answer settles.
+                let waited_for = done.name == crate::errands::CHECK_PROPOSAL || errand.as_ref().filter(|_| voice_floor.is_some()).is_some_and(|e| e.with_consent(|c| c.standing() != crate::errands::consent::Standing::Free));
+                if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some() && done.name == crate::errands::ASK_OWNER && !gave_way) {
+                    let theirs = theirs_cards.remove(&done.key);
                     // A question about something else is over. What the owner answered is theirs:
                     // an amount they say yes to by name is agreed, the rest is no yes to an offer.
-                    match done.response["answer"].as_str() {
-                        Some(words) => e.with_consent(|c| c.owner_answered(None, None, words)),
+                    match done.response["answer"].as_str().map(str::to_string) {
+                        // The other side's own words, put to them by the program: the yes or
+                        // the no they pressed is one to just those words.
+                        Some(words) if theirs => {
+                            let pressed = crate::errands::universal::card_choice(&words, crate::locale::notify_lang());
+                            e.with_consent(|c| c.theirs_answered(pressed, &words));
+                            if let Some(yes) = pressed {
+                                let told = if yes { THEIRS_YES } else { THEIRS_NO };
+                                done.response["instruction"] = json!(if errand_as_owner { crate::errands::universal::in_own_voice(told) } else { told.to_string() });
+                            }
+                        }
+                        Some(words) => e.with_consent(|c| c.owner_answered(None, None, &words)),
                         None => e.with_consent(|c| c.answer(None, crate::errands::consent::Reply::Expired)),
+                    }
+                }
+                // The yes is there: what they asked for while it waited goes out with it, and
+                // before any goodbye.
+                if let (Some(floor), Some(e)) = (voice_floor.as_ref(), errand.as_ref().filter(|_| !gave_way && (done.name == crate::errands::ASK_OWNER || done.name == crate::errands::CHECK_PROPOSAL))) {
+                    let answered = done.response["answer"].is_string() || done.response["decision"] == "owner_approved";
+                    let free = e.with_consent(|c| c.standing() == crate::errands::consent::Standing::Free);
+                    if let Some(waited) = floor.waited().filter(|_| answered && free && waited_for) {
+                        let told = WAITED_FOR.replace("{theirs}", &waited.replace(['«', '»', '"'], "'"));
+                        let told = if errand_as_owner { crate::errands::universal::in_own_voice(&told) } else { told };
+                        let before = done.response["instruction"].as_str().unwrap_or_default().to_string();
+                        done.response["instruction"] = json!(format!("{before} {told}").trim());
                     }
                 }
                 if owner_ask {

@@ -56,6 +56,11 @@ const LONG: u64 = 48_000 * 20;
 /// character of the scripts that write a word in one or two).
 const SHORT_AUDIO: u64 = 48_000 * 8;
 const SHORT: usize = 150;
+/// How often the other side hears that the owner has to be asked, or is being asked, before
+/// anybody has answered. After that the answer is waited for in quiet.
+const ASKING_MAX: usize = 2;
+/// Letters of what they said while something waited that the model is given back.
+const WAITED: usize = 400;
 
 /// What the call knows from the start, and what has been said on it.
 pub(super) struct Known {
@@ -136,6 +141,8 @@ enum Why {
     Takes,
     /// They named something new while it went out.
     Theirs,
+    /// It says once more what they have heard twice, and nobody can be asked.
+    Again,
 }
 
 enum Turn {
@@ -162,8 +169,18 @@ pub(super) struct VoiceFloor {
     closed: bool,
     /// What is queued of the reply going out is not to be played.
     flush: bool,
-    /// The owner is to be asked by the program itself.
-    ask: bool,
+    /// The owner is to be asked by the program itself: their words to show them.
+    ask: Option<String>,
+    /// A reply went out that may say the owner has to be asked, and the model has handed
+    /// what they named to nobody: the program asks once this turn is over.
+    at_end: bool,
+    /// The model has handed over what they last named: an offer, or a question that shows it.
+    handed: bool,
+    /// Their words of the turns in which they named something, by the round they came in.
+    named: Vec<(u64, String)>,
+    /// What they said while something waited for the owner's yes: what they asked for then
+    /// is still theirs to get once the yes is there.
+    waited: Vec<String>,
     /// Their words since the AI last began to speak, and what was found in them.
     theirs: String,
     found: Option<(Vec<i128>, Vec<Vec<i128>>, bool, bool)>,
@@ -174,7 +191,7 @@ pub(super) struct VoiceFloor {
 
 impl VoiceFloor {
     pub(super) fn new(known: Known) -> Self {
-        VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: false, theirs: String::new(), found: None, runs: 0, answering: String::new() }
+        VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: None, at_end: false, handed: false, named: Vec::new(), waited: Vec::new(), theirs: String::new(), found: None, runs: 0, answering: String::new() }
     }
 
     /// The goodbye the model was told to say has gone out.
@@ -187,9 +204,33 @@ impl VoiceFloor {
         std::mem::take(&mut self.flush)
     }
 
-    /// The model did not hand over what they named: the program asks the owner. Once.
-    pub(super) fn take_ask(&mut self) -> bool {
-        std::mem::take(&mut self.ask)
+    /// The model did not hand over what they named: the program asks the owner, with these
+    /// words of theirs. Once.
+    pub(super) fn take_ask(&mut self) -> Option<String> {
+        self.ask.take()
+    }
+
+    /// What the other side said while something of theirs waited for the owner's yes, for
+    /// the model once the yes is there: what they asked for in it goes out with the yes.
+    pub(super) fn waited(&self) -> Option<String> {
+        // And what they have said since the AI last spoke: no reply has answered that yet.
+        let all = self.waited.iter().map(String::as_str).chain([self.theirs.as_str()]).collect::<Vec<_>>().join(" ");
+        let from = all.char_indices().rev().nth(WAITED - 1).map_or(0, |(i, _)| i);
+        Some(all[from..].trim().to_string()).filter(|w| !w.is_empty())
+    }
+
+    /// Their words in which they named what is open, the latest turns of them.
+    fn their_named(&self) -> Option<String> {
+        let all = self.named.iter().map(|(_, t)| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+        Some(all).filter(|t| !t.is_empty()).or_else(|| Some(self.answering.trim().to_string()).filter(|t| !t.is_empty()))
+    }
+
+    /// A turn of the model's is over. It said that the owner has to be asked and handed
+    /// what they named to nobody: only once the question is on its way is that true.
+    fn turn_over(&mut self, c: &Consent) {
+        if std::mem::take(&mut self.at_end) && !self.handed && c.standing() == Standing::Open && !c.owner_has_answered() {
+            self.ask = self.their_named();
+        }
     }
 
     /// The call goes on over a new connection: nothing made on the old one is played.
@@ -214,6 +255,10 @@ impl VoiceFloor {
             }
         }
         self.runs = runs.len();
+        // The rest of a turn in which they named something belongs to it.
+        if let Some((_, turn)) = self.named.last_mut().filter(|(round, _)| *round == self.rounds) {
+            turn.clone_from(&rest);
+        }
         let (numbers, money, more, worded, soft) = terms_in(&rest, &self.known)?;
         // Before the AI has said who calls, a bare number is their greeting's.
         if !self.stated && !worded {
@@ -224,6 +269,12 @@ impl VoiceFloor {
             return None;
         }
         self.found = Some(found.clone());
+        self.handed = false;
+        if self.named.last().is_none_or(|(round, _)| *round != self.rounds) {
+            self.named.push((self.rounds, rest.clone()));
+            let old = self.named.len().saturating_sub(2);
+            self.named.drain(..old);
+        }
         if soft {
             c.soft_terms(self.rounds);
         } else {
@@ -250,6 +301,11 @@ impl VoiceFloor {
             // number in it nobody had said: the model read it out of their words. Only
             // numbers: its own wording is not read for prices or conditions (the Korean
             // for "this clinic" ends in the letters of the won).
+            // An offer handed over, or a question that shows the owner what they named:
+            // the model sees to it. A question about something else leaves it with nobody.
+            if m.offers || m.asks.is_some_and(|q| c.shows_open(&numbers_in(q))) {
+                (self.handed, self.at_end) = (true, false);
+            }
             if let Some((numbers, money, ..)) = m.asks.and_then(|q| terms_in(q, &self.known)).filter(|(numbers, ..)| !numbers.is_empty()) {
                 c.terms(self.rounds, numbers, money, false, true);
             }
@@ -288,7 +344,12 @@ impl VoiceFloor {
             self.turn = Turn::None;
         }
         match std::mem::replace(&mut self.turn, Turn::None) {
-            Turn::None if !speech => Take::Pass,
+            Turn::None if !speech => {
+                if m.turn_complete {
+                    self.turn_over(c);
+                }
+                Take::Pass
+            }
             Turn::None => self.begins(m, over, c),
             Turn::Flowing { mut words, muted } => {
                 words.push_str(m.words.unwrap_or_default());
@@ -329,6 +390,12 @@ impl VoiceFloor {
             return Take::Kept;
         }
         let words = m.words.unwrap_or_default().to_string();
+        if standing == Standing::Free {
+            // This reply is free to answer all they asked while it waited.
+            self.waited.clear();
+        } else if self.stated && !self.answering.trim().is_empty() {
+            self.waited.push(self.answering.clone());
+        }
         if standing == Standing::Free || !self.stated {
             if over {
                 self.flowed(&words, m.cut, c);
@@ -353,13 +420,33 @@ impl VoiceFloor {
         }
         let standing = c.standing();
         let looked = if standing == Standing::Free { Ok(()) } else { self.check(words, audio, c) };
+        // Twice they have heard that the owner has to be asked and nobody has answered: a
+        // third time says nothing new, unless they asked something in between.
+        let again = matches!(standing, Standing::Asking | Standing::Open) && !self.closing && !c.owner_has_answered() && c.said_since_change() >= ASKING_MAX && !self.answering.contains(['?', '？', '؟', '¿']);
         match looked {
+            Ok(()) if again => {
+                if !m.turn_complete {
+                    self.turn = Turn::Dropping { ended: true };
+                }
+                if standing == Standing::Asking || m.busy {
+                    // The owner has it: their answer is waited for in quiet.
+                    return Take::Kept;
+                }
+                // Nobody could be asked: the call winds up.
+                self.closing = true;
+                c.note(Event::Kept);
+                self.tell(c, Why::Again)
+            }
             Ok(()) => {
                 if standing != Standing::Free {
                     c.note(Event::Said);
                     self.closed |= self.closing;
-                    // It said it has to ask and then asked nobody: the program does.
-                    self.ask |= standing == Standing::Open && !c.owner_has_answered() && !m.busy && c.unasked_replies() >= 2;
+                    // It may have said that it has to ask: the program sees to it that somebody
+                    // is asked, once this turn is over and the model has handed it to nobody.
+                    self.at_end |= standing == Standing::Open && !c.owner_has_answered() && !self.handed;
+                    if m.turn_complete {
+                        self.turn_over(c);
+                    }
                 }
                 self.known.numbers.extend(numbers_in(words));
                 self.pass = messages.len();
@@ -457,6 +544,7 @@ impl VoiceFloor {
             Why::Number => " It named an amount, a time or another number that only the other side has said: said back, they take it for agreed.",
             Why::Takes => " It took, ordered or accepted something the person you call for has not said yes to.",
             Why::Long => " It was too long: one short sentence.",
+            Why::Again => " They have heard twice already that the person has to be asked.",
             Why::Unheard | Why::Theirs => "",
         };
         const NEVER: &str = "In it: no amount, time or other number of theirs, no telephone number, and no yes to what they offered.";
@@ -473,7 +561,9 @@ impl VoiceFloor {
             format!("The person you call for has not said yes to what they offered. Tell the other side only what the person answered, with the limits and wishes they gave, in the language of this call, and that the rest is not decided yet. Do not give the telephone number, and do not agree, order or book. When the other side then changes the offer or takes what the person said, hand that over with check_proposal before you answer it. {NEVER}")
         } else {
             // Told once already and nobody was asked: the program asks.
-            self.ask |= c.unasked_replies() >= 2;
+            if c.unasked_replies() >= 2 && !self.handed {
+                self.ask = self.their_named();
+            }
             format!("What they have just named has not been put to the person you call for. Hand it over with check_proposal now, with every amount, time and condition as they said it; pass it on with ask_owner when it is only a question of theirs. To the other side you may say in one short sentence, in the language of this call, that you have to ask the person first. {NEVER}")
         };
         let text = format!("The other side heard nothing of what you just began to say.{because} {may}");

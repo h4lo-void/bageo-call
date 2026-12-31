@@ -225,3 +225,50 @@ fn the_owners_own_words_settle_what_they_name() {
 fn off_unless_switched_on() {
     assert!(!ENABLED);
 }
+
+/// A question that does not show what they named puts it to nobody; their own words put
+/// to the owner by the program do, and the yes pressed under them is one to all they show.
+#[test]
+fn only_a_question_that_shows_it_asks_about_it() {
+    let mut c = Consent::default();
+    c.terms(1, vec![600_000], vec![vec![600_000]], false, false);
+    c.delivered(Vec::new(), false);
+    assert_eq!(c.standing(), Standing::Open);
+    assert!(!c.shows_open(&[3_000]) && c.shows_open(&[600_000]));
+    c.delivered(vec![600_000], true);
+    assert_eq!(c.standing(), Standing::Asking);
+    c.theirs_answered(Some(true), "");
+    assert_eq!(c.standing(), Standing::Free);
+    // The no under them, and words that are neither.
+    for (pressed, words) in [(Some(false), ""), (None, "the dog is three")] {
+        let mut c = Consent::default();
+        c.terms(1, vec![600_000], vec![vec![600_000]], false, false);
+        c.delivered(vec![600_000], true);
+        c.theirs_answered(pressed, words);
+        assert_eq!(c.standing(), Standing::Open, "{words}");
+    }
+    // The model's own question with the amount in it is one about it, as before.
+    let mut c = Consent::default();
+    c.terms(1, vec![600_000], vec![vec![600_000]], false, false);
+    c.delivered(vec![600_000], false);
+    assert_eq!(c.standing(), Standing::Asking);
+}
+
+/// The numbers of the owner's words against those of the card and of the errand.
+#[test]
+fn words_within_the_card() {
+    let (card, task, hours) = (vec![600_000, 15_000, 3_000], vec![3_000, 15_000], vec![15_000, 3_000]);
+    let prices = vec![vec![600_000]];
+    let fits = |words: &str, no: bool| within(words, &card, &task, &prices, &hours, no);
+    // After a no: the price and the hour, and nothing else.
+    assert!(fits("No. Tomorrow at 3 and 600 at most.", true));
+    for words in ["No. 600 is too much.", "No. At 3.", "No. Tomorrow at 3 and 500 at most.", "No. At 4 and 600 at most.", "No.", "At 3 for 600?"] {
+        assert!(!fits(words, true), "{words}");
+    }
+    // The time is one they changed: what was asked for from the start is no part of it.
+    assert!(!within("No. Tomorrow at 3 and 600 at most.", &[600_000, 16_000, 4_000], &[], &prices, &[16_000, 4_000], true));
+    // With a yes in them (the caller's to tell): the hour or the price said back.
+    assert!(within("Yes, 4 is fine. Cancel the other.", &[16_000, 4_000], &[], &[], &[16_000, 4_000], false));
+    assert!(!within("Yes, 5 is fine.", &[16_000, 4_000], &[], &[], &[16_000, 4_000], false));
+    assert!(!within("Yes, fine.", &[16_000, 4_000], &[], &[], &[16_000, 4_000], false));
+}
