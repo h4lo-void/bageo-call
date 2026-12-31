@@ -3575,6 +3575,7 @@ impl ErrandStore {
             unagreed: Mutex::new(unagreed::Told::default()),
             told_right: Mutex::new(told_right::Told::default()),
             last_offer: Mutex::new(None),
+            day_put_back: AtomicBool::new(false),
             agreed_offer: Mutex::new(None),
             consent: Mutex::new(consent::Consent::default()),
             script_plan,
@@ -3842,6 +3843,9 @@ pub struct CallHooks {
     last_offer: Mutex<Option<universal::Proposal>>,
     /// The offer the owner said yes to last, whole.
     agreed_offer: Mutex<Option<universal::Proposal>>,
+    /// An offer was given back to the AI once on this call for its day, which nothing said on
+    /// the call bore out ([`call_days::CallPlace::offer_day_differs`]).
+    day_put_back: AtomicBool,
     /// What the owner has said yes to on this call, in order ([`consent`]).
     consent: Mutex<consent::Consent>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
@@ -4596,9 +4600,18 @@ impl CallHooks {
     pub async fn check_proposal(&self, args: &Value) -> Option<(universal::ProposalVerdict, universal::Proposal)> {
         let mut out = None;
         let local = self.local_currency();
-        let args = &self.offer_as_said(args);
+        let mut args = self.offer_as_said(args);
+        // Its day is one nobody on the call named: the owner is not shown a date to say yes to
+        // that may be wrong. Given back once, for the AI to ask them which day it is; still
+        // so the next time, the card has their own words for the day and no date of ours.
+        let off_day = self.day_differs(&args);
+        let day_back = off_day && !self.day_put_back.swap(true, Ordering::Relaxed);
+        if off_day && !day_back {
+            args = self.without_the_day(&args);
+        }
+        let args = &args;
         let heard = self.call_heard();
-        let asked_at = self.time_as_asked(args.get("time_local").and_then(Value::as_str).unwrap_or_default());
+        let asked_at = if off_day { None } else { self.time_as_asked(args.get("time_local").and_then(Value::as_str).unwrap_or_default()) };
         self.store.update(&self.errand_id, |e| {
             let attempt = e.attempts;
             let Some(b) = e.brief.as_mut() else { return };
@@ -4621,6 +4634,9 @@ impl CallHooks {
                 if !universal::card_shows_terms(&q, &p) {
                     verdict = universal::ProposalVerdict::TooLong;
                 }
+            }
+            if day_back && matches!(verdict, universal::ProposalVerdict::AsAsked | universal::ProposalVerdict::Allow { .. } | universal::ProposalVerdict::AskOwner(_)) {
+                verdict = universal::ProposalVerdict::ClarifyWithCallee(universal::Clarify::Time);
             }
             if !matches!(verdict, universal::ProposalVerdict::QueryExistingOnly | universal::ProposalVerdict::StaleRevision) {
                 b.record_proposal(&p);
@@ -4652,6 +4668,30 @@ impl CallHooks {
         if out.is_some() {
             self.store.persist().await;
         }
+        out
+    }
+
+    /// The day `args` of an offer are written for is one that nothing said on the call
+    /// bears out ([`call_days::CallPlace::offer_day_differs`]).
+    fn day_differs(&self, args: &Value) -> bool {
+        let wanted: Vec<chrono::NaiveDate> = self.times_set().iter().map(|t| t.date()).collect();
+        self.call_said().is_some_and(|(place, theirs, ours)| place.offer_day_differs(args, &refs(&theirs), &refs(&ours), &wanted))
+    }
+
+    /// `args` of an offer without its day, which nothing on the call bore out twice over: the
+    /// hour stays in its words, and the other side's own last words for a day or an hour go
+    /// on the card as they said them, for the owner to read what was offered.
+    fn without_the_day(&self, args: &Value) -> Value {
+        let mut out = args.clone();
+        let hour = args.get("time_local").and_then(Value::as_str).and_then(|t| t.trim().get(11..16)).unwrap_or_default().to_string();
+        out["time_local"] = json!("");
+        let today = self.call_said().and_then(|(place, _, _)| place.today_there()).unwrap_or_else(|| chrono::Local::now().date_naive());
+        let theirs = self.call_said().map(|(_, theirs, _)| theirs).unwrap_or_default();
+        let of_a_day = |s: &&str| !crate::appointments::said_day::days_of(s, today).is_empty() || !universal::numbers_in(s).is_empty();
+        let said = theirs.iter().rev().flat_map(|t| sentences(t).into_iter().rev()).map(str::trim).find(of_a_day).map(|s| clip_words(s, 60));
+        let before = args.get("conditions").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        let with = [before, hour, said.map(|s| format!("«{}»", s.replace(['«', '»'], "\""))).unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        out["conditions"] = json!(with);
         out
     }
 

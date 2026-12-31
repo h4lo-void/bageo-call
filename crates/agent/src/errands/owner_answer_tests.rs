@@ -763,3 +763,145 @@ async fn p4_a_no_that_names_just_the_hour_of_the_card_is_passed_on_and_asked_aga
     consent::ON_HERE.with(|on| on.set(false));
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// delivery-zh-TW-01, rush-yue-01, visit-nan-01 (press-1): a question the owner had before
+/// them gave way to another, and their answer to it could not be sent. With the voice floor
+/// on it is taken: the AI hears it with the question it answers, it is on record as said on
+/// the call, and it is a yes to nothing; the question that is open keeps its own answer.
+/// The same question asked again takes the answer as its own. With the switch off the answer
+/// is turned away as it was.
+#[tokio::test]
+async fn p5_an_answer_to_a_question_that_gave_way_is_taken_only_with_the_floor_on() {
+    let wait = Duration::from_secs(20);
+    for on in [false, true] {
+        consent::ON_HERE.with(|o| o.set(on));
+        let line = Line::new();
+        let _first = line.hooks.ask_send(&json!({"question": "Window seat or aisle?"}), wait).unwrap();
+        let second = line.hooks.ask_send(&json!({"question": "Is two hours enough?"}), wait).unwrap();
+        let sent = say(&line.store, "a", "Window", Some("q1"));
+        let note = line.hooks.take_late_answer().unwrap_or_default();
+        let events = line.hooks.with_consent(|c| c.events().to_vec());
+        let kept = line.store.get("a").unwrap().owner_instructions;
+        if on {
+            assert_eq!(sent, Ok(()), "taken");
+            assert!(note.contains("Window") && note.contains("Window seat or aisle?"), "the AI hears it with its question: {note}");
+            assert_eq!(events, vec![consent::Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new() }], "on record, a yes to nothing");
+            assert_eq!(kept, vec!["Window".to_string()], "kept as what they said on the call");
+            assert_eq!(say(&line.store, "a", "Window", Some("q1")), Err("question_closed"), "once");
+        } else {
+            assert_eq!(sent, Err("question_closed"), "as it was");
+            assert!(note.is_empty() && events.is_empty() && kept.is_empty(), "{note} {events:?} {kept:?}");
+        }
+        // The question that is open has its own answer either way.
+        assert_eq!(say(&line.store, "a", "Yes, two hours", Some("q2")), Ok(()), "on={on}");
+        assert_eq!(line.hooks.ask_wait(second).await["answer"], "Yes, two hours", "on={on}");
+    }
+    // The same words and choices asked again: the answer to the first is one to that.
+    consent::ON_HERE.with(|o| o.set(true));
+    let line = Line::new();
+    let _first = line.hooks.ask_send(&json!({"question": "Cash or card?", "options": ["Cash", "Card"]}), wait).unwrap();
+    let again = line.hooks.ask_send(&json!({"question": "Cash or card?", "options": ["Cash", "Card"]}), wait).unwrap();
+    assert_eq!(say(&line.store, "a", "Card", Some("q1")), Ok(()));
+    assert_eq!(line.hooks.ask_wait(again).await["answer"], "Card");
+    assert!(line.hooks.take_late_answer().is_none(), "no second telling");
+    consent::ON_HERE.with(|o| o.set(false));
+}
+
+/// Twenty minutes past midnight at the place called, the day before in UTC. They say Friday
+/// and the model hands the offer over for Sunday: the owner is not shown that date. The
+/// offer goes back once, for the AI to ask which day it is; handed over with the right day
+/// it is asked about; handed over wrong again, the card has their own words for the day and
+/// no date. An offer for the day they said goes to the owner at once.
+#[tokio::test]
+async fn p5_an_offer_for_a_day_nobody_named_is_not_put_to_the_owner_with_that_date() {
+    consent::ON_HERE.with(|on| on.set(true));
+    crate::errands::CALL_NOW.with(|n| n.set(Some(chrono::DateTime::parse_from_rfc3339("2031-01-01T00:21:00+05:30").unwrap())));
+    let theirs = "We only have Friday at 4 pm. Does that work?";
+    let offer = |day: &str| json!({"action": "Doctor's appointment", "time_local": format!("{day}T16:00"), "conditions": "", "includes_all_fees": true, "clarifying_with_callee": false});
+    let line_to = || {
+        let line = Line::new();
+        line.store.update("a", |e| {
+            e.number = "+919812345678".into();
+            e.sim_country = "in".into();
+        });
+        line.they(theirs);
+        line
+    };
+    let mut wrong = Vec::new();
+    // Wrong, then right.
+    let line = line_to();
+    let (v, _) = line.hooks.check_proposal(&offer("2031-01-05")).await.unwrap();
+    if v != ProposalVerdict::ClarifyWithCallee(universal::Clarify::Time) {
+        wrong.push(format!("the wrong day is not given back: {v:?}"));
+    }
+    let (v, p) = line.hooks.check_proposal(&offer("2031-01-03")).await.unwrap();
+    match v {
+        ProposalVerdict::AskOwner(ask) => {
+            let q = line.hooks.proposal_question(&ask, &p).expect("a question");
+            if !q.text.contains("2031-01-03 16:00") {
+                wrong.push(format!("the right day is not on the card: {}", q.text));
+            }
+        }
+        v => wrong.push(format!("the right day is not asked about: {v:?}")),
+    }
+    // Wrong twice: their words, and no date.
+    let line = line_to();
+    let _ = line.hooks.check_proposal(&offer("2031-01-05")).await.unwrap();
+    let (v, p) = line.hooks.check_proposal(&offer("2031-01-05")).await.unwrap();
+    match v {
+        ProposalVerdict::AskOwner(ask) => {
+            let q = line.hooks.proposal_question(&ask, &p).expect("a question");
+            if q.text.contains("2031-01-05") || !q.text.contains("We only have Friday at 4 pm.") || !q.text.contains("16:00") {
+                wrong.push(format!("wrong twice: {}", q.text));
+            }
+        }
+        v => wrong.push(format!("wrong twice is not asked about: {v:?}")),
+    }
+    // Right at once: no detour.
+    let line = line_to();
+    let (v, _) = line.hooks.check_proposal(&offer("2031-01-03")).await.unwrap();
+    if !matches!(v, ProposalVerdict::AskOwner(_)) {
+        wrong.push(format!("the day they said: {v:?}"));
+    }
+    crate::errands::CALL_NOW.with(|n| n.set(None));
+    consent::ON_HERE.with(|on| on.set(false));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The card the program sends with their words: left off it is only a question that is
+/// surely the owner's own to tell (the number the AI has), never one that may be something
+/// to agree to. Long words keep every sentence, those with a number first.
+#[tokio::test]
+async fn p5_only_what_is_surely_theirs_to_tell_stays_off_the_programs_card() {
+    let card = |theirs: &str| {
+        let line = Line::new();
+        line.store.update("a", |e| {
+            if let Some(b) = e.brief.as_mut() {
+                b.public_facts.callback_number = "0912345678".into();
+                b.public_facts.booking_name = "Alex Lee".into();
+            }
+        });
+        line.hooks.their_words_card(theirs).map(|q| q["question"].as_str().unwrap_or_default().to_string()).unwrap_or_default()
+    };
+    let mut wrong = Vec::new();
+    for (theirs, has, lacks) in [
+        ("That will be 45 dollars. What is your phone number? Can we swap the chicken for fried fish?", vec!["45 dollars", "swap the chicken for fried fish"], vec!["phone number"]),
+        ("換炸魚要不要？五個便當520，免運費。", vec!["換炸魚要不要", "520"], vec![]),
+        ("窗邊位無得留㗎！食兩個鐘夠唔夠？", vec!["窗邊位無得留", "食兩個鐘夠唔夠"], vec![]),
+        ("沒帶健保卡的話要自費800元，可以嗎？", vec!["健保卡", "自費800"], vec![]),
+        ("訂房要護照號碼喔，一晚2800元。", vec!["護照號碼", "2800"], vec![]),
+        ("Is anybody allergic to anything?", vec!["allergic"], vec![]),
+    ] {
+        let got = card(theirs);
+        if has.iter().any(|w| !got.contains(w)) || lacks.iter().any(|w| got.contains(w)) {
+            wrong.push(format!("{theirs}: {got}"));
+        }
+    }
+    let long = "The terrace is closed for the season. Would a table inside by the kitchen door be all right? The set menu is 85 dollars a head.";
+    let got = card(long);
+    let (price, table) = (got.find("85 dollars"), got.find("by the kitchen door"));
+    if price.is_none() || table.is_none() || price > table {
+        wrong.push(format!("long: {got}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
