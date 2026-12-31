@@ -46,6 +46,9 @@ const BOOKED_GLUED: &[&str] = &[
     "예약해드렸", "예약도와드렸", "예약진행해드렸", "예약해두었", "예약해뒀", "예약잡아드렸", "예약되셨", "예약완료", "예약이완료", "예약확정", "예약이확정", "예약이되었", "예약되었습니다", "예약됐습니다", "접수해드렸", "접수되었습니다", "접수됐습니다",
     "จองให้แล้ว", "จองไว้ให้แล้ว", "จองเรียบร้อย", "ยืนยันการจองแล้ว", "ยืนยันแล้ว", "ยืนยันเรียบร้อย", "นัดให้แล้ว", "ลงคิวให้แล้ว",
 ];
+/// More of the same, read only once the call is over ([their_words]): what is asked of
+/// their words during a call stays as it was.
+const BOOKED_GLUED_AFTER: &[&str] = &["已經為您訂", "已經為您約", "已經為您預", "已經為您登記", "已經為您安排", "已經為您留"];
 /// Before it in the same clause: it is not so, or only may be.
 const NOT: &[&str] = &[
     "not", "no", "never", "isn't", "hasn't", "haven't", "can", "can't", "cannot", "could", "would", "shall", "sin", "nunca", "pas", "ne", "jamais", "nicht", "noch", "não", "ainda", "non", "niet", "nog", "nie", "není", "не", "нет", "ні", "nije", "nisam", "није", "inte", "ikke", "ei", "nem", "nu", "δεν", "nuk", "değil", "chưa", "không", "belum", "tidak", "bukan", "hindi",
@@ -80,6 +83,7 @@ fn glued(words: &[&str]) -> Vec<String> {
 struct Lists {
     booked: Vec<String>,
     booked_glued: Vec<String>,
+    booked_glued_after: Vec<String>,
     not: Vec<String>,
     not_glued: Vec<String>,
     then_glued: Vec<String>,
@@ -92,6 +96,7 @@ struct Lists {
 static LISTS: LazyLock<Lists> = LazyLock::new(|| Lists {
     booked: spaced(BOOKED),
     booked_glued: glued(BOOKED_GLUED),
+    booked_glued_after: glued(BOOKED_GLUED_AFTER),
     not: NOT.iter().map(|w| fold_spaced(w)).collect(),
     not_glued: glued(NOT_GLUED),
     then_glued: glued(THEN_GLUED),
@@ -103,6 +108,11 @@ static LISTS: LazyLock<Lists> = LazyLock::new(|| Lists {
 
 /// `sentence` says that it is booked; or that it is not to be any more.
 pub(super) fn says(sentence: &str) -> Option<bool> {
+    says_by(sentence, false)
+}
+
+/// [says], `after` the call with the words that are read only then.
+fn says_by(sentence: &str, after: bool) -> Option<bool> {
     let l = &*LISTS;
     if sentence.trim_end().ends_with(['?', '？', '؟']) {
         return None;
@@ -119,7 +129,7 @@ pub(super) fn says(sentence: &str) -> Option<bool> {
         if at.is_some_and(|at| !only_if && !l.not.iter().any(|w| format!("{} ", &low[..at]).contains(w.as_str()))) {
             return Some(true);
         }
-        let at = l.booked_glued.iter().filter_map(|w| compact.find(w.as_str())).min();
+        let at = l.booked_glued.iter().chain(l.booked_glued_after.iter().filter(|_| after)).filter_map(|w| compact.find(w.as_str())).min();
         if at.is_some_and(|at| {
             let before = format!("{glued_before}{}", &compact[..at]);
             !only_if && !l.not_glued.iter().any(|w| before.contains(w.as_str())) && !l.then_glued.iter().any(|w| compact[at..].contains(w.as_str())) && !l.asks_glued.iter().any(|w| compact.ends_with(w.as_str()))
@@ -140,7 +150,7 @@ pub(super) fn says(sentence: &str) -> Option<bool> {
 pub fn their_words(lines: &[&str]) -> Option<String> {
     let mut held = None;
     for sentence in lines.iter().filter_map(|l| l.strip_prefix("對方：")).flat_map(sentences) {
-        match says(&sentence) {
+        match says_by(&sentence, true) {
             Some(true) => held = Some(sentence.trim().to_string()),
             Some(false) => held = None,
             None => {}

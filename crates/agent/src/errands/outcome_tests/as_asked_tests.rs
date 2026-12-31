@@ -9,6 +9,8 @@ use universal::{ProposalVerdict, Visit, VisitKind};
 
 mod last_word;
 mod not_asked;
+mod one_ruling;
+mod three_things;
 
 /// One language: the errand, its words for when, and what the other side may say.
 struct Row {

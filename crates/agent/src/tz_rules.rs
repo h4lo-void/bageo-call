@@ -154,7 +154,23 @@ const AREA_ZONES: &[(std::ops::RangeInclusive<usize>, &str, ZoneRule)] = &[
     (11..=13, "6221 6231", ZoneRule { name: "Asia/Jakarta", rule: "WIB-7" }),
     (11..=12, "62361", ZoneRule { name: "Asia/Makassar", rule: "WITA-8" }),
     (12..=12, "5255 5233 5281", ZoneRule { name: "America/Mexico_City", rule: "CST6" }),
-    (12..=12, "5511 5521 5561", ZoneRule { name: "America/Sao_Paulo", rule: "<-03>3" }),
+    // Brazil: the area code is the state's, for a mobile (nine digits after it) as for a
+    // land line (eight), and no state has kept a summer time since 2019. 97, the inland of
+    // Amazonas, keeps two clocks and is left out.
+    (12..=13, "5511 5512 5513 5514 5515 5516 5517 5518 5519 5521 5522 5524 5527 5528 5531 5532 5533 5534 5535 5537 5538 5541 5542 5543 5544 5545 5546 5547 5548 5549 5551 5553 5554 5555 5561 5562 5564", ZoneRule { name: "America/Sao_Paulo", rule: "<-03>3" }),
+    (12..=13, "5563", ZoneRule { name: "America/Araguaina", rule: "<-03>3" }),
+    (12..=13, "5571 5573 5574 5575 5577", ZoneRule { name: "America/Bahia", rule: "<-03>3" }),
+    (12..=13, "5579 5582", ZoneRule { name: "America/Maceio", rule: "<-03>3" }),
+    (12..=13, "5581 5587", ZoneRule { name: "America/Recife", rule: "<-03>3" }),
+    (12..=13, "5583 5584 5585 5586 5588 5589 5598 5599", ZoneRule { name: "America/Fortaleza", rule: "<-03>3" }),
+    (12..=13, "5591 5594 5596", ZoneRule { name: "America/Belem", rule: "<-03>3" }),
+    (12..=13, "5593", ZoneRule { name: "America/Santarem", rule: "<-03>3" }),
+    (12..=13, "5565 5566", ZoneRule { name: "America/Cuiaba", rule: "<-04>4" }),
+    (12..=13, "5567", ZoneRule { name: "America/Campo_Grande", rule: "<-04>4" }),
+    (12..=13, "5569", ZoneRule { name: "America/Porto_Velho", rule: "<-04>4" }),
+    (12..=13, "5592", ZoneRule { name: "America/Manaus", rule: "<-04>4" }),
+    (12..=13, "5595", ZoneRule { name: "America/Boa_Vista", rule: "<-04>4" }),
+    (12..=13, "5568", ZoneRule { name: "America/Rio_Branco", rule: "<-05>5" }),
     (11..=11, "5932 5933 5934 5936 5937", ZoneRule { name: "America/Guayaquil", rule: "<-05>5" }),
     (11..=11, "97611 97621", ZoneRule { name: "Asia/Ulaanbaatar", rule: "<+08>-8" }),
 ];

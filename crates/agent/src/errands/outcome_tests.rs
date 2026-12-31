@@ -576,7 +576,8 @@ async fn details_the_result_is_what_the_owner_agreed_to() {
     let reply = json!({"outcome": "done", "summary": "已成功預訂 2 盒", "confirmed": null, "accepted": false});
     let (r, _, _) = ended_universal(brief(), reply, call).await;
     assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "missing_evidence"), "{r:?}");
-    assert!(!r.summary.contains("已成功") && r.summary.contains("你還沒同意這部分"), "{}", r.summary);
+    // No word of theirs for it: the errand under "not confirmed", never the model's line that has it done.
+    assert!(!r.summary.contains("已成功") && r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains("幫我訂 2 盒綜合餅乾禮盒"), "{}", r.summary);
 }
 
 /// The AI took the shop's offer and the owner had said yes to nothing: never
@@ -597,7 +598,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
     for (lang, task, text, asks) in [
         ("zh-TW", "幫我訂 2 盒綜合餅乾禮盒", "保留兩盒綜合餅乾禮盒", "取消"),
         ("zh-CN", "帮我订 2 盒饼干礼盒", "保留两盒饼干礼盒", "取消"),
-        ("en", "Order two boxes of cookies", "hold two boxes of cookies", "without your yes"),
+        ("en", "Order two boxes of cookies", "hold two boxes of cookies", "call to cancel"),
         ("ja", "クッキーを2箱注文して", "クッキー2箱の取り置き", "取り消し"),
         ("ko", "쿠키 두 상자 주문해 줘", "쿠키 두 상자 예약", "취소"),
         ("es", "Encarga dos cajas de galletas", "reservar dos cajas de galletas", "cancelar"),
@@ -1110,8 +1111,15 @@ async fn unheard_yes_is_done_only_when_they_answered_it() {
         let (r, body, e) = ended_after_yes(false, card, &before, &after, if card { &reply } else { &own }).await;
         assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "missing_evidence"), "{i}: {r:?}");
         assert!(r.event.is_none() && r.next_call_hint.as_ref().is_some_and(|h| !h.can_redial) && !e.redial, "{i}: {r:?}");
-        assert!(r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains("900"), "{i}: {}", r.summary);
-        assert!(!r.summary.contains("已成功預訂") && !r.details.contains("已登記") && r.details.contains("不可退款"), "{i}: {r:?}");
+        if before == noted {
+            // They had said themselves that it is put down: that stands, and what may not
+            // have been heard is the owner's yes. Never "not confirmed" above a booking.
+            assert!(!r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains(universal::held_unheard(locale::notify_lang())) && r.summary.contains("900"), "{i}: {}", r.summary);
+            assert!(!r.summary.contains("已成功預訂") && r.details.contains("不可退款"), "{i}: {r:?}");
+        } else {
+            assert!(r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains("900"), "{i}: {}", r.summary);
+            assert!(!r.summary.contains("已成功預訂") && !r.details.contains("已登記") && r.details.contains("不可退款"), "{i}: {r:?}");
+        }
         assert_eq!(e.brief.as_ref().map(|b| b.commit_guard.state), Some(universal::CommitState::PossibleCommit), "{i}: the next call asks about this one");
         assert!(body.contains("may not have heard"), "{i}: the model is told: {body}");
     }

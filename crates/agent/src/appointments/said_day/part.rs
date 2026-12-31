@@ -109,6 +109,14 @@ pub(crate) fn outside_part(text: &str, today: chrono::NaiveDate, time: NaiveTime
     !((from * 60..=to * 60).contains(&at) || (to == 24 && at <= 2 * 60))
 }
 
+/// `text` names one part of the day, with an hour or without, and `time` is not in it:
+/// "three in the afternoon" is not three at night.
+pub(crate) fn not_in_part(text: &str, time: NaiveTime) -> bool {
+    let [(from, to)] = parts(text)[..] else { return false };
+    let at = time.hour() * 60 + time.minute();
+    !((from * 60..=to * 60).contains(&at) || (to == 24 && at <= 2 * 60))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

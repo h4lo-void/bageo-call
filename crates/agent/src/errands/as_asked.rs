@@ -313,7 +313,31 @@ enum Hour {
     Other,
 }
 
-fn hour_asked(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime) -> Hour {
+/// The numbers of `when` that may be its hour. Those of the date of `at` are left out only
+/// where `when` writes a date with them ("le 3 mars à 15 h"): in "tomorrow at 3" the three
+/// is the hour, on the third and in March too. (Left out there, any one time they offered
+/// was the time asked for.)
+fn hour_numbers(when: &str, at: NaiveDateTime) -> Vec<i128> {
+    let of_date = [at.day(), at.month(), at.year() as u32].map(|n| i128::from(n) * MILLI);
+    let dated = said_day::dated(when, at.date()) != said_day::dated(&without_numbers(when), at.date());
+    numbers_in(when).into_iter().filter(|n| !(dated && of_date.contains(n))).collect()
+}
+
+/// `when` with a gap where each number was.
+fn without_numbers(when: &str) -> String {
+    when.chars().map(|c| if c.is_numeric() || "一二三四五六七八九十兩两".contains(c) { ' ' } else { c }).collect()
+}
+
+/// Who reads the hour of the errand. On the call a time that the read of the errand could
+/// not make out is the owner's to look at. After it the hour they put down is there to
+/// compare with the errand's own words for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reads {
+    OnCall,
+    Result,
+}
+
+fn hour_asked(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime, reads: Reads) -> Hour {
     let when = visit.when.to_lowercase();
     let part_of = |source: &str| {
         let source = source.trim().to_lowercase();
@@ -337,6 +361,8 @@ fn hour_asked(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime) -> Hour {
                 read |= is;
                 if one { set += 1 } else { windows += 1 }
             }
+            // "Demain à 15 h", not read before the call: its number or its hour in words is read below.
+            LimitRule::Text { .. } if reads == Reads::Result && unread_time_limit(l) && (!numbers_in(&l.source).is_empty() || crate::booking::names_time(&l.source, at) || names_hour_there(&l.source, at)) => {}
             // "After work": no one can say when that is. "This weekend" is a day.
             LimitRule::Text { .. } if !(unread_time_limit(l) && !l.source.chars().any(char::is_numeric) && super::call_days::names_weekend(&l.source)) => return Hour::Other,
             _ => {}
@@ -351,14 +377,18 @@ fn hour_asked(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime) -> Hour {
     }
     // No hour was read from it: by their own words.
     let of_date = [at.day(), at.month(), at.year() as u32].map(|n| i128::from(n) * MILLI);
-    let numbers: Vec<i128> = numbers_in(&visit.when).into_iter().filter(|n| !of_date.contains(n)).collect();
+    let numbers: Vec<i128> = match reads {
+        Reads::Result => hour_numbers(&visit.when, at),
+        Reads::OnCall => numbers_in(&visit.when).into_iter().filter(|n| !of_date.contains(n)).collect(),
+    };
     let hours = [at.hour(), if at.hour() % 12 == 0 { 12 } else { at.hour() % 12 }].map(|h| i128::from(h) * MILLI);
     let minutes = i128::from(at.minute()) * MILLI;
     let half = HALF.iter().any(|w| has_words(&when, w));
     // "3:30" and "half past three" are no three o'clock.
     let minute = if at.minute() == 0 { !half && numbers.iter().all(|n| *n == 0 || hours.contains(n)) } else { numbers.contains(&minutes) || (half && at.minute() == 30) || crate::booking::names_time(&visit.when, at) };
     let named = numbers.iter().any(|n| hours.contains(n)) || crate::booking::names_time(&visit.when, at) || names_hour_there(&visit.when, at);
-    let outside = said_day::outside_part(&visit.when, at.date(), at.time());
+    // "Three in the afternoon" is not three at night: the part of the day beside the hour.
+    let outside = said_day::outside_part(&visit.when, at.date(), at.time()) || (reads == Reads::Result && said_day::not_in_part(&visit.when, at.time()));
     if named {
         return if minute && !outside { Hour::Same } else { Hour::Other };
     }
@@ -457,8 +487,7 @@ pub(super) fn strange_amounts(b: &UniversalBrief, said: &[String], text: &str) -
 /// The errand names an hour in its own words, and `at` is another one.
 pub(super) fn another_hour_asked(b: &UniversalBrief, at: NaiveDateTime) -> bool {
     let Some(visit) = b.visit.as_ref().filter(|v| !b.only_asks && v.kind != VisitKind::Cancel) else { return false };
-    let of_date = [at.day(), at.month(), at.year() as u32].map(|n| i128::from(n) * MILLI);
-    numbers_in(&visit.when).iter().any(|n| !of_date.contains(n) && *n < 25 * MILLI) && hour_asked(b, visit, at) == Hour::Other
+    hour_numbers(&visit.when, at).iter().any(|n| *n < 25 * MILLI) && hour_asked(b, visit, at, Reads::Result) == Hour::Other
 }
 
 /// The owner still wants it called off: they typed nothing else, and took no other time that
@@ -473,7 +502,7 @@ fn still_off(h: &Heard<'_>) -> bool {
 /// `at` is when the owner wanted it: the day and the hour of the errand, or what they said
 /// themselves on the call. Where they left it open ("tomorrow afternoon"), the other side
 /// has to have named that one time and no other: a choice is the owner's.
-pub(super) fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime) -> bool {
+fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime, reads: Reads) -> bool {
     match owner_on(h, at) {
         Own::This => return true,
         Own::Else => return false,
@@ -484,7 +513,7 @@ pub(super) fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: Na
     if !h.place.days_wanted(&visit.when, task).contains(&at.date()) || h.place.day_unsure(&visit.when) {
         return false;
     }
-    match hour_asked(b, visit, at) {
+    match hour_asked(b, visit, at, reads) {
         Hour::Same => true,
         Hour::Other => false,
         Hour::Within => {
@@ -510,10 +539,34 @@ fn errand_at(b: &UniversalBrief, visit: &Visit, place: &CallPlace) -> Option<Nai
 /// The day with the hour or half hour that is just what the visit asks for; two where its words
 /// may be the morning or the afternoon. None: a part of the day, or more than one day.
 pub(super) fn times_asked(b: &UniversalBrief, visit: &Visit, place: &CallPlace) -> Vec<NaiveDateTime> {
+    times_read(b, visit, place, Reads::OnCall)
+}
+
+/// [times_asked], as the call or its result reads the hour.
+pub(super) fn times_read(b: &UniversalBrief, visit: &Visit, place: &CallPlace, reads: Reads) -> Vec<NaiveDateTime> {
     let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
     let [day] = place.days_wanted(&visit.when, task)[..] else { return Vec::new() };
-    let times: Vec<NaiveDateTime> = (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|at| hour_asked(b, visit, *at) == Hour::Same).collect();
+    let times: Vec<NaiveDateTime> = (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|at| hour_asked(b, visit, *at, reads) == Hour::Same).collect();
     if times.len() <= 2 { times } else { Vec::new() }
+}
+
+/// The owner's own words on the call take the day and the hour `at`, and nothing they
+/// said is about another one.
+pub(super) fn owner_takes(h: &Heard<'_>, at: NaiveDateTime) -> bool {
+    owner_on(h, at) == Own::This || says_time_back(h, at)
+}
+
+/// An answer of the owner's says back the very day and hour of the question it answers, in
+/// one go and with nothing tied to it: 「可以改明天下午四點半。」 to "they have tomorrow at half
+/// past four, is that all right?". (The hour said back is their yes on the call too.)
+fn says_time_back(h: &Heard<'_>, at: NaiveDateTime) -> bool {
+    let names = |t: &str| crate::booking::names_time(t, at) || names_hour_there(t, at);
+    let today = h.place.today_there().unwrap_or(at.date());
+    h.answered.iter().filter_map(|qa| qa.split_once('\n')).any(|(q, a)| {
+        let one = a.split([',', '，', '。', '.', ';', '；', '、', '!', '！', '\n', '،']).filter(|c| c.chars().any(char::is_alphanumeric)).count() == 1;
+        let no = declines_offer(a, h.lang) || negates(a) || reply_to_offer(a, Some(at), Some(h.lang)) == OfferReply::No || refuses(&[a], at, &[], Some(h.lang));
+        h.place.days_named(q).contains(&at.date()) && names(q) && h.place.owner_names(a, at.date()) && names(a) && one && !no && !asks(a) && !asks_them(a) && !has_any(a, STOPS) && !has_any(a, TIES) && !crate::booking::names_beyond_on(a, &[at], today)
+    })
 }
 
 /// So many people as the errand has, where a number is given.
@@ -582,7 +635,7 @@ pub(super) fn offer_fits(b: &UniversalBrief, p: &Proposal, h: &Heard<'_>) -> boo
                 let other = visit.kind == VisitKind::Book && crate::booking::names_beyond(t, &[at]);
                 other || numbers(t).iter().any(|n| !known.contains(n)) || goes_to_look(t, Some(at)) || (visit.kind != VisitKind::Cancel && takes_off(t, Some(at)))
             })
-            && time_fits(b, visit, h, at)
+            && time_fits(b, visit, h, at, Reads::OnCall)
     };
     match at {
         Some(at) => fits(at),
@@ -635,7 +688,7 @@ fn settles(visit: &Visit, lines: &[(bool, &str)], line: usize, quote: &str, at: 
             // model's reading stands.
             let unread = crate::urgency::read_language(whole).is_none_or(|r| !r.clear);
             let timeless = unread && !lines[..=line].iter().any(|(_, t)| !h.place.days_named(t).is_empty() || !numbers(t).is_empty());
-            said.iter().any(|s| names_term(s) || booked(s) || which(s) || unread) && !h.place.another_than(whole, wanted) && (visit.when.trim().is_empty() || which(whole) || before(&which) || timeless)
+            said.iter().any(|s| names_term(s) || booked(s) || which(s) || unread) && (wanted.is_empty() || !h.place.another_than(whole, wanted)) && (visit.when.trim().is_empty() || which(whole) || before(&which) || timeless)
         }
     }
 }
@@ -678,7 +731,8 @@ pub(super) fn came_to_another(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, co
         let turned = ctx.owner_answered.iter().any(|qa| qa.split_once('\n').is_some_and(|(q, _)| hour_said(&q.to_lowercase()) || place.days_named(q).iter().any(|d| !wanted.contains(d))) && owner_took(&[], std::slice::from_ref(qa), lang).is_empty());
         let stated: Vec<String> = said[..=line].iter().map(|(theirs, t)| if *theirs && turned { sentences(t).into_iter().filter(|s| !asks(s)).collect() } else { t.to_string() }).collect();
         let last = stated.iter().rfind(|t| !small(t).is_empty() || !place.days_named(t).is_empty());
-        return last.is_some_and(|t| place.another_than(t, &wanted) || small(t).iter().any(|n| !known.contains(n)));
+        // Where the day of the errand cannot be told here, no day they name is another one.
+        return last.is_some_and(|t| (!wanted.is_empty() && place.another_than(t, &wanted)) || small(t).iter().any(|n| !known.contains(n)));
     }
     let of = |side: bool| said.iter().filter(|(theirs, _)| *theirs == side).map(|(_, t)| *t).collect::<Vec<&str>>();
     let Some((_, _, DayRead::At(at))) = event_day(lines, v.get("event"), place, &place.shifts(&of(true), &of(false))) else { return false };
@@ -747,10 +801,12 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
             // The owner has said yes to another time since.
             let other = b.commit_guard.owner_approved && b.commit_guard.agreed.as_ref().and_then(|a| parse_local(&a.time_local)).is_some_and(|t| t != at);
             // Another time said where it was settled, or after it.
-            let gone = since_then[1..].iter().any(|t| takes_off(t, Some(at)) || crate::booking::names_beyond(t, &[at])) || (visit.kind == VisitKind::Book && crate::booking::names_beyond(since_then[0], &[at]));
+            // "Tomorrow" is counted from the day it is there.
+            let beyond = |t: &str| ctx.place.today_there().map_or_else(|| crate::booking::names_beyond(t, &[at]), |today| crate::booking::names_beyond_on(t, &[at], today));
+            let gone = since_then[1..].iter().any(|t| takes_off(t, Some(at)) || beyond(t)) || (visit.kind == VisitKind::Book && beyond(since_then[0]));
             hold(!other && !gone && !ctx.place.another_day(&said, at), "another day or hour")?;
             nothing_else(Some(at))?;
-            hold(time_fits(b, visit, &heard, at), "not the day and the hour asked for")
+            hold(time_fits(b, visit, &heard, at, Reads::Result), "not the day and the hour asked for")
         }
         _ if cancels => nothing_else(errand_at(b, visit, &ctx.place)),
         Some(_) => Err("nobody said for which day"),

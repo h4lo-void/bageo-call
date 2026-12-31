@@ -29,7 +29,9 @@ pub(crate) mod consent;
 #[allow(dead_code)] // Isolated until the call audio and result paths use it.
 mod offer_reply;
 pub(crate) mod private_facts;
+mod rejudge;
 mod they_booked;
+mod verdict;
 pub(crate) mod told_right;
 pub(crate) mod unagreed;
 pub(crate) mod universal;
@@ -6902,10 +6904,11 @@ impl CallClock {
     }
 }
 
-/// The offset zone `zone` keeps at `t` (seconds since 1970), for a call to
-/// `number` (read as `home` reads it). None when this build cannot place it.
-pub(crate) fn zone_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
-    zones::zone_offset(zone, number, home, t)
+/// The offset of a time said on a call to `number` (read as `home` reads it), at `t`
+/// (seconds since 1970): by the number's own clock, else that of `zone` where it is one of
+/// the number's country. None when this build cannot place it.
+pub(crate) fn said_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
+    zones::said_offset(zone, number, home, t)
 }
 
 /// The latest clock `number` (read as `home` reads it) may keep at `t`: its
@@ -7268,6 +7271,22 @@ mod zones {
             return Some(off);
         }
         crate::tz_rules::rule_by_zone(zone).and_then(|r| posix_offset(r.rule, t)).and_then(FixedOffset::east_opt)
+    }
+
+    /// The offset of a time said on a call to `number`: by the number's own clock where it
+    /// has one, whatever zone the reader of the call names (a call in Portuguese to Brazil
+    /// was given Lisbon's, three hours off). Else `zone`'s, and only where it is one of the
+    /// number's country as far as that is listed here.
+    pub(super) fn said_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<FixedOffset> {
+        if let Hit::Known(off, _) = hit_for_number(number, home, t) {
+            return Some(off);
+        }
+        let country = crate::phone_region::errand_destination(number, Some(home)).map(|n| n.country);
+        let listed = country.zip(Source::find().and_then(|s| s.zone_tab())).map(|(c, tab)| zones_of(&tab, c));
+        if listed.is_some_and(|zones| !zones.is_empty() && !zones.iter().any(|z| z == zone)) {
+            return None;
+        }
+        zone_offset(zone, number, home, t)
     }
 
     /// The latest clock a number may keep at `t`: its own when the number
@@ -7900,7 +7919,7 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
         universal::NOT_CONFIRMED => format!("{}{}", w.not_confirmed, locale::notify_kv_sep()),
         o => outcome_label(&w, o).to_string(),
     };
-    let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
+    let zone = |tz: &str, t: i64| said_offset(tz, &e.number, &home, t);
     // All the model was given, and the names it may know: a writing in none of it is a slip.
     let heard = format!("{user}\n{}\n{}", e.who(), b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n"));
     let mut slipped: Option<(Outcome, universal::Effects)> = None;
@@ -7908,6 +7927,11 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
     let mut tries = 0;
     let (total, pauses) = result_waits();
     let planned = crate::summary::planned(cb.settings);
+    // For tests only, and only where a folder is named for it: the read is kept in a file.
+    let kept = |reply: &str, model: &str| {
+        rejudge::Read { e, home: &home, now: now.fixed_offset(), lang, dialogue, yes_unheard, late, system: &system, user: &user, reply, model }.keep();
+        universal::parse_and_verify_outcome(reply, &ctx)
+    };
     // The call is over: a busy service is waited for, not given up on.
     let read = async {
         for pause in pauses {
@@ -7931,7 +7955,7 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
                             continue 'models;
                         }
                         Ok(reply) if reply.cut => warn!(errand = e.id.as_str(), model = model.as_str(), "errand result: answer cut off at the token limit"),
-                        Ok(reply) => match universal::parse_and_verify_outcome(&reply.text, &ctx) {
+                        Ok(reply) => match kept(&reply.text, model) {
                             Ok(v) => {
                                 info!(errand = e.id.as_str(), model = model.as_str(), outcome = v.outcome.outcome.as_str(), reason = v.outcome.reason_code.as_str(), "errand result read");
                                 if tries >= 2 || !universal::has_stray_writing(&v.outcome, lang.code(), &heard) {
@@ -8147,6 +8171,26 @@ fn note_quote_left(outcome: &mut Outcome, they_hold: bool, not_placed: bool) {
         outcome.summary = if outcome.summary.is_empty() { line } else { format!("{}\n{line}", outcome.summary) };
     }
 }
+/// The result `r` with what the other side holds of the owner's number, name and day where
+/// that is not the owner's ([told_right::left_wrong]), and with a line where they never
+/// said the number back. The owner's own number is not written over one of the model's
+/// that is a digit or two off where that may be the one they have down.
+fn their_record_noted(r: &mut Outcome, e: &Errand, brief: &universal::UniversalBrief, place: &call_days::CallPlace, dialogue: &str, they_hold: bool, lang: Lang) {
+    if !told_right::number_wrong(e, dialogue) {
+        let phone = brief.public_facts.callback_number.trim();
+        r.summary = own_number_kept(&r.summary, phone);
+        r.details = own_number_kept(&r.details, phone);
+    }
+    for line in told_right::left_wrong(e, place, dialogue, lang) {
+        r.summary = if r.summary.trim().is_empty() { line } else { format!("{}\n{line}", r.summary.trim_end()) };
+    }
+    if !brief.only_asks && (r.outcome == "done" || they_hold) {
+        if let Some(line) = told_right::not_read_back(e, dialogue, lang) {
+            r.details = if r.details.trim().is_empty() { line } else { format!("{}\n{line}", r.details.trim_end()) };
+        }
+    }
+}
+
 /// `text` with the number to call back as it is set (`number`) where it stands
 /// with a digit or two misheard: the owner is not to read another one.
 fn own_number_kept(text: &str, number: &str) -> String {
@@ -8378,13 +8422,8 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
         r.reason_code = "missing_evidence".into();
         r.event = None;
     }
-    let phone = brief.public_facts.callback_number.trim();
-    r.summary = own_number_kept(&r.summary, phone);
-    r.details = own_number_kept(&r.details, phone);
     let place = place_of(e, &e.sim_country, chrono::Local::now().fixed_offset());
-    for line in told_right::left_wrong(e, &place, dialogue, locale::notify_lang()) {
-        r.summary = if r.summary.trim().is_empty() { line } else { format!("{}\n{line}", r.summary.trim_end()) };
-    }
+    their_record_noted(&mut r, e, brief, &place, dialogue, effects.they_hold, locale::notify_lang());
     // Allowed to leave a message, the AI may still have said nothing.
     let nothing_left = r.outcome == "voicemail" && !store.ai_spoke(id) && !dialogue.lines().any(|l| l.starts_with("接聽："));
     if vm_silent || nothing_left {
