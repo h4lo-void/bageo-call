@@ -291,6 +291,12 @@ pub fn error_outcome(code: &str) -> Outcome {
     }
 }
 
+/// An answer to a question that was not taken. With the call over, the line of a closed
+/// question ("the AI has gone on with the call") would not be true.
+fn answer_refused(code: &str, on_call: bool) -> Outcome {
+    error_outcome(if code == "question_closed" && !on_call { "not_on_call" } else { code })
+}
+
 /// The model's reading of the owner's `text`. Its time to call stands; only
 /// when it gave none is one read from the text itself, and only a plain one
 /// ([crate::errand_plan::call_time_in]: a full date and time before the words
@@ -1338,7 +1344,8 @@ impl Controller {
                 if code == "question_closed" {
                     self.mem(chat, close);
                 }
-                error_outcome(code)
+                let on_call = self.state.errands.list().iter().any(|e| e.id == errand && e.status == errands::ON_CALL);
+                answer_refused(code, on_call)
             }
         }
     }
@@ -2131,6 +2138,15 @@ mod p1_11_tests {
                 assert_eq!(new.await.unwrap()["answer"], "要");
             }
         }
+    }
+
+    #[test]
+    fn an_answer_too_late_says_whether_the_call_goes_on() {
+        let w = super::words::words(crate::locale::Lang::ZhTw);
+        let said = |code: &str, on_call: bool| super::words::render(&answer_refused(code, on_call), w);
+        assert_eq!(said("question_closed", true), w.closed);
+        assert_eq!(said("question_closed", false), w.e_not_on_call);
+        assert_eq!(said("empty_text", false), said("empty_text", true));
     }
 
     /// A reply typed when no AI call is on the line and nothing was asked:
