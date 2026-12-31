@@ -28,6 +28,7 @@ mod call_days;
 mod offer_reply;
 pub(crate) mod private_facts;
 mod they_booked;
+mod verdict;
 pub(crate) mod told_right;
 pub(crate) mod unagreed;
 pub(crate) mod universal;
@@ -6795,10 +6796,11 @@ impl CallClock {
     }
 }
 
-/// The offset zone `zone` keeps at `t` (seconds since 1970), for a call to
-/// `number` (read as `home` reads it). None when this build cannot place it.
-pub(crate) fn zone_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
-    zones::zone_offset(zone, number, home, t)
+/// The offset of a time said on a call to `number` (read as `home` reads it), at `t`
+/// (seconds since 1970): by the number's own clock, else that of `zone` where it is one of
+/// the number's country. None when this build cannot place it.
+pub(crate) fn said_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<chrono::FixedOffset> {
+    zones::said_offset(zone, number, home, t)
 }
 
 /// The latest clock `number` (read as `home` reads it) may keep at `t`: its
@@ -7161,6 +7163,22 @@ mod zones {
             return Some(off);
         }
         crate::tz_rules::rule_by_zone(zone).and_then(|r| posix_offset(r.rule, t)).and_then(FixedOffset::east_opt)
+    }
+
+    /// The offset of a time said on a call to `number`: by the number's own clock where it
+    /// has one, whatever zone the reader of the call names (a call in Portuguese to Brazil
+    /// was given Lisbon's, three hours off). Else `zone`'s, and only where it is one of the
+    /// number's country as far as that is listed here.
+    pub(super) fn said_offset(zone: &str, number: &str, home: &str, t: i64) -> Option<FixedOffset> {
+        if let Hit::Known(off, _) = hit_for_number(number, home, t) {
+            return Some(off);
+        }
+        let country = crate::phone_region::errand_destination(number, Some(home)).map(|n| n.country);
+        let listed = country.zip(Source::find().and_then(|s| s.zone_tab())).map(|(c, tab)| zones_of(&tab, c));
+        if listed.is_some_and(|zones| !zones.is_empty() && !zones.iter().any(|z| z == zone)) {
+            return None;
+        }
+        zone_offset(zone, number, home, t)
     }
 
     /// The latest clock a number may keep at `t`: its own when the number
@@ -7793,7 +7811,7 @@ async fn universal_result(cb: &CallbackCtx<'_>, e: &Errand, b: &universal::Unive
         universal::NOT_CONFIRMED => format!("{}{}", w.not_confirmed, locale::notify_kv_sep()),
         o => outcome_label(&w, o).to_string(),
     };
-    let zone = |tz: &str, t: i64| zone_offset(tz, &e.number, &home, t);
+    let zone = |tz: &str, t: i64| said_offset(tz, &e.number, &home, t);
     // All the model was given, and the names it may know: a writing in none of it is a slip.
     let heard = format!("{user}\n{}\n{}", e.who(), b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n"));
     let mut slipped: Option<(Outcome, universal::Effects)> = None;

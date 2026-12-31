@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::call_days::{CallPlace, DayRead};
+use super::verdict::{self, TimeLeave};
 use super::{as_asked, offer_reply, Outcome, Slot};
 
 /// Whether the AI may agree to something for the owner on its own, where the
@@ -1579,7 +1580,7 @@ pub(crate) fn parse_local(s: &str) -> Option<chrono::NaiveDateTime> {
 }
 
 /// `t` is at the owner's time, or within their window. None: unreadable.
-fn time_within(t: &str, local: &str, window_end: &str) -> Option<bool> {
+pub(super) fn time_within(t: &str, local: &str, window_end: &str) -> Option<bool> {
     if let Ok(start) = chrono::NaiveTime::parse_from_str(local, "%H:%M") {
         let time = parse_local(t).map(|dt| dt.time()).or_else(|| chrono::NaiveTime::parse_from_str(t, "%H:%M").ok())?;
         if window_end.is_empty() {
@@ -1600,7 +1601,7 @@ fn time_within(t: &str, local: &str, window_end: &str) -> Option<bool> {
 
 /// The errand asks for a part of a day alone ("tomorrow morning") and `at` is not in it.
 /// Where a time was read from it that one is checked.
-fn outside_part_asked(brief: &UniversalBrief, at: Option<chrono::NaiveDateTime>) -> bool {
+pub(super) fn outside_part_asked(brief: &UniversalBrief, at: Option<chrono::NaiveDateTime>) -> bool {
     let task = if brief.task.trim().is_empty() { &brief.public_task } else { &brief.task };
     let timed = brief.limits.iter().any(|l| matches!(l.kind, LimitRule::Time { .. }));
     !brief.only_asks && !timed && at.is_some_and(|at| crate::appointments::said_day::outside_part(task, at.date(), at.time()))
@@ -2511,10 +2512,8 @@ fn unique_offset(zone: &ZoneFn<'_>, tz: &str, naive: chrono::NaiveDateTime) -> O
 /// `agreed`: the owner said yes to this very time, whatever they had asked for first.
 fn event_of(v: Option<&Value>, naive: chrono::NaiveDateTime, ctx: &VerifyCtx<'_>, agreed: bool) -> Option<Slot> {
     let ev = v?.as_object()?;
-    let tz = ev.get("tz")?.as_str()?.trim();
-    if tz.is_empty() {
-        return None;
-    }
+    // With no zone named, the clock of the number called where it has one.
+    let tz = ev.get("tz").and_then(Value::as_str).unwrap_or_default().trim();
     for l in ctx.brief.limits.iter().filter(|_| !agreed) {
         if let LimitRule::Time { local, window_end, .. } = &l.kind {
             if !local.trim().is_empty() && time_within(&naive.format("%Y-%m-%dT%H:%M:%S").to_string(), local, window_end) != Some(true) {
@@ -2623,7 +2622,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     if reply.chars().count() > REPLY_SUSPECT_CHARS {
         return Err(ReadProblem::TooLong);
     }
-    let v = result_object(reply).ok_or(ReadProblem::NoJson)?;
+    let mut v = result_object(reply).ok_or(ReadProblem::NoJson)?;
     let mut outcome = v.get("outcome").and_then(Value::as_str).map(|s| s.trim().to_ascii_lowercase()).ok_or(ReadProblem::BadOutcome)?;
     if !RESULT_OUTCOMES.contains(&outcome.as_str()) {
         return Err(ReadProblem::BadOutcome);
@@ -2658,6 +2657,13 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let confirmed = confirmed.or_else(|| replies.iter().max_by_key(|(line, _)| *line).cloned());
     let confirmed = confirmed.filter(|(line, quote)| !as_asked::left_at_free(ctx.brief, &lines, *line, quote));
     let accepted = v.get("accepted").and_then(Value::as_bool).unwrap_or(false) && confirmed.is_some();
+    // The day and the hour that were put down are read once, for all that follows: the
+    // model's entry, or the errand's own time where their words have it and the model's do not.
+    let settled_at = confirmed.as_ref().filter(|_| accepted).and_then(|c| verdict::settled_event(&v, &lines, ctx, Some(c)));
+    if let Some(event) = settled_at {
+        v["event"] = event;
+    }
+    let v = v;
 
     // Every quote they gave, worked out by the program: one past a limit
     // counts even when a later one names no amount; the last one is the price.
@@ -2742,6 +2748,15 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         Some(c) => as_asked::done_as_asked(&v, &lines, ctx, c),
     };
     let asked = as_asked.is_ok();
+    let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
+    let day_agreed = day_read.and_then(|(_, _, read)| match read {
+        DayRead::At(at) => Some(at),
+        DayRead::Unsaid => None,
+    });
+    let mut took = owner_took(ctx.owner_said, ctx.owner_answered, owner_lang);
+    took.extend(place.chosen.iter().cloned());
+    // How that day and hour stand to the owner: the one reading of it.
+    let time = day_agreed.map(|at| verdict::time_leave(ctx, &lines, &took, asked, at));
     let called_open = asked && open_only;
     if asked {
         outcome = "done".into();
@@ -2786,7 +2801,6 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let facts: Vec<String> = ctx.brief.public_facts.pairs().into_iter().map(|(_, v)| v).filter(|v| !fold(v).is_empty()).collect();
     let never: Vec<&String> = ctx.brief.authority.never.iter().filter(|n| !fold(n).is_empty()).collect();
     let mut agreed = ctx.brief.commit_guard.owner_approved || as_agreed || asked;
-    let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
     // A price of theirs is agreed to only by a yes with that price in it: the colour of the
     // hair is none to the 70 euros named beside the question.
     let own_task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
@@ -2811,6 +2825,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let another = confirmed.as_ref().is_some_and(|c| as_asked::came_to_another(&v, &lines, ctx, c));
     said_yes_to_it |= price_agreed && !another;
     agreed |= price_agreed && !another;
+    // Their yes on the call to the very day and hour that were put down, with no price open.
+    let took_time = time.is_some_and(TimeLeave::is_yes) && !price_open && !ctx.brief.only_asks;
+    said_yes_to_it |= took_time;
+    agreed |= took_time;
     // An offer of another time beside it takes no cancelling back.
     let calls_off = ctx.brief.visit.as_ref().is_some_and(|w| w.kind == VisitKind::Cancel);
     let is_yes = |s: &str| crate::agreed::reply_to_offer(s, None, Some(owner_lang)) == crate::agreed::OfferReply::Yes;
@@ -2934,6 +2952,8 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .flatten()
         .filter_map(|a| Some((str_of(a.get("what"), ITEM_MAX), evidence(&lines, Some(a), Side::Callee)?.1)))
         .filter(|(what, _)| !what.is_empty())
+        // The time the owner said yes to is nothing they put on top.
+        .filter(|(_, quote)| !(took_time && day_agreed.is_some_and(|at| says_hour(quote, at)) && money_mentions(quote).is_empty()))
         // An addition with no amount to name is still one: in their words.
         .map(|(what, quote)| Some(listed(no_refs(what))).filter(|w| !w.is_empty()).unwrap_or(quote))
         .take(LIST_MAX)
@@ -3063,23 +3083,8 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .filter(|w| !w.is_empty() && !wrong_language(ctx.owner_lang, w))
         .take(4)
         .collect();
-    let day_agreed = day_read.and_then(|(_, _, read)| match read {
-        DayRead::At(at) => Some(at),
-        DayRead::Unsaid => None,
-    });
-    let mut took = owner_took(ctx.owner_said, ctx.owner_answered, owner_lang);
-    took.extend(place.chosen.iter().cloned());
-    let other_day = day_agreed.filter(|at| !ctx.brief.only_asks && !asked && place.not_the_day_asked(if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task }, &took, at.date()));
-    let agreed_time = |at: chrono::NaiveDateTime| took.iter().any(|t| place.names_time(t, at) && says_hour(t, at));
-    let other_day = other_day.or_else(|| day_agreed.filter(|at| outside_part_asked(ctx.brief, Some(*at)) && !agreed_time(*at)));
-    // Another hour than the one that was set, and the owner said yes to none.
-    let set: Vec<Option<bool>> = day_agreed
-        .filter(|_| today.is_some() && !ctx.brief.only_asks && !asked && !ctx.brief.commit_guard.owner_approved)
-        .map(|at| at.format("%Y-%m-%dT%H:%M").to_string())
-        .map(|at| ctx.brief.limits.iter().filter_map(|l| if let LimitRule::Time { local, window_end, .. } = &l.kind { Some(time_within(&at, local, window_end)) } else { None }).collect())
-        .unwrap_or_default();
-    let other_day = other_day.or_else(|| day_agreed.filter(|at| !set.is_empty() && set.iter().all(|within| *within == Some(false)) && !agreed_time(*at)));
-    let other_day = other_day.or_else(|| day_agreed.filter(|at| !asked && !ctx.brief.commit_guard.owner_approved && as_asked::another_hour_asked(ctx.brief, *at) && !agreed_time(*at)));
+    // Another day or hour than the owner asked for or said yes to, or one that is over.
+    let other_day = day_agreed.filter(|_| time.is_some_and(TimeLeave::open));
     // Another number of people than the errand has.
     let people = ctx.brief.limits.iter().filter(|l| !ctx.brief.only_asks && super::as_said::counts_people(&l.source)).find_map(|l| if let LimitRule::Quantity { exact: Some(n), .. } = &l.kind { Some(*n) } else { None });
     let other_people = people.and_then(|n| {
@@ -3116,7 +3121,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         None
     };
     let event = if outcome == "done" && !over && !said_commitments.iter().any(|c| c.exceeded_authority && matches!(c.kind.as_str(), "order" | "booking" | "fee")) {
-        day_agreed.filter(|_| !hour_unsaid && ctx.brief.visit.as_ref().is_none_or(|w| w.kind != VisitKind::Cancel)).and_then(|at| event_of(v.get("event"), at, ctx, asked || agreed_time(at)))
+        day_agreed.filter(|_| !hour_unsaid && ctx.brief.visit.as_ref().is_none_or(|w| w.kind != VisitKind::Cancel)).and_then(|at| event_of(v.get("event"), at, ctx, time.is_some_and(TimeLeave::owners)))
     } else {
         None
     };

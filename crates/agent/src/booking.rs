@@ -1900,7 +1900,13 @@ pub(crate) fn other_date(text: &str, known: &[NaiveDateTime], today: Option<Naiv
 /// The words name a date, a weekday or a time of day that is of none of `known`; with
 /// none known, any weekday, day of the month or time.
 pub fn names_beyond(text: &str, known: &[NaiveDateTime]) -> bool {
-    if !known.is_empty() && other_date(text, known, Some(chrono::Local::now().date_naive())) {
+    names_beyond_on(text, known, chrono::Local::now().date_naive())
+}
+
+/// [names_beyond] where it is `today`: "tomorrow" is counted from the day of the place that
+/// was called, which may not be the day here.
+pub fn names_beyond_on(text: &str, known: &[NaiveDateTime], today: chrono::NaiveDate) -> bool {
+    if !known.is_empty() && other_date(text, known, Some(today)) {
         return true;
     }
     let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
