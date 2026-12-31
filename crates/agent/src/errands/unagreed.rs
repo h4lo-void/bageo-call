@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Value};
 
-use super::offer_reply::{amounts_agreed, other_terms, yes_to_amounts};
+use super::offer_reply::{amounts_agreed, number_words, other_terms, yes_to_amounts};
 use super::universal::{self, money_mentions, numbers_in, MILLI};
 use super::{
     answers_given, details_in, one_line, promises_to_check, questions_in, said_weight, same_question, sentences, spells, AtHand, CallHooks, Question, ASKS_PER_CALL_MAX,
@@ -87,9 +87,18 @@ pub fn amounts_named(words: &str, task: &[i128]) -> Vec<i128> {
     let mut out: Vec<i128> = words.split(|c: char| !(c.is_numeric() || matches!(c, ',' | '.' | '٬'))).filter(|w| in_thousands(w)).flat_map(numbers_in).collect();
     let paying = || super::as_said::is_in_all(words) || super::as_asked::costs(words);
     if out.is_empty() && words.chars().filter(|c| c.is_numeric()).count() < 8 && paying() {
-        out.extend(numbers_in(words).into_iter().filter(|n| *n >= 20 * MILLI && !task.contains(n)));
+        // "On January 1, 2027, all is booked."
+        let year = i128::from(chrono::Datelike::year(&chrono::Local::now()));
+        let of_date = [year, year + 1].map(|y| y * MILLI);
+        out.extend(numbers_in(words).into_iter().filter(|n| *n >= 20 * MILLI && !task.contains(n) && !of_date.contains(n)));
     }
     out
+}
+
+/// `words` have an amount written out ("fifty dollars more"), and not only a word for money
+/// (「貴庚」, and "peso", which is the weight of a cat too).
+pub fn amount_in_words(words: &str) -> bool {
+    universal::names_new_price(words, &[]) && (!number_words(&words.to_lowercase()).is_empty() || super::as_said::is_in_all(words))
 }
 
 /// `word` is a number written in groups of three ("1,000", "270.000").

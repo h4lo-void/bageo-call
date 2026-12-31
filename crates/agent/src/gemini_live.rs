@@ -11418,6 +11418,7 @@ pub async fn run_session(
                                     let dropped = offer_hold.function_called(local_eou_sent, offer, &handed, offer_now().approved);
                                     let times = called.iter().filter(|c| c.name == crate::errands::CHECK_PROPOSAL).filter_map(|c| crate::errands::universal::parse_local(c.args["time_local"].as_str()?));
                                     times.for_each(|at| offer_hold.time_handed(at));
+                                    called.iter().filter_map(|c| c.args["question"].as_str()).for_each(|q| offer_hold.times_asked(q));
                                     if dropped > 0 {
                                         info!("Gemini Live errand reply held serial={serial} — its function call came: dropped, never heard");
                                         offer_unheard = true;

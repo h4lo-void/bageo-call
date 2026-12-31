@@ -9834,8 +9834,8 @@ async fn replay_offer_edges_a_price_in_words_that_come_late_stops_the_reply() {
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(errand_opts(&store, id));
     let before = GATE_OPENING_BYTES * 3;
-    let sent = tokio::time::Instant::now();
-    let told = wait_until(|| asked_for_the_offer(&fake) == 1 || sent.elapsed() > Duration::from_secs(4)).await && asked_for_the_offer(&fake) == 1;
+    // Alone in its process it takes six seconds to get there.
+    let told = wait_until(|| asked_for_the_offer(&fake) == 1).await;
     let _ = asked.send(());
     tokio::time::sleep(Duration::from_millis(500)).await;
     let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));

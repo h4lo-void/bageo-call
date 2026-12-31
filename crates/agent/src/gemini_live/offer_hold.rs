@@ -64,8 +64,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::unagreed::amounts_named;
-use crate::errands::universal::{money_mentions, names_add_charge, names_condition, names_new_price, names_term, numbers_in, says_all_included, MILLI};
+use crate::errands::unagreed::{amount_in_words, amounts_named};
+use crate::errands::universal::{money_mentions, names_add_charge, names_condition, names_term, numbers_in, says_all_included, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -212,6 +212,9 @@ pub struct OfferHold {
     /// The times the task gives, and every other that was looked at or handed over; none: not
     /// known, and no other is looked for.
     times: Vec<chrono::NaiveDateTime>,
+    /// Of those the task's and the ones handed over: said back they are nothing new, whatever
+    /// the AI had asked.
+    settled: Vec<chrono::NaiveDateTime>,
     /// Those they named with no question ("we open at nine"): not put forward, and not the
     /// AI's own when it says one.
     heard_times: Vec<chrono::NaiveDateTime>,
@@ -243,6 +246,7 @@ impl OfferHold {
 
     /// The times the task gives.
     pub fn at_times(mut self, times: Vec<chrono::NaiveDateTime>) -> Self {
+        self.settled.clone_from(&times);
         self.times = times;
         self
     }
@@ -318,12 +322,11 @@ impl OfferHold {
         // Composed, so a letter sent with separate marks reads as the same word.
         let words: String = std::mem::take(&mut self.words).nfc().collect();
         self.kept_tail = false;
-        // A phone number is no time.
-        let digits = words.split(|c: char| !(c.is_numeric() || c == ':')).filter(|w| !w.contains(':')).map(|w| w.chars().count()).sum::<usize>();
-        let beyond = !self.times.is_empty() && digits < 8 && crate::booking::names_beyond(&words, &self.times);
-        let asked = || words.contains(['?', '？', '؟']) || crate::end_call::ends_on_question(&words);
-        let offered = self.stated && beyond && asked() && (!self.other_time || self.new_times(&words).next().is_some());
-        let time = std::mem::take(&mut self.own_time) || offered;
+        let beyond = names_other_time(&words, &self.times);
+        let offered = self.stated && beyond && puts_forward(&words, &self.times) && (!self.other_time || self.new_times(&words).next().is_some());
+        // "Booked for tomorrow at three" is the task's own, whatever the AI had asked.
+        let as_settled = || self.settled.iter().any(|t| crate::booking::names_time(&words, *t)) && !names_other_time(&words, &self.settled);
+        let time = (std::mem::take(&mut self.own_time) && !as_settled()) || offered;
         if offered {
             self.look_at_times(&words);
         } else if beyond {
@@ -337,7 +340,7 @@ impl OfferHold {
         let added = names_add_charge(&words);
         let money = amounts.iter().any(|a| !self.money.contains(a) || self.open_money.contains(a))
             // Money with its number written out ("fifty dollars more").
-            || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &[]))
+            || (numbers.iter().all(|n| *n == MILLI) && amount_in_words(&words))
             // After a yes, the same amount with an extra charge is a new price,
             // unless they say that charge is already in it.
             || (approved && added && !amounts.is_empty() && !says_all_included(&words));
@@ -385,10 +388,18 @@ impl OfferHold {
         self.other_time |= crate::booking::names_beyond(words, &self.times);
     }
 
+    /// The owner is asked `question`: the other times in it are no new ones after that.
+    pub fn times_asked(&mut self, question: &str) {
+        if names_other_time(question, &self.times) {
+            self.look_at_times(question);
+        }
+    }
+
     /// The AI handed over an offer for `at`.
     pub fn time_handed(&mut self, at: chrono::NaiveDateTime) {
-        if !self.times.is_empty() && !self.times.contains(&at) {
+        if !self.times.is_empty() {
             self.times.push(at);
+            self.settled.push(at);
         }
     }
 
@@ -660,10 +671,10 @@ impl OfferHold {
             if !self.stated && self.ai_turns > 1 {
                 self.stated = true;
             }
-            // "Closed that day." "Then the 2nd at two?": a time nobody gave it. What
-            // they say to that is an offer.
+            // "Closed that day." "Then the 2nd at two?": a time nobody gave it. What they say to
+            // that is an offer. A year, a date of birth or "for three days" it tells them is none.
             let known = [&self.times[..], &self.heard_times].concat();
-            if self.stated && !self.other_time && crate::booking::names_beyond(&self.ai_said, &known) {
+            if self.stated && !self.other_time && questions(&self.ai_said).into_iter().any(|s| names_other_time(&s, &known)) {
                 self.own_time = true;
                 let said = std::mem::take(&mut self.ai_said);
                 self.look_at_times(&said);
@@ -684,10 +695,97 @@ impl OfferHold {
     }
 }
 
+fn asks(words: &str) -> bool {
+    words.contains(['?', '？', '؟']) || crate::end_call::ends_on_question(words)
+}
+
+/// The sentences of `said` that ask something, "Saturday, the 2. Januar" in one piece.
+fn questions(said: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in crate::errands::sentences(said) {
+        match out.last_mut().filter(|l| l.trim_end().strip_suffix('.').is_some_and(|l| l.ends_with(char::is_numeric))) {
+            Some(last) => last.push_str(s),
+            None => out.push(s.to_string()),
+        }
+    }
+    out.retain(|s| asks(s));
+    out
+}
+
+/// `words` ask about a time that is none of `known`: "half past eight?", or "only half past
+/// eight is left. Shall I put you down?"
+fn puts_forward(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
+    let all = crate::errands::sentences(words);
+    all.iter().enumerate().any(|(i, s)| all[i..].iter().take(2).any(|s| asks(s)) && names_other_time(s, known))
+}
+
+/// `words` name a day or an hour that is none of `known`; none known, or a phone number: no.
+fn names_other_time(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
+    // The Vietnamese for "name" is read as ten, "this year" as this day, and a car's year is none.
+    let words = words.to_lowercase().replace("tên", " ").replace("今年", " ");
+    let of_a_year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()) && !known.iter().any(|t| t.format("%Y").to_string() == w);
+    let words = &words.split_inclusive(|c: char| !c.is_ascii_digit()).map(|w| if of_a_year(w.trim_end_matches(|c: char| !c.is_ascii_digit())) { " " } else { w }).collect::<String>();
+    let digits = words.split(|c: char| !(c.is_numeric() || c == ':')).filter(|w| !w.contains(':')).map(|w| w.chars().count()).sum::<usize>();
+    !known.is_empty() && digits < 8 && crate::booking::names_beyond(words, known)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::errands::universal::names_new_price;
 
+    /// Their turns on the 72 calls to a clinic, a garage or a restaurant of one run (simulated,
+    /// the names and numbers made up), in order: `T` they, `A` what the AI asked, opened
+    /// with or said with a number in it, `Q` what the owner was asked. On twelve of them a reply had been dropped with no
+    /// price, no condition and no other time in their words; two lost their booking by it.
+    #[test]
+    fn on_whole_calls_only_a_price_a_condition_or_another_time_holds_a_reply() {
+        use chrono::Datelike;
+        let t0 = Instant::now();
+        let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+        let new_year = chrono::NaiveDate::from_ymd_opt(tomorrow.year() + i32::from(tomorrow.ordinal() > 1), 1, 1).unwrap();
+        let friday = (0..7).map(|n| tomorrow + chrono::Duration::days(n)).find(|d| d.weekday() == chrono::Weekday::Fri).unwrap();
+        let calls = include_str!("offer_hold_calls.txt").replace("2027", &new_year.year().to_string());
+        let mut held: Vec<String> = Vec::new();
+        for call in calls.split("# ").skip(1) {
+            let mut lines = call.lines();
+            let (name, task) = lines.next().unwrap().split_once(" | ").unwrap();
+            let hour = if name.starts_with("restaurant") { 19 } else { 15 };
+            let mut h = OfferHold::new(Some(task)).for_visit(true).at_times([tomorrow, new_year, friday].map(|d| d.and_hms_opt(hour, 0, 0).unwrap()).to_vec());
+            let mut turns = 1;
+            for line in lines {
+                let (who, said) = line.split_at(2);
+                match who {
+                    "A " => {
+                        h.first_audio("a", turn(turns), t0);
+                        h.release();
+                        h.ai_words(said, true);
+                        h.turn_over(true, turns);
+                    }
+                    "Q " => {
+                        h.function_called(turns, false, &numbers_in(said), false);
+                        h.times_asked(said);
+                    }
+                    _ => {
+                        turns += 1;
+                        h.their_words(said, turn(turns), t0);
+                        if h.first_audio("a", turn(turns), t0) {
+                            held.push(format!("{name}: {said}"));
+                        }
+                        h.release();
+                        h.turn_over(true, turns);
+                    }
+                }
+            }
+        }
+        // A deposit, and another hour or day asked about.
+        let right = ["restaurant-en", "restaurant-fr", "restaurant-th", "restaurant-zh-CN", "other_time-hi", "other_time-it", "other_time-tr", "other_time-zh-TW", "closed-bg", "closed-fa", "closed-nb", "closed-pt", "closed-ro"];
+        let wrong: Vec<&String> = held.iter().filter(|h| !right.iter().any(|r| h.starts_with(r))).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        for name in ["restaurant-en", "restaurant-fr", "restaurant-th", "restaurant-zh-CN", "other_time-hi", "other_time-it", "other_time-zh-TW", "closed-bg"] {
+            assert!(held.iter().any(|h| h.starts_with(name)), "{name}: {held:#?}");
+        }
+    }
     const TASK: &str = "幫我訂 2 盒綜合餅乾禮盒，明天下午 3 點自取。";
 
     fn stated_for(task: &str, says: &str) -> OfferHold {
@@ -1094,6 +1192,7 @@ mod tests {
             vec![("20時30分ならございますが、いかがですか？", true), ("21:00はいかがですか？", true), ("20:30でよろしいですか？", false)],
             vec![("Nur 20:30 Uhr ist frei, passt das?", true), ("Oder 21:15 Uhr?", true)],
             vec![("Есть только 20:30, вам подходит?", true), ("А в 21:00?", true)],
+            vec![("Mình tên gì ạ?", false), ("請問今年幾歲了？", false), ("Ist der Wagen von 2018?", false), ("¿Qué peso tiene?", false)],
             vec![("Chỉ còn 20:30, được không ạ?", true), ("Thế 21:00 thì sao ạ?", true)],
             vec![("星期五滿了，星期六晚上八點可以嗎？", true), ("那星期天晚上八點呢？", true), ("那就星期天晚上八點，可以嗎？", false)],
         ] {

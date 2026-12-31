@@ -96,7 +96,7 @@ pub(super) fn reply(answer: &str, card: &str, at: Option<NaiveDateTime>) -> Offe
     let (hours, on) = (han_hours(answer), han_hours(card));
     let prices = prices_on(card);
     let yes = || match prices.is_empty() {
-        true => agrees(&said, card, at) || at.is_some_and(|at| takes(&said, at, |p| takes_the_hour(p, at)) && !pieces(&said).into_iter().any(|p| !takes_the_hour(p, at) && refuses(&[p], at, &[], Some(notify_lang())))),
+        true => agrees(&said, card, at) || at.is_some_and(|at| takes(&said, at, |p| takes_the_hour(p, at)) && !(only_the_hour(&said, card, at) && pieces(&said).into_iter().any(|p| refuses(&[p], at, &[], Some(notify_lang()))))),
         false => (agrees(&said, card, at) && !at.is_some_and(|at| only_the_hour(&said, card, at))) || takes_the_price(&said, at.unwrap_or_default(), &prices),
     };
     match reply_to_offer(answer, at, Some(notify_lang())) {

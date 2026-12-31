@@ -8660,7 +8660,7 @@ fn details_in(sentence: &str) -> Vec<&'static str> {
 }
 
 /// `said` in sentences, each with its mark.
-fn sentences(said: &str) -> Vec<&str> {
+pub(crate) fn sentences(said: &str) -> Vec<&str> {
     let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));
     let mut out = Vec::new();
     let mut from = 0;
