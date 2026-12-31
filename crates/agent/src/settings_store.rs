@@ -3659,6 +3659,7 @@ struct Overrides {
     backup_include_calls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sms_receive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     sms_forward: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     backup_encrypt: Option<bool>,

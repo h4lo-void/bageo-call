@@ -89,9 +89,9 @@ phone-only edition, it reads two sources:
 - **Phone-only edition is skipped.** A phone whose installed Bageo app is the
   phone-only edition (it registers components the computer edition does not) is not
   read. The script does not seed it, does not read or delete its hook queue, does not
-  read its inbox, and does not list it on the System page. That edition notifies on
-  its own; reading it here would send the same text twice and delete files it still
-  needs. The check needs no root. With root it also looks at the module folder, and a
+  read its inbox, and does not list it on the System page. That edition
+  forwards its texts itself, once its owner turns on *Forward received texts* in the
+  app (off by default); reading it here too would send the same text twice. The check needs no root. With root it also looks at the module folder, and a
   phone that was switched to the computer edition (that module enabled, and not marked
   disabled or removed) is forwarded as usual. The check is repeated after a reconnect
   and about every 10 minutes, not on every cycle. `health.json` marks such a phone
