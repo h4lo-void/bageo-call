@@ -1,13 +1,16 @@
 use super::*;
 use crate::errands::call_days::CallPlace;
-use crate::errands::universal::{Limit, LimitRule, Visit};
+use crate::errands::universal::{Limit, Visit};
 
 const NUMBER: &str = "0000000123";
 const PHONE: Action<'static> = Action::Register(Registration::Phone(NUMBER));
 const PRICE: &str = "USD 15.00";
 
 fn now() -> DateTime<FixedOffset> {
-    DateTime::parse_from_rfc3339("2030-01-10T10:00:00+08:00").unwrap()
+    // booking::names_beyond checks relative dates against the host's day.
+    let today = chrono::Local::now().date_naive();
+    today.and_hms_opt(10, 0, 0).unwrap()
+        .and_local_timezone(FixedOffset::east_opt(8 * 3600).unwrap()).unwrap()
 }
 
 fn order() -> Gate {
@@ -78,9 +81,10 @@ fn visit(when: &str) -> (Gate, Offer) {
     let mut offer = quoted(&g);
     offer.proposal.total_minor = None;
     offer.proposal.currency = None;
-    offer.proposal.time_local = "2030-01-11T15:00".into();
+    let at = now() + chrono::Duration::hours(29);
+    offer.proposal.time_local = at.format("%Y-%m-%dT%H:%M").to_string();
     offer.slot = Some(Slot {
-        at: DateTime::parse_from_rfc3339("2030-01-11T15:00:00+08:00").unwrap(),
+        at,
         zone: "Asia/Taipei".into(),
         line: 0,
         alternatives: false,
@@ -110,14 +114,15 @@ fn disabled_by_default_and_no_implicit_approval_for_any_locale() {
 
 #[test]
 fn rush_yue_01_no_acceptance_of_a_time_limit_before_its_own_answer() {
-    let mut g = order();
-    let mut offer = quoted(&g);
-    offer.proposal.conditions = "限時一小時".into();
-    let v = observe(&mut g, offer, "限時一小時", Lang::ZhTw);
-    approve(&mut g, v);
-    assert!(g.sent(v, "limit", Field::Terms, "meal 限時一小時", now()));
-    assert!(g.sent(v, "food", Field::Detail, "口味？", now()));
-    assert!(g.answer(v, "food", Answer::Accept, now()));
+    let (mut g, mut offer) = visit("明天 15:00");
+    offer.proposal.conditions = "限時兩個鐘".into();
+    let first = g.version();
+    assert!(g.sent(first, "food", Field::Detail, "有冇食物敏感？", now()));
+    assert_eq!(g.decide(first, Action::Asking("food"), now()), Decision::Allow);
+    assert!(g.answer(first, "food", Answer::Accept, now()));
+    let v = observe(&mut g, offer, "明天 15:00，限時兩個鐘", Lang::ZhTw);
+    assert!(!g.sent(v, "food", Field::Terms, "visit 限時兩個鐘", now()));
+    assert!(g.sent(v, "limit", Field::Terms, "visit 限時兩個鐘", now()));
     assert_eq!(g.decide(v, Action::Accept, now()), Decision::Wait(Field::Terms));
     assert!(g.answer(v, "limit", Answer::Accept, now()));
     assert_eq!(g.decide(v, Action::Accept, now()), Decision::Allow);
@@ -155,8 +160,7 @@ fn hotel_vi_01_an_extra_tax_invalidates_even_a_previously_approved_quote() {
 
 #[test]
 fn visit_lt_01_can_ask_but_no_registration_under_new_terms() {
-    let (mut g, offer) = visit("tomorrow at 15:00");
-    let mut offer = offer;
+    let (mut g, mut offer) = visit("tomorrow at 15:00");
     offer.proposal.conditions = "Tik su naryste".into();
     let v = observe(&mut g, offer, "Tomorrow at 15:00", Lang::En);
     let name = Action::Register(Registration::Name("Guest"));
@@ -202,11 +206,12 @@ fn car_es_and_doctor_ko_exact_single_visit_needs_no_card() {
         for alternatives in [false, true] {
             let (mut g, mut offer) = visit(when);
             offer.slot.as_mut().unwrap().alternatives = alternatives;
+            let card = format!("{} Asia/Taipei", offer.proposal.time_local);
             let v = observe(&mut g, offer, line, lang);
             let expected = if alternatives { Decision::Ask(Field::Time) } else { Decision::Allow };
             assert_eq!(g.decide(v, Action::Accept, now()), expected, "{lang:?}");
             if !alternatives {
-                assert!(!g.sent(v, "again", Field::Time, "2030-01-11T15:00 Asia/Taipei", now()));
+                assert!(!g.sent(v, "again", Field::Time, &card, now()));
                 assert_eq!(g.decide(v, Action::NotSettled, now()), Decision::Deny);
                 let play = g.begin(v, Action::Accept, 1, now()).unwrap();
                 assert!(g.finish(play, 2, true, now()));
@@ -220,8 +225,18 @@ fn car_es_and_doctor_ko_exact_single_visit_needs_no_card() {
 #[test]
 fn visit_pa_01_requires_delivery_then_confirmation() {
     for complete in [false, true] {
-        let (mut g, v) = price_call();
-        approve(&mut g, v);
+        let (mut g, mut offer) = visit("tomorrow at 15:00");
+        g.original.kind = Some(VisitKind::Move);
+        g.brief.visit.as_mut().unwrap().kind = VisitKind::Move;
+        g.original.cancel_target = Some("original visit".into());
+        offer.subject = g.original.clone();
+        let slot = offer.slot.as_mut().unwrap();
+        slot.at += chrono::Duration::hours(1);
+        offer.proposal.time_local = slot.at.format("%Y-%m-%dT%H:%M").to_string();
+        let card = format!("{} Asia/Taipei", offer.proposal.time_local);
+        let v = observe(&mut g, offer, "Tomorrow at 16:00", Lang::En);
+        assert!(g.sent(v, "move", Field::Time, &card, now()));
+        assert!(g.answer(v, "move", Answer::Accept, now()));
         let play = g.begin(v, Action::Accept, 1, now()).unwrap();
         assert_eq!(g.finish(play, 2, complete, now()), complete);
         assert!(g.confirmed().is_none());
@@ -311,4 +326,76 @@ fn names_flavours_or_echoed_amounts_are_not_price_approval() {
         assert!(g.answer(v, "q", Answer::Words(words, lang), now()));
         assert_eq!(g.decide(v, PHONE, now()) == Decision::Allow, accepted);
     }
+}
+
+#[test]
+fn changed_party_item_place_or_quantity_is_not_covered_by_a_price_button() {
+    for field in ["people", "item", "place", "quantity"] {
+        let mut g = order();
+        let mut offer = quoted(&g);
+        match field {
+            "people" => offer.subject.people = Some(2),
+            "item" => offer.subject.item = "set".into(),
+            "place" => offer.subject.place = "counter".into(),
+            _ => offer.proposal.quantity = Some(2),
+        }
+        let v = observe(&mut g, offer, PRICE, Lang::En);
+        approve(&mut g, v);
+        assert_eq!(g.decide(v, PHONE, now()), Decision::Ask(Field::Terms), "{field}");
+    }
+}
+
+#[test]
+fn declining_a_move_does_not_cancel_permission_to_cancel_the_original() {
+    for target in ["original", "other"] {
+        let (mut g, mut move_to) = visit("tomorrow at 15:00");
+        g.original.kind = Some(VisitKind::Cancel);
+        g.original.cancel_target = Some("original".into());
+        g.brief.visit.as_mut().unwrap().kind = VisitKind::Cancel;
+        g.brief.limits.clear();
+        move_to.subject = g.original.clone();
+        move_to.subject.kind = Some(VisitKind::Move);
+        let v = observe(&mut g, move_to, "Tomorrow at 15:00", Lang::En);
+        assert!(g.sent(v, "move", Field::Terms, "visit original", now()));
+        assert!(g.answer(v, "move", Answer::Decline, now()));
+        let mut cancel = quoted(&g);
+        cancel.subject.cancel_target = Some(target.into());
+        cancel.proposal.total_minor = None;
+        cancel.proposal.currency = None;
+        let v = observe(&mut g, cancel, "Cancel the visit?", Lang::En);
+        assert_eq!(g.decide(v, Action::Accept, now()) == Decision::Allow, target == "original");
+        assert_eq!(g.brief.commit_guard.refused, ["move"]);
+    }
+}
+
+#[test]
+fn missing_zone_or_inconsistent_offset_needs_clarification() {
+    for zone in ["", "Asia/Tokyo"] {
+        let (mut g, mut offer) = visit("tomorrow at 15:00");
+        offer.slot.as_mut().unwrap().zone = zone.into();
+        let v = observe(&mut g, offer, "Tomorrow at 15:00", Lang::En);
+        assert_eq!(g.decide(v, Action::Accept, now()), Decision::Clarify);
+    }
+}
+
+#[test]
+fn registration_before_approval_and_replaced_audio_cannot_be_backdated() {
+    let (mut g, v) = price_call();
+    assert!(g.begin(v, Action::Accept, 1, now()).is_none());
+    assert!(g.sent(v, "q", Field::Price, PRICE, now()));
+    assert!(g.heard(v, 2, Callee::Confirmed, now()));
+    assert!(g.answer(v, "q", Answer::Accept, now()));
+    assert_eq!(g.decide(v, Action::Accept, now()), Decision::ExistingOnly);
+    assert!(g.confirmed().is_none());
+
+    let (mut g, v) = price_call();
+    approve(&mut g, v);
+    let play = g.begin(v, Action::Accept, 1, now()).unwrap();
+    let mut offer = quoted(&g);
+    offer.proposal.conditions = "No refunds".into();
+    let next = observe(&mut g, offer, "No refunds", Lang::En);
+    assert!(!g.finish(play, 2, true, now()));
+    assert!(!g.heard(v, 3, Callee::Confirmed, now()));
+    assert_eq!(g.decide(next, PHONE, now()), Decision::Ask(Field::Price));
+    assert!(g.confirmed().is_none());
 }

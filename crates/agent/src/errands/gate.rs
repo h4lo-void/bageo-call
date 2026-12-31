@@ -3,7 +3,7 @@
 //! Nothing here is serialized or replayed into a later call.
 use super::as_asked::{self, Heard};
 use super::offer_reply;
-use super::universal::{self, CommitState, Proposal, ProposalVerdict, UniversalBrief, VisitKind};
+use super::universal::{self, CommitState, LimitRule, Proposal, ProposalVerdict, UniversalBrief, VisitKind};
 use crate::agreed::{agreed_alone, OfferReply};
 use crate::locale::Lang;
 use chrono::{DateTime, FixedOffset};
@@ -130,6 +130,7 @@ pub(crate) struct Gate {
     original: Subject,
     attempt: u32,
     call: Uuid,
+    before_offer: Vec<Card>,
     rounds: Vec<Round>,
     ended: bool,
 }
@@ -140,7 +141,7 @@ impl Gate {
     }
 
     fn new(brief: UniversalBrief, original: Subject, attempt: u32) -> Self {
-        Self { brief, original, attempt, call: Uuid::new_v4(), rounds: Vec::new(), ended: false }
+        Self { brief, original, attempt, call: Uuid::new_v4(), before_offer: Vec::new(), rounds: Vec::new(), ended: false }
     }
 
     pub(crate) fn version(&self) -> Version {
@@ -157,6 +158,10 @@ impl Gate {
 
     pub(crate) fn end(&mut self) {
         self.ended = true;
+    }
+
+    fn cards(&self) -> &[Card] {
+        self.rounds.last().map_or(&self.before_offer, |r| &r.cards)
     }
 
     /// A full replacement, including when the new terms are incomplete.
@@ -248,7 +253,9 @@ impl Gate {
             {
                 return Err(Decision::Clarify);
             }
-            if slot.alternatives
+            let other_zone = b.limits.iter().any(|l| matches!(&l.kind,
+                LimitRule::Time { tz, .. } if !tz.is_empty() && tz != &slot.zone));
+            if slot.alternatives || other_zone
                 || crate::booking::names_beyond(line, &[at])
                 || !b.visit.as_ref().is_some_and(|v| as_asked::time_fits(b, v, &original, at))
             {
@@ -258,10 +265,23 @@ impl Gate {
             return Err(Decision::Clarify);
         }
         let unchanged = subject == &self.original && subject.kind == b.visit.as_ref().map(|v| v.kind);
-        if fields.is_empty() && unchanged && as_asked::offer_fits(b, p, &original) {
+        // Turning down a proposed move doesn't rescind the original request
+        // to cancel. Exclude only those specific refusals from the fit check.
+        let mut cancel;
+        let fit_brief = if unchanged && subject.kind == Some(VisitKind::Cancel) && !b.commit_guard.refused.is_empty() {
+            cancel = b.clone();
+            cancel.commit_guard.refused.retain(|id| !self.rounds.iter().any(|r|
+                r.offer.subject.kind == Some(VisitKind::Move) && r.cards.iter().any(|q| q.id == *id)));
+            &cancel
+        } else {
+            b
+        };
+        if fields.is_empty() && unchanged && as_asked::offer_fits(fit_brief, p, &original) {
             return Ok(fields);
         }
-        if fields.is_empty() || !unchanged || !p.conditions.trim().is_empty() || !p.just_as_asked {
+        let new_quantity = p.quantity.is_some_and(|n| !b.limits.iter().any(|l| matches!(
+            &l.kind, LimitRule::Quantity { exact: Some(q), .. } if *q == n)));
+        if fields.is_empty() || !unchanged || new_quantity || !p.conditions.trim().is_empty() || !p.just_as_asked {
             fields.push(Field::Terms);
         }
         Ok(fields)
@@ -271,19 +291,21 @@ impl Gate {
     /// Keep question IDs unique across all revisions, including expired cards.
     pub(crate) fn sent(&mut self, version: Version, id: &str, field: Field, text: &str, now: DateTime<FixedOffset>) -> bool {
         if !self.live(version) || id.trim().is_empty() || text.trim().is_empty()
+            || self.before_offer.iter().any(|q| q.id == id)
             || self.rounds.iter().any(|r| r.cards.iter().any(|q| q.id == id))
         {
             return false;
         }
-        let Some(r) = self.rounds.last_mut() else { return false };
         if field == Field::Detail {
-            if r.response(field) == Some(Response::Waiting) {
+            if self.cards().iter().any(|q| q.field == field && q.response == Response::Waiting) {
                 return false;
             }
-        } else if r.permission(now) != Decision::Ask(field) || !r.offer.shown(field, text) {
+        } else if !self.rounds.last().is_some_and(|r|
+            r.permission(now) == Decision::Ask(field) && r.offer.shown(field, text)) {
             return false;
         }
-        r.cards.push(Card { id: id.into(), field, text: text.into(), response: Response::Waiting });
+        let cards = self.rounds.last_mut().map_or(&mut self.before_offer, |r| &mut r.cards);
+        cards.push(Card { id: id.into(), field, text: text.into(), response: Response::Waiting });
         true
     }
 
@@ -291,18 +313,21 @@ impl Gate {
         if !self.live(version) {
             return false;
         }
-        let Some(r) = self.rounds.last_mut() else { return false };
-        let Some(q) = r.cards.iter_mut().find(|q| q.id == id && q.response == Response::Waiting) else {
+        let offered_time = self.rounds.last().and_then(|r| r.offer.proposal.at());
+        let cards = self.rounds.last_mut().map_or(&mut self.before_offer, |r| &mut r.cards);
+        let Some(q) = cards.iter_mut().find(|q| q.id == id && q.response == Response::Waiting) else {
             return false;
         };
-        let p = &r.offer.proposal;
+        if q.field == Field::Detail {
+            q.response = if matches!(answer, Answer::Expired) { Response::Expired } else { Response::Other };
+            return true;
+        }
         q.response = match answer {
             Answer::Expired => Response::Expired,
-            _ if q.field == Field::Detail => Response::Other,
             Answer::Accept => Response::Yes,
             Answer::Decline => Response::No,
             Answer::Words(words, lang) => {
-                let at = (q.field == Field::Time).then(|| p.at()).flatten();
+                let at = if q.field == Field::Time { offered_time } else { None };
                 match offer_reply::reply(words, &q.text, at) {
                     OfferReply::No => Response::No,
                     OfferReply::Yes if agreed_alone(words, at, Some(lang)) => Response::Yes,
@@ -311,6 +336,8 @@ impl Gate {
             }
         };
         let response = q.response;
+        let Some(r) = self.rounds.last() else { return false };
+        let p = &r.offer.proposal;
         let guard = &mut self.brief.commit_guard;
         if response == Response::No {
             guard.say_no(p, vec![id.to_owned()]);
@@ -437,13 +464,13 @@ impl Gate {
         match action {
             Action::Ask | Action::Clarify | Action::Close => return Decision::Allow,
             Action::RelayItem(item) => return allow(!item.trim().is_empty() && self.original.item == item),
+            Action::Asking(id) => return allow(self.cards().iter().any(|q| q.id == id && q.response == Response::Waiting)),
             _ => {}
         }
         let Some(r) = self.rounds.last() else { return Decision::Clarify };
         let d = &r.delivery;
         let permission = r.permission(now);
         match action {
-            Action::Asking(id) => allow(r.cards.iter().any(|q| q.id == id && q.response == Response::Waiting)),
             Action::NotSettled => allow(permission != Decision::Allow && d.registered.is_none()),
             Action::Refuse => allow(permission == Decision::Refused && d.registered.is_none()),
             Action::Accept | Action::Register(_) => {
