@@ -1688,8 +1688,10 @@ pub const TRUST_FIELDS: [&str; 8] = [
 /// `public_url` is this computer's own address and never leaves it nor comes
 /// from a backup; `ui_password_prompted` only says the password hint was shown;
 /// `spam_keywords` and `scam_review_without_keywords` are about words callers say;
-/// `forward_when` is only when the forwarding number is dialed (a trust setting).
-pub const KEY_LOOKALIKES: [&str; 5] = ["public_url", "ui_password_prompted", "spam_keywords", "scam_review_without_keywords", "forward_when"];
+/// `forward_when` is only when the forwarding number is dialed (a trust setting);
+/// `sms_forward` is a switch of the phone app, kept with the settings so that an
+/// older backup, which does not have it, leaves it off.
+pub const KEY_LOOKALIKES: [&str; 6] = ["public_url", "ui_password_prompted", "spam_keywords", "scam_review_without_keywords", "forward_when", "sms_forward"];
 
 /// Settings that make Bageo delete things on its own: how many days calls,
 /// recordings, texts, to-do items and AI calls are kept (`retention_days`; the
