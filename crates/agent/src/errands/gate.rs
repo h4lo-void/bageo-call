@@ -3,7 +3,9 @@
 //! Nothing here is serialized or replayed into a later call.
 use super::as_asked::{self, Heard};
 use super::offer_reply;
-use super::universal::{self, CommitState, LimitRule, Proposal, ProposalVerdict, UniversalBrief, VisitKind};
+use super::universal::{
+    self, CommitState, LimitRule, Proposal, ProposalVerdict, UniversalBrief, VisitKind,
+};
 use crate::agreed::{agreed_alone, OfferReply};
 use crate::locale::Lang;
 use chrono::{DateTime, FixedOffset};
@@ -99,7 +101,11 @@ struct Round {
 
 impl Round {
     fn response(&self, field: Field) -> Option<Response> {
-        self.cards.iter().rev().find(|q| q.field == field).map(|q| q.response)
+        self.cards
+            .iter()
+            .rev()
+            .find(|q| q.field == field)
+            .map(|q| q.response)
     }
 
     fn permission(&self, now: DateTime<FixedOffset>) -> Decision {
@@ -110,7 +116,10 @@ impl Round {
         if self.offer.slot.as_ref().is_some_and(|s| s.at <= now) {
             return Decision::Clarify;
         }
-        if fields.iter().any(|&f| self.response(f) == Some(Response::No)) {
+        if fields
+            .iter()
+            .any(|&f| self.response(f) == Some(Response::No))
+        {
             return Decision::Refused;
         }
         for &field in fields {
@@ -142,7 +151,16 @@ impl Gate {
     }
 
     fn new(brief: UniversalBrief, original: Subject, attempt: u32) -> Self {
-        Self { brief, original, attempt, call: Uuid::new_v4(), before_offer: Vec::new(), request: None, rounds: Vec::new(), ended: false }
+        Self {
+            brief,
+            original,
+            attempt,
+            call: Uuid::new_v4(),
+            before_offer: Vec::new(),
+            request: None,
+            rounds: Vec::new(),
+            ended: false,
+        }
     }
 
     pub(crate) fn version(&self) -> Version {
@@ -171,7 +189,12 @@ impl Gate {
 
     /// A full replacement, including when the new terms are incomplete.
     /// Only the program advances the quote. A stale tool result cannot do so.
-    pub(super) fn observe(&mut self, base: Version, mut offer: Offer, heard: &Heard<'_>) -> Option<Version> {
+    pub(super) fn observe(
+        &mut self,
+        base: Version,
+        mut offer: Offer,
+        heard: &Heard<'_>,
+    ) -> Option<Version> {
         if !self.live(base) {
             return None;
         }
@@ -195,7 +218,12 @@ impl Gate {
             delivery.request = self.request;
             delivery.last = self.request.unwrap_or_default();
         }
-        self.rounds.push(Round { offer, required, cards: Vec::new(), delivery });
+        self.rounds.push(Round {
+            offer,
+            required,
+            cards: Vec::new(),
+            delivery,
+        });
         Some(self.version())
     }
 
@@ -223,7 +251,10 @@ impl Gate {
             || (self.original.people.is_some() && subject.people.is_none())
             || (!self.original.place.is_empty() && subject.place.trim().is_empty())
             || (matches!(subject.kind, Some(VisitKind::Cancel | VisitKind::Move))
-                && subject.cancel_target.as_deref().is_none_or(|s| s.trim().is_empty()))
+                && subject
+                    .cancel_target
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty()))
         {
             return Err(Decision::Clarify);
         }
@@ -234,18 +265,31 @@ impl Gate {
         let expects_price = subject.kind.is_none()
             || self.original.kind.is_none()
             || universal::price_unknown(b)
-            || heard.lines.iter().any(|(theirs, s)| *theirs && as_asked::costs(s))
-            || [&p.action, &p.conditions, &p.notes].iter().any(|s| as_asked::costs(s));
+            || heard
+                .lines
+                .iter()
+                .any(|(theirs, s)| *theirs && as_asked::costs(s))
+            || [&p.action, &p.conditions, &p.notes]
+                .iter()
+                .any(|s| as_asked::costs(s));
         if last.trim().is_empty() || ((charged || expects_price) && p.total_minor.is_none()) {
             return Err(Decision::Clarify);
         }
         // A prior free-form owner reply cannot make this time as asked.
         let original = Heard {
-            place: heard.place, lines: heard.lines, lang: heard.lang, said: &[], answered: &[],
+            place: heard.place,
+            lines: heard.lines,
+            lang: heard.lang,
+            said: &[],
+            answered: &[],
         };
         let mut fields = Vec::new();
         if charged {
-            if p.currency.as_deref().and_then(universal::iso_currency).is_none() {
+            if p.currency
+                .as_deref()
+                .and_then(universal::iso_currency)
+                .is_none()
+            {
                 return Err(Decision::Clarify);
             }
             fields.push(Field::Price);
@@ -259,31 +303,47 @@ impl Gate {
                 || heard.place.now.is_none_or(|now| at <= now)
                 || p.at() != Some(at)
                 || slot.zone.trim().is_empty()
-                || super::zone_offset(&slot.zone, "", "", slot.at.timestamp()) != Some(*slot.at.offset())
+                || super::zone_offset(&slot.zone, "", "", slot.at.timestamp())
+                    != Some(*slot.at.offset())
                 || !heard.place.days_named(line).contains(&at.date())
                 || !crate::booking::names_time(line, at)
             {
                 return Err(Decision::Clarify);
             }
-            let other_zone = b.limits.iter().any(|l| matches!(&l.kind,
-                LimitRule::Time { tz, .. } if !tz.is_empty() && tz != &slot.zone));
-            if slot.alternatives || other_zone
+            let other_zone = b.limits.iter().any(|l| {
+                matches!(&l.kind, LimitRule::Time { tz, .. } if !tz.is_empty() && tz != &slot.zone)
+            });
+            if slot.alternatives
+                || other_zone
                 || crate::booking::names_beyond(line, &[at])
-                || !b.visit.as_ref().is_some_and(|v| as_asked::time_fits(b, v, &original, at))
+                || !b
+                    .visit
+                    .as_ref()
+                    .is_some_and(|v| as_asked::time_fits(b, v, &original, at))
             {
                 fields.push(Field::Time);
             }
-        } else if !p.time_local.is_empty() || matches!(subject.kind, Some(VisitKind::Book | VisitKind::Move)) {
+        } else if !p.time_local.is_empty()
+            || matches!(subject.kind, Some(VisitKind::Book | VisitKind::Move))
+        {
             return Err(Decision::Clarify);
         }
-        let unchanged = subject == &self.original && subject.kind == b.visit.as_ref().map(|v| v.kind);
+        let unchanged =
+            subject == &self.original && subject.kind == b.visit.as_ref().map(|v| v.kind);
         // Turning down a proposed move doesn't rescind the original request
         // to cancel. Exclude only those specific refusals from the fit check.
         let mut cancel;
-        let fit_brief = if unchanged && subject.kind == Some(VisitKind::Cancel) && !b.commit_guard.refused.is_empty() {
+        let fit_brief = if unchanged
+            && subject.kind == Some(VisitKind::Cancel)
+            && !b.commit_guard.refused.is_empty()
+        {
             cancel = b.clone();
-            cancel.commit_guard.refused.retain(|id| !self.rounds.iter().any(|r|
-                r.offer.subject.kind == Some(VisitKind::Move) && r.cards.iter().any(|q| q.id == *id)));
+            cancel.commit_guard.refused.retain(|id| {
+                !self.rounds.iter().any(|r| {
+                    r.offer.subject.kind == Some(VisitKind::Move)
+                        && r.cards.iter().any(|q| q.id == *id)
+                })
+            });
             &cancel
         } else {
             b
@@ -291,9 +351,17 @@ impl Gate {
         if fields.is_empty() && unchanged && as_asked::offer_fits(fit_brief, p, &original) {
             return Ok(fields);
         }
-        let new_quantity = p.quantity.is_some_and(|n| !b.limits.iter().any(|l| matches!(
-            &l.kind, LimitRule::Quantity { exact: Some(q), .. } if *q == n)));
-        if fields.is_empty() || !unchanged || new_quantity || !p.conditions.trim().is_empty() || !p.just_as_asked {
+        let new_quantity = p.quantity.is_some_and(|n| {
+            !b.limits.iter().any(|l| {
+                matches!(&l.kind, LimitRule::Quantity { exact: Some(q), .. } if *q == n)
+            })
+        });
+        if fields.is_empty()
+            || !unchanged
+            || new_quantity
+            || !p.conditions.trim().is_empty()
+            || !p.just_as_asked
+        {
             fields.push(Field::Terms);
         }
         Ok(fields)
@@ -301,37 +369,78 @@ impl Gate {
 
     /// Only call after successful delivery, with a single field per question.
     /// Keep question IDs unique across all revisions, including expired cards.
-    pub(crate) fn sent(&mut self, version: Version, id: &str, field: Field, text: &str, now: DateTime<FixedOffset>) -> bool {
-        if !self.live(version) || id.trim().is_empty() || text.trim().is_empty()
+    pub(crate) fn sent(
+        &mut self,
+        version: Version,
+        id: &str,
+        field: Field,
+        text: &str,
+        now: DateTime<FixedOffset>,
+    ) -> bool {
+        if !self.live(version)
+            || id.trim().is_empty()
+            || text.trim().is_empty()
             || self.before_offer.iter().any(|q| q.id == id)
-            || self.rounds.iter().any(|r| r.cards.iter().any(|q| q.id == id))
+            || self
+                .rounds
+                .iter()
+                .any(|r| r.cards.iter().any(|q| q.id == id))
         {
             return false;
         }
         if field == Field::Detail {
-            if self.cards().iter().any(|q| q.field == field && q.response == Response::Waiting) {
+            if self
+                .cards()
+                .iter()
+                .any(|q| q.field == field && q.response == Response::Waiting)
+            {
                 return false;
             }
-        } else if !self.rounds.last().is_some_and(|r|
-            r.permission(now) == Decision::Ask(field) && r.offer.shown(field, text)) {
+        } else if !self.rounds.last().is_some_and(|r| {
+            r.permission(now) == Decision::Ask(field) && r.offer.shown(field, text)
+        }) {
             return false;
         }
-        let cards = self.rounds.last_mut().map_or(&mut self.before_offer, |r| &mut r.cards);
-        cards.push(Card { id: id.into(), field, text: text.into(), response: Response::Waiting });
+        let cards = self
+            .rounds
+            .last_mut()
+            .map_or(&mut self.before_offer, |r| &mut r.cards);
+        cards.push(Card {
+            id: id.into(),
+            field,
+            text: text.into(),
+            response: Response::Waiting,
+        });
         true
     }
 
-    pub(crate) fn answer(&mut self, version: Version, id: &str, answer: Answer<'_>, now: DateTime<FixedOffset>) -> bool {
+    pub(crate) fn answer(
+        &mut self,
+        version: Version,
+        id: &str,
+        answer: Answer<'_>,
+        now: DateTime<FixedOffset>,
+    ) -> bool {
         if !self.live(version) {
             return false;
         }
         let offered_time = self.rounds.last().and_then(|r| r.offer.proposal.at());
-        let cards = self.rounds.last_mut().map_or(&mut self.before_offer, |r| &mut r.cards);
-        let Some(q) = cards.iter_mut().find(|q| q.id == id && q.response == Response::Waiting) else {
+        let cards = self
+            .rounds
+            .last_mut()
+            .map_or(&mut self.before_offer, |r| &mut r.cards);
+        let Some(q) = cards
+            .iter_mut()
+            .find(|q| q.id == id && q.response == Response::Waiting)
+        else {
             return false;
         };
         if q.field == Field::Detail {
-            q.response = if matches!(answer, Answer::Expired) { Response::Expired } else { Response::Other };
+            q.response = if matches!(answer, Answer::Expired) {
+                Response::Expired
+            } else {
+                Response::Other
+            };
             return true;
         }
         q.response = match answer {
@@ -339,7 +448,11 @@ impl Gate {
             Answer::Accept => Response::Yes,
             Answer::Decline => Response::No,
             Answer::Words(words, lang) => {
-                let at = if q.field == Field::Time { offered_time } else { None };
+                let at = if q.field == Field::Time {
+                    offered_time
+                } else {
+                    None
+                };
                 match offer_reply::reply(words, &q.text, at) {
                     OfferReply::No => Response::No,
                     OfferReply::Yes if agreed_alone(words, at, Some(lang)) => Response::Yes,
@@ -348,14 +461,24 @@ impl Gate {
             }
         };
         let response = q.response;
-        let Some(r) = self.rounds.last() else { return false };
+        let Some(r) = self.rounds.last() else {
+            return false;
+        };
         let p = &r.offer.proposal;
         let guard = &mut self.brief.commit_guard;
         if response == Response::No {
             guard.say_no(p, vec![id.to_owned()]);
-        } else if response == Response::Yes && r.delivery.registered.is_none()
-            && !r.delivery.withdrawn && r.permission(now) == Decision::Allow {
-            let ids = r.cards.iter().filter(|q| q.response == Response::Yes).map(|q| q.id.clone()).collect();
+        } else if response == Response::Yes
+            && r.delivery.registered.is_none()
+            && !r.delivery.withdrawn
+            && r.permission(now) == Decision::Allow
+        {
+            let ids = r
+                .cards
+                .iter()
+                .filter(|q| q.response == Response::Yes)
+                .map(|q| q.id.clone())
+                .collect();
             // Permission is not delivery. Mark PossibleCommit only at playout.
             guard.say_yes(p, ids, false, self.attempt);
         }
@@ -369,25 +492,36 @@ impl Offer {
     fn shown(&self, field: Field, text: &str) -> bool {
         let p = &self.proposal;
         match field {
-            Field::Price => p.total_minor.zip(p.currency.as_deref()).is_some_and(|(n, code)| {
-                let amount = universal::format_money(n, &code.to_ascii_uppercase());
-                text.match_indices(&amount).any(|(i, _)| {
-                    // Some cards put a full stop immediately after the
-                    // amount. Only a separator followed by a digit extends it.
-                    let tail = &text[i + amount.len()..];
-                    !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
-                        && !tail.starts_with(char::is_numeric)
-                        && !tail.strip_prefix(['.', ',', '٫', '٬']).is_some_and(|s| s.starts_with(char::is_numeric))
-                })
-            }),
-            Field::Time => self.slot.as_ref().is_some_and(|s|
-                text.contains(&p.time_local) && text.contains(&s.zone)),
+            Field::Price => p
+                .total_minor
+                .zip(p.currency.as_deref())
+                .is_some_and(|(n, code)| {
+                    let amount = universal::format_money(n, &code.to_ascii_uppercase());
+                    text.match_indices(&amount).any(|(i, _)| {
+                        // Some cards put a full stop immediately after the
+                        // amount. Only a separator followed by a digit extends it.
+                        let tail = &text[i + amount.len()..];
+                        !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+                            && !tail.starts_with(char::is_numeric)
+                            && !tail
+                                .strip_prefix(['.', ',', '٫', '٬'])
+                                .is_some_and(|s| s.starts_with(char::is_numeric))
+                    })
+                }),
+            Field::Time => self
+                .slot
+                .as_ref()
+                .is_some_and(|s| text.contains(&p.time_local) && text.contains(&s.zone)),
             Field::Terms => {
                 let s = &self.subject;
-                [&p.action, &p.conditions, &s.item, &s.place].iter().all(|v| text.contains(v.as_str()))
+                [&p.action, &p.conditions, &s.item, &s.place]
+                    .iter()
+                    .all(|v| text.contains(v.as_str()))
                     && s.cancel_target.as_ref().is_none_or(|v| text.contains(v))
-                    && [s.people, p.quantity].into_iter().flatten().all(|n|
-                        text.split(|c: char| !c.is_ascii_digit()).any(|v| v.parse() == Ok(n)))
+                    && [s.people, p.quantity].into_iter().flatten().all(|n| {
+                        text.split(|c: char| !c.is_ascii_digit())
+                            .any(|v| v.parse() == Ok(n))
+                    })
             }
             Field::Detail => false,
         }
@@ -453,7 +587,10 @@ fn digits(value: &str) -> Option<String> {
     for c in value.trim().chars() {
         if let Some(d) = crate::extract::typed_digit(c) {
             out.push(d);
-        } else if !(c.is_whitespace() || matches!(c, '-' | '－' | '(' | ')') || (c == '+' && out.is_empty())) {
+        } else if !(c.is_whitespace()
+            || matches!(c, '-' | '－' | '(' | ')')
+            || (c == '+' && out.is_empty()))
+        {
             return None;
         }
     }
@@ -472,28 +609,56 @@ impl Gate {
         match data {
             Registration::Name(name) => !name.trim().is_empty() && facts.booking_name == name,
             Registration::Phone(n) => same_phone(&facts.callback_number, n),
-            Registration::Extra(key, value) => !key.trim().is_empty() && !value.trim().is_empty()
-                && facts.extra.iter().any(|(k, v)| k == key && v == value),
+            Registration::Extra(key, value) => {
+                !key.trim().is_empty()
+                    && !value.trim().is_empty()
+                    && facts.extra.iter().any(|(k, v)| k == key && v == value)
+            }
         }
     }
 
-    pub(crate) fn decide(&self, version: Version, action: Action<'_>, now: DateTime<FixedOffset>) -> Decision {
+    pub(crate) fn decide(
+        &self,
+        version: Version,
+        action: Action<'_>,
+        now: DateTime<FixedOffset>,
+    ) -> Decision {
         if !self.live(version) {
             return Decision::Deny;
         }
         let allow = |ok| if ok { Decision::Allow } else { Decision::Deny };
         match action {
             Action::Ask | Action::Clarify | Action::Close => return Decision::Allow,
-            Action::RequestVisit => return allow(self.rounds.is_empty() && self.request.is_none()
-                && !self.brief.only_asks && !self.brief.commit_guard.do_not_call_again
-                && self.brief.commit_guard.state == CommitState::None
-                && !self.brief.public_task.trim().is_empty()
-                && self.brief.visit.as_ref().is_some_and(|v| Some(v.kind) == self.original.kind)),
-            Action::RelayItem(item) => return allow(!item.trim().is_empty() && self.original.item == item),
-            Action::Asking(id) => return allow(self.cards().iter().any(|q| q.id == id && q.response == Response::Waiting)),
+            Action::RequestVisit => {
+                return allow(
+                    self.rounds.is_empty()
+                        && self.request.is_none()
+                        && !self.brief.only_asks
+                        && !self.brief.commit_guard.do_not_call_again
+                        && self.brief.commit_guard.state == CommitState::None
+                        && !self.brief.public_task.trim().is_empty()
+                        && self
+                            .brief
+                            .visit
+                            .as_ref()
+                            .is_some_and(|v| Some(v.kind) == self.original.kind),
+                )
+            }
+            Action::RelayItem(item) => {
+                return allow(!item.trim().is_empty() && self.original.item == item)
+            }
+            Action::Asking(id) => {
+                return allow(
+                    self.cards()
+                        .iter()
+                        .any(|q| q.id == id && q.response == Response::Waiting),
+                )
+            }
             _ => {}
         }
-        let Some(r) = self.rounds.last() else { return Decision::Clarify };
+        let Some(r) = self.rounds.last() else {
+            return Decision::Clarify;
+        };
         let d = &r.delivery;
         let permission = r.permission(now);
         match action {
@@ -518,7 +683,12 @@ impl Gate {
 
     /// The renderer sent the complete original visit request, before any
     /// offer. Asking about availability alone never produces this receipt.
-    pub(crate) fn requested(&mut self, version: Version, seq: u64, now: DateTime<FixedOffset>) -> bool {
+    pub(crate) fn requested(
+        &mut self,
+        version: Version,
+        seq: u64,
+        now: DateTime<FixedOffset>,
+    ) -> bool {
         if seq == 0 || self.decide(version, Action::RequestVisit, now) != Decision::Allow {
             return false;
         }
@@ -529,7 +699,13 @@ impl Gate {
     /// Sequence numbers are assigned by the call at the audio boundary, in
     /// the same order for both speakers. Only commitment-bearing actions need
     /// a receipt. An interruption cancels the previous unfinished one.
-    pub(crate) fn begin(&mut self, version: Version, action: Action<'_>, seq: u64, now: DateTime<FixedOffset>) -> Option<Playback> {
+    pub(crate) fn begin(
+        &mut self,
+        version: Version,
+        action: Action<'_>,
+        seq: u64,
+        now: DateTime<FixedOffset>,
+    ) -> Option<Playback> {
         if !matches!(action, Action::Register(_) | Action::Accept)
             || self.decide(version, action, now) != Decision::Allow
         {
@@ -547,14 +723,27 @@ impl Gate {
             d.phone_sent = None;
             d.matched = None;
         }
-        Some(Playback { version, start: seq, phone, accepts: matches!(action, Action::Accept) })
+        Some(Playback {
+            version,
+            start: seq,
+            phone,
+            accepts: matches!(action, Action::Accept),
+        })
     }
 
-    pub(crate) fn finish(&mut self, play: Playback, seq: u64, complete: bool, now: DateTime<FixedOffset>) -> bool {
+    pub(crate) fn finish(
+        &mut self,
+        play: Playback,
+        seq: u64,
+        complete: bool,
+        now: DateTime<FixedOffset>,
+    ) -> bool {
         if !self.live(play.version) {
             return false;
         }
-        let Some(r) = self.rounds.last_mut() else { return false };
+        let Some(r) = self.rounds.last_mut() else {
+            return false;
+        };
         if r.delivery.playing != Some(play.start) {
             return false;
         }
@@ -578,11 +767,19 @@ impl Gate {
         true
     }
 
-    pub(crate) fn heard(&mut self, version: Version, seq: u64, event: Callee<'_>, now: DateTime<FixedOffset>) -> bool {
+    pub(crate) fn heard(
+        &mut self,
+        version: Version,
+        seq: u64,
+        event: Callee<'_>,
+        now: DateTime<FixedOffset>,
+    ) -> bool {
         if !self.live(version) {
             return false;
         }
-        let Some(r) = self.rounds.last_mut() else { return false };
+        let Some(r) = self.rounds.last_mut() else {
+            return false;
+        };
         let allowed = r.permission(now) == Decision::Allow;
         let d = &mut r.delivery;
         if seq <= d.last {
@@ -594,7 +791,8 @@ impl Gate {
             Callee::Readback(number) => {
                 d.phone_started = true;
                 d.matched = (d.phone_sent.is_some()
-                    && same_phone(&self.brief.public_facts.callback_number, number)).then_some(seq);
+                    && same_phone(&self.brief.public_facts.callback_number, number))
+                .then_some(seq);
                 if d.matched.is_none() {
                     d.confirmed = None;
                 }

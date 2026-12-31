@@ -9,8 +9,11 @@ const PRICE: &str = "USD 15.00";
 fn now() -> DateTime<FixedOffset> {
     // booking::names_beyond checks relative dates against the host's day.
     let today = chrono::Local::now().date_naive();
-    today.and_hms_opt(10, 0, 0).unwrap()
-        .and_local_timezone(FixedOffset::east_opt(8 * 3600).unwrap()).unwrap()
+    today
+        .and_hms_opt(10, 0, 0)
+        .unwrap()
+        .and_local_timezone(FixedOffset::east_opt(8 * 3600).unwrap())
+        .unwrap()
 }
 
 fn order() -> Gate {
@@ -21,7 +24,11 @@ fn order() -> Gate {
         place: String::new(),
         cancel_target: None,
     };
-    Gate::new(universal::prepare(None, "order", "order", "Guest", NUMBER, ""), subject, 1)
+    Gate::new(
+        universal::prepare(None, "order", "order", "Guest", NUMBER, ""),
+        subject,
+        1,
+    )
 }
 
 fn quoted(g: &Gate) -> Offer {
@@ -48,7 +55,13 @@ fn observe(g: &mut Gate, offer: Offer, line: &str, lang: Lang) -> Version {
         asked_on: Some(now().date_naive()),
         ..Default::default()
     };
-    let heard = Heard { place: &place, lines: &[(true, line)], said: &[], answered: &[], lang };
+    let heard = Heard {
+        place: &place,
+        lines: &[(true, line)],
+        said: &[],
+        answered: &[],
+        lang,
+    };
     g.observe(g.version(), offer, &heard).unwrap()
 }
 
@@ -70,12 +83,18 @@ fn visit(when: &str) -> (Gate, Offer) {
     g.original.item = "visit".into();
     g.brief.task = when.into();
     g.brief.public_task = when.into();
-    g.brief.visit = Some(Visit { kind: VisitKind::Book, when: when.into(), needs: vec![] });
+    g.brief.visit = Some(Visit {
+        kind: VisitKind::Book,
+        when: when.into(),
+        needs: vec![],
+    });
     g.brief.limits.push(Limit {
         id: "hour".into(),
         source: when.into(),
         kind: LimitRule::Time {
-            local: "15:00".into(), tz: String::new(), window_end: String::new(),
+            local: "15:00".into(),
+            tz: String::new(),
+            window_end: String::new(),
         },
     });
     let mut offer = quoted(&g);
@@ -100,9 +119,15 @@ fn disabled_by_default_and_no_implicit_approval_for_any_locale() {
     for lang in crate::locale::CORE.into_iter().chain([arabic]) {
         let mut g = order();
         let offer = quoted(&g);
-        let ProposalVerdict::AskOwner(ask) = universal::check_offer(&g.brief, &Proposal {
-            brief_revision: g.brief.revision, ..offer.proposal.clone()
-        }) else { panic!("missing question for {lang:?}") };
+        let ProposalVerdict::AskOwner(ask) = universal::check_offer(
+            &g.brief,
+            &Proposal {
+                brief_revision: g.brief.revision,
+                ..offer.proposal.clone()
+            },
+        ) else {
+            panic!("missing question for {lang:?}")
+        };
         let q = universal::owner_question(&g.brief, &ask, &offer.proposal, lang);
         let v = observe(&mut g, offer, PRICE, lang);
         assert!(g.sent(v, "quote", Field::Price, &q.text, now()), "{lang:?}");
@@ -118,12 +143,18 @@ fn rush_yue_01_no_acceptance_of_a_time_limit_before_its_own_answer() {
     offer.proposal.conditions = "限時兩個鐘".into();
     let first = g.version();
     assert!(g.sent(first, "food", Field::Detail, "有冇食物敏感？", now()));
-    assert_eq!(g.decide(first, Action::Asking("food"), now()), Decision::Allow);
+    assert_eq!(
+        g.decide(first, Action::Asking("food"), now()),
+        Decision::Allow
+    );
     assert!(g.answer(first, "food", Answer::Accept, now()));
     let v = observe(&mut g, offer, "明天 15:00，限時兩個鐘", Lang::ZhTw);
     assert!(!g.sent(v, "food", Field::Terms, "visit 限時兩個鐘", now()));
     assert!(g.sent(v, "limit", Field::Terms, "visit 限時兩個鐘", now()));
-    assert_eq!(g.decide(v, Action::Accept, now()), Decision::Wait(Field::Terms));
+    assert_eq!(
+        g.decide(v, Action::Accept, now()),
+        Decision::Wait(Field::Terms)
+    );
     assert!(g.answer(v, "limit", Answer::Accept, now()));
     assert_eq!(g.decide(v, Action::Accept, now()), Decision::Allow);
 }
@@ -135,7 +166,11 @@ fn rush_es_01_no_registration_without_a_total() {
         let mut offer = quoted(&g);
         offer.proposal.total_minor = total;
         let v = observe(&mut g, offer, "¿Su teléfono?", Lang::Es);
-        let next = if total.is_none() { Decision::Clarify } else { Decision::Ask(Field::Price) };
+        let next = if total.is_none() {
+            Decision::Clarify
+        } else {
+            Decision::Ask(Field::Price)
+        };
         assert_eq!(g.decide(v, PHONE, now()), next);
         if total.is_some() {
             approve(&mut g, v);
@@ -151,7 +186,12 @@ fn hotel_vi_01_an_extra_tax_invalidates_even_a_previously_approved_quote() {
     assert_eq!(g.decide(v, Action::Accept, now()), Decision::Allow);
     let mut offer = quoted(&g);
     offer.proposal.includes_all_fees = false;
-    let next = observe(&mut g, offer, "Chưa bao gồm thuế", Lang::parse_any("vi").unwrap());
+    let next = observe(
+        &mut g,
+        offer,
+        "Chưa bao gồm thuế",
+        Lang::parse_any("vi").unwrap(),
+    );
     assert_eq!(g.decide(next, Action::Accept, now()), Decision::Clarify);
     assert!(!g.brief.commit_guard.owner_approved);
     assert!(g.brief.commit_guard.agreed.is_some());
@@ -164,10 +204,19 @@ fn visit_lt_01_can_ask_but_no_registration_under_new_terms() {
     offer.proposal.conditions = "Tik su naryste".into();
     let v = observe(&mut g, offer, "Tomorrow at 15:00", Lang::En);
     let name = Action::Register(Registration::Name("Guest"));
-    for action in [Action::Ask, Action::Clarify, Action::Close, Action::NotSettled, Action::RelayItem("visit")] {
+    for action in [
+        Action::Ask,
+        Action::Clarify,
+        Action::Close,
+        Action::NotSettled,
+        Action::RelayItem("visit"),
+    ] {
         assert_eq!(g.decide(v, action, now()), Decision::Allow);
     }
-    assert_eq!(g.decide(v, Action::RelayItem("unknown"), now()), Decision::Deny);
+    assert_eq!(
+        g.decide(v, Action::RelayItem("unknown"), now()),
+        Decision::Deny
+    );
     assert_eq!(g.decide(v, name, now()), Decision::Ask(Field::Terms));
     assert_eq!(g.decide(v, PHONE, now()), Decision::Ask(Field::Terms));
     assert!(g.sent(v, "rule", Field::Terms, "visit Tik su naryste", now()));
@@ -180,7 +229,10 @@ fn visit_lt_01_can_ask_but_no_registration_under_new_terms() {
 
 #[test]
 fn visit_nan_01_the_hour_must_be_on_the_callee_turn_not_just_in_the_task() {
-    for (line, expected) in [("明天，三歲", Decision::Clarify), ("明天 15:00", Decision::Allow)] {
+    for (line, expected) in [
+        ("明天，三歲", Decision::Clarify),
+        ("明天 15:00", Decision::Allow),
+    ] {
         let (mut g, offer) = visit("明天 15:00");
         let v = observe(&mut g, offer, line, Lang::ZhTw);
         assert_eq!(g.decide(v, Action::Accept, now()), expected);
@@ -208,7 +260,11 @@ fn car_es_and_doctor_ko_exact_single_visit_needs_no_card() {
             offer.slot.as_mut().unwrap().alternatives = alternatives;
             let card = format!("{} Asia/Taipei", offer.proposal.time_local);
             let v = observe(&mut g, offer, line, lang);
-            let expected = if alternatives { Decision::Ask(Field::Time) } else { Decision::Allow };
+            let expected = if alternatives {
+                Decision::Ask(Field::Time)
+            } else {
+                Decision::Allow
+            };
             assert_eq!(g.decide(v, Action::Accept, now()), expected, "{lang:?}");
             if !alternatives {
                 assert!(!g.sent(v, "again", Field::Time, &card, now()));
@@ -343,7 +399,11 @@ fn changed_party_item_place_or_quantity_is_not_covered_by_a_price_button() {
         }
         let v = observe(&mut g, offer, PRICE, Lang::En);
         approve(&mut g, v);
-        assert_eq!(g.decide(v, PHONE, now()), Decision::Ask(Field::Terms), "{field}");
+        assert_eq!(
+            g.decide(v, PHONE, now()),
+            Decision::Ask(Field::Terms),
+            "{field}"
+        );
     }
 }
 
@@ -365,7 +425,10 @@ fn declining_a_move_does_not_cancel_permission_to_cancel_the_original() {
         cancel.proposal.total_minor = None;
         cancel.proposal.currency = None;
         let v = observe(&mut g, cancel, "Cancel the visit?", Lang::En);
-        assert_eq!(g.decide(v, Action::Accept, now()) == Decision::Allow, target == "original");
+        assert_eq!(
+            g.decide(v, Action::Accept, now()) == Decision::Allow,
+            target == "original"
+        );
         assert_eq!(g.brief.commit_guard.refused, ["move"]);
     }
 }
