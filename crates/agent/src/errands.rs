@@ -4728,6 +4728,11 @@ impl CallHooks {
         own_voice(self.as_owner(), universal::owner_reply_about(&brief.unwrap_or_default(), &reply, q, p))
     }
 
+    /// The offer `p` as the owner said yes to it: at the other hour, when they took that one.
+    pub fn offer_agreed_to(&self, p: &universal::Proposal) -> universal::Proposal {
+        self.agreed_offer.lock().unwrap_or_else(|p| p.into_inner()).as_ref().filter(|a| a.proposal_id == p.proposal_id).unwrap_or(p).clone()
+    }
+
     /// The AI hands over once more the offer `p` the owner has answered, and hears that
     /// answer again: their yes to it stands, whatever was offered in between.
     pub fn offer_is_back(&self, p: &universal::Proposal) {

@@ -14343,6 +14343,7 @@ pub async fn run_session(
                         offers_again.push(p.clone());
                         own_ask = Some((crate::errands::universal::asked_again(&q, crate::locale::notify_lang()), Some((q, p.clone()))));
                     }
+                    let p = errand.as_ref().map_or_else(|| p.clone(), |e| e.offer_agreed_to(&p));
                     let until = (done.response["put_to_them"] == true).then_some(local_eou_sent);
                     offer_answered = Some((p, done.response.clone(), until));
                 }

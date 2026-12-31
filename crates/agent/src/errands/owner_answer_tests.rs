@@ -152,7 +152,8 @@ async fn t2_the_other_time_they_offered_is_agreed_when_the_owner_takes_it() {
         let (q, p) = line.card("Visit", None, "09:00", "").await;
         let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
         let to = line.guard().agreed.map(|a| a.time_local).unwrap_or_default();
-        if told["agreed"] != "yes" || !to.ends_with("T10:00") || !told["instruction"].as_str().unwrap().contains("10:00") {
+        let taken = line.hooks.offer_agreed_to(&p);
+        if taken.at() != p.at().map(|t| t + chrono::Duration::hours(1)) || told["agreed"] != "yes" || !to.ends_with("T10:00") || !told["instruction"].as_str().unwrap().contains("10:00") {
             wrong.push(format!("{answer}: {to} {told}"));
         }
     }
@@ -211,7 +212,7 @@ async fn t3_a_price_the_owner_said_yes_to_is_never_undecided_again() {
 /// against it, not to be called undecided, and no second card goes out.
 #[tokio::test]
 async fn t3_an_offer_that_costs_nothing_is_not_called_undecided() {
-    for (conditions, answer) in [("무상 반품 처리", "택도 그대로 있어요, 환불이요"), ("Umtausch kostenlos", "Etikett ist noch dran, umtauschen"), ("cambio sin costo", "tiene la etiqueta, el cambio"), ("đổi hàng, không mất tiền", "còn tem, đổi giúp")] {
+    for (conditions, answer) in [("무상 반품 처리", "택도 그대로 있어요, 환불이요"), ("Umtausch kostenlos", "Etikett ist noch dran, umtauschen"), ("cambio sin costo", "tiene la etiqueta, el cambio"), ("nhận lại hàng và hoàn tiền", "còn tem, hoàn tiền giúp")] {
         let line = Line::new();
         let (q, p) = line.card("", None, "", conditions).await;
         let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
