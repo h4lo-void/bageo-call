@@ -5,7 +5,7 @@ use super::*;
 
 fn asked(numbers: &[i128]) -> Consent {
     let mut c = Consent::default();
-    c.terms(1, numbers.to_vec(), vec![numbers.to_vec()], false);
+    c.terms(1, numbers.to_vec(), vec![numbers.to_vec()], false, false);
     c.offer(1, "1-1", numbers.to_vec(), Verdict::AskOwner);
     c.asked(Some("1-1"));
     c
@@ -25,7 +25,7 @@ fn nothing_named_or_just_as_asked_is_free() {
 #[test]
 fn an_offer_waits_for_the_owners_own_yes_to_that_offer() {
     let mut c = Consent::default();
-    c.terms(1, vec![600_000], vec![vec![600_000]], false);
+    c.terms(1, vec![600_000], vec![vec![600_000]], false, false);
     assert_eq!(c.standing(), Standing::Open, "named, handed to nobody");
     c.offer(1, "1-1", vec![600_000], Verdict::AskOwner);
     assert_eq!(c.standing(), Standing::Open, "a card that has not reached the owner is no asking");
@@ -47,11 +47,11 @@ fn a_yes_taken_back_is_no_yes() {
     c.answer(Some("1-1"), Reply::Yes);
     c.answer(Some("1-1"), Reply::No);
     assert_eq!(c.standing(), Standing::Refused);
-    // Review A19, A20: yes, then the owner types on the call, whatever the words.
+    // Review A19, A20: yes, then the owner types a no on the call.
     let mut c = asked(&[15_000]);
     c.answer(Some("1-1"), Reply::Yes);
     assert_eq!(c.standing(), Standing::Free);
-    c.owner_said();
+    c.owner_said("不要了");
     assert_eq!(c.standing(), Standing::Open);
     // First no, then yes to the same offer: the last answer stands.
     let mut c = asked(&[15_000]);
@@ -64,7 +64,7 @@ fn a_yes_taken_back_is_no_yes() {
 fn a_yes_is_for_one_offer_only() {
     // An answer to an older card, the card of another offer, and no answer in time.
     let mut c = asked(&[15_000]);
-    c.terms(2, vec![18_000], vec![vec![18_000]], true);
+    c.terms(2, vec![18_000], vec![vec![18_000]], true, false);
     c.offer(2, "1-2", vec![18_000], Verdict::AskOwner);
     c.answer(Some("1-1"), Reply::Yes);
     assert_eq!(c.standing(), Standing::Open, "the yes was to the offer before");
@@ -74,12 +74,12 @@ fn a_yes_is_for_one_offer_only() {
     c.answer(Some("1-2"), Reply::Yes);
     assert_eq!(c.standing(), Standing::Free);
     // After the yes they add a tax: open again, and the old yes does not come back.
-    c.terms(3, vec![1_000_000], vec![], true);
+    c.terms(3, vec![1_000_000], vec![], true, false);
     assert_eq!(c.standing(), Standing::Open);
     // The same price said again after the yes changes nothing (review B39).
     let mut c = asked(&[15_000]);
     c.answer(Some("1-1"), Reply::Yes);
-    c.terms(4, vec![15_000], vec![vec![15_000]], false);
+    c.terms(4, vec![15_000], vec![vec![15_000]], false, false);
     assert_eq!(c.standing(), Standing::Free);
 }
 
@@ -87,7 +87,7 @@ fn a_yes_is_for_one_offer_only() {
 fn money_they_named_has_to_be_in_the_offer() {
     // Review A04: they say 18, the offer and its card say 15, the owner says yes.
     let mut c = Consent::default();
-    c.terms(1, vec![18_000], vec![vec![18_000]], false);
+    c.terms(1, vec![18_000], vec![vec![18_000]], false, false);
     c.offer(1, "1-1", vec![15_000], Verdict::AskOwner);
     c.asked(Some("1-1"));
     c.answer(Some("1-1"), Reply::Yes);
@@ -101,7 +101,7 @@ fn money_they_named_has_to_be_in_the_offer() {
     let mut c = asked(&[600_000]);
     c.answer(Some("1-1"), Reply::No);
     assert_eq!(c.standing(), Standing::Refused);
-    c.terms(2, vec![500_000], vec![vec![500_000]], false);
+    c.terms(2, vec![500_000], vec![vec![500_000]], false, false);
     c.offer(2, "1-2", vec![500_000], Verdict::AskOwner);
     c.asked(Some("1-2"));
     c.answer(Some("1-2"), Reply::Yes);
@@ -147,6 +147,58 @@ fn the_number_counts_when_it_went_out_whole() {
     c.note(Event::PhoneSaid { whole: true });
     c.note(Event::PhoneBack { same: true });
     assert_eq!(c.phone(), Phone::Matched);
+}
+
+#[test]
+fn the_owners_own_words_settle_what_they_name() {
+    // Asked with a plain question beside their price: a yes to the amount by name.
+    let mut c = Consent::default();
+    c.terms(1, vec![800_000], vec![vec![800_000]], false, false);
+    c.asked(None);
+    assert_eq!(c.standing(), Standing::Asking);
+    c.owner_answered(None, None, "Since two days ago. I have my passport. 800 is fine.");
+    assert_eq!(c.standing(), Standing::Free);
+    // Only the flavour, or another amount: the price is still open.
+    for words in ["Chocolate.", "500 at most.", "No."] {
+        let mut c = Consent::default();
+        c.terms(1, vec![800_000], vec![vec![800_000]], false, false);
+        c.asked(None);
+        c.owner_answered(None, None, words);
+        assert_eq!(c.standing(), Standing::Open, "{words}");
+        assert!(c.owner_has_answered());
+    }
+    // A number of theirs that is no money (two hours at the table): named, and no plain no.
+    let mut c = Consent::default();
+    c.terms(1, vec![2_000], vec![], false, false);
+    c.asked(None);
+    c.owner_answered(None, None, "2 hours will do.");
+    assert_eq!(c.standing(), Standing::Free);
+    // Nothing to name (fish instead of chicken): the question that put it to them.
+    let mut c = Consent::default();
+    c.terms(1, vec![], vec![], false, true);
+    c.asked(None);
+    c.owner_answered(None, None, "Fish will do.");
+    assert_eq!(c.standing(), Standing::Free);
+    // A price said in words, and a question about the colour: no answer to the price.
+    let mut c = Consent::default();
+    c.terms(1, vec![], vec![], false, false);
+    c.asked(None);
+    c.owner_answered(None, None, "Dark brown.");
+    assert_eq!(c.standing(), Standing::Open);
+    // Typed on the call, before they even offer it.
+    let mut c = Consent::default();
+    c.owner_said("16:00 is fine too");
+    c.terms(1, vec![16_000], vec![], false, false);
+    assert_eq!(c.standing(), Standing::Open, "said before they named it: it is looked at as it comes");
+    let mut c = Consent::default();
+    c.terms(1, vec![16_000], vec![], false, false);
+    c.owner_said("16:00 is fine too");
+    assert_eq!(c.standing(), Standing::Free);
+    // What the owner said is theirs to pass on, their limits too.
+    let mut c = asked(&[600_000]);
+    c.owner_answered(Some("1-1"), Some(Reply::No), "No. 3 o'clock, 600 at most.");
+    assert_eq!(c.standing(), Standing::Refused);
+    assert!(c.owner_numbers().contains(&600_000) && c.owner_numbers().contains(&3_000));
 }
 
 #[test]

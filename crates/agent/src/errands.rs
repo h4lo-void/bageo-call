@@ -27,7 +27,6 @@ mod as_said;
 mod call_days;
 pub(crate) mod consent;
 #[allow(dead_code)] // Isolated until the call audio and result paths use it.
-pub(crate) mod gate;
 mod offer_reply;
 pub(crate) mod private_facts;
 mod they_booked;
@@ -4703,6 +4702,10 @@ impl CallHooks {
         let p = taken.as_ref().unwrap_or(p);
         let yes = matches!(reply, universal::OwnerReply::Approved | universal::OwnerReply::Agreed(_));
         let decided = yes || matches!(reply, universal::OwnerReply::Declined | universal::OwnerReply::Refused(_));
+        let reply_words = match &reply {
+            universal::OwnerReply::Agreed(w) | universal::OwnerReply::Refused(w) | universal::OwnerReply::Said(w) => Some(w.clone()),
+            _ => None,
+        };
         let mut brief = None;
         let mut not_now: Option<universal::ProposalVerdict> = None;
         let mut approved = false;
@@ -4735,8 +4738,12 @@ impl CallHooks {
                 (false, true, _) => Some(consent::Reply::No),
                 _ => Some(consent::Reply::Other),
             };
+            let words = match &reply_words {
+                Some(words) => words.as_str(),
+                None => "",
+            };
             if let Some(reply) = reply {
-                self.with_consent(|c| c.answer(Some(&p.proposal_id), reply));
+                self.with_consent(|c| c.owner_answered(Some(&p.proposal_id), Some(reply), words));
             }
         }
         if let Some(v) = not_now {

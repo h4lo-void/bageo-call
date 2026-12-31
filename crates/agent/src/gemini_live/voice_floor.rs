@@ -1,58 +1,83 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Bageo-Commercial
 // SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call>
 
-//! An errand call: what the AI says reaches the other side only while nothing
-//! of theirs waits for the owner's yes ([`Consent::standing`]).
+//! An errand call: what the AI says while something of theirs waits for the
+//! owner's yes ([`Consent::standing`]) is looked at before the other side
+//! hears it.
 //!
 //! While nothing waits, a reply goes out as it comes: no reply is kept a
 //! moment longer for this. Once they have named a price, a condition or
-//! another time that no offer handed over accounts for, or an offer waits for
-//! the owner, or the owner said no, a reply the model makes up is not heard,
-//! whatever its words are and in whatever language: the program cannot read a
-//! free sentence for a yes in every language, so it does not try. What is
-//! heard then is one of a few sentences the program has by heart
-//! ([`lines`]): the model is told to say that one in its own voice, the reply
-//! is kept until it is over, and it goes out only when its words are that
-//! sentence and it is no longer than that sentence takes. A sentence made
-//! ready for a state that has changed since is not played. No wait ends by
-//! itself in letting a reply through.
+//! another time that neither an offer handed over nor the owner's own words
+//! account for, or an offer waits for the owner, or the owner said no, a
+//! reply is kept until it is over and goes out only when
 //!
-//! A language without its sentences gets none in another language: nothing
-//! more is said, the call ends and the owner is told.
+//! - it gives no telephone number, in digits or in the words the program has
+//!   for them, nor any other long number,
+//! - every number in it is one the task, the AI before, or the owner
+//!   themselves said: never one that only the other side named,
+//! - it is not one of the sentences the program knows for taking, ordering or
+//!   accepting, and
+//! - it is no longer than a few sentences.
+//!
+//! So the AI can say in its own words, in any language, that it is asking, and
+//! pass on what the owner answered, their limits too; it cannot say their
+//! price or time back as agreed, nor give what a booking is written down with.
+//! A plain "yes" with no number in a language the program has no words for is
+//! what this cannot tell: the model is told each time what it may say, and
+//! their side has no number and no name to book on.
+//!
+//! A reply that does not go out is not heard at all, and the model is told
+//! why and what it may say instead; never while a function call of its own is
+//! open, whose answer tells it what to do. Nobody asked yet: it is told to hand
+//! the matter over, and when it does not the program asks the owner itself.
+//! Only after several replies in a row were kept does the call wind up, and
+//! no wait ends by itself in letting a reply through.
 //!
 //! Whether their words may carry a price, a condition or another time is told
 //! three ways, any one of which is enough: a number nobody on the call had
 //! said before (digits of any script, Chinese numbers), the word lists the
-//! program has for money, conditions and hours, and the model handing an offer
-//! over. What cannot be told for sure counts as open.
+//! program has for money, conditions and hours, and what the model itself
+//! hands over or asks the owner. What cannot be told for sure counts as open.
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::errands::consent::{self, Consent, Event, Line, Standing};
-use crate::errands::unagreed::amount_in_words;
+use crate::errands::consent::{self, Consent, Event, Standing};
+use crate::errands::unagreed::{amount_in_words, takes_it};
 use crate::errands::universal::{money_mentions, names_add_charge, names_condition, names_term, numbers_in, MILLI};
-
-mod lines;
+use crate::said_number::Own;
 
 /// Replies kept back in one state before the call is wound up.
 const KEPT_MAX: usize = 3;
 /// And before it ends with nothing said.
 const KEPT_END: usize = 6;
+/// Audio of a reply that is looked at, at most (24 kHz, 16 bit): 20 seconds.
+const LONG: u64 = 48_000 * 20;
+/// The same while nobody has answered, and its letters (two for a letter, five for a
+/// character of the scripts that write a word in one or two).
+const SHORT_AUDIO: u64 = 48_000 * 8;
+const SHORT: usize = 150;
 
 /// What the call knows from the start, and what has been said on it.
 pub(super) struct Known {
     /// Numbers that are no news: the task's, its hour, the AI's own.
     pub numbers: Vec<i128>,
+    /// The amounts of money the task itself names.
+    pub money: Vec<i128>,
     pub times: Vec<chrono::NaiveDateTime>,
     pub visit: bool,
     /// The task itself is about calling off, money back or money ahead.
     pub term_task: bool,
     /// The owner's number as given to the call; empty: none.
     pub phone: String,
+    /// The same, as it is said in words.
+    pub own: Option<Own>,
+    pub task: String,
+    /// The AI speaks as the owner themselves.
+    pub own_voice: bool,
 }
 
 impl Known {
-    pub(super) fn new(task: &str, times: Vec<chrono::NaiveDateTime>, visit: bool, phone: &str) -> Self {
+    pub(super) fn new(task: &str, times: Vec<chrono::NaiveDateTime>, visit: bool, phone: &str, own: Option<Own>) -> Self {
         use chrono::{Datelike, Timelike};
         let mut numbers = numbers_in(task);
         for t in &times {
@@ -60,7 +85,8 @@ impl Known {
             let parts = [i128::from(t.year()), i128::from(t.hour()), i128::from(t.hour() % 12), i128::from(t.minute())];
             numbers.extend(parts.iter().map(|n| n * MILLI));
         }
-        Known { numbers, times, visit, term_task: names_term(task), phone: digits_of(phone) }
+        let money = money_mentions(task).iter().flat_map(|m| numbers_in(m)).collect();
+        Known { numbers, money, times, visit, term_task: names_term(task), phone: digits_of(phone), own, task: task.to_string(), own_voice: false }
     }
 }
 
@@ -78,6 +104,8 @@ pub(super) struct Message<'a> {
     pub asks: Option<&'a str>,
     /// It hands an offer over.
     pub offers: bool,
+    /// A function call of the model's is open: its answer tells it what to do.
+    pub busy: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -94,50 +122,62 @@ pub(super) enum Take {
     HangUp,
 }
 
+/// Why a reply is not heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    /// Its words did not come: nobody knows what it says.
+    Unheard,
+    Long,
+    /// A telephone number or another long number.
+    Booking,
+    /// A number only the other side has said.
+    Number,
+    /// It takes, orders or accepts.
+    Takes,
+    /// They named something new while it went out.
+    Theirs,
+}
+
 enum Turn {
     None,
     /// Going out as it comes. `muted`: they named something new while it did.
     Flowing { words: String, muted: bool },
-    /// Kept until it is over: `line` is what it is to say.
-    Held { line: Line, version: usize, messages: Vec<String>, words: String, audio: u64 },
+    /// Kept until it is over.
+    Held { messages: Vec<String>, words: String, audio: u64 },
     /// Not heard, to its end. `ended`: only the end of its turn is still to come.
     Dropping { ended: bool },
 }
 
 pub(super) struct VoiceFloor {
-    lines: Option<&'static lines::Lines>,
-    /// The AI speaks as the owner: the sentences are not its to say.
-    own_voice: bool,
     known: Known,
     turn: Turn,
     /// Messages let go that are on their way through again.
     pass: usize,
-    /// The sentence the model was told to say, and the state it was for.
-    expect: Option<(Line, usize)>,
-    /// The AI has said what it calls for.
+    /// The AI's first turn is over: it has said who calls.
     stated: bool,
     /// AI turns begun so far.
     rounds: u64,
-    /// The closing sentence went out: the call ends when it has played.
+    /// The model was told to say goodbye: what it says next ends the call.
+    closing: bool,
     closed: bool,
     /// What is queued of the reply going out is not to be played.
     flush: bool,
+    /// The owner is to be asked by the program itself.
+    ask: bool,
+    /// Their words since the AI last began to speak, and what was found in them.
+    theirs: String,
+    found: Option<(Vec<i128>, Vec<Vec<i128>>, bool)>,
+    runs: usize,
+    /// Their words the reply under way answers.
+    answering: String,
 }
 
 impl VoiceFloor {
-    /// `code`: the language spoken on the call; `own_voice`: the AI speaks as the owner.
-    pub(super) fn new(known: Known, code: &str, cantonese: bool, own_voice: bool) -> Self {
-        // The sentences speak of "the person I am calling for".
-        let lines = if own_voice { None } else { lines::of(code, cantonese) };
-        VoiceFloor { lines, own_voice, known, turn: Turn::None, pass: 0, expect: None, stated: false, rounds: 0, closed: false, flush: false }
+    pub(super) fn new(known: Known) -> Self {
+        VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: false, theirs: String::new(), found: None, runs: 0, answering: String::new() }
     }
 
-    /// The call went on in another language.
-    pub(super) fn language(&mut self, code: &str, cantonese: bool) {
-        self.lines = if self.own_voice { None } else { lines::of(code, cantonese) };
-    }
-
-    /// The closing sentence has gone out.
+    /// The goodbye the model was told to say has gone out.
     pub(super) fn closed(&self) -> bool {
         self.closed
     }
@@ -147,37 +187,49 @@ impl VoiceFloor {
         std::mem::take(&mut self.flush)
     }
 
+    /// The model did not hand over what they named: the program asks the owner. Once.
+    pub(super) fn take_ask(&mut self) -> bool {
+        std::mem::take(&mut self.ask)
+    }
+
     /// The call goes on over a new connection: nothing made on the old one is played.
     pub(super) fn reconnected(&mut self, c: &mut Consent) {
         if matches!(self.turn, Turn::Held { .. }) {
             c.note(Event::Kept);
         }
-        (self.turn, self.pass, self.expect) = (Turn::None, 0, None);
+        (self.turn, self.pass) = (Turn::None, 0);
         c.note(Event::Reconnected);
     }
 
-    /// Words of theirs. Some: a reply going out stops here, what is queued of it
-    /// is not played, and the model is told this.
-    pub(super) fn their_words(&mut self, said: &str, c: &mut Consent) -> Option<Take> {
-        let said: String = said.nfc().collect();
-        let (rest, runs) = phone_runs(&said, &self.known.phone);
-        for run in runs {
-            let same = same_phone(&self.known.phone, &run);
+    /// Words of theirs, as they come. Some: a reply going out stops here and what is
+    /// queued of it is not played.
+    pub(super) fn their_words(&mut self, said: &str, busy: bool, c: &mut Consent) -> Option<Take> {
+        self.theirs.push_str(said);
+        let all: String = self.theirs.nfc().collect();
+        let (rest, runs) = phone_runs(&all, &self.known.phone);
+        for run in runs.iter().skip(self.runs) {
+            let same = same_phone(&self.known.phone, run);
             if same || c.phone() != consent::Phone::NotGiven {
                 c.note(Event::PhoneBack { same });
             }
         }
+        self.runs = runs.len();
         let (numbers, money, more, worded) = terms_in(&rest, &self.known)?;
-        // Before the AI has said what it calls for, a bare number is their greeting's.
+        // Before the AI has said who calls, a bare number is their greeting's.
         if !self.stated && !worded {
             return None;
         }
-        c.terms(self.rounds, numbers, money, more);
+        let found = (numbers, money, more);
+        if self.found.as_ref() == Some(&found) {
+            return None;
+        }
+        self.found = Some(found.clone());
+        c.terms(self.rounds, found.0, found.1, found.2, false);
         match &mut self.turn {
             Turn::Flowing { muted, .. } if self.stated && !*muted => {
                 *muted = true;
                 c.note(Event::Kept);
-                Some(self.tell(c))
+                Some(if busy { Take::Kept } else { self.tell(c, Why::Theirs) })
             }
             _ => None,
         }
@@ -193,7 +245,7 @@ impl VoiceFloor {
             // What the model asks the owner about is theirs to say yes to when it has a
             // number in it nobody had said: the model read it out of their words.
             if let Some((numbers, money, more, _)) = m.asks.and_then(|q| terms_in(q, &self.known)) {
-                c.terms(self.rounds, numbers, money, more);
+                c.terms(self.rounds, numbers, money, more, true);
             }
             if matches!(self.turn, Turn::Dropping { .. }) {
                 // A reply being dropped ends where the model calls a function.
@@ -239,38 +291,22 @@ impl VoiceFloor {
                 } else {
                     self.turn = Turn::Flowing { words, muted };
                 }
-                match (muted, speech, over) {
-                    (false, _, _) => Take::Pass,
-                    (true, _, false) => Take::Kept,
+                match (muted, over) {
+                    (false, _) => Take::Pass,
+                    (true, false) => Take::Kept,
                     // The session saw this turn begin: it sees its end too.
-                    (true, _, true) => self.end_only(m),
+                    (true, true) => self.end_only(m),
                 }
             }
-            Turn::Held { line, version, mut messages, mut words, audio } => {
+            Turn::Held { mut messages, mut words, audio } => {
                 messages.push(m.raw.to_string());
                 words.push_str(m.words.unwrap_or_default());
                 let audio = audio.saturating_add(m.audio);
                 if !over {
-                    self.turn = Turn::Held { line, version, messages, words, audio };
+                    self.turn = Turn::Held { messages, words, audio };
                     return Take::Kept;
                 }
-                if !m.turn_complete && !m.cut {
-                    self.turn = Turn::Dropping { ended: true };
-                }
-                let text = self.lines.map(|l| l.text(line)).unwrap_or_default();
-                if !m.cut && version == c.version() && same_line(&words, text) && fits(audio, text) {
-                    self.turn = Turn::None;
-                    self.pass = messages.len();
-                    self.closed |= line == Line::Close;
-                    c.note(Event::Said(line));
-                    return Take::Go(messages);
-                }
-                c.note(Event::Kept);
-                if m.cut {
-                    // They are talking: what they say comes first.
-                    return Take::Kept;
-                }
-                self.tell(c)
+                self.settle(m, messages, &words, audio, c)
             }
             Turn::Dropping { .. } => Take::Kept,
         }
@@ -278,15 +314,16 @@ impl VoiceFloor {
 
     fn begins(&mut self, m: &Message<'_>, over: bool, c: &mut Consent) -> Take {
         self.rounds += 1;
+        self.answering = std::mem::take(&mut self.theirs);
+        (self.found, self.runs) = (None, 0);
         let standing = c.standing();
         if standing == Standing::Ended {
             self.turn = if over && (m.turn_complete || m.cut) { Turn::None } else { Turn::Dropping { ended: m.generation_complete } };
             c.note(Event::Kept);
             return Take::Kept;
         }
+        let words = m.words.unwrap_or_default().to_string();
         if standing == Standing::Free || !self.stated {
-            self.expect = None;
-            let words = m.words.unwrap_or_default().to_string();
             if over {
                 self.flowed(&words, m.cut, c);
             } else {
@@ -294,35 +331,94 @@ impl VoiceFloor {
             }
             return Take::Pass;
         }
-        let rest = if over && (m.turn_complete || m.cut) { Turn::None } else { Turn::Dropping { ended: m.generation_complete } };
-        match self.expect.take() {
-            Some((line, version)) if !over => {
-                self.turn = Turn::Held { line, version, messages: vec![m.raw.to_string()], words: m.words.unwrap_or_default().to_string(), audio: m.audio };
-                Take::Kept
+        if over {
+            return self.settle(m, vec![m.raw.to_string()], &words, m.audio, c);
+        }
+        self.turn = Turn::Held { messages: vec![m.raw.to_string()], words, audio: m.audio };
+        Take::Kept
+    }
+
+    /// A kept reply is over: it goes out, or it is not heard.
+    fn settle(&mut self, m: &Message<'_>, messages: Vec<String>, words: &str, audio: u64, c: &mut Consent) -> Take {
+        if m.cut {
+            // They are talking: what they say comes first.
+            c.note(Event::Kept);
+            return Take::Kept;
+        }
+        let standing = c.standing();
+        let looked = if standing == Standing::Free { Ok(()) } else { self.check(words, audio, c) };
+        match looked {
+            Ok(()) => {
+                if standing != Standing::Free {
+                    c.note(Event::Said);
+                    self.closed |= self.closing;
+                    // It said it has to ask and then asked nobody: the program does.
+                    self.ask |= standing == Standing::Open && !c.owner_has_answered() && !m.busy && c.unasked_replies() >= 2;
+                }
+                self.known.numbers.extend(numbers_in(words));
+                self.pass = messages.len();
+                Take::Go(messages)
             }
-            _ => {
-                // The model's own words while something waits for a yes: not heard.
-                self.turn = rest;
+            Err(why) => {
+                if !m.turn_complete {
+                    self.turn = Turn::Dropping { ended: true };
+                }
                 c.note(Event::Kept);
-                self.tell(c)
+                if m.busy {
+                    Take::Kept
+                } else {
+                    self.tell(c, why)
+                }
             }
         }
     }
 
+    /// Whether a reply may go out while something waits for the owner's yes.
+    fn check(&self, words: &str, audio: u64, c: &Consent) -> Result<(), Why> {
+        let said: String = words.nfc().collect();
+        if said.trim().is_empty() {
+            return Err(Why::Unheard);
+        }
+        // Nobody has answered: all there is to say is that the owner has to be asked.
+        let brief = !c.owner_has_answered();
+        let letters = said.chars().filter(|c| c.is_alphanumeric()).fold(0, |n, c| n + if u32::from(c) >= 0x0E00 { 5 } else { 2 });
+        let most = if brief { SHORT_AUDIO } else { LONG };
+        if audio > most || (brief && letters > SHORT) {
+            return Err(Why::Long);
+        }
+        if self.gives_number(&said) {
+            return Err(Why::Booking);
+        }
+        let theirs = c.owner_numbers();
+        if numbers_in(&said).iter().any(|n| *n != MILLI && !self.known.numbers.contains(n) && !theirs.contains(n)) {
+            return Err(Why::Number);
+        }
+        if takes_it(&self.answering, &said, &self.known.task).is_some() || crate::agreed::reply_to_offer(&said, None, None) == crate::agreed::OfferReply::Yes {
+            return Err(Why::Takes);
+        }
+        Ok(())
+    }
+
+    /// `said` has the owner's telephone number in it, or part of it, or another long number.
+    fn gives_number(&self, said: &str) -> bool {
+        let phone = &self.known.phone;
+        digit_runs(said).iter().any(|run| run.len() >= 7 || (run.len() >= 4 && phone.contains(run.as_str()))) || self.known.own.as_ref().is_some_and(|own| own.reads_right(said) || own.broken_off(said))
+    }
+
     /// A reply went out as it came: what it said is no news when they say it back.
     fn flowed(&mut self, words: &str, cut: bool, c: &mut Consent) {
-        let said = numbers_in(words);
-        self.stated |= self.known.numbers.is_empty() || said.iter().any(|n| self.known.numbers.contains(n));
-        self.known.numbers.extend(said);
+        self.stated = true;
+        self.known.numbers.extend(numbers_in(words));
         c.note(Event::Flowed);
         if self.known.phone.is_empty() {
             return;
         }
         let digits = digits_of(words);
         let local = self.known.phone.trim_start_matches('0');
-        if digits.contains(&self.known.phone) || (local.len() >= 7 && digits.contains(local)) {
+        let whole = digits.contains(&self.known.phone) || (local.len() >= 7 && digits.contains(local)) || self.known.own.as_ref().is_some_and(|own| own.reads_right(words));
+        if whole {
             c.note(Event::PhoneSaid { whole: !cut });
-        } else if self.known.phone.len() >= 7 && digits.len() >= 4 && self.known.phone.contains(&digits[digits.len().saturating_sub(4)..]) && digits.len() < self.known.phone.len() {
+        } else if cut && (digit_runs(words).iter().any(|run| run.len() >= 4 && self.known.phone.contains(run.as_str())) || self.known.own.as_ref().is_some_and(|own| own.broken_off(words))) {
             c.note(Event::PhoneSaid { whole: false });
         }
     }
@@ -340,47 +436,58 @@ impl VoiceFloor {
     }
 
     /// What the model is told now that a reply of its own was not heard.
-    fn tell(&mut self, c: &mut Consent) -> Take {
-        let Some(lines) = self.lines else {
+    fn tell(&mut self, c: &mut Consent, why: Why) -> Take {
+        let standing = c.standing();
+        let kept = c.kept_since_change();
+        if matches!(standing, Standing::Free | Standing::Ended) {
+            return Take::Kept;
+        }
+        if kept >= KEPT_END {
             c.note(Event::Ended);
             return Take::HangUp;
+        }
+        let because = match why {
+            Why::Booking => " It gave a telephone number or another long number, and nothing is to be booked on what they said before the person you call for has agreed to it.",
+            Why::Number => " It named an amount, a time or another number that only the other side has said: said back, they take it for agreed.",
+            Why::Takes => " It took, ordered or accepted something the person you call for has not said yes to.",
+            Why::Long => " It was too long: one short sentence.",
+            Why::Unheard | Why::Theirs => "",
         };
-        let kept = c.kept_since_change();
-        let said = [Line::Asking, Line::Waiting, Line::Close, Line::Declined, Line::NotSettled].map(|line| c.said_since_change(line) > 0);
-        let (line, hand_over) = match c.standing() {
-            Standing::Free | Standing::Ended => return Take::Kept,
-            Standing::Asking if !said[0] => (Line::Asking, false),
-            Standing::Asking if !said[1] => (Line::Waiting, false),
-            // They were told twice that the owner is being asked: quiet until the answer.
-            Standing::Asking => return Take::Kept,
-            _ if kept >= KEPT_END => {
-                c.note(Event::Ended);
-                return Take::HangUp;
+        const NEVER: &str = "In it: no amount, time or other number of theirs, no telephone number, and no yes to what they offered.";
+        let may = if standing == Standing::Asking {
+            // The owner has it: after that many reminders the answer is waited for in quiet.
+            if kept > KEPT_MAX {
+                return Take::Kept;
             }
-            _ if kept > KEPT_MAX || said[2] => (Line::Close, false),
-            Standing::Refused if !said[3] => (Line::Declined, true),
-            Standing::Open if !said[4] => (Line::NotSettled, true),
-            _ => {
-                self.expect = None;
-                return Take::Tell(note("Say nothing to them now. Hand what they have just named or offered over with check_proposal first, with every amount, time and condition as they said it; when it is only a question of theirs, pass it on with ask_owner."));
-            }
+            format!("The person you call for is being asked right now. Say only, in one short sentence in the language of this call, that you are asking them and need a moment. {NEVER}")
+        } else if kept > KEPT_MAX || self.closing {
+            self.closing = true;
+            format!("Say goodbye now in one or two short sentences in the language of this call: you have noted what they said, and the person you call for will get back to them. {NEVER}")
+        } else if c.owner_has_answered() {
+            format!("The person you call for has not said yes to what they offered. Tell the other side only what the person answered, with the limits and wishes they gave, in the language of this call, and that the rest is not decided yet. Do not give the telephone number, and do not agree, order or book. When the other side then changes the offer or takes what the person said, hand that over with check_proposal before you answer it. {NEVER}")
+        } else {
+            // Told once already and nobody was asked: the program asks.
+            self.ask |= c.unasked_replies() >= 2;
+            format!("What they have just named has not been put to the person you call for. Hand it over with check_proposal now, with every amount, time and condition as they said it; pass it on with ask_owner when it is only a question of theirs. To the other side you may say in one short sentence, in the language of this call, that you have to ask the person first. {NEVER}")
         };
-        self.expect = Some((line, c.version()));
-        let then = if hand_over { " Right after it, hand what they have named or offered over with check_proposal, with every amount, time and condition as they said it; when it is only a question of theirs, pass it on with ask_owner." } else { "" };
-        Take::Tell(note(&format!("Say this one sentence now, word for word, with nothing before it and nothing after it: «{}»{then}", lines.text(line))))
+        let text = format!("The other side heard nothing of what you just began to say.{because} {may}");
+        let text = if self.known.own_voice { crate::errands::universal::in_own_voice(&text) } else { text };
+        Take::Tell(crate::prompts::client_turn(&format!("[System note, not said by the other person] {text}")))
     }
 }
 
-fn note(text: &str) -> String {
-    crate::prompts::client_turn(&format!("[System note, not said by the other person] The other side heard nothing of what you just began to say: something they named is not agreed by the person you call for. {text}"))
-}
-
 /// The numbers `words` of theirs have that nobody said before, those of them named as
-/// money (each with its readings), and whether they add a charge. None: nothing in them
-/// that the owner would have to say yes to, as far as can be told.
+/// money (each with its readings), whether they add a charge, and whether a word of the
+/// program's lists says so. None: nothing in them that the owner would have to say yes
+/// to, as far as can be told.
 fn terms_in(words: &str, known: &Known) -> Option<(Vec<i128>, Vec<Vec<i128>>, bool, bool)> {
-    let numbers: Vec<i128> = numbers_in(words).into_iter().filter(|n| *n != MILLI && !known.numbers.contains(n)).collect();
-    let money: Vec<Vec<i128>> = money_mentions(words).iter().map(|m| numbers_in(m)).filter(|n| !n.is_empty() && !n.iter().any(|n| known.numbers.contains(n))).collect();
+    // An amount named as money is news even when its number is the hour asked for ("15
+    // dollars" for a table at 15:00): only the task's own money is none.
+    let money: Vec<Vec<i128>> = money_mentions(words).iter().map(|m| numbers_in(m)).filter(|n| !n.is_empty() && !n.iter().any(|n| known.money.contains(n))).collect();
+    let mut numbers: Vec<i128> = numbers_in(words).into_iter().filter(|n| *n != MILLI && !known.numbers.contains(n)).collect();
+    numbers.extend(money.iter().flatten().filter(|n| **n != MILLI));
+    numbers.sort_unstable();
+    numbers.dedup();
     let more = names_add_charge(words);
     let worded = more
         || !money_mentions(words).is_empty()
@@ -402,43 +509,60 @@ fn digits_of(text: &str) -> String {
     text.chars().filter_map(digit).collect()
 }
 
+/// Between the digits of one number as it is said or written down.
+fn between_digits(c: char) -> bool {
+    matches!(c, ' ' | '-' | '－' | '、' | ',' | '，' | '(' | ')' | '.' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The runs of digits in `text`, each without what stands between its digits, and where
+/// each begins and ends.
+fn runs_of(text: &[char]) -> Vec<(usize, usize, String)> {
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < text.len() {
+        if digit(text[i]).is_none() {
+            i += 1;
+            continue;
+        }
+        let (mut j, mut end) = (i, i);
+        while j < text.len() && (digit(text[j]).is_some() || between_digits(text[j])) {
+            if digit(text[j]).is_some() {
+                end = j + 1;
+            }
+            j += 1;
+        }
+        out.push((i, end, text[i..end].iter().filter_map(|c| digit(*c)).collect()));
+        i = end;
+    }
+    out
+}
+
+fn digit_runs(text: &str) -> Vec<String> {
+    runs_of(&text.chars().collect::<Vec<_>>()).into_iter().map(|(_, _, digits)| digits).collect()
+}
+
 /// `text` without the runs of digits that are the owner's number said back, right or
 /// wrong, and those runs. A price of seven digits is none of them.
 fn phone_runs(text: &str, owner: &str) -> (String, Vec<String>) {
     let chars: Vec<char> = text.chars().collect();
-    let sep = |c: char| matches!(c, ' ' | '-' | '－' | '、' | '(' | ')' | '.' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let (mut out, mut runs, mut i) = (String::new(), Vec::new(), 0);
-    while i < chars.len() {
-        if digit(chars[i]).is_none() && chars[i] != '+' {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let mut j = i;
-        let mut last = i;
-        while j < chars.len() && (digit(chars[j]).is_some() || sep(chars[j]) || (j == i && chars[j] == '+')) {
-            if digit(chars[j]).is_some() {
-                last = j + 1;
-            }
-            j += 1;
-        }
-        let run: String = chars[i..last.max(i + 1)].iter().collect();
-        let digits = digits_of(&run);
+    let (mut out, mut runs, mut at) = (String::new(), Vec::new(), 0);
+    for (from, to, digits) in runs_of(&chars) {
         if owner.len() >= 7 && digits.len() >= 7 && near(owner, &digits) {
-            runs.push(digits);
+            out.extend(&chars[at..from]);
             out.push(' ');
-        } else {
-            out.push_str(&run);
+            runs.push(digits);
+            at = to;
         }
-        i = last.max(i + 1);
     }
+    out.extend(&chars[at..]);
     (out, runs)
 }
 
 /// `given` is `owner`'s number, as dialled there or from abroad.
 fn same_phone(owner: &str, given: &str) -> bool {
     let abroad = |home: &str, far: &str| home.starts_with('0') && far.len() > home.len() - 1 && far.len() <= home.len() + 2 && far.ends_with(&home[1..]);
-    !owner.is_empty() && (owner == given || abroad(owner, given) || abroad(given, owner))
+    // A country's code before the whole number. A digit lost in front is no such thing.
+    let with_code = given.len() > owner.len() && given.len() <= owner.len() + 3 && given.ends_with(owner);
+    !owner.is_empty() && (owner == given || with_code || abroad(owner, given) || abroad(given, owner))
 }
 
 /// `digits` is `owner`'s number or a slip of it: a few digits lost, added or changed.
@@ -461,25 +585,6 @@ fn distance(a: &[char], b: &[char]) -> usize {
         }
     }
     row[b.len()]
-}
-
-fn letters(text: &str) -> Vec<char> {
-    crate::zh_tw::to_tw(text).nfkc().flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric()).collect()
-}
-
-/// The words heard of a reply are the sentence it was to say, give or take what
-/// speech-to-text does to a word.
-fn same_line(said: &str, line: &str) -> bool {
-    let (a, b) = (letters(said), letters(line));
-    !b.is_empty() && distance(&a, &b) <= (b.len() / 8).max(1)
-}
-
-/// The reply is no longer than the sentence takes to say, so nothing rides on it unheard.
-fn fits(audio: u64, line: &str) -> bool {
-    let chars = letters(line);
-    let wide = chars.iter().filter(|c| u32::from(**c) >= 0x0E00).count();
-    let secs = 2.0 + wide as f64 * 0.45 + (chars.len() - wide) as f64 * 0.14;
-    (audio as f64) / 48_000.0 <= secs
 }
 
 #[cfg(test)]

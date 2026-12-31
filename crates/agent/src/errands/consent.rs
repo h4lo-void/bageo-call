@@ -81,16 +81,6 @@ pub(crate) enum Standing {
     Ended,
 }
 
-/// The short sentences the program has by heart ([`crate::gemini_live`]'s lines).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Line {
-    Asking,
-    Waiting,
-    NotSettled,
-    Declined,
-    Close,
-}
-
 /// The owner's number on the other side's desk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phone {
@@ -120,18 +110,20 @@ impl Phone {
 pub(crate) enum Event {
     /// Words of theirs that may carry a price, a condition or another time.
     /// `numbers`: those nobody had said before; `money`: the amounts named as money,
-    /// each with its readings; `more`: they add a charge to what was said.
-    Terms { turn: u64, numbers: Vec<i128>, money: Vec<Vec<i128>>, more: bool },
+    /// each with its readings; `more`: they add a charge to what was said; `asked`: read
+    /// out of what the model asks the owner, not out of their words as they came.
+    Terms { turn: u64, numbers: Vec<i128>, money: Vec<Vec<i128>>, more: bool, asked: bool },
     Offer { turn: u64, id: String, numbers: Vec<i128>, verdict: Verdict },
     /// A question reached the owner; `offer`: the one its card shows.
     Asked { offer: Option<String> },
-    Answer { offer: Option<String>, reply: Reply },
-    /// The owner typed something on the call that is no answer to a card.
-    OwnerSaid,
+    /// `yes`: the amounts their words say yes to by name; `named`: every number in them.
+    Answer { offer: Option<String>, reply: Reply, yes: Vec<i128>, named: Vec<i128> },
+    /// The owner typed something on the call that is no answer to a card. `no`: a plain no.
+    OwnerSaid { no: bool, yes: Vec<i128>, named: Vec<i128> },
     /// A reply of the AI's went out as it came.
     Flowed,
-    /// One of the program's sentences went out, checked.
-    Said(Line),
+    /// A reply of the AI's went out while something waited for a yes: checked first.
+    Said,
     /// A reply of the AI's was not heard by the other side.
     Kept,
     PhoneSaid { whole: bool },
@@ -156,11 +148,11 @@ impl Consent {
     /// Changes whenever they say something new or an offer is handed over:
     /// what was made ready for the state before is not played after it.
     pub(crate) fn version(&self) -> usize {
-        self.events.iter().filter(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. } | Event::Answer { .. } | Event::OwnerSaid | Event::TakenOver | Event::Ended)).count()
+        self.events.iter().filter(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. } | Event::Answer { .. } | Event::OwnerSaid { .. } | Event::TakenOver | Event::Ended)).count()
     }
 
-    pub(crate) fn terms(&mut self, turn: u64, numbers: Vec<i128>, money: Vec<Vec<i128>>, more: bool) {
-        self.events.push(Event::Terms { turn, numbers, money, more });
+    pub(crate) fn terms(&mut self, turn: u64, numbers: Vec<i128>, money: Vec<Vec<i128>>, more: bool, asked: bool) {
+        self.events.push(Event::Terms { turn, numbers, money, more, asked });
     }
 
     pub(crate) fn offer(&mut self, turn: u64, id: &str, numbers: Vec<i128>, verdict: Verdict) {
@@ -177,23 +169,47 @@ impl Consent {
     /// back is no yes.
     pub(crate) fn answer(&mut self, offer: Option<&str>, reply: Reply) {
         if !self.over() {
-            self.events.push(Event::Answer { offer: offer.map(str::to_string), reply });
+            self.events.push(Event::Answer { offer: offer.map(str::to_string), reply, yes: Vec::new(), named: Vec::new() });
         }
     }
 
-    /// The owner typed on the call. Whatever it says, a yes given before it
-    /// no longer stands by itself: the offer is looked at again.
-    pub(crate) fn owner_said(&mut self) {
-        if !self.over() {
-            self.events.push(Event::OwnerSaid);
+    /// The owner answered in their own `words`: to the card of `offer` as `reply` reads
+    /// them, or to a question about something else (None: a plain no in them is a no).
+    pub(crate) fn owner_answered(&mut self, offer: Option<&str>, reply: Option<Reply>, words: &str) {
+        if self.over() {
+            return;
         }
+        let reply = reply.unwrap_or(if crate::agreed::says_no_outright(words) { Reply::No } else { Reply::Other });
+        self.events.push(Event::Answer { offer: offer.map(str::to_string), reply, yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words) });
+    }
+
+    /// The owner typed `words` on the call. A plain no takes back a yes given before;
+    /// an amount they say yes to by name, or a number of theirs they name, is theirs.
+    pub(crate) fn owner_said(&mut self, words: &str) {
+        if !self.over() {
+            self.events.push(Event::OwnerSaid { no: crate::agreed::says_no_outright(words), yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words) });
+        }
+    }
+
+    /// Every number the owner has said on this call: theirs to pass on.
+    pub(crate) fn owner_numbers(&self) -> Vec<i128> {
+        self.events.iter().flat_map(|e| match e {
+            Event::Answer { named, .. } | Event::OwnerSaid { named, .. } => named.clone(),
+            _ => Vec::new(),
+        }).collect()
+    }
+
+    /// The owner has said something since they last named or offered anything.
+    pub(crate) fn owner_has_answered(&self) -> bool {
+        let from = self.events.iter().rposition(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. })).map_or(0, |i| i + 1);
+        self.events[from..].iter().any(|e| matches!(e, Event::Answer { reply: Reply::Yes | Reply::No | Reply::Other, .. } | Event::OwnerSaid { .. }))
     }
 
     /// A question has reached the owner: the card of the last offer when that one
     /// waits for them and has no answer, else a question about something else.
     pub(crate) fn delivered(&mut self) {
         let offer = self.last_offer().filter(|(at, _, id, _, verdict)| {
-            *verdict == Verdict::AskOwner && !self.events[*at..].iter().any(|e| matches!(e, Event::Answer { offer, .. } if offer.as_deref() == Some(*id)))
+            *verdict == Verdict::AskOwner && !self.events[*at..].iter().any(|e| matches!(e, Event::Answer { offer, reply: Reply::Yes | Reply::No, .. } if offer.as_deref() == Some(*id)))
         });
         let offer = offer.map(|(_, _, id, _, _)| id.to_string());
         self.events.push(Event::Asked { offer });
@@ -227,14 +243,42 @@ impl Consent {
     fn open_terms(&self) -> Option<usize> {
         let last = self.last_offer().map(|(at, _, _, handed, _)| (at, handed));
         self.events.iter().enumerate().rev().find_map(|(i, e)| {
-            let Event::Terms { numbers, money, more, .. } = e else { return None };
+            let Event::Terms { numbers, money, more, asked: own, .. } = e else { return None };
             // An offer handed over after them accounts for them, unless they named money
             // and none of it is in the offer: "18" of theirs is not in an offer of 15.
             let handed_later = self.events[i..].iter().any(|o| matches!(o, Event::Offer { numbers: handed, .. } if money.is_empty() || money.iter().any(|m| m.iter().any(|n| handed.contains(n)))));
             // After the last offer: its own amounts said again, or their late end in
             // the captions, and no charge on top. Anything else is new.
             let said_again = last.is_some_and(|(at, handed)| i > at && !more && !numbers.is_empty() && numbers.iter().all(|n| handed.contains(n)));
-            (!(handed_later || said_again)).then_some(i)
+            // The owner's own words after them: a yes by name to the money in them; else
+            // a number of theirs named and no plain no. With no number in them at all:
+            // an answer to a question that put such a thing to the owner after them (one
+            // about the colour is no answer to a price said in words).
+            let asked = |upto: usize| self.events[i..upto].iter().any(|a| matches!(a, Event::Asked { offer: None })) && (*own || self.events[i..upto].iter().any(|a| matches!(a, Event::Terms { asked: true, .. })));
+            let by_owner = self.events.iter().enumerate().skip(i + 1).any(|(j, a)| {
+                let (general, no, named) = match a {
+                    Event::Answer { offer, reply, named, .. } => (offer.is_none(), matches!(reply, Reply::No | Reply::Expired), named),
+                    Event::OwnerSaid { no, named, .. } => (false, *no, named),
+                    _ => return false,
+                };
+                if no || !money.is_empty() {
+                    false
+                } else if !numbers.is_empty() {
+                    numbers.iter().any(|n| named.contains(n))
+                } else {
+                    general && asked(j)
+                }
+            });
+            // Money: the owner's yes to that amount by name, whenever they gave it.
+            let agreed = !money.is_empty()
+                && money.iter().all(|m| {
+                    self.events.iter().any(|a| match a {
+                        Event::Answer { reply, yes, .. } => !matches!(reply, Reply::No | Reply::Expired) && m.iter().any(|n| yes.contains(n)),
+                        Event::OwnerSaid { no, yes, .. } => !no && m.iter().any(|n| yes.contains(n)),
+                        _ => false,
+                    })
+                });
+            (!(handed_later || said_again || by_owner || agreed)).then_some(i)
         })
     }
 
@@ -248,6 +292,7 @@ impl Consent {
                 match e {
                     Event::Asked { offer } if of.is_none() || offer.as_deref() == of => waiting = true,
                     Event::Answer { offer, .. } if of.is_none() || offer.as_deref() == of => waiting = false,
+                    Event::OwnerSaid { .. } if of.is_none() => waiting = false,
                     _ => {}
                 }
             }
@@ -261,26 +306,27 @@ impl Consent {
             return Standing::Free;
         }
         let last = self.events[at..].iter().enumerate().rev().find_map(|(i, e)| match e {
-            Event::Answer { offer, reply } if offer.as_deref() == Some(id) => Some((at + i, *reply)),
+            Event::Answer { offer, reply, .. } if offer.as_deref() == Some(id) => Some((at + i, *reply)),
             _ => None,
         });
         match last {
             Some((_, Reply::No)) => Standing::Refused,
-            Some((i, Reply::Yes)) if !self.events[i..].iter().any(|e| matches!(e, Event::OwnerSaid)) => Standing::Free,
+            Some((i, Reply::Yes)) if !self.events[i..].iter().any(|e| matches!(e, Event::OwnerSaid { no: true, .. })) => Standing::Free,
             _ if asked_after(at, Some(id)) => Standing::Asking,
             _ => Standing::Open,
         }
     }
 
-    /// How often `line` went out since the state last changed.
-    pub(crate) fn said_since_change(&self, line: Line) -> usize {
-        let from = self.events.iter().rposition(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. } | Event::Answer { .. } | Event::Asked { .. } | Event::OwnerSaid)).map_or(0, |i| i + 1);
-        self.events[from..].iter().filter(|e| **e == Event::Said(line)).count()
+    /// Replies of the AI's, heard or not, since anybody was last asked or answered: what
+    /// they named in between changes nothing about nobody having been asked.
+    pub(crate) fn unasked_replies(&self) -> usize {
+        let from = self.events.iter().rposition(|e| matches!(e, Event::Offer { .. } | Event::Answer { .. } | Event::Asked { .. } | Event::OwnerSaid { .. })).map_or(0, |i| i + 1);
+        self.events[from..].iter().filter(|e| matches!(e, Event::Kept | Event::Said)).count()
     }
 
     /// Replies kept back since the state last changed.
     pub(crate) fn kept_since_change(&self) -> usize {
-        let from = self.events.iter().rposition(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. } | Event::Answer { .. } | Event::Asked { .. } | Event::OwnerSaid)).map_or(0, |i| i + 1);
+        let from = self.events.iter().rposition(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. } | Event::Answer { .. } | Event::Asked { .. } | Event::OwnerSaid { .. })).map_or(0, |i| i + 1);
         self.events[from..].iter().filter(|e| matches!(e, Event::Kept)).count()
     }
 

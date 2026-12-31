@@ -8303,8 +8303,9 @@ pub async fn run_session(
     // The floor of an errand's voice (voice_floor): off unless switched on.
     let mut voice_floor = errand.as_ref().filter(|_| crate::errands::consent::on() && !crate::errands::universal::ai_may_decide()).zip(errand_brief.as_ref().filter(|b| !b.only_asks)).map(|(e, b)| {
         crate::errands::consent::forget(serial);
-        let known = voice_floor::Known::new(&b.outbound_context().task, e.times_set(), b.visit.is_some(), &b.public_facts.callback_number);
-        voice_floor::VoiceFloor::new(known, errand_lang.code(), cantonese, errand_as_owner)
+        let mut known = voice_floor::Known::new(&b.outbound_context().task, e.times_set(), b.visit.is_some(), &b.public_facts.callback_number, e.own_number());
+        known.own_voice = errand_as_owner;
+        voice_floor::VoiceFloor::new(known)
     });
     let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // A reply to a new price came without its function call: the note that
@@ -10624,7 +10625,7 @@ pub async fn run_session(
                         }
                         owner_said.push(text.clone());
                         if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some()) {
-                            e.with_consent(|c| c.owner_said());
+                            e.with_consent(|c| c.owner_said(&text));
                         }
                         // They say something new: it may be about the offer they answered before.
                         offer_answered = None;
@@ -11327,10 +11328,9 @@ pub async fn run_session(
                                 let their_words = !extract_transcription_snippets(&v).0.is_empty();
                                 let cut_in = flag("/serverContent/interrupted");
                                 if let (Some(floor), Some(e)) = (voice_floor.as_mut(), errand.as_ref()) {
-                                    floor.language(call_language.lang().map_or("", |l| l.code()), cantonese);
                                     let asks = called.iter().find(|c| c.name == crate::errands::ASK_OWNER).map(|c| c.args.to_string());
                                     let offers = called.iter().any(|c| c.name == crate::errands::CHECK_PROPOSAL);
-                                    let m = voice_floor::Message { raw: &t, audio: model_audio_bytes(&v), words: output_transcription_text(&v), turn_complete, generation_complete, cut: cut_in, called: !called.is_empty(), asks: asks.as_deref(), offers };
+                                    let m = voice_floor::Message { raw: &t, audio: model_audio_bytes(&v), words: output_transcription_text(&v), turn_complete, generation_complete, cut: cut_in, called: !called.is_empty(), asks: asks.as_deref(), offers, busy: !tool_open.is_empty() };
                                     let took = crate::errands::consent::taken(serial);
                                     let take = e.with_consent(|c| {
                                         if took {
@@ -11341,6 +11341,11 @@ pub async fn run_session(
                                     if floor.take_flush() && play_head.ai_audible(Duration::ZERO) {
                                         note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                         play_head.request_flush();
+                                    }
+                                    // Told to hand it over, the model asked nobody: the owner is asked from here.
+                                    if floor.take_ask() && own_ask.is_none() && ask_waiting.is_empty() {
+                                        own_ask = e.to_ask_itself(true, true).map(|q| (q, None));
+                                        info!("Gemini Live errand serial={serial} — what they named was handed to nobody: the program asks the owner asked={}", own_ask.is_some());
                                     }
                                     match take {
                                         voice_floor::Take::Pass => {}
@@ -11354,16 +11359,18 @@ pub async fn run_session(
                                             continue;
                                         }
                                         voice_floor::Take::Tell(note) => {
-                                            info!("Gemini Live errand reply serial={serial} — something of theirs waits for the owner's yes: not heard, the model is told what may be said");
+                                            info!("Gemini Live errand reply serial={serial} — something of theirs waits for the owner's yes and the reply may not go out as it is: not heard, the model is told what may be said");
                                             send_errand_note(&mut sink, serial, note, "gemini errand floor send").await;
                                             last_activity_at = tokio::time::Instant::now();
                                             continue;
                                         }
                                         voice_floor::Take::HangUp => {
-                                            info!("Gemini Live errand reply serial={serial} — nothing can be said that the program can check: the call ends");
-                                            goodbye_pending = true;
-                                            end_reason = SessionEndReason::Goodbye;
-                                            continue;
+                                            info!("Gemini Live errand reply serial={serial} — reply after reply could not go out: the call ends");
+                                            break SessionExit {
+                                                reason: SessionEndReason::Goodbye,
+                                                force_hangup: true,
+                                                wait_playout: None,
+                                            };
                                         }
                                     }
                                 }
@@ -12629,7 +12636,7 @@ pub async fn run_session(
                                     };
                                     answer_out.they_spoke();
                                     if let (Some(floor), Some(e)) = (voice_floor.as_mut().filter(|_| !pickup_words), errand.as_ref()) {
-                                        match e.with_consent(|c| floor.their_words(s, c)) {
+                                        match e.with_consent(|c| floor.their_words(s, !tool_open.is_empty(), c)) {
                                             Some(take) => {
                                                 if play_head.ai_audible(Duration::ZERO) {
                                                     note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
@@ -14421,8 +14428,12 @@ pub async fn run_session(
                 // An offer's question is the owner's question too (check_proposal).
                 let owner_ask = done.name == crate::errands::ASK_OWNER || done.name == crate::errands::CHECK_PROPOSAL;
                 if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some() && done.name == crate::errands::ASK_OWNER) {
-                    // A question about something else is over, answered or not: it is no yes to an offer.
-                    e.with_consent(|c| c.answer(None, crate::errands::consent::Reply::Other));
+                    // A question about something else is over. What the owner answered is theirs:
+                    // an amount they say yes to by name is agreed, the rest is no yes to an offer.
+                    match done.response["answer"].as_str() {
+                        Some(words) => e.with_consent(|c| c.owner_answered(None, None, words)),
+                        None => e.with_consent(|c| c.answer(None, crate::errands::consent::Reply::Expired)),
+                    }
                 }
                 if owner_ask {
                     if let Some(g) = &errand_gate {
