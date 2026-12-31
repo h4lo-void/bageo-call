@@ -519,7 +519,15 @@ fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime
     }
     let names_it = |t: &str| says_hour(t, at) || names_hour_there(t, at);
     let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
-    if !h.place.days_wanted(&visit.when, task).contains(&at.date()) || h.place.day_unsure(&visit.when) {
+    // "Tomorrow", where nobody knows which day it is there: after the call their own words
+    // may name the very date ("el viernes 1 de enero"), which is that day whichever day it
+    // is there. Read from the day before, the day and the day after the owner's.
+    let dated = || {
+        let today = h.place.today_there();
+        let on_any = |t: &str| today.is_some_and(|d| (-1..=1).all(|n| said_day::days_of(t, d + chrono::Duration::days(n)).contains(&at.date())));
+        reads == Reads::Result && h.lines.iter().any(|(theirs, t)| *theirs && on_any(t))
+    };
+    if !h.place.days_wanted(&visit.when, task).contains(&at.date()) || (h.place.day_unsure(&visit.when) && !dated()) {
         return false;
     }
     match hour_asked(b, visit, at, reads) {
@@ -675,8 +683,17 @@ fn settles(visit: &Visit, lines: &[(bool, &str)], line: usize, quote: &str, at: 
         let s = fold(s);
         !s.is_empty() && (s.contains(&words) || words.contains(&s))
     };
+    // A caption may write what they state as a question ("¿Cita confirmada para el viernes a
+    // las 3? Que tenga un buen día. Adiós."): where they take leave after it in the same
+    // breath and ask nothing more, they wait for no answer, and it is what they state.
+    let all = sentences(whole);
+    let leaves = all.last().is_some_and(|s| !asks(s)) && all.iter().rposition(|s| asks(s)).is_some_and(|q| all[q + 1..].iter().any(|s| crate::agreed::took_leave(s)));
     // "It is in our book, and what is the name?" has both in one sentence.
-    let stated = |s: String| if asks(&s) { s.rfind(['，', ',', '、', '،']).map(|i| s[..i].to_string()).filter(booked) } else { Some(s) };
+    let stated = |s: String| match asks(&s) {
+        true if leaves => Some(s.replace(['?', '？', '؟', '¿'], "")),
+        true => s.rfind(['，', ',', '、', '،']).map(|i| s[..i].to_string()).filter(booked),
+        false => Some(s),
+    };
     let said: Vec<String> = sentences(whole).into_iter().filter(&quoted).filter_map(stated).filter(&quoted).collect();
     let hour = |t: &str| at.is_some_and(|at| says_hour(t, at) || names_hour_there(t, at));
     let cancel = visit.kind == VisitKind::Cancel;
@@ -755,6 +772,28 @@ fn spoken(lines: &[&str]) -> Vec<(bool, String)> {
     lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side != Side::Other).map(|(side, t)| (side == Side::Callee, without_places(t))).collect()
 }
 
+/// A condition of the errand (`need`) is borne out: in their words (`theirs`), or by the
+/// lines the model names for it; what the visit is for ("the family doctor") only has to
+/// have been told them before the words that settle it (`confirmed`).
+fn shown(v: &Value, lines: &[&str], theirs: &[&str], confirmed: &(usize, String), need: &str) -> bool {
+    let like = |a: &str, b: &str| {
+        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        plain(a) == plain(b)
+    };
+    let in_words = theirs.iter().any(|t| sentences(t).iter().any(|s| !asks(s) && !negates(s) && has_words(&s.to_lowercase(), &need.to_lowercase())));
+    in_words || v["as_asked"]["needs"].as_array().into_iter().flatten().filter(|n| n["need"].as_str().is_some_and(|s| like(s, need))).any(|n| evidence(lines, Some(n), Side::Callee).is_some() || (n["what_for"] == true && evidence(lines, Some(n), Side::Ai).is_some_and(|(at, _)| at < confirmed.0)))
+}
+
+/// The conditions of the errand that nothing bears out ([`shown`]), as [`done_as_asked`]
+/// holds a visit to them.
+pub(super) fn needs_unmet(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, confirmed: &(usize, String)) -> Vec<String> {
+    let b = ctx.brief;
+    let Some(visit) = b.visit.as_ref().filter(|_| !b.only_asks) else { return Vec::new() };
+    let said = spoken(lines);
+    let theirs: Vec<&str> = said.iter().filter(|(theirs, _)| *theirs).map(|(_, t)| t.as_str()).collect();
+    needs_of(b, visit).into_iter().filter(|need| !shown(v, lines, &theirs, confirmed, need)).collect()
+}
+
 /// What came of the call is just what the errand asked for: the model that read it says so
 /// (`v`), and nothing in the words says otherwise. `confirmed`: the line and the words of
 /// theirs that settle it. Err: what does not hold, for the log.
@@ -781,16 +820,7 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
     hold(!theirs.iter().any(|t| costs(t)), "they named money or a charge")?;
     hold(!waits(&theirs) && !since_then.iter().any(|t| not_final(t)), "it counts only later")?;
     hold(!came_to_another(v, lines, ctx, confirmed), "they came to another time or number")?;
-    let like = |a: &str, b: &str| {
-        let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
-        plain(a) == plain(b)
-    };
-    // In their words; what the visit is for ("the family doctor") only has to have been told them.
-    let shown = |need: &String| {
-        let in_words = theirs.iter().any(|t| sentences(t).iter().any(|s| !asks(s) && !negates(s) && has_words(&s.to_lowercase(), &need.to_lowercase())));
-        in_words || v["as_asked"]["needs"].as_array().into_iter().flatten().filter(|n| n["need"].as_str().is_some_and(|s| like(s, need))).any(|n| evidence(lines, Some(n), Side::Callee).is_some() || (n["what_for"] == true && evidence(lines, Some(n), Side::Ai).is_some_and(|(at, _)| at < confirmed.0)))
-    };
-    hold(needs_of(b, visit).iter().all(shown), "a condition of the errand was not confirmed")?;
+    hold(needs_of(b, visit).iter().all(|need| shown(v, lines, &theirs, confirmed, need)), "a condition of the errand was not confirmed")?;
     let of = |side: bool| said.iter().filter(|(theirs, _)| *theirs == side).map(|(_, t)| *t).collect::<Vec<&str>>();
     let shifts = ctx.place.shifts(&of(true), &of(false));
     let heard = Heard { place: &ctx.place, lines: &said, said: ctx.owner_said, answered: ctx.owner_answered, lang: Lang::parse_any(ctx.owner_lang).unwrap_or(Lang::En) };
@@ -811,9 +841,17 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
             let other = b.commit_guard.owner_approved && b.commit_guard.agreed.as_ref().and_then(|a| parse_local(&a.time_local)).is_some_and(|t| t != at);
             // Another time said where it was settled, or after it.
             // "Tomorrow" is counted from the day it is there.
-            let beyond = |t: &str| ctx.place.today_there().map_or_else(|| crate::booking::names_beyond(t, &[at]), |today| crate::booking::names_beyond_on(t, &[at], today));
+            // A year or a number plate the owner gave is no day and no hour of theirs ("the
+            // Yaris 2018, Friday at three" was another hour than three).
+            let long = super::verdict::owners_long(ctx);
+            let beyond = |t: &str| {
+                let t = super::verdict::without_long(t, &long);
+                ctx.place.today_there().map_or_else(|| crate::booking::names_beyond(&t, &[at]), |today| crate::booking::names_beyond_on(&t, &[at], today))
+            };
             let gone = since_then[1..].iter().any(|t| takes_off(t, Some(at)) || beyond(t)) || (visit.kind == VisitKind::Book && beyond(since_then[0]));
-            hold(!other && !gone && !ctx.place.another_day(&said, at), "another day or hour")?;
+            let short: Vec<(bool, String)> = said.iter().map(|(theirs, t)| (*theirs, super::verdict::without_long(t, &long))).collect();
+            let short: Vec<(bool, &str)> = short.iter().map(|(theirs, t)| (*theirs, t.as_str())).collect();
+            hold(!other && !gone && !ctx.place.another_day(&short, at), "another day or hour")?;
             nothing_else(Some(at))?;
             hold(time_fits(b, visit, &heard, at, Reads::Result), "not the day and the hour asked for")
         }

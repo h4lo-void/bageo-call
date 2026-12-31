@@ -16,9 +16,10 @@
 //! ([`Standing::ruling`]). The yes to a price and what the AI took on are still read where
 //! the result is checked ([`super::universal::parse_and_verify_outcome`]) and handed in.
 //!
-//! A record of what the owner said yes to during the call is to take the place of the
-//! readings of their words here once there is one: [`time_leave`] (`Took`), [`met`]
-//! (`said_yes_to_it`, `agreed`) and [`within_yes`] (`yes_numbers`) are where it goes in.
+//! The call's own record of what the owner said yes to ([`super::consent`]) goes before any
+//! reading of their words where there is one ([`by_record`]): whether anything of theirs
+//! needed a yes and has it, and the amounts they said yes to. With none (the voice floor
+//! off, or Bageo started again since the call) their words are read as before.
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use serde_json::{json, Value};
@@ -26,6 +27,7 @@ use serde_json::{json, Value};
 use super::as_asked::{self, Heard, Reads};
 use super::as_said;
 use super::call_days::DayRead;
+use super::consent::Leave;
 use super::universal::{event_day, evidence, money_mentions, numbers_in, numbers_said, outside_part_asked, parse_local, says_hour, settled, side_of, time_within, LimitRule, Side, VerifyCtx, VisitKind, MILLI};
 use crate::appointments::said_day;
 use crate::locale::Lang;
@@ -127,8 +129,8 @@ pub(super) fn settled_event(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
     let facts = b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n");
     let own = numbers_in(&format!("{}\n{}\n{facts}\n{}", b.task, b.public_task, ctx.owner_said.join("\n")));
     // A year or a number plate the owner gave is no hour either.
-    let long: Vec<String> = own.iter().filter(|n| **n % MILLI == 0 && **n >= 100 * MILLI).map(|n| (n / MILLI).to_string()).collect();
-    let short = |words: &str| long.iter().fold(words.to_string(), |text, n| text.replace(n.as_str(), " "));
+    let long = owners_long(ctx);
+    let short = |words: &str| without_long(words, &long);
     let only_it = |at: NaiveDateTime| {
         let of_it = [at.hour(), if at.hour() % 12 == 0 { 12 } else { at.hour() % 12 }, at.minute(), at.day(), at.month(), at.year().unsigned_abs()].map(|n| i128::from(n) * MILLI);
         theirs().all(|(_, words)| numbers_in(words).iter().all(|n| own.contains(n) || of_it.contains(n)) && !crate::booking::names_beyond_on(&short(words), &[at], today))
@@ -193,6 +195,73 @@ pub(super) fn their_day(ctx: &VerifyCtx<'_>, lines: &[&str], confirmed: Option<&
 pub(super) fn within_yes(line: &str, yes_numbers: &[i128]) -> bool {
     let prices: Vec<i128> = money_mentions(line).iter().flat_map(|m| numbers_in(m)).collect();
     numbers_said(line).into_iter().max().is_some_and(|most| yes_numbers.contains(&most)) && prices.iter().all(|n| yes_numbers.contains(n))
+}
+
+// ---------------------------------------------------------------- the owner's yes, by the call's record
+
+/// What the call's own record says of the owner's yes.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ByRecord {
+    /// None: there is no record, and their words are read as before.
+    pub leave: Option<Leave>,
+    /// The amounts they said yes to by name and did not take back.
+    pub amounts: Vec<i128>,
+}
+
+impl ByRecord {
+    /// Nothing of theirs needed the owner's yes, or all that did has it.
+    pub(super) fn covers(&self) -> bool {
+        matches!(self.leave, Some(Leave::Free | Leave::Yes))
+    }
+
+    /// The owner said yes to what they named or offered.
+    pub(super) fn said_yes(&self) -> bool {
+        self.leave == Some(Leave::Yes)
+    }
+
+    /// The owner said no to what they named or offered last.
+    pub(super) fn refused(&self) -> bool {
+        self.leave == Some(Leave::No)
+    }
+
+    /// The owner was asked and gave no yes: a no, or words to a card that are neither.
+    pub(super) fn no_yes(&self) -> bool {
+        matches!(self.leave, Some(Leave::No | Leave::Unsettled))
+    }
+}
+
+/// [`ByRecord`] of the call that is ruled on.
+pub(super) fn by_record(ctx: &VerifyCtx<'_>) -> ByRecord {
+    ctx.consent.map_or_else(ByRecord::default, |c| ByRecord { leave: Some(c.leave()), amounts: c.yes_amounts() })
+}
+
+/// Their last words where they hold it though no word of theirs known here says so: the
+/// AI named them one of the `prices` they had asked, and after it they name that price
+/// again, ask nothing and take leave. Only by a record that has no plain no of the owner's
+/// last. (Lunch boxes "at 520, cash on delivery, bye" were "not ordered".)
+pub(super) fn left_holding(lines: &[&str], prices: &[i128], record: &ByRecord) -> Option<String> {
+    if record.leave.is_none() || record.refused() {
+        return None;
+    }
+    let said: Vec<(Side, &str)> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side != Side::Other).collect();
+    let (last, before) = (said.last()?, said.iter().rev().find(|(side, _)| *side == Side::Ai)?);
+    let named = |words: &str| numbers_in(words).into_iter().find(|n| prices.contains(n));
+    let holds = last.0 == Side::Callee && !last.1.contains(['?', '？', '؟']) && named(last.1).is_some() && named(last.1) == named(before.1) && crate::agreed::took_leave(last.1);
+    holds.then(|| last.1.trim().to_string())
+}
+
+/// The numbers of three figures and more that the owner gave for the call (a year, a
+/// number plate, a phone number): said again by them, they are no day and no hour.
+pub(super) fn owners_long(ctx: &VerifyCtx<'_>) -> Vec<String> {
+    let b = ctx.brief;
+    let facts = b.public_facts.pairs().into_iter().map(|(_, v)| v).collect::<Vec<_>>().join("\n");
+    let own = numbers_in(&format!("{}\n{}\n{facts}\n{}", b.task, b.public_task, ctx.owner_said.join("\n")));
+    own.iter().filter(|n| **n % MILLI == 0 && **n >= 100 * MILLI).map(|n| (n / MILLI).to_string()).collect()
+}
+
+/// `words` without the numbers `long` ([`owners_long`]).
+pub(super) fn without_long(words: &str, long: &[String]) -> String {
+    long.iter().fold(words.to_string(), |text, n| text.replace(n.as_str(), " "))
 }
 
 // ---------------------------------------------------------------- whether the two met
@@ -320,6 +389,11 @@ pub(super) enum Ruling {
     Settled,
     /// The AI never told them, or (`asked_back`) they asked something back.
     NotPassedOn { asked_back: bool },
+    /// They have it down and nothing of theirs waits for a yes, but one thing the errand
+    /// asked for is not so.
+    ButFor,
+    /// They left with it at the price the AI named them, where the model has it not placed.
+    LeftWithIt,
 }
 
 /// What the ruling is made from, each read once.
@@ -349,6 +423,10 @@ pub(super) struct Standing {
     pub message_taken: bool,
     pub never_told: bool,
     pub asked_back: bool,
+    /// By the call's record no yes is missing, and something is not as the errand asked.
+    pub but_for: bool,
+    /// [`left_holding`], where the model has it not placed.
+    pub left_with_it: bool,
 }
 
 impl Standing {
@@ -365,6 +443,10 @@ impl Standing {
             Ruling::YesUnheard { held: self.held }
         } else if self.unconfirmed {
             Ruling::Unconfirmed
+        } else if self.but_for {
+            Ruling::ButFor
+        } else if self.left_with_it {
+            Ruling::LeftWithIt
         } else if self.message_taken {
             Ruling::MessageTaken
         } else if self.as_asked {

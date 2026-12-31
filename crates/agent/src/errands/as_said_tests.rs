@@ -60,7 +60,7 @@ impl Call<'_> {
         let said: Vec<String> = answers.into_iter().filter_map(|(_, a)| a).collect();
         let label = |o: &str| format!("<{o}>");
         let zone = |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600);
-        let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &answered, dialogue: self.lines, owner_lang: self.lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place };
+        let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &answered, dialogue: self.lines, owner_lang: self.lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place, consent: None };
         universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap()
     }
 

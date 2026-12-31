@@ -39,6 +39,7 @@ impl Call<'_> {
         let ctx = universal::VerifyCtx {
             brief: &b, owner_said: &self.said, owner_answered: &self.answered, dialogue: self.lines, owner_lang: self.lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: self.unheard,
             place: self.place(),
+            consent: None,
         };
         universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap()
     }

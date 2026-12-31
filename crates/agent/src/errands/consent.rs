@@ -480,5 +480,131 @@ impl Consent {
     }
 }
 
+/// What the record comes to once the call is over, for whoever writes the result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Leave {
+    /// Nothing of theirs ever needed the owner's yes.
+    Free,
+    /// All that needed it has it, and none of it was taken back.
+    Yes,
+    /// The owner said no to what they named or offered last.
+    No,
+    /// Something of theirs has no yes.
+    Open,
+    /// The owner answered a card in words that are neither a yes nor a no, and no yes has
+    /// come since: asked, and not agreed.
+    Unsettled,
+}
+
+/// Only reads, for whoever writes the result: nothing here changes the record.
+impl Consent {
+    /// [`Leave`], as [`Self::standing`] reads the record, whoever ended the call.
+    pub(crate) fn leave(&self) -> Leave {
+        if let Some(at) = self.open_terms() {
+            let last = self.events[at..].iter().rev().find_map(|e| match e {
+                Event::Answer { reply, .. } => Some(*reply == Reply::No),
+                Event::OwnerSaid { no, .. } => Some(*no),
+                _ => None,
+            });
+            return match last {
+                Some(true) => Leave::No,
+                _ if self.last_to_a_card().1 => Leave::Unsettled,
+                _ => Leave::Open,
+            };
+        }
+        let needed = self.events.iter().any(|e| matches!(e, Event::Terms { .. } | Event::Offer { verdict: Verdict::AskOwner | Verdict::Unsettled, .. }));
+        // A yes given "whenever" closes what they named; for the result a no after it takes it
+        // back, and words to a card that are neither a yes nor a no leave it open.
+        let (no, unsettled) = self.last_to_a_card();
+        let free = if no {
+            Leave::No
+        } else if unsettled {
+            Leave::Unsettled
+        } else if needed {
+            Leave::Yes
+        } else {
+            Leave::Free
+        };
+        let Some((at, _, id, _, verdict)) = self.last_offer() else { return free };
+        if matches!(verdict, Verdict::AsAsked | Verdict::Allowed) {
+            return free;
+        }
+        let last = self.events[at..].iter().enumerate().rev().find_map(|(i, e)| match e {
+            Event::Answer { offer, reply, .. } if offer.as_deref() == Some(id) => Some((at + i, *reply)),
+            _ => None,
+        });
+        match last {
+            Some((_, Reply::No)) => Leave::No,
+            Some((i, Reply::Yes)) if !unsettled && !self.events[i..].iter().any(|e| matches!(e, Event::OwnerSaid { no: true, .. })) => Leave::Yes,
+            _ if unsettled => Leave::Unsettled,
+            _ => Leave::Open,
+        }
+    }
+
+    /// The owner's last word to a card, or typed on the call, is a no; and (second) their
+    /// last word to a card was neither a yes nor a no ("three is fine, but 600 is too much",
+    /// "no. I want the day after tomorrow at four"): no yes and no refusal, until a yes
+    /// comes after it. Their no to a question that is no card ("is anybody allergic?") is
+    /// none to what was offered; and words of theirs after a no that say yes to an amount,
+    /// or name a number of the card they had said no to, are no plain no any more ("no.
+    /// Fish instead, 520 at most").
+    fn last_to_a_card(&self) -> (bool, bool) {
+        let (mut card, mut no, mut unsettled) = (false, false, false);
+        let mut on_card: &[i128] = &[];
+        for e in &self.events {
+            match e {
+                Event::Asked { offer, shows, theirs } => {
+                    card = *theirs || offer.is_some();
+                    if card {
+                        on_card = shows;
+                    }
+                }
+                Event::Answer { offer, reply, .. } if card || offer.is_some() => {
+                    no = *reply == Reply::No;
+                    unsettled = *reply == Reply::Other;
+                }
+                Event::OwnerSaid { no: true, .. } => no = true,
+                Event::Answer { yes, named, .. } | Event::OwnerSaid { yes, named, .. } if !yes.is_empty() || named.iter().any(|n| on_card.contains(n)) => no = false,
+                _ => {}
+            }
+        }
+        (no, unsettled)
+    }
+
+    /// The amounts the owner said yes to by name and has not taken back: a no to the same
+    /// offer, or a plain no typed after them, takes them back. Words to a card that are
+    /// neither a yes nor a no say yes to none of its amounts.
+    pub(crate) fn yes_amounts(&self) -> Vec<i128> {
+        let mut said: Vec<(&Option<String>, &Vec<i128>)> = Vec::new();
+        let mut card = false;
+        for e in &self.events {
+            match e {
+                Event::Asked { offer, theirs, .. } => card = *theirs || offer.is_some(),
+                Event::Answer { offer, reply: Reply::No | Reply::Expired, .. } => said.retain(|(of, _)| *of != offer),
+                // To a card only a yes is one: words that are neither say yes to nothing on it.
+                Event::Answer { offer, reply: Reply::Other, .. } if card || offer.is_some() => {}
+                Event::Answer { offer, yes, .. } => said.push((offer, yes)),
+                Event::OwnerSaid { no: true, .. } => said.clear(),
+                Event::OwnerSaid { yes, .. } => said.push((&None, yes)),
+                _ => {}
+            }
+        }
+        said.into_iter().flat_map(|(_, yes)| yes.iter().copied()).collect()
+    }
+
+    /// Every number a question that reached the owner showed them.
+    pub(crate) fn shown(&self) -> Vec<i128> {
+        self.events.iter().flat_map(|e| match e {
+            Event::Asked { shows, .. } => shows.clone(),
+            _ => Vec::new(),
+        }).collect()
+    }
+
+    /// The same record, for whoever reads it after the call's own is gone.
+    pub(crate) fn copy(&self) -> Consent {
+        Consent { events: self.events.clone() }
+    }
+}
+
 #[cfg(test)]
 mod tests;

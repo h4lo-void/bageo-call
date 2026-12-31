@@ -35,7 +35,7 @@ fn ruled(b: &universal::UniversalBrief, now: chrono::NaiveDateTime, lines: &str,
     let answered: Vec<String> = answered.iter().map(|(q, a)| format!("{q}\n{a}")).collect();
     let label = |o: &str| format!("<{o}>");
     let zone = |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600);
-    let ctx = universal::VerifyCtx { brief: b, owner_said: &said, owner_answered: &answered, dialogue: lines, owner_lang: "en", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: &said, owner_answered: &answered, dialogue: lines, owner_lang: "en", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place, consent: None };
     universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome
 }
 
