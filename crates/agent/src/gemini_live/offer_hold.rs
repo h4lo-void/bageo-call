@@ -713,9 +713,14 @@ fn questions(said: &str) -> Vec<String> {
 }
 
 /// `words` ask about a time that is none of `known`: "half past eight?", or "only half past
-/// eight is left. Shall I put you down?"
+/// eight is left. Shall I put you down?", or say that theirs is taken or that one is free. When
+/// they open is none.
 fn puts_forward(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
     let all = crate::errands::sentences(words);
+    let taken = || known.iter().any(|at| crate::agreed::refuses(&[words], *at, &[], Some(crate::locale::notify_lang())) || crate::agreed::refuses(&[words], *at, &[], None));
+    if names_other_time(words, known) && (crate::errands::says_free(words) || taken()) {
+        return true;
+    }
     all.iter().enumerate().any(|(i, s)| all[i..].iter().take(2).any(|s| asks(s)) && names_other_time(s, known))
 }
 
@@ -1187,6 +1192,11 @@ mod tests {
         for lines in [
             vec![("只剩八點半，可以嗎？", true), ("那九點呢？", true), ("那就九點，可以嗎？", false)],
             vec![("我們九點開門喔。", false), ("八點沒了，八點半可以嗎？", true), ("那九點呢？", true)],
+            // Told, not asked.
+            vec![("八點滿了，九點有位。", true), ("好，幫您登記九點。", false)],
+            vec![("20時は満席ですが、21時でしたら空いております。", true)],
+            vec![("Um 20 Uhr ist alles voll, um 21 Uhr wäre frei.", true)],
+            vec![("Saturday the 2nd still has to be confirmed.", false), ("We open at 9:00.", false)],
             vec![("Only 20:30 is left, is that all right?", true), ("And 21:00?", true), ("So 21:00, all right?", false)],
             vec![("Abrimos a las 9:00.", false), ("A las 20:00 no queda nada, ¿a las 20:30 le va bien?", true), ("¿Y a las 21:00?", true)],
             vec![("20時30分ならございますが、いかがですか？", true), ("21:00はいかがですか？", true), ("20:30でよろしいですか？", false)],

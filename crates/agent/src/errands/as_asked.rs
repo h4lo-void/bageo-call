@@ -645,6 +645,12 @@ fn only_free(text: &str) -> bool {
     has_any(text, FREE_THEN) && !has_any(text, GOODBYES) && !has_any(text, AWAITED)
 }
 
+/// They say that a time is free, in words that are not said of other things too.
+pub(super) fn says_free(text: &str) -> bool {
+    const OF_ANYTHING: &[&str] = &["可以", "works", "geht", "se puede", "可能です", "libre", "is open", "available", "disponible", "disponível"];
+    FREE_THEN.iter().filter(|w| !OF_ANYTHING.contains(w)).any(|w| has_any(text, &[*w]))
+}
+
 /// All they said of it (`quote`, on `line`) is that the time is free, and the last they said is
 /// "one moment": nothing is settled.
 pub(super) fn left_at_free(b: &UniversalBrief, lines: &[&str], line: usize, quote: &str) -> bool {

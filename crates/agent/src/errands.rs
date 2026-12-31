@@ -8659,6 +8659,11 @@ fn details_in(sentence: &str) -> Vec<&'static str> {
     DETAILS.iter().copied().filter(|w| low.contains(w)).collect()
 }
 
+/// They say that a time is free.
+pub(crate) fn says_free(text: &str) -> bool {
+    as_asked::says_free(text)
+}
+
 /// `said` in sentences, each with its mark.
 pub(crate) fn sentences(said: &str) -> Vec<&str> {
     let greek = said.chars().any(|c| ('\u{0370}'..='\u{03ff}').contains(&c));

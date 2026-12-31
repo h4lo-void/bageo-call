@@ -332,6 +332,22 @@ async fn u1_a_price_said_with_a_complaint_is_not_agreed() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// visit-lt-01: a piece of the card typed back is no yes to its price, to the call or its result.
+#[tokio::test]
+async fn u1_a_piece_of_the_card_is_no_yes_to_its_price() {
+    let mut wrong = Vec::new();
+    for (what, answer, yes) in [("Plaukų dažymas", "17:00", false), ("染髮深棕色", "深棕色", false), ("Color castaño oscuro", "castaño oscuro", false), ("Färben, dunkelbraun", "dunkelbraun", false), ("染髮深棕色", "好", true), ("Plaukų dažymas", "70, gerai", true), ("Color castaño oscuro", "sí", true)] {
+        let line = Line::new();
+        let (q, p) = line.card(what, Some((70, "EUR")), "17:00", "").await;
+        let agreed = super::offer_reply::amounts_agreed(&q.text, &[q.accept.clone(), q.decline.clone()], &[], answer).contains(&70_000);
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+        if agreed != yes || (told["agreed"] == "yes") != yes {
+            wrong.push(format!("{answer} (want {yes}): {agreed} {}", told["agreed"]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The same with the hour of a card that has no price.
 #[tokio::test]
 async fn u1_an_hour_said_with_a_complaint_is_not_agreed() {

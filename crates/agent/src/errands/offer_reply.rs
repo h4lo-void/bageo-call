@@ -254,7 +254,8 @@ pub(super) fn amounts_agreed(question: &str, options: &[String], beside: &[Strin
         Some(i) if no && (is_offer_card(options) || options.iter().enumerate().any(|(j, o)| j != i && numbers_in(o) == numbers_in(&options[i]))) => Vec::new(),
         Some(1) if is_offer_card(options) => return Vec::new(),
         Some(i) => money_in(&options[i]),
-        None if held => Vec::new(),
+        // Both choices of a card have all of the offer in them: "17:00" picks neither.
+        None if held || is_offer_card(options) => Vec::new(),
         None => super::as_said::choices_taken(options, answer).iter().flat_map(|o| money_in(o)).collect(),
     };
     if !taken.is_empty() || no {

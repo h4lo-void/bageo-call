@@ -98,7 +98,8 @@ pub fn amounts_named(words: &str, task: &[i128]) -> Vec<i128> {
 /// `words` have an amount written out ("fifty dollars more"), and not only a word for money
 /// (「貴庚」, and "peso", which is the weight of a cat too).
 pub fn amount_in_words(words: &str) -> bool {
-    universal::names_new_price(words, &[]) && (!number_words(&words.to_lowercase()).is_empty() || super::as_said::is_in_all(words))
+    let asks = || words.contains(['?', '？', '؟']) || crate::end_call::ends_on_question(words);
+    universal::names_new_price(words, &[]) && (!number_words(&words.to_lowercase()).is_empty() || super::as_said::is_in_all(words) || !asks())
 }
 
 /// `word` is a number written in groups of three ("1,000", "270.000").
@@ -906,6 +907,10 @@ impl CallHooks {
         let named = amounts_named(&theirs, &[]);
         if !named.is_empty() && !universal::pays_back(&e.task, &theirs) {
             let agreed = owner_agreed(e);
+            // "160 each, 800 in all": the yes is to all of it.
+            if super::as_said::is_in_all(&theirs) {
+                return named.iter().max().is_some_and(|n| agreed.contains(n));
+            }
             return if universal::says_all_included(&theirs) { named.iter().any(|n| agreed.contains(n)) } else { named.iter().all(|n| agreed.contains(n)) };
         }
         let guard = e.brief.as_ref().map(|b| &b.commit_guard);
