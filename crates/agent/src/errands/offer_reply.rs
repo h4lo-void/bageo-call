@@ -20,6 +20,8 @@ const CHANGES: &[&str] = &[
     "change", "changez", "changer", "plutôt", "à la place", "déplacez", "déplacer", "décaler", "décalez", "plus tôt", "plus tard", "moins cher", "lieber", "stattdessen", "ändern", "ändere", "ändert", "verschieben", "verschiebe", "verschiebt", "früher", "später", "günstiger", "billiger",
     "muda", "mude", "mudar", "troca", "troque", "trocar", "em vez de", "mais cedo", "mais tarde", "mais barato", "เปลี่ยน", "เลื่อน", "ย้าย", "แทน", "ถูกกว่า", "غير", "غيّر", "غيره", "غيرها", "بدل", "بدلا", "بدلاً", "تغيير", "أبكر", "أرخص", "đổi", "dời", "chuyển", "thay", "sớm hơn", "muộn hơn", "rẻ hơn",
     "перенеси", "перенесите", "перенести", "измени", "измените", "поменяй", "поменяйте", "вместо", "лучше", "пораньше", "попозже", "дешевле", "краще", "замість", "zmień", "zamiast", "invece", "piuttosto", "liever", "ganti", "ubah", "değiştir", "yerine",
+    // Talked down.
+    "講價", "讲价", "殺價", "杀价", "砍價", "砍价", "議價", "议价", "値切", "値引", "値下げ", "安くして", "交渉", "흥정", "협상", "깎아", "negotiate", "haggle", "regatea", "negocia", "negocie", "négocie", "négociez", "verhandle", "verhandeln", "ต่อราคา", "ต่อรอง", "فاوض", "فاوضهم", "mặc cả", "thương lượng", "поторгуйся", "поторгуйтесь", "pazarlık",
 ];
 /// No more than so much.
 const LIMITS: &[&str] = &[
@@ -37,8 +39,15 @@ const ASKS: &[&str] = &[
     "frag", "frage", "fragen", "versuch", "versuche", "versuchen", "verhandle", "verhandeln", "schau ob", "schau mal ob", "pergunta", "pergunte", "tenta", "tente", "negocia", "vê se", "vê lá se", "veja se", "ถาม", "ลองถาม", "ต่อราคา", "ต่อรอง", "اسأل", "اسألي", "اسألهم", "حاول", "حاولي", "فاوض", "شوف إذا", "hỏi", "thử", "mặc cả", "thương lượng", "trả giá",
     "спроси", "спросите", "узнай", "узнайте", "попробуй", "попробуйте", "поторгуйся", "запитай", "спитай", "zapytaj", "spróbuj", "chiedi", "chieda", "prova a", "vraag", "probeer", "tanya", "tanyakan", "coba", "sorun", "pazarlık", "पूछ",
 ];
+/// With one of [ASKS] in it, and no question.
+const NO_QUESTION: &[&str] = &["問題", "问题", "問診", "问诊", "訪問", "访问", "問過", "问过"];
+/// The longer first.
+const COURTESY: &[&str] = &[
+    "麻煩你們", "麻烦你们", "麻煩你", "麻煩您", "麻烦你", "麻烦您", "麻煩", "麻烦", "拜託你", "拜託您", "拜托你", "拜托您", "拜託", "拜托", "謝謝你", "謝謝", "谢谢", "お願いいたします", "お願い致します", "お願いします", "お願い", "よろしく", "頼みます", "頼む", "ありがとうございます", "ありがとう", "부탁드립니다", "부탁드려요", "부탁합니다", "부탁해요", "부탁해", "감사합니다", "please", "thank you", "thanks",
+    "por favor", "gracias", "s'il vous plaît", "s'il te plaît", "merci", "bitte", "danke", "obrigado", "obrigada", "รบกวนด้วย", "ขอบคุณ", "من فضلك", "لو سمحت", "شكرا", "làm ơn", "cảm ơn", "пожалуйста", "спасибо", "будь ласка", "per favore", "grazie", "alstublieft", "alsjeblieft", "graag", "proszę", "tolong", "lütfen",
+];
 /// See you then: no day of the offer's.
-const GOODBYES: &[&str] = &["見", "见", "see you", "bis morgen", "hasta mañana", "nos vemos", "à demain", "até amanhã", "また", "봬", "뵙", "เจอกัน", "نراك", "أراك", "hẹn gặp", "до завтра"];
+pub(super) const GOODBYES: &[&str] = &["見", "见", "see you", "bis morgen", "hasta mañana", "nos vemos", "à demain", "até amanhã", "また", "봬", "뵙", "เจอกัน", "نراك", "أراك", "hẹn gặp", "до завтра"];
 
 const MORNING: &[&str] = &["早上", "上午", "清晨", "一早", "午前", "오전", "아침", "ตอนเช้า", "in the morning", "morning", "por la mañana", "de la mañana", "le matin", "du matin", "morgens", "vormittag", "vormittags", "de manhã", "da manhã", "صباحا", "صباحًا", "الصباح", "buổi sáng", "sáng", "утром", "утра"];
 const LATER_IN_THE_DAY: &[&str] = &["下午", "晚上", "傍晚", "午後", "夕方", "夜に", "오후", "저녁", "ตอนบ่าย", "ตอนเย็น", "afternoon", "in the evening", "evening", "at night", "por la tarde", "de la tarde", "por la noche", "de la noche", "l'après-midi", "le soir", "du soir", "nachmittag", "nachmittags", "abends", "à tarde", "da tarde", "à noite", "da noite", "مساء", "مساءً", "المساء", "buổi chiều", "buổi tối", "вечером", "вечера"];
@@ -96,10 +105,24 @@ fn agrees(said: &str, card: &str, at: Option<NaiveDateTime>) -> bool {
     if reply_to_offer(said, at, lang) == OfferReply::Yes {
         return true;
     }
-    undecided_parts(said, at, lang).into_iter().any(|part| agreed_alone(part, at, lang) || {
+    // "Have them throw in breakfast, please": that is what the please is for.
+    let alone = |part: &str| !is_courtesy(part) && agreed_alone(part, at, lang);
+    undecided_parts(said, at, lang).into_iter().any(|part| alone(part) || {
         let rest = without_the_cards(part, card);
-        rest != part && agreed_alone(rest.trim(), at, lang)
+        rest != part && alone(rest.trim())
     })
+}
+
+/// `part` is a "please" and no more.
+fn is_courtesy(part: &str) -> bool {
+    let rest = COURTESY.iter().fold(part.to_lowercase().replace('\u{2019}', "'"), |t, w| t.replace(w, " "));
+    rest.chars().all(|c| !c.is_alphanumeric() || "了喔哦啊啦囉吧呢ねよ".contains(c))
+}
+
+/// The owner sends the AI to ask, to try or to haggle.
+pub(super) fn asks_them(answer: &str) -> bool {
+    let low = NO_QUESTION.iter().fold(answer.to_lowercase(), |t, w| t.replace(w, " "));
+    ASKS.iter().any(|w| has_words(&low, w))
 }
 
 fn is_han(c: char) -> bool {
@@ -253,7 +276,7 @@ fn said_part(text: &str, i: usize) -> String {
 }
 
 /// A number in letters or digits stands before a word of the clock in `low`.
-fn hour_said(low: &str) -> bool {
+pub(super) fn hour_said(low: &str) -> bool {
     let chars: Vec<char> = low.chars().collect();
     let numeric = |c: char| c.is_ascii_digit() || "一二兩两三四五六七八九十".contains(c);
     let glued = chars.iter().enumerate().any(|(i, c)| "點点時时시".contains(*c) && i > 0 && numeric(chars[i - 1]));
@@ -583,8 +606,8 @@ mod tests {
             ("They offer: zamówienie pięciu worków pelletu z wniesieniem do piwnicy · PLN 160.00 · ×5. This needs your yes. Accept it this time?", None,
                 vec!["może być, zapłacę gotówką"], vec!["może być, ale taniej", "zapłacę gotówką"]),
             ("They offer: Send replacement belt for Miele W1 washing machine · Next-day delivery · GBP 6.00 · 2027-01-01 00:00. Accept it this time?", None,
-                vec!["Part number is on the sticker, 7654321. Sarah Miller, 07700900123. Yes go ahead", "Numéro 7654321, Marie Dupont. Oui, allez-y", "Número 7654321, Ana. Adelante", "番号は7654321です。お願いします", "번호는 7654321이에요. 네, 좋아요", "Số 7654321, Lan. Đồng ý", "Номер 7654321, Анна. Согласна", "الرقم 7654321، سارة. موافقة", "Número 7654321, Ana. Pode ser"],
-                vec!["Part number is on the sticker, 7654321. Sarah Miller", "Two of them, 7654321. Yes go ahead", "If it is new, 7654321. Yes go ahead", "Number 7654321. Yes, but not tomorrow", "Número 7654321. ¿Vale?"]),
+                vec!["Part number is on the sticker, 7654321. Sarah Miller, 07700900123. Yes go ahead", "Numéro 7654321, Marie Dupont. Oui, allez-y", "Número 7654321, Ana. Adelante", "番号は7654321です。大丈夫です", "번호는 7654321이에요. 네, 좋아요", "Số 7654321, Lan. Đồng ý", "Номер 7654321, Анна. Согласна", "الرقم 7654321، سارة. موافقة", "Número 7654321, Ana. Pode ser"],
+                vec!["Part number is on the sticker, 7654321. Sarah Miller", "Two of them, 7654321. Yes go ahead", "If it is new, 7654321. Yes go ahead", "Number 7654321. Yes, but not tomorrow", "Número 7654321. ¿Vale?", "番号は7654321です。お願いします"]),
             ("Angebot: Familienzimmer mit Frühstück · 160 Euro Gesamtpreis inkl. Check-in bis 21 Uhr · EUR 160.00 · ×1. Diesmal annehmen?", None,
                 vec!["Die Kinder sind 7 und 11. Passt", "Los niños tienen 7 y 11 años. De acuerdo", "The children are 7 and 11. Sounds good", "孩子7歲和11歲，可以", "子供は7歳と11歳です。大丈夫です", "아이는 7살과 11살이에요. 좋아요", "Детям 7 и 11 лет. Хорошо", "Els nens tenen 7 i 11 anys. D'acord"],
                 vec!["Die Kinder sind 7 und 11", "150 Euro. Passt", "Zwischen 40 und 50. Passt", "Zwei Zimmer. Passt", "7 und 11 Uhr. Passt", "Am Samstag. Passt"]),
@@ -601,6 +624,28 @@ mod tests {
                         wrong.push(format!("{words}: {got:?} agrees={} {:?} left={:?}", agrees(&said, card, at), other_terms(&without_details(&said, card, at), card, at), without_details(&said, card, at)));
                     }
                 }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// "Please" after what the AI is to do asks for that, and is no yes to the card; nor is a yes
+    /// to a lower price.
+    #[test]
+    fn s2_a_please_after_something_else_is_no_yes() {
+        let p = offer();
+        let mut wrong = Vec::new();
+        for words in [
+            "幫我殺價，麻煩你", "幫我殺價，拜託你", "叫他送小菜，拜託你", "請他們早點送，麻煩了", "帮我砍价，麻烦你", "朝食が付くか聞いてください。お願いします", "もっと安くしてもらって。お願いします", "깎아 달라고 해 주세요, 부탁드려요", "아침 포함해 달라고 하세요. 부탁드립니다",
+            "Get them to throw in breakfast, please", "Negotiate, please", "Que incluyan el desayuno, por favor", "Négocie, s'il te plaît", "Verhandle, bitte", "Negocia, por favor", "Поторгуйся, пожалуйста", "Mặc cả đi, làm ơn", "ต่อราคาหน่อย, รบกวนด้วย", "فاوضهم، من فضلك", "好，幫我殺價", "幫我殺價，可以", "Yes, but negotiate",
+        ] {
+            if matches!(said(words, &p, Lang::ZhTw), OwnerReply::Agreed(_)) {
+                wrong.push(words);
+            }
+        }
+        for words in ["麻煩你", "拜託你", "好，麻煩你", "可以，拜託了", "お願いします", "はい、お願いします", "네, 부탁드려요", "Yes please", "Sí, por favor", "Oui, s'il vous plaît", "Ja, bitte", "Да, пожалуйста", "姓名李小紅，可以，麻煩你"] {
+            if !matches!(said(words, &p, Lang::ZhTw), OwnerReply::Agreed(_)) {
+                wrong.push(words);
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
