@@ -111,6 +111,9 @@ const CLOSED: &[&str] = &[
     "مغلق", "مسكر", "قافل", "إجازة", "تعطیل", "بسته", "بند", "סגור", "बंद", "বন্ধ", "બંધ", "ਬੰਦ", "விடுமுறை", "மூடி", "సెలవు", "మూసి", "ರಜೆ", "അവധി", "වසා",
 ];
 
+/// Over lunch only.
+const LUNCH: &[&str] = &["中午", "午休", "午間", "午间", "昼", "ランチ", "점심", "lunch", "midday", "noon", "mediodía", "almuerzo", "comer", "midi", "déjeuner", "mittag", "mittagspause", "almoço", "meio-dia", "pranzo", "mezzogiorno", "เที่ยง", "trưa", "الظهر", "الغداء", "обед", "обеденный", "обід", "obiad", "makan siang", "öğle"];
+
 fn says_closed(text: &str) -> bool {
     let low = text.to_lowercase().replace('\u{2019}', "'");
     let begins = |w: &&str| {
@@ -128,7 +131,7 @@ pub(super) fn closed_days(theirs: &[&str], today: NaiveDate) -> Vec<NaiveDate> {
         let bare: String = s.chars().filter(|c| !c.is_numeric()).collect();
         let mut days = said_day::days_of(&s, today);
         days.extend(said_day::days_of(&bare, today));
-        if says_closed(&s) {
+        if s.split([',', '，', '、', ';', '；', '،']).any(|c| says_closed(c) && !any_of(c, LUNCH)) {
             out.extend(days);
         } else {
             out.retain(|d| !days.contains(d));
