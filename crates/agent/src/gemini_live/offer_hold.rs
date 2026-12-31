@@ -713,12 +713,11 @@ fn questions(said: &str) -> Vec<String> {
 }
 
 /// `words` ask about a time that is none of `known`: "half past eight?", or "only half past
-/// eight is left. Shall I put you down?", or say that theirs is taken or that one is free. When
+/// eight is left. Shall I put you down?", or say that one is free. When
 /// they open is none.
 fn puts_forward(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
     let all = crate::errands::sentences(words);
-    let taken = || known.iter().any(|at| crate::agreed::refuses(&[words], *at, &[], Some(crate::locale::notify_lang())) || crate::agreed::refuses(&[words], *at, &[], None));
-    if names_other_time(words, known) && (crate::errands::says_free(words) || taken()) {
+    if words.split([',', '，', '、', '،', ';', '；', '.', '。']).any(|c| crate::errands::says_free(c) && names_other_time(c, known)) {
         return true;
     }
     all.iter().enumerate().any(|(i, s)| all[i..].iter().take(2).any(|s| asks(s)) && names_other_time(s, known))
