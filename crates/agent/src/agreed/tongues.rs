@@ -1191,6 +1191,48 @@ pub(super) fn names_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> b
     tongues_of(text, lang).iter().any(|t| t.times(&t.sentences(text)).hour(at))
 }
 
+/// See [`super::hour_on_call`].
+pub(super) fn hour_on_call(talk: &str, lines: &[&str], at: NaiveDateTime) -> Option<bool> {
+    let list = tongues_of(talk, None);
+    let read_out = |k: &Tok| k.value().is_some_and(|n| n < 10);
+    let is_hour = |n: u32| n == at.hour() || n == h12(at);
+    if list.is_empty() {
+        // Too few of its words to tell which language it is: "saat yeddidə" is an hour all the same.
+        let script = talk.chars().find_map(script_of);
+        let beside = |t: &Tongue, line: &str| {
+            let said = t.sentences(line);
+            let toks = all(&said);
+            toks.windows(2).any(|w| (w[0].is(Kind::Clock) && w[1].value().is_some_and(is_hour)) || (w[1].is(Kind::Clock) && w[0].value().is_some_and(is_hour)))
+        };
+        let named = TONGUES.iter().filter(|t| Some(t.script) == script && !t.shift).any(|t| lines.iter().any(|l| beside(t, l)));
+        return named.then_some(true);
+    }
+    // An ending is written onto the hour in these: "दहाची" is ten's.
+    let joined = |t: &Tongue| matches!(t.script, Script::Devanagari | Script::Bengali | Script::Gurmukhi | Script::Gujarati | Script::Odia | Script::Tamil | Script::Telugu | Script::Kannada | Script::Malayalam | Script::Sinhala | Script::Georgian) || matches!(t.code, "az" | "tr" | "hu" | "fi" | "et" | "kk" | "ky" | "mn");
+    let with_ending = |t: &Tongue, k: &Tok| {
+        let of_hour = |e: &Entry| matches!(e.kind, Kind::Num(n) if is_hour(n)) && e.tokens.len() == 1 && e.tokens[0].chars().count() > 1 && k.text.starts_with(e.tokens[0].as_str());
+        joined(t) && k.value().is_none() && t.entries.values().flatten().any(of_hour)
+    };
+    Some({
+        list.iter().any(|t| {
+            lines.iter().any(|line| {
+                let said = t.sentences(line);
+                let toks = all(&said);
+                let mut kept: Vec<&Tok> = Vec::new();
+                let mut i = 0;
+                while i < toks.len() {
+                    let run = toks[i..].iter().take_while(|k| read_out(k)).count();
+                    if run < 5 {
+                        kept.extend(&toks[i..i + run.max(1)]);
+                    }
+                    i += run.max(1);
+                }
+                kept.iter().any(|k| with_ending(t, k)) || Times::of(t, &kept).hour(at)
+            })
+        })
+    })
+}
+
 /// What they said to a question, for [`super::at_once`].
 pub(super) struct Heard {
     pub(super) yes: bool,

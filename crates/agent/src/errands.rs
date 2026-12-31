@@ -23,6 +23,7 @@
 //! SIMs each phone has reported ([`SimBook`]) in `phone_sims.json`.
 
 mod as_asked;
+mod as_said;
 mod call_days;
 mod offer_reply;
 pub(crate) mod private_facts;
@@ -7527,6 +7528,13 @@ fn refs(texts: &[String]) -> Vec<&str> {
 /// reads it.
 fn place_of(e: &Errand, home: &str, now: chrono::DateTime<chrono::FixedOffset>) -> call_days::CallPlace {
     let clock = CallClock::for_number_at(now, &e.number, home);
+    let guard = e.brief.as_ref().map(|b| &b.commit_guard);
+    let by_owner = |q: &&Question| q.answered_by.as_deref() == Some("owner");
+    let card = |q: &&Question| universal::is_offer_card(&q.options);
+    let answer = |q: &Question| q.answer.clone().unwrap_or_default();
+    // The same words to another question may well agree to something there.
+    let elsewhere: Vec<String> = e.questions.iter().filter(by_owner).filter(|q| !card(q)).map(answer).collect();
+    let no_yes = |q: &&Question| guard.is_some_and(|g| !g.owner_approved && !g.of_another_offer(&q.id));
     call_days::CallPlace {
         now: Some(clock.theirs.as_ref().map_or(clock.owner, |(t, _)| *t).naive_local()),
         sure: !clock.day_unknown,
@@ -7534,6 +7542,9 @@ fn place_of(e: &Errand, home: &str, now: chrono::DateTime<chrono::FixedOffset>) 
         asked_on: utc_of(&e.created_at).map(|t| t.with_timezone(now.offset()).date_naive()),
         currency: universal::country_currency(&terms_country(&e.sim_country, &e.number, home)).unwrap_or_default(),
         open: unanswered(e),
+        cards: e.questions.iter().filter(card).map(|q| q.text.clone()).collect(),
+        no_yes: e.questions.iter().filter(by_owner).filter(card).filter(no_yes).map(answer).filter(|a| !elsewhere.contains(a)).collect(),
+        not_chosen: e.questions.iter().filter(by_owner).filter(|q| !card(q) && q.options.len() > 1 && !as_said::names_choice(&q.options, &answer(q))).flat_map(|q| q.options.clone()).collect(),
     }
 }
 
@@ -7710,7 +7721,7 @@ fn menu_note(dialogue: &str) -> String {
     let mut said: Vec<&str> = Vec::new();
     for line in dialogue.lines().filter_map(|l| l.strip_prefix("對方：")) {
         for s in line.split_inclusive(['.', '!', '?', '。', '！', '？', '।', '؟']).map(str::trim) {
-            if s.chars().filter(|c| c.is_alphanumeric()).count() > 2 && !crate::stall_review::ivr_cue(s) && !said.contains(&s) {
+            if s.chars().filter(|c| c.is_alphanumeric()).count() > 2 && !crate::stall_review::ivr_cue(s) && !["請按", "请按"].iter().any(|w| s.contains(w)) && !said.contains(&s) {
                 said.push(s);
             }
         }
@@ -10656,6 +10667,8 @@ mod outcome_tests;
 mod result_right_tests;
 #[cfg(test)]
 mod right_day_tests;
+#[cfg(test)]
+mod as_said_tests;
 
 #[cfg(test)]
 pub(crate) mod terms_tests;

@@ -10014,6 +10014,11 @@ fn caller_words(live_transcript: &Arc<std::sync::Mutex<String>>) -> String {
     merged.lines().filter_map(|l| l.strip_prefix("對方：")).collect::<Vec<_>>().join("\n")
 }
 
+/// The other side's lines of the merged `dialogue`.
+pub(crate) fn callee_lines(dialogue: &str) -> String {
+    dialogue.lines().filter(|l| l.starts_with("對方：")).collect::<Vec<_>>().join("\n")
+}
+
 /// The call's transcript as it is now.
 fn said_so_far(live_transcript: &Arc<std::sync::Mutex<String>>) -> String {
     live_transcript.lock().map(|g| g.clone()).unwrap_or_default()
@@ -10313,7 +10318,9 @@ fn ai_talk_tg_summary_with(
         // Caller-side Whisper first (Live STT can be empty / assistant-only, and the summary then misses the matter).
         let raw = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
         let live = if ai_silent {
-            String::new()
+            // What an errand's call heard is kept all the same: a voice menu says the opening
+            // hours to an AI that never speaks.
+            if errand_call { locale::fix_names(&callee_lines(&gemini_live::merge_dialogue_fragments(raw.trim()))) } else { String::new() }
         } else {
             // One line per speaker run, STT placeholders (<no speech detected>) dropped.
             // Names the transcription keeps getting wrong are put right once
@@ -10323,6 +10330,7 @@ fn ai_talk_tg_summary_with(
         // Where each of those lines starts in the recording (the console follows it).
         let starts = match live.lines().count() {
             0 => Vec::new(),
+            _ if ai_silent => Vec::new(),
             lines if parts.is_empty() => said.line_starts(raw.trim(), lines),
             lines => line_starts_of(&parts, lines),
         };

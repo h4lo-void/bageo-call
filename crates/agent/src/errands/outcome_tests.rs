@@ -506,7 +506,7 @@ fn e4_what_is_put_down_is_held_against_what_was_agreed_to() {
             b.commit_guard.say_yes(&p, vec!["q1".into()], true, 1);
             let dialogue = format!("接聽：A table on January 2nd at {hour}?\n對方：Yes, January 2nd at {hour}, {total} dollars, I have booked it.");
             let day = chrono::NaiveDate::from_ymd_opt(2029, 12, 31).unwrap();
-            let place = call_days::CallPlace { now: day.and_hms_opt(12, 0, 0), sure: true, bases: vec![day], asked_on: Some(day), currency: "TWD".into(), open: Vec::new() };
+            let place = call_days::CallPlace { now: day.and_hms_opt(12, 0, 0), sure: true, bases: vec![day], asked_on: Some(day), currency: "TWD".into(), ..Default::default() };
             let (label, zone) = (|o: &str| format!("<{o}>"), |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600));
             let said = ["好".to_string()];
             let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &said, dialogue: &dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place };

@@ -933,6 +933,12 @@ pub fn names_hour_there(text: &str, at: NaiveDateTime) -> bool {
     tongues::names_hour(text, at, None)
 }
 
+/// One of `lines` names the hour of `at`, in the language of the whole `talk`; a telephone
+/// number read out names none. None: it is in none of the languages [`tongues`] has.
+pub fn hour_on_call(talk: &str, lines: &[&str], at: NaiveDateTime) -> Option<bool> {
+    tongues::hour_on_call(talk, lines, at)
+}
+
 /// `text` names a day or an hour that is not that of `at`, in one of those.
 pub fn names_beyond_there(text: &str, at: NaiveDateTime) -> bool {
     tongues::names_beyond(text, at)

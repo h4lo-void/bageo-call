@@ -30,6 +30,12 @@ pub struct CallPlace {
     pub currency: String,
     /// The questions to the owner that nobody answered.
     pub open: Vec<String>,
+    /// The offers' cards the owner was sent.
+    pub cards: Vec<String>,
+    /// What they answered to a card and to nothing else, where it was no yes to the offer.
+    pub no_yes: Vec<String>,
+    /// The choices they were given in a question and named none of.
+    pub not_chosen: Vec<String>,
 }
 
 /// Saturday and Sunday in one word.
@@ -198,7 +204,7 @@ impl CallPlace {
 
     /// The offer `args` of the call's tool with the day and the money as they were said.
     pub fn offer(&self, args: &Value, theirs: &[&str], ours: &[&str]) -> Value {
-        let mut out = args.clone();
+        let mut out = super::as_said::with_their_total(args, theirs);
         let shifts = self.shifts(theirs, ours);
         for key in ["action", "notes", "conditions"] {
             if let Some(text) = args.get(key).and_then(Value::as_str) {
@@ -229,6 +235,17 @@ impl CallPlace {
             [one] if self.counted_elsewhere(day, one) => one,
             _ => day,
         }
+    }
+
+    /// The days named in `lines`, all that was said on the call.
+    pub fn named(&self, lines: &[&str]) -> Vec<NaiveDate> {
+        self.today().map(|today| named_in(lines, today)).unwrap_or_default()
+    }
+
+    /// The days the owner's `words` name, from their today or from that of the place.
+    pub fn own_days(&self, words: &str) -> Vec<NaiveDate> {
+        let from = self.asked_on.into_iter().chain(self.now.map(|n| n.date()));
+        from.flat_map(|d| said_day::days_of(words, d)).collect()
     }
 
     /// The lines of the result's request on the day it was there, the days they count from it.

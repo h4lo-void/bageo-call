@@ -499,7 +499,7 @@ const MORE: &[(i64, &[&str])] = &[
     (
         2,
         &[
-            "parīt", "poryt", "ülehomme", "ülehomseks", "ylihuomenna", "pozítří", "pozajtra", "pojutrišnjem", "prekosutra", "прекосутра", "вдругиден", "задутре", "паслязаўтра", "poimâine", "demà passat", "pasadomañá", "holnapután", "pasnesër", "ზეგ", "kesho kutwa", "öbür gün",
+            "parīt", "poryt", "ülehomme", "ülehomseks", "ylihuomenna", "pozítří", "pozajtra", "pojutrišnjem", "prekosutra", "прекосутра", "вдругиден", "задутре", "паслязаўтра", "poimâine", "demà passat", "pasadomañá", "holnapután", "pasnesër", "ზეგ", "kesho kutwa", "öbür gün", "birigün", "biri gün",
             "etzi", "oormôre", "нөгөөдөр", "бүрсігүні", "পরশু", "परवा", "पर्सि", "પરમ દિવસે", "நாளை மறுநாள்", "ఎల్లుండి", "ನಾಡಿದ್ದು", "ನಾಳಿದ್ದು", "മറ്റന്നാൾ", "අනිද්දා",
         ],
     ),

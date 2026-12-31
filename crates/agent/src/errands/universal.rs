@@ -2164,6 +2164,9 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
         // "Decides nothing" beside a question nobody answered read as a
         // decision still open, where they had only agreed to the message.
         s.push_str(ONLY_ASKS_RESULT);
+        if brief.public_facts.owner_ref.trim().is_empty() && brief.public_facts.booking_name.trim().is_empty() {
+            s.push_str(NAMELESS_RESULT);
+        }
     } else if !brief.agreed_words.is_empty() {
         s.push_str(AGREED_RESULT);
     } else if let Some(visit) = brief.visit.as_ref().filter(|_| !ai_may_decide()) {
@@ -2212,6 +2215,9 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
 /// [result_input] for an errand that only asks or passes something on
 /// ([UniversalBrief::only_asks]).
 const ONLY_ASKS_RESULT: &str = "This errand only asks something or passes a message on. What it asks for is the owner's own request and needs no further yes of theirs: when the other side answers or agrees to every one of them (they will wait, they keep the table, until a time they name), the errand is done, also where the AI asked the owner about that same thing below and got no answer. Only what goes beyond the errand needs the owner: a price, a new order or booking, another day, a condition. Add two more keys to the object. \"beyond\": what they offered or asked for beyond the errand, in a few words, or empty when there is nothing. \"requests\": [{\"what\": \"one thing the errand asks or tells them\", \"answer\": \"yes\" | \"no\" | \"open\", \"said\": \"what they answered to it\", \"line\": n, \"quote\": \"the other side's words that answer this very one\"}], one for each separate thing in the errand, none left out, what and said in the owner's language; answer is yes only when their words agree to it or answer it, and open when they said nothing of it, have to check, or you are not sure. unanswered then leaves out what requests has a yes to. confirmed is their words that answer the errand. Give each of requests one more key, \"told\": {\"line\": n, \"quote\": \"the AI's words that ask or tell them this\"}, or null when the AI never said it to them. What they answer to a question of the errand (a price, a rule, what to bring) is the answer: never in added or beyond, and no commitment. When the AI told them everything and they heard it, the message is passed on, also where they were cross or asked something back.\n";
+
+/// [ONLY_ASKS_RESULT] where the errand has no name of the owner's.
+const NAMELESS_RESULT: &str = "The AI had no name of its owner to give. Unless an AI line says one, the other side does not know who it is from: say so in the summary, and never that they know it.\n";
 
 /// [result_input] for an errand that is nothing but an appointment or a table to make, move
 /// or cancel ([UniversalBrief::visit]).
@@ -2418,7 +2424,10 @@ fn checked_quote(lines: &[&str], q: &Value, local: &str) -> Option<CheckedQuote>
         ..Default::default()
     };
     let fees = q.get("includes_all_fees").and_then(Value::as_bool).unwrap_or(false);
-    let said = program_total(&p).ok().flatten();
+    // "One is 150, three for 400": the total they named, where the sum was not.
+    let named = lines.get(line - 1).map(|l| numbers_in(side_of(l).1)).unwrap_or_default();
+    let is_named = |t: i64| i128::from(t).checked_mul(MILLI).is_some_and(|t| named.contains(&(t / 10i128.pow(minor_exponent(shown.as_deref().unwrap_or_default())))));
+    let said = program_total(&p).ok().flatten().map(|sum| p.total_minor.filter(|t| *t != sum && *t > 0 && is_named(*t) && !is_named(sum)).unwrap_or(sum));
     let total = said.filter(|_| fees);
     let unit = p.unit_minor.filter(|u| *u >= 0);
     Some(CheckedQuote { line, words, said, total, unit, quantity: p.quantity, currency, shown })
@@ -2572,6 +2581,16 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let ai_from = lines.iter().position(|l| speaks(l, Side::Ai)).filter(|_| ctx.brief.only_asks);
     let unheard_out = ai_from.filter(|from| !lines[*from..].iter().any(|l| speaks(l, Side::Callee)));
     let confirmed = evidence(&lines, v.get("confirmed"), Side::Callee).filter(|(_, quote)| unheard_out.is_none() || !numbers_in(quote).is_empty());
+    // An errand that asks has got its answer where they gave one.
+    let replies: Vec<(usize, String)> = v
+        .get("requests")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|r| ctx.brief.only_asks && unheard_out.is_none() && r.get("answer").and_then(Value::as_str) != Some("open"))
+        .filter_map(|r| evidence(&lines, Some(r), Side::Callee))
+        .collect();
+    let confirmed = confirmed.or_else(|| replies.iter().max_by_key(|(line, _)| *line).cloned());
     let accepted = v.get("accepted").and_then(Value::as_bool).unwrap_or(false) && confirmed.is_some();
 
     // Every quote they gave, worked out by the program: one past a limit
@@ -2624,6 +2643,22 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         let text = if amount_text.is_empty() && text.contains("{amount}") { without_unsaid_amounts(&text) } else { text.replace("{amount}", &amount_text) };
         text.replace(['{', '}'], "")
     };
+    let theirs: Vec<&str> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee).map(|(_, text)| text).collect();
+    let ours: Vec<&str> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Ai).map(|(_, text)| text).collect();
+    let talk: Vec<&str> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side != Side::Other).map(|(_, text)| text).collect();
+    let shifts = place.shifts(&theirs, &ours);
+    let today = place.now.map(|n| n.date());
+    // "We do not work on Saturdays. Nine or three is free": free on a day nobody said.
+    let closed = today.map(|today| super::as_said::closed_days(&theirs, today)).unwrap_or_default();
+    let day_read = event_day(&lines, v.get("event"), place, &shifts).map(|(line, given, read)| match read {
+        DayRead::At(at) if closed.contains(&at.date()) => (line, given, DayRead::Unsaid),
+        read => (line, given, read),
+    });
+    let counts: Vec<u32> = ctx.brief.limits.iter().filter_map(|l| if let LimitRule::Quantity { exact, min, max, .. } = &l.kind { exact.or(*min).or(*max) } else { None }).collect();
+    let hour_heard = match day_read {
+        Some((_, given, _)) if today.is_some() => super::as_said::hour_heard(&talk, given, &counts),
+        _ => super::as_said::Heard::Yes,
+    };
     // What the model says came of it, before the program's checks.
     let claimed = settled(&outcome);
     let unconfirmed = claimed && confirmed.is_none();
@@ -2637,6 +2672,15 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let asked = (outcome == "done" || open_only) && accepted && quotes.is_empty() && confirmed.as_ref().is_some_and(|c| as_asked::done_as_asked(&v, &lines, ctx, c));
     let called_open = asked && open_only;
     if asked {
+        outcome = "done".into();
+        reason.clear();
+    }
+    // Nobody named the hour of the entry. In words that cannot be read here it is not
+    // known, unless it is the errand's own.
+    let hour_unsaid = hour_heard == super::as_said::Heard::No || (hour_heard == super::as_said::Heard::Unread && !asked);
+    // They answered all that was asked: no refusal, whatever the model calls it.
+    let all_answered = v.get("requests").and_then(Value::as_array).is_some_and(|a| !a.is_empty() && a.len() == replies.len() && a.iter().all(|r| r.get("answer").and_then(Value::as_str) == Some("yes")));
+    if ctx.brief.only_asks && outcome == "not_done" && all_answered && matches!(reason.as_str(), "" | "callee_refused" | "missing_evidence") {
         outcome = "done".into();
         reason.clear();
     }
@@ -2695,7 +2739,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     // Their yes on the call, in words they really said; one the program
                     // took itself stands in where the answer leaves the field out.
                     let owner_yes = match c.get("owner_yes").and_then(Value::as_str) {
-                        Some(yes) => !(placed && price_open) && ctx.owner_said.iter().any(|said| quote_in(yes, said)),
+                        Some(yes) => !(placed && price_open) && ctx.owner_said.iter().filter(|said| !placed || !place.no_yes.contains(said)).any(|said| quote_in(yes, said)),
                         None => placed && ctx.brief.commit_guard.owner_approved,
                     };
                     agreed |= placed && owner_yes;
@@ -2736,7 +2780,12 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // Their yes was to another offer than the last one, or they said no to that. (A call that
     // only asks has its answer all the same, unless they put something down.)
     let gone = !ai_may_decide() && ctx.brief.commit_guard.yes_is_gone() && !said_yes_to_it && (!ctx.brief.only_asks || booked.is_some());
-    let agreed = agreed || (!gone && taken.is_empty() && !price_open && ctx.owner_said.iter().any(|s| !s.trim().starts_with(no)));
+    // One of the choices they were given, and named none of, is what came of it.
+    let texts = [summary.as_str(), details.as_str()];
+    let not_chosen = !agreed
+        && !place.not_chosen.is_empty()
+        && confirmed.as_ref().is_some_and(|(line, _)| super::as_said::settles_on(&place.not_chosen, side_of(lines[line - 1]).1) || texts.iter().any(|t| super::as_said::settles_on(&place.not_chosen, t)));
+    let agreed = agreed || (!gone && taken.is_empty() && !price_open && !not_chosen && ctx.owner_said.iter().any(|s| !s.trim().starts_with(no) && !place.no_yes.contains(s)));
     let priced_at = quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).map(|q| q.line).min();
     let dated = v.get("event").is_some_and(|e| e.is_object());
     let offered = priced_at.is_some() || ctx.brief.commit_guard.state != CommitState::None || dated;
@@ -2744,8 +2793,11 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // owner's own message, no offer. No price in it, and nothing to be bought.
     let buys = ctx.brief.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. } | LimitRule::Quantity { .. }));
     let own_message = !gone && priced_at.is_none() && (ctx.brief.only_asks || (taken.is_empty() && !buys && !dated));
+    // They put it down though the owner had been asked and had not said yes.
+    let put_down = !ai_may_decide() && !agreed && !as_agreed && !asked && (not_chosen || !place.no_yes.is_empty()) && if ctx.brief.only_asks { accepted && (dated || booked.is_some()) } else { accepted || claimed };
+    let own_message = own_message && !put_down;
     // An errand that only asks: what they told is the answer, unless the AI took something.
-    let only_told = ctx.brief.only_asks && taken.is_empty() && !gone;
+    let only_told = ctx.brief.only_asks && taken.is_empty() && !gone && !put_down;
     // They put another offer down themselves; the AI took nothing.
     let other_offer = gone && !as_agreed && !asked && taken.is_empty() && (settled(&outcome) || accepted) && reason != "callee_do_not_call";
     // The AI asked them last to wait with it, and nobody said yes since.
@@ -2759,7 +2811,8 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         && !only_told
         && held_back.is_none()
         && outcome != "voicemail"
-        && ((accepted && (offered || !taken.is_empty()))
+        && (put_down
+            || (accepted && (offered || !taken.is_empty()))
             || (claimed && !taken.is_empty())
             || (outcome != "not_done" && priced_at.is_some_and(|at| taken.iter().any(|c| c.line as usize > at))));
     if without_yes {
@@ -2774,11 +2827,6 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             reason = "owner_unanswered".into();
         }
     }
-
-    let theirs: Vec<&str> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee).map(|(_, text)| text).collect();
-    let ours: Vec<&str> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Ai).map(|(_, text)| text).collect();
-    let shifts = place.shifts(&theirs, &ours);
-    let day_read = event_day(&lines, v.get("event"), place, &shifts);
 
     // What the other side put on top of the owner's yes, or another price than
     // the one the owner answered about, is not agreed, whatever they noted down.
@@ -2828,8 +2876,15 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let their_last = || confirmed.clone().unwrap_or_default();
     let turned_down = evidence(&lines, v.get("refused"), Side::Callee)
         .filter(|(at, _)| day_read.is_some_and(|(_, given, _)| !lines[*at..].iter().any(|l| side_of(l).0 == Side::Callee && says_hour(side_of(l).1, given))));
-    let no_time = !ctx.brief.only_asks && (turned_down.is_some() || matches!(day_read, Some((_, _, DayRead::Unsaid))));
+    let no_time = !ctx.brief.only_asks && (turned_down.is_some() || hour_unsaid || matches!(day_read, Some((_, _, DayRead::Unsaid))));
     let waiting = waiting.or_else(|| (held_back.is_some() || no_time).then(their_last)).filter(|_| settled(&outcome) && !without_yes);
+    // They answered what was asked and wait for something else: what they told stays.
+    let told_and_waits = waiting.clone().filter(|_| ctx.brief.only_asks && (!replies.is_empty() || priced_at.is_some()));
+    let waiting = waiting.filter(|_| told_and_waits.is_none());
+    if told_and_waits.is_some() {
+        outcome = "need_owner".into();
+        reason = "owner_unanswered".into();
+    }
     let awaited = waiting.is_some();
     // They had put it down before the owner's yes, and the AI told them nothing since:
     // booked, and agreed to.
@@ -2865,6 +2920,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     });
     let all_agreed = agreed_to.is_some_and(|agreed| unanswered_by_owner.iter().all(|u| agreed.iter().any(|a| mostly_in(u, a) && !numbers_not_in(u, &numbers_in(a)))));
     let answered_message = ctx.brief.only_asks
+        && told_and_waits.is_none()
         && !ai_may_decide()
         && !without_yes
         && !still_open
@@ -2899,7 +2955,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     }
 
     // Something of the errand that neither side said on the call cannot be booked right.
-    let missing: Vec<String> = v
+    let mut missing: Vec<String> = v
         .get("essentials")
         .and_then(Value::as_array)
         .into_iter()
@@ -2917,9 +2973,31 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let other_day = day_agreed.filter(|at| !ctx.brief.only_asks && !asked && place.not_the_day_asked(if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task }, &took, at.date()));
     let agreed_time = |at: chrono::NaiveDateTime| took.iter().any(|t| place.names_time(t, at) && says_hour(t, at));
     let other_day = other_day.or_else(|| day_agreed.filter(|at| outside_part_asked(ctx.brief, Some(*at)) && !agreed_time(*at)));
-    if settled(&outcome) && (!missing.is_empty() || other_day.is_some()) {
+    // Another hour than the one that was set, and the owner said yes to none.
+    let set: Vec<Option<bool>> = day_agreed
+        .filter(|_| today.is_some() && !ctx.brief.only_asks && !asked && !ctx.brief.commit_guard.owner_approved)
+        .map(|at| at.format("%Y-%m-%dT%H:%M").to_string())
+        .map(|at| ctx.brief.limits.iter().filter_map(|l| if let LimitRule::Time { local, window_end, .. } = &l.kind { Some(time_within(&at, local, window_end)) } else { None }).collect())
+        .unwrap_or_default();
+    let other_day = other_day.or_else(|| day_agreed.filter(|at| !set.is_empty() && set.iter().all(|within| *within == Some(false)) && !agreed_time(*at)));
+    // Another number of people than the errand has.
+    let own_task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
+    let people = ctx.brief.limits.iter().filter(|l| !ctx.brief.only_asks && super::as_said::counts_people(&l.source)).find_map(|l| if let LimitRule::Quantity { exact: Some(n), .. } = &l.kind { Some(*n) } else { None });
+    let other_people = people.and_then(|n| {
+        let (said, words) = theirs.iter().rev().find_map(|t| super::as_said::grown_and_small(t))?;
+        let own = super::as_said::grown_and_small(own_task).map(|(n, _)| n);
+        (said != n && own != Some(said)).then_some(words)
+    });
+    if settled(&outcome) && (!missing.is_empty() || other_day.is_some() || other_people.is_some()) {
         outcome = "need_owner".into();
         reason = if missing.is_empty() { "owner_unanswered" } else { "missing_evidence" }.into();
+    }
+    // They say that it is booked: it did not come to nothing.
+    let cancels = ctx.brief.visit.as_ref().is_some_and(|w| w.kind == VisitKind::Cancel) || TERM_WORDS[1].iter().any(|w| own_task.to_lowercase().contains(w));
+    let booked_after_all = outcome == "not_done" && !ctx.brief.only_asks && !ai_may_decide() && !cancels && booked.is_some() && matches!(reason.as_str(), "" | "missing_evidence" | "callee_refused" | "fully_booked" | "owner_unanswered" | "not_ordered");
+    if booked_after_all {
+        outcome = "need_owner".into();
+        reason = "missing_evidence".into();
     }
 
     let next = v.get("next");
@@ -2935,7 +3013,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         None
     };
     let event = if outcome == "done" && !over && !said_commitments.iter().any(|c| c.exceeded_authority && matches!(c.kind.as_str(), "order" | "booking" | "fee")) {
-        day_agreed.filter(|_| ctx.brief.visit.as_ref().is_none_or(|w| w.kind != VisitKind::Cancel)).and_then(|at| event_of(v.get("event"), at, ctx, asked || agreed_time(at)))
+        day_agreed.filter(|_| !hour_unsaid && ctx.brief.visit.as_ref().is_none_or(|w| w.kind != VisitKind::Cancel)).and_then(|at| event_of(v.get("event"), at, ctx, asked || agreed_time(at)))
     } else {
         None
     };
@@ -2955,6 +3033,22 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     };
     summary = days_right(&summary);
     details = days_right(&details);
+    let mut scrubbed = false;
+    if let Some(today) = today {
+        let own = format!("{own_words}\n{}", ctx.owner_answered.join("\n"));
+        let placed = settled(&outcome) || hour_unsaid;
+        let (named, wanted, own_days) = (place.named(&talk), place.own_days(own_task), place.own_days(&own));
+        let open = day_read.filter(|(_, _, read)| hour_unsaid || *read == DayRead::Unsaid).map(|(_, given, _)| given).filter(|_| !ctx.brief.only_asks);
+        let said = super::as_said::Said { today, lines: &talk, counts: &counts, days: &named, wanted: &wanted, own_days: &own_days, own: (!placed).then_some(own.as_str()), books: !ctx.brief.only_asks, open, closed: &closed };
+        for text in [&mut summary, &mut details] {
+            let (kept, gone) = said.only(text);
+            *text = kept;
+            scrubbed |= gone;
+        }
+    }
+    if !ctx.brief.only_asks && ((scrubbed && !closed.is_empty()) || hour_unsaid || (booked_after_all && day_read.is_none())) {
+        missing.push(owner_words(owner_lang).time_unsaid.to_string());
+    }
     let mut original_text = String::new();
     if wrong_language(ctx.owner_lang, &fix_amount_marks(&summary, "")) {
         original_text = summary.clone();
@@ -2964,7 +3058,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         original_text = if original_text.is_empty() { details.clone() } else { format!("{original_text}\n{details}") };
         details.clear();
     }
-    let had_summary = !summary.trim().is_empty();
+    let had_summary = scrubbed || !summary.trim().is_empty();
     summary = written(&summary);
     details = written(&details);
     // What they have to bring, pay or know, where the model's lines leave it out.
@@ -2979,7 +3073,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .take(LIST_MAX)
         .collect();
     // The prices in their own words, where the lines had a mark for one of several.
-    let own_prices: Vec<String> = quotes.iter().filter(|_| which_price).map(|q| q.words.clone()).collect();
+    let mut own_prices: Vec<String> = quotes.iter().filter(|_| which_price).map(|q| q.words.clone()).collect();
     // A recording said something, and no line has it.
     let recorded = (outcome == "not_done" && ctx.brief.only_asks)
         .then(|| theirs.iter().find(|t| numbers_in(t).len() > 1 && theirs.iter().filter(|o| fold(o) == fold(t)).count() > 1).map(|t| one_line(t, ITEM_MAX)))
@@ -2988,18 +3082,48 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         summary = format!("{} ({money_text})", summary.trim_end());
     }
     let task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
-    let price_line = priced_at.map(|_| amount_text.as_str()).filter(|p| !p.is_empty());
+    // The price of one, or something on top of it, is not what they want in all.
+    let last_words = last.map(|q| super::as_said::sentence_with(side_of(lines[q.line - 1]).1, &q.words)).unwrap_or_default();
+    let last_whole = price_now.as_ref().map(|(t, c)| i128::from(*t) / 10i128.pow(minor_exponent(c)));
+    let cards: Vec<&str> = place.cards.iter().map(String::as_str).collect();
+    let on_card = last_whole.is_some_and(|p| super::as_said::one_of_a_card(&cards, p));
+    let several_wanted = counts.iter().any(|n| *n > 1) || super::as_said::card_counts(&cards) || last.is_some_and(|q| q.quantity.is_some_and(|n| n > 1));
+    let on_top = last.is_some_and(|q| super::as_said::is_on_top(&last_words) && quotes.iter().any(|o| price_of(o) > price_of(q)));
+    let for_one = !on_top && last.is_some_and(|q| q.quantity.is_none_or(|n| n < 2)) && (on_card || (several_wanted && super::as_said::is_for_one(&last_words)));
+    if (for_one || on_top) && !matches!(outcome.as_str(), "not_done" | "voicemail") {
+        own_prices.push(last_words.clone());
+    }
+    if for_one && !ctx.brief.only_asks {
+        missing.push(owner_words(owner_lang).total_unsaid.to_string());
+        let written = price_now.as_ref().map(|(t, c)| format_money(*t, c)).unwrap_or_default();
+        summary = super::as_said::said_once(&summary, &written);
+        details = super::as_said::said_once(&details, &written);
+    }
+    let price_line = priced_at.map(|_| amount_text.as_str()).filter(|p| !p.is_empty() && !for_one && !on_top);
+    // The model has it open for something the call had settled, and leaves out that it is booked.
+    let reads = PLACED.iter().any(|w| ctx.owner_lang.split('-').next() == Some(w.lang)) || ctx.owner_lang.starts_with("zh");
+    let not_told = !claimed && outcome == "need_owner" && agreed && booked.is_some() && reads && !(without_yes || still_open || awaited || unheard || now_done || over || ctx.brief.only_asks || ai_may_decide())
+        && !says_placed(ctx.owner_lang, &summary) && !says_placed(ctx.owner_lang, &details);
     if had_summary && summary.trim().is_empty() {
         // All of it hung on an amount nobody named.
         summary = nothing_agreed_summary(owner_lang, Some((ctx.label)(outcome.as_str()).trim_end_matches([':', '：', ' '])), task, None);
     }
-    if without_yes {
+    if put_down && without_yes && taken.is_empty() {
+        // The AI took nothing: they put it down themselves.
+        let words = booked.clone().or_else(|| confirmed.as_ref().map(|(_, quote)| quote.clone())).unwrap_or_default();
+        summary = held_summary(owner_lang, ctx.owner_lang, &summary, &details, &words);
+    } else if without_yes {
         let what = taken.last().map(|c| c.text.as_str()).filter(|t| !wrong_language(ctx.owner_lang, t));
         summary = taken_without_yes(owner_lang, what.unwrap_or(task), price_line);
     } else if still_open {
         // The model's line may call it placed at their price.
-        let agreed = named.iter().rev().find(|p| answered_price(p)).filter(|_| moved).or(dearer.as_ref()).map(|(t, c)| format_money(*t, c));
-        let now = price_now.as_ref().filter(|_| moved || dearer.is_some()).map(|(t, c)| format_money(*t, c));
+        let of_yes = yes_to.and_then(|a| Some((a.total_minor?, a.currency.clone()))).filter(|_| for_one || on_top);
+        let agreed = named.iter().rev().find(|p| answered_price(p)).filter(|_| moved).or(dearer.as_ref()).or(of_yes.as_ref()).map(|(t, c)| format_money(*t, c));
+        let now = price_now.as_ref().filter(|_| (moved || dearer.is_some()) && !for_one && !on_top).map(|(t, c)| format_money(*t, c));
+        let mut added = added.clone();
+        if added.is_empty() && on_top {
+            added.push(last_words.clone());
+        }
         summary = still_open_summary(owner_lang, agreed.as_deref(), &added, now.as_deref());
         if let Some(at) = other_time {
             let w = owner_words(owner_lang);
@@ -3007,9 +3131,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             summary = format!("{}{open}{}{close}{summary}", w.time, at.format("%Y-%m-%d %H:%M"));
         }
     } else if awaited || (unheard && says_placed(ctx.owner_lang, &summary)) {
-        let label = (ctx.label)(NOT_CONFIRMED);
+        // They did put it down, and nobody said for which hour.
+        let label = (ctx.label)(if hour_unsaid && accepted && turned_down.is_none() { "need_owner" } else { NOT_CONFIRMED });
         summary = nothing_agreed_summary(owner_lang, Some(label.trim_end_matches([':', '：', ' '])), task, price_line);
-    } else if unconfirmed || unheard {
+    } else if (unconfirmed && confirmed.is_none()) || unheard {
         summary = format!("{}{summary}", (ctx.label)(NOT_CONFIRMED));
     } else if answered_message {
         // The model's lines say it waits for the owner.
@@ -3025,6 +3150,13 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         details = confirmed.as_ref().map(|(_, quote)| quote.clone()).unwrap_or_default();
         original_text = if wrong_language(ctx.owner_lang, &details) { std::mem::take(&mut details) } else { String::new() };
         unanswered_by_owner.clear();
+    } else if booked_after_all || not_told {
+        // The model's lines have it not booked, or leave out that it is.
+        summary = nothing_agreed_summary(owner_lang, Some((ctx.label)("need_owner").trim_end_matches([':', '：', ' '])), task, price_line);
+        original_text.clear();
+        if booked_after_all {
+            details.clear();
+        }
     } else if now_done {
         summary = nothing_agreed_summary(owner_lang, Some((ctx.label)("done").trim_end_matches([':', '：', ' '])), task, price_line);
     } else if never_told || asked_back {
@@ -3075,7 +3207,23 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             let (open, close) = if spaced(w) { (" (", ").") } else { ("（", "）。") };
             summary = format!("{}{gap}{}{open}{}{close}", summary.trim_end(), w.time, at.format("%Y-%m-%d %H:%M"));
         }
+        if let Some(words) = &other_people {
+            let (open, close) = if spaced(w) { (" (", ").") } else { ("（", "）。") };
+            summary = format!("{}{gap}{}{open}{words}{close}", summary.trim_end(), w.quantity);
+        }
     }
+    // Another hour than the errand's: in their own words, for it may be that of something else.
+    let timed = ctx.brief.limits.iter().any(|l| matches!(l.kind, LimitRule::Time { .. }));
+    let other_hours: Vec<String> = match today.filter(|_| timed && !ctx.brief.only_asks && !matches!(outcome.as_str(), "done" | "fallback")) {
+        Some(today) => super::as_said::times_written(&format!("{summary}\n{details}"))
+            .into_iter()
+            .map(|t| today.and_time(t))
+            .filter(|at| !says_hour(&own_words, *at) && !crate::agreed::names_hour_there(&own_words, *at))
+            .filter_map(|at| theirs.iter().flat_map(|t| sentences(t)).find(|s| super::as_said::hour_heard(&[s.as_str()], at, &counts) == super::as_said::Heard::Yes))
+            .map(|s| one_line(&s, ITEM_MAX))
+            .collect(),
+        None => Vec::new(),
+    };
     let mut add_line = |line: &str, by_words: bool| {
         let has = |text: &str| fold(text).contains(&fold(line)) || (by_words && !numbers_not_in(line, &numbers_in(text)) && mostly_in(line, text));
         if wrong_language(ctx.owner_lang, line) {
@@ -3087,7 +3235,13 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         }
     };
     kept_terms.iter().for_each(|line| add_line(line, true));
-    own_prices.iter().chain(&recorded).for_each(|line| add_line(line, false));
+    own_prices.iter().chain(&recorded).chain(&other_hours).for_each(|line| add_line(line, false));
+    if let Some((_, words)) = &told_and_waits {
+        add_line(words, false);
+    }
+    if let Some(words) = booked.as_ref().filter(|_| booked_after_all || not_told) {
+        add_line(words, false);
+    }
     let can_redial = !(unheard || do_not_call || over_limit_accepted || without_yes || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
     let hint = NextCallHint {
         can_redial,
@@ -3128,6 +3282,21 @@ pub fn not_agreed_yet(lang: crate::locale::Lang) -> &'static str {
 pub fn told_unsaid(lang: crate::locale::Lang, what: &[String]) -> String {
     let quoted: Vec<String> = what.iter().map(|w| format!("«{}»", w.trim())).collect();
     owner_words(lang).told_unsaid.replace("{what}", &quoted.join(" "))
+}
+
+#[cfg(test)]
+pub(super) fn price_in_all(lang: crate::locale::Lang, price: &str) -> String {
+    owner_words(lang).price_now.replace("{price}", price)
+}
+
+#[cfg(test)]
+pub(super) fn total_unsaid(lang: crate::locale::Lang) -> &'static str {
+    owner_words(lang).total_unsaid
+}
+
+#[cfg(test)]
+pub(super) fn total_of(p: &Proposal) -> Option<i64> {
+    program_total(p).ok().flatten()
 }
 
 /// The result's one line when the AI took something without the owner's yes:

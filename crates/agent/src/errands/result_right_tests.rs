@@ -28,7 +28,7 @@ impl Call<'_> {
     /// It is three in the morning of New Year's Eve there.
     fn place(&self) -> call_days::CallPlace {
         let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
-        call_days::CallPlace { now: day(31).and_hms_opt(3, 0, 0), sure: true, bases: vec![day(31), day(30)], asked_on: Some(day(31)), currency: self.money.into(), open: self.open.clone() }
+        call_days::CallPlace { now: day(31).and_hms_opt(3, 0, 0), sure: true, bases: vec![day(31), day(30)], asked_on: Some(day(31)), currency: self.money.into(), open: self.open.clone(), ..Default::default() }
     }
 
     fn verified(&self, reply: Value) -> universal::Verified {

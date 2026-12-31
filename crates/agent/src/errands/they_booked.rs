@@ -15,12 +15,12 @@ use crate::urgency::{fold_compact, fold_spaced};
 const BOOKED: &[&str] = &[
     // en
     "appointment is confirmed", "booking is confirmed", "reservation is confirmed", "order is confirmed", "table is confirmed", "slot is confirmed", "is now confirmed", "is confirmed for", "you're confirmed", "you are confirmed", "have you down", "got you down",
-    "i've put you down", "we've put you down", "have put you down", "i've booked you", "we've booked you", "have booked you", "you're booked", "you are booked", "is booked for you", "is reserved for you", "you're all set", "you are all set", "order is placed", "order has been placed",
+    "i've put you down", "we've put you down", "have put you down", "i've booked you", "we've booked you", "have booked you", "you're booked", "you are booked", "is booked for you", "is reserved for you", "you're all set", "you are all set", "order is placed", "order has been placed", "i have booked", "i've booked", "we have booked", "we've booked",
     // es, pt
     "queda confirmad", "quedó confirmad", "está confirmad", "queda reservad", "quedó reservad", "queda agendad", "quedó agendad", "queda anotad", "quedó anotad", "le he reservado", "te he reservado", "te agendé", "le agendé", "turno confirmado", "cita confirmada", "reserva confirmada",
     "fica confirmad", "ficou confirmad", "fica reservad", "ficou reservad", "fica marcad", "ficou marcad", "está marcad", "fica agendad", "ficou agendad", "está agendad",
     // fr, it, ro
-    "est confirmé", "c'est réservé", "j'ai réservé", "vous ai réservé", "vous ai inscrit", "vous êtes inscrit", "c'est noté pour", "tout est noté pour", "è confermat", "ho prenotato", "le ho segnato", "este confirmat", "v-am programat", "v-am rezervat", "am rezervat",
+    "est confirmé", "rendez-vous est pris", "c'est réservé", "j'ai réservé", "vous ai réservé", "vous ai inscrit", "vous êtes inscrit", "c'est noté pour", "tout est noté pour", "è confermat", "ho prenotato", "le ho segnato", "este confirmat", "v-am programat", "v-am rezervat", "am rezervat",
     // de, nl, sv, da, no, fi
     "ist bestätigt", "ist eingetragen", "sie eingetragen", "für sie reserviert", "für sie gebucht", "für sie vorgemerkt", "alles ist gebucht", "reservierung steht fest", "is bevestigd", "voor u gereserveerd", "voor u genoteerd", "u staat genoteerd", "är bokad", "är bekräftad", "er booket", "er bekræftet", "er bekreftet", "on vahvistettu",
     // pl, cs, sk, sl, hr, bs, sr, mk, bg
@@ -29,9 +29,9 @@ const BOOKED: &[&str] = &[
     // ru, uk, be
     "подтвержден", "записал вас", "записала вас", "вас записал", "вы записаны", "забронировал", "підтверджен", "записав вас", "вас записав", "ви записані", "забронював", "забронювала", "пацверджан", "запісаў вас", "запісала вас",
     // lv, lt, et, ca
-    "esmu pierakstījusi", "esmu pierakstījis", "esu užregistravusi", "esu užregistravęs", "panin teile aja kirja", "ja tenim la cita", "queda reservat", "us he apuntat",
+    "esmu pierakstījusi", "esmu pierakstījis", "esu užregistravusi", "esu užregistravęs", "ir pierakstīts", "ir pierakstīta", "on juba kinnitatud", "on kinnitatud", "panin teile aja kirja", "ja tenim la cita", "queda reservat", "us he apuntat",
     // hu, el, sq, tr, az
-    "visszaigazoltam", "megerősítve", "lefoglaltam", "beírtam önt", "felírtam önt", "επιβεβαιώθηκε", "είναι επιβεβαιωμέν", "σας έκλεισα", "është konfirmuar", "u konfirmua", "ju kam rezervuar", "onaylandı", "onaylanmıştır", "rezervasyonunuz yapıldı", "randevunuz oluşturuldu", "sizi yazdım", "təsdiqləndi", "təsdiq olundu",
+    "visszaigazoltam", "megerősítve", "lefoglaltam", "beírtam önt", "felírtam önt", "επιβεβαιώθηκε", "είναι επιβεβαιωμέν", "σας έκλεισα", "është konfirmuar", "u konfirmua", "konfirmova takimin", "e konfirmova", "ju kam rezervuar", "onaylandı", "onaylanmıştır", "rezervasyonunuz yapıldı", "randevunuz oluşturuldu", "sizi yazdım", "təsdiqləndi", "təsdiq olundu", "yerinizi qeyd etdim", "sizi qeyd etdim",
     // vi, id, ms, fil, sw
     "đã đặt cho", "đã giữ chỗ", "đã xác nhận", "sudah dikonfirmasi", "sudah terkonfirmasi", "sudah saya booking", "sudah kami pesankan", "sudah dijadwalkan", "telah disahkan", "telah ditempah", "confirmed na", "kumpirmado na", "naka-book na", "imethibitishwa", "umethibitishwa",
     // hi, ne, bn, ur
@@ -42,7 +42,7 @@ const BOOKED: &[&str] = &[
 const BOOKED_GLUED: &[&str] = &[
     "預約已確認", "預約確認好了", "訂位已確認", "訂位確認好了", "訂好了", "約好了", "預約好了", "預訂好了", "預定好了", "預約成功", "預訂成功", "登記好了", "已登記", "已經登記", "幫您登記了", "幫你登記了", "留好了", "安排好了", "已經幫您訂", "已經幫你訂", "已經幫您約", "已經幫你約", "已經幫您預", "已經幫你預", "已經幫您登記", "已經幫你登記",
     "已經幫您安排", "已經幫你安排", "已經幫您留", "已經幫你留", "已幫您訂", "已幫您預", "已幫您登記", "已幫您安排", "已幫您留", "已為您預", "已為您登記", "已為您安排", "已為您留", "留咗", "訂咗", "book咗", "登記咗",
-    "予約を承りました", "ご予約承りました", "予約が確定", "ご予約確定", "予約が完了", "ご予約完了", "予約いたしました", "予約しました", "お取りしました", "お取りいたしました", "確保しました", "確保いたしました",
+    "予約を承りました", "ご予約承りました", "にて承りました", "予約が確定", "ご予約確定", "予約が完了", "ご予約完了", "予約いたしました", "予約しました", "お取りしました", "お取りいたしました", "確保しました", "確保いたしました",
     "예약해드렸", "예약도와드렸", "예약진행해드렸", "예약해두었", "예약해뒀", "예약잡아드렸", "예약되셨", "예약완료", "예약이완료", "예약확정", "예약이확정", "예약이되었", "예약되었습니다", "예약됐습니다", "접수해드렸", "접수되었습니다", "접수됐습니다",
     "จองให้แล้ว", "จองไว้ให้แล้ว", "จองเรียบร้อย", "ยืนยันการจองแล้ว", "ยืนยันแล้ว", "ยืนยันเรียบร้อย", "นัดให้แล้ว", "ลงคิวให้แล้ว",
 ];

@@ -1852,7 +1852,7 @@ fn months_said(text: &str, spaced: &str, compact: &str) -> Vec<u32> {
 /// The words say a year, a month, a week or a day from today that is that of none of
 /// `known`: "March 7th" is not February 7th, though both are a Monday. `today` None: what
 /// is said from today does not count.
-fn other_date(text: &str, known: &[NaiveDateTime], today: Option<NaiveDate>) -> bool {
+pub(crate) fn other_date(text: &str, known: &[NaiveDateTime], today: Option<NaiveDate>) -> bool {
     let (mut spaced, mut compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
     if months_said(text, &spaced, &compact).iter().any(|m| !known.iter().any(|k| k.month() == *m)) {
         return true;
