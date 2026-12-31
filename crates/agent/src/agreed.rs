@@ -854,21 +854,44 @@ pub enum OfferReply {
 /// no has to be all they say first: "no onions, please" turns no order down.
 /// `at`: the time of the offer, when it has one.
 pub fn reply_to_offer(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> OfferReply {
+    reply_in_parts(text, at, lang).0
+}
+
+/// The answer `text` to an offer begins with no yes and no no, asks nothing, refuses nothing
+/// and puts nothing off: its parts, for a yes that comes after a detail.
+pub fn undecided_parts(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> Vec<&str> {
+    let (reply, parts) = reply_in_parts(text, at, lang);
+    let on_condition = |p: &&str| SUITS_IF.iter().any(|w| fold_spaced(p).contains(&fold_spaced(w))) || SUITS_IF_GLUED.iter().any(|w| fold_compact(p).contains(&fold_compact(w)));
+    if reply == OfferReply::Neither && !parts.iter().any(|p| on_condition(p) && !agreed_alone(p, at, lang)) { parts } else { Vec::new() }
+}
+
+/// `part` of an answer is a yes and nothing that is not known goes with it.
+pub fn agreed_alone(part: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> bool {
+    static KNOWN: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| words(&[YES, YES_FIRST, YES_SHORT, YES_WITH_NO, YES_WITHOUT_TIME, YES_LIGHT, LIGHT, LEAD, &["pour", "with", "over", "para", "com", "con", "für", "avec", "per"]]));
+    if tongues::is_fine(part, lang) || (lang.is_none() && tongues::is_fine(part, None)) || deed::done(part) == Some(true) {
+        return true;
+    }
+    let clauses: Vec<Clause> = sentences(part, at.unwrap_or_default(), lang).into_iter().flat_map(|s| s.clauses).collect();
+    let known = |c: &Clause| c.pieces.is_some() || c.spaced.split_whitespace().all(|w| KNOWN.contains(w));
+    !clauses.is_empty() && clauses.iter().all(|c| c.says_yes() && !c.says_no() && known(c))
+}
+
+fn reply_in_parts(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> (OfferReply, Vec<&str>) {
     let at = at.unwrap_or_default();
     let text = text.trim();
     if let Some(yes) = deed::sign(text) {
-        return if yes { OfferReply::Yes } else { OfferReply::No };
+        return (if yes { OfferReply::Yes } else { OfferReply::No }, Vec::new());
     }
     let said = sentences(text, at, lang);
     if !said.iter().any(|s| s.asks) && deed::done(text) == Some(false) {
-        return OfferReply::No;
+        return (OfferReply::No, Vec::new());
     }
     if said.iter().any(|s| s.asks) || puts_off(&stated(text)) || about::undecided(text, at, lang) || tongues::asks(text) {
-        return OfferReply::Neither;
+        return (OfferReply::Neither, Vec::new());
     }
     let ends = |c: char| tongues::CLAUSE_ENDS.contains(&c) || matches!(c, '.' | '!' | '。' | '！' | '।' | '۔' | '…' | '\n' | ';' | '；' | '/' | '+');
     let parts: Vec<&str> = text.split(ends).map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
-    let Some(first) = parts.first() else { return OfferReply::Neither };
+    let Some(first) = parts.first() else { return (OfferReply::Neither, Vec::new()) };
     let known = |read: fn(&str, Option<Lang>) -> bool, p: &str| read(p, lang) || (lang.is_some() && read(p, None));
     let short = |p: &str| {
         let letters = p.chars().filter(|c| c.is_alphabetic()).count();
@@ -878,16 +901,17 @@ pub fn reply_to_offer(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>)
     let no = |p: &str| known(tongues::is_no, p) || (short(p) && refuses(&[p], at, &[], lang));
     let deed = deed::done(first);
     if no(first) || deed == Some(false) {
-        return OfferReply::No;
+        return (OfferReply::No, Vec::new());
     }
     let but = &WORDS.but;
     let turned = said.iter().flat_map(|s| &s.clauses).any(|c| c.is_but() || but.is_in(&c.spaced, "") || (c.pieces.is_some() && but.glued.iter().any(|b| c.compact.contains(b.as_str()))));
-    let yes = deed == Some(true) || known(tongues::is_yes, first) || agrees(&[*first], at, &[], true, lang);
+    let yes = deed == Some(true) || known(tongues::is_yes, first) || tongues::is_fine(first, lang) || agrees(&[*first], at, &[], true, lang);
     let as_it_is = |p: &str| !but_no_change(p).chars().any(char::is_alphanumeric);
-    if yes && !turned && !parts[1..].iter().any(|p| no(p) && !as_it_is(p)) {
-        OfferReply::Yes
-    } else {
-        OfferReply::Neither
+    let taken_back = turned || parts[1..].iter().any(|p| no(p) && !as_it_is(p));
+    match (yes, taken_back) {
+        (true, false) => (OfferReply::Yes, parts),
+        (false, false) => (OfferReply::Neither, parts),
+        _ => (OfferReply::Neither, Vec::new()),
     }
 }
 

@@ -5615,8 +5615,8 @@ pub fn owner_reply_at(q: &OwnerQuestion, response: &Value, at: Option<chrono::Na
     match response.get("answer").and_then(Value::as_str).map(str::trim).filter(|a| !a.is_empty()) {
         Some(a) if same(a, &q.decline) => OwnerReply::Declined,
         Some(a) if same(a, &q.accept) => OwnerReply::Approved,
-        Some(a) => match crate::agreed::reply_to_offer(a, at, Some(crate::locale::notify_lang())) {
-            crate::agreed::OfferReply::Yes if !offer_reply::other_terms(a, &q.text, at).any() => OwnerReply::Agreed(a.to_string()),
+        Some(a) => match offer_reply::reply(a, &q.text, at) {
+            crate::agreed::OfferReply::Yes => OwnerReply::Agreed(a.to_string()),
             crate::agreed::OfferReply::No => OwnerReply::Refused(a.to_string()),
             _ => OwnerReply::Said(a.to_string()),
         },

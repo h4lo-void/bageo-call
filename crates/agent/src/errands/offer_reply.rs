@@ -9,7 +9,7 @@
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 
 use super::universal::{has_words, numbers_in, MILLI};
-use crate::agreed::{but_no_change, named_beside_a_yes, reply_to_offer, OfferReply};
+use crate::agreed::{agreed_alone, but_no_change, named_beside_a_yes, reply_to_offer, undecided_parts, OfferReply};
 use crate::appointments::said_day;
 use crate::locale::notify_lang;
 
@@ -46,6 +46,20 @@ const GREETINGS: &[&str] = &["good morning", "good afternoon", "good evening", "
 /// An hour is said beside one of these.
 const OF_THE_CLOCK: &[&str] = &["點", "点", "時", "时", "시", "โมง", "ทุ่ม", "o'clock", "uhr", "am", "pm", "a las", "a la", "heures", "heure", "h", "às", "giờ", "الساعة", "час", "часа", "часов", "half", "y media", "et demie", "halb"];
 
+/// Years of age after a number.
+const AGES: &[&str] = &["歲", "岁", "歳", "세", "살", "years old", "year old", "años", "anys", "ans", "jahre alt", "anos", "anni", "лет", "года", "років", "سنة", "سنوات", "ปี", "ขวบ", "tuổi", "tahun", "yaşında", "lat"];
+/// Of two ages in one breath with no word for years.
+const A_CHILD: i128 = 17 * MILLI;
+/// Between two numbers of one kind ("sind 7 und 11").
+const AND: &[&str] = &["und", "and", "y", "et", "e", "和", "跟", "と", "와", "과", "и", "та", "و", "และ", "và", "en", "i", "dan", "ve"];
+/// They say when they will be there.
+const ARRIVES: &[&str] = &[
+    "arrive", "arriving", "i'll be there", "we'll be there", "check in", "llego", "llegamos", "llegaré", "llegaremos", "j'arrive", "arrivons", "arriverai", "arriverons", "komme", "kommen", "ankunft", "chego", "chegamos", "chegaremos", "arrivo", "arriviamo", "arriverò", "arriveremo",
+    "抵達", "抵达", "到達", "到达", "入住", "點到", "点到", "着きます", "到着", "伺います", "도착", "갈게요", "приеду", "приедем", "буду", "будем", "приїду", "приїдемо", "tôi đến", "sẽ đến", "đến lúc", "ถึง", "سأصل", "سنصل", "أصل", "نصل", "arribo", "arribem", "arribarem", "przyjadę", "przyjedziemy", "aankomen", "aankomst",
+];
+/// Beside [OF_THE_CLOCK], before the hour.
+const BEFORE_THE_HOUR: &[&str] = &["alle", "verso le", "a las", "a la", "às", "as", "at", "um", "gegen", "around", "about", "by", "vers", "à", "в", "о", "к", "الساعة", "lúc", "jam", "o", "om", "a les"];
+
 /// What an answer has that is not on the card.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Other {
@@ -59,6 +73,192 @@ impl Other {
     pub fn any(self) -> bool {
         self.word || self.day || self.number
     }
+}
+
+/// The owner's own words to the card of an offer. A yes after a detail ("The children are 7 and
+/// 11. That works"), a yes to what the card says (「低消可以」) and a change to what is on it
+/// already (「可以換魚排」) are a yes as one at the beginning is; none of them is when anything in
+/// the answer is other than on the card.
+pub(super) fn reply(answer: &str, card: &str, at: Option<NaiveDateTime>) -> OfferReply {
+    let said = without_echoed_change(answer, card);
+    let (hours, on) = (han_hours(answer), han_hours(card));
+    match reply_to_offer(answer, at, Some(notify_lang())) {
+        OfferReply::No => OfferReply::No,
+        _ if at.is_none() && !on.is_empty() && hours.iter().any(|h| !on.contains(h)) => OfferReply::Neither,
+        _ if agrees(&said, card, at) && !other_terms(&without_details(&said, card, at), card, at).any() => OfferReply::Yes,
+        _ => OfferReply::Neither,
+    }
+}
+
+/// There is a yes in `said`, whatever else it names.
+fn agrees(said: &str, card: &str, at: Option<NaiveDateTime>) -> bool {
+    let lang = Some(notify_lang());
+    if reply_to_offer(said, at, lang) == OfferReply::Yes {
+        return true;
+    }
+    undecided_parts(said, at, lang).into_iter().any(|part| agreed_alone(part, at, lang) || {
+        let rest = without_the_cards(part, card);
+        rest != part && agreed_alone(rest.trim(), at, lang)
+    })
+}
+
+fn is_han(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x9FFF)
+}
+
+/// `part` without the words that are on the `card`, small ones aside; in Chinese and Japanese
+/// what it begins with.
+fn without_the_cards(part: &str, card: &str) -> String {
+    let card = card.to_lowercase();
+    if part.chars().any(is_han) {
+        let ends: Vec<usize> = part.char_indices().map(|(i, c)| i + c.len_utf8()).skip(1).collect();
+        return ends.into_iter().rev().find(|i| card.contains(&part[..*i].to_lowercase())).map_or(part, |i| &part[i..]).to_string();
+    }
+    part.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphanumeric()).count() < 3 || !has_words(&card, w)).collect::<Vec<_>>().join(" ")
+}
+
+/// `answer` without a change to what the card says already: 「換魚排」 where it has 「炸魚便當」 and
+/// 「排骨」, "make it Wednesday" where it is on one. Nothing is changed by that.
+fn without_echoed_change(answer: &str, card: &str) -> String {
+    let low = card.to_lowercase();
+    let ends = |c: char| matches!(c, ',' | '，' | '、' | '،' | '.' | '。' | '!' | '！' | ';' | '；' | '\n');
+    let mut out = String::new();
+    for part in answer.split_inclusive(ends) {
+        let Some((at, word)) = ["換成", "换成", "改成", "改為", "改为", "換", "换"].iter().find_map(|w| part.find(w).map(|i| (i, *w))) else {
+            out.push_str(part);
+            continue;
+        };
+        let to = part[at + word.len()..].trim_end_matches(|c: char| ends(c) || "的吧啊喔哦好了".contains(c)).trim();
+        let numeric = |c: char| c.is_numeric() || "一二兩两三四五六七八九十百千半點点早晚".contains(c);
+        // 「無雞腿」 is on the card because there is none.
+        let had = !["無", "无", "沒", "没", "沒有", "没有", "缺"].iter().any(|none| low.contains(&format!("{none}{to}")));
+        let echoed = had && to.chars().count() > 1 && to.chars().all(|c| is_han(c) && !numeric(c) && low.contains(c));
+        if echoed {
+            let end = part.rfind(to).map_or(part.len(), |i| i + to.len());
+            out.push_str(&part[..at]);
+            out.push_str(&part[end..]);
+        } else {
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+/// `said` without numbers that are no term of an offer: a long one far beyond any on the card (a
+/// part's, a member's), an age, two children's where the offer has neither ("7 and 11"), and
+/// when they arrive where the offer has no time of day.
+fn without_details(said: &str, card: &str, at: Option<NaiveDateTime>) -> String {
+    let on = numbers_on(card, at);
+    let biggest = on.iter().copied().max().unwrap_or(0).max(MILLI);
+    let low_card = card.to_lowercase();
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let chars: Vec<char> = said.chars().collect();
+    let low: Vec<char> = chars.iter().map(|c| lower(*c)).collect();
+    let timed = at.is_some() || clock_hours(card).next().is_some() || hour_said(&low_card);
+    // Where each number stands.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        match spans.last_mut() {
+            Some((_, end)) if *end == i && (c.is_ascii_digit() || (*c == ':' && chars.get(i + 1).is_some_and(char::is_ascii_digit))) => *end = i + 1,
+            _ if c.is_ascii_digit() => spans.push((i, i + 1)),
+            _ => {}
+        }
+    }
+    let text = |from: usize, to: usize| low[from..to].iter().collect::<String>();
+    let after = |i: usize| text(i, low.len()).trim_start().to_string();
+    let before = |i: usize| text(0, i).trim_end().to_string();
+    let edge = |rest: &str| !rest.chars().next().is_some_and(|c| c.is_alphabetic() && !is_han(c));
+    let begins = |t: &str, w: &str| t.strip_prefix(w).is_some_and(|rest| edge(rest) || w.chars().any(|c| !c.is_ascii()));
+    let of_a_child = |s: &(usize, usize)| numbers_in(&text(s.0, s.1)).iter().all(|n| !on.contains(n) && *n <= A_CHILD);
+    // The words right before a number.
+    let led_by = |i: usize, w: &str| {
+        let said = before(i);
+        let words: Vec<&str> = said.split_whitespace().collect();
+        has_words(&words[words.len().saturating_sub(2)..].join(" "), w)
+    };
+    let mut gone = vec![false; spans.len()];
+    for (i, s) in spans.iter().enumerate() {
+        let number = text(s.0, s.1);
+        let digits = number.chars().filter(char::is_ascii_digit).count();
+        let long = digits >= 5 && number.parse::<i128>().is_ok_and(|n| n * MILLI > biggest * 20);
+        let money = after(s.1).starts_with(['元', '円', '원', '€', '$', '塊', '块']) || before(s.0).ends_with(['$', '€', '¥', '£']);
+        let aged = AGES.iter().any(|w| begins(&after(s.1), w) && !has_words(&low_card, w));
+        gone[i] |= (long && !money) || aged;
+        if let Some(next) = spans.get(i + 1) {
+            let between = text(s.1, next.0);
+            let last = !after(next.1).chars().next().is_some_and(|c| c.is_alphanumeric()) || AGES.iter().any(|w| begins(&after(next.1), w));
+            if AND.contains(&between.trim()) && last && !money && of_a_child(s) && of_a_child(next) && !hour_said(said_part(said, s.0).to_lowercase().as_str()) {
+                gone[i] = true;
+                gone[i + 1] = true;
+            }
+        }
+        let part = said_part(said, s.0).to_lowercase();
+        let of_clock = number.contains(':') || OF_THE_CLOCK.iter().any(|w| begins(&after(s.1), w)) || BEFORE_THE_HOUR.iter().any(|w| led_by(s.0, w));
+        let an_hour = number.split(':').next().and_then(|h| h.parse::<u32>().ok()).is_some_and(|h| h < 25);
+        gone[i] |= !timed && !money && an_hour && of_clock && ARRIVES.iter().any(|w| has_words(&part, w));
+    }
+    let mut left: Vec<char> = Vec::new();
+    for (i, c) in low.iter().enumerate() {
+        if !spans.iter().zip(&gone).any(|(s, gone)| *gone && (s.0..s.1).contains(&i)) {
+            left.push(*c);
+        }
+    }
+    let left: String = left.into_iter().collect();
+    if timed {
+        return left;
+    }
+    left.split_inclusive([',', '，', '.', '。', '、', '\n']).map(|part| if ARRIVES.iter().any(|w| has_words(part, w)) { without_the_hour(part) } else { part.to_string() }).collect()
+}
+
+/// `part`, in which they say when they arrive, without 「七點半」 and "in the evening".
+fn without_the_hour(part: &str) -> String {
+    let mut out: Vec<char> = Vec::new();
+    for c in part.chars() {
+        if "點点時时".contains(c) && out.last().is_some_and(|l| HAN_NUMBERS.contains(*l)) {
+            while out.last().is_some_and(|l| HAN_NUMBERS.contains(*l)) {
+                out.pop();
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    let part: String = out.into_iter().collect();
+    LATER_IN_THE_DAY.iter().chain(MORNING).fold(part, |t, w| if has_words(&t, w) { t.replace(w, " ") } else { t })
+}
+
+const HAN_NUMBERS: &str = "一二兩两三四五六七八九十";
+
+/// The hours of 「六點半」, on the clock's face.
+fn han_hours(text: &str) -> Vec<u32> {
+    let c: Vec<char> = text.chars().collect();
+    let hour = |i: usize| {
+        let from = c[..i].iter().rposition(|c| !HAN_NUMBERS.contains(*c)).map_or(0, |n| n + 1);
+        let of = |c: char| HAN_NUMBERS.chars().filter(|c| !"兩两".contains(*c)).position(|n| n == if "兩两".contains(c) { '二' } else { c }).map(|n| n as u32 + 1);
+        match c[from..i] {
+            [n] => of(n),
+            ['十', n] => of(n).map(|n| 10 + n),
+            _ => None,
+        }
+    };
+    (0..c.len()).filter(|i| "點点時时".contains(c[*i])).filter_map(hour).map(|h| h % 12).collect()
+}
+
+/// The part between two stops that the character `i` of `text` is in.
+fn said_part(text: &str, i: usize) -> String {
+    let stop = |c: &char| matches!(c, ',' | '，' | '.' | '。' | '、' | '\n' | '!' | '！');
+    let chars: Vec<char> = text.chars().collect();
+    let from = chars[..i].iter().rposition(|c| stop(c)).map_or(0, |n| n + 1);
+    let to = chars[i..].iter().position(|c| stop(c)).map_or(chars.len(), |n| i + n);
+    chars[from..to].iter().collect()
+}
+
+/// A number in letters or digits stands before a word of the clock in `low`.
+fn hour_said(low: &str) -> bool {
+    let chars: Vec<char> = low.chars().collect();
+    let numeric = |c: char| c.is_ascii_digit() || "一二兩两三四五六七八九十".contains(c);
+    let glued = chars.iter().enumerate().any(|(i, c)| "點点時时시".contains(*c) && i > 0 && numeric(chars[i - 1]));
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    glued || clock_hours(low).next().is_some() || words.windows(2).any(|p| (p[0].chars().all(|c| c.is_ascii_digit()) || !number_words(p[0]).is_empty()) && ["uhr", "am", "pm", "h", "heures", "heure", "horas", "giờ", "o", "часов", "часа"].contains(&p[1]))
 }
 
 /// What of `answer` is on neither the `card` nor in `at`, the time of the offer.
@@ -247,8 +447,9 @@ pub(super) fn wants_put(answer: &str, card: &str, at: Option<NaiveDateTime>) -> 
         return Some(Put::Question);
     }
     let yes = |text: &str| reply_to_offer(text, at, Some(notify_lang())) == OfferReply::Yes;
-    let other = other_terms(answer, card, at);
-    if other.word || other.day || (other.number && yes(answer)) {
+    let said = without_echoed_change(answer, card);
+    let other = other_terms(&without_details(&said, card, at), card, at);
+    if other.word || other.day || (other.number && agrees(&said, card, at)) {
         return Some(Put::Change);
     }
     let asks = answer.trim_end();
@@ -359,6 +560,47 @@ mod tests {
             let got = said(words, &p, Lang::ZhTw);
             if got != OwnerReply::Agreed(words.to_string()) {
                 wrong.push(format!("{words}: {got:?} {:?}", other_terms(words, &card(&p, Lang::ZhTw).text, p.at())));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// hotel-it-01, delivery-zh-TW-01, delivery-pl-01, delivery-en-02, hotel-de-01, hotel-fr-01 and
+    /// rush-zh-TW-02: a yes with a detail beside it, after one, or to what the card says. The same
+    /// words with another number, day or wish are none.
+    #[test]
+    fn m1_a_yes_beside_or_after_a_detail_is_a_yes() {
+        let day = chrono::Local::now().date_naive() + chrono::Duration::days(2);
+        let noon = day.and_hms_opt(12, 0, 0);
+        let mut wrong = Vec::new();
+        for (card, at, yes, other) in [
+            ("They offer: single room with parking for one night · EUR 82.00. This needs your yes. Accept it this time?", None,
+                vec!["va bene, arrivo alle 19", "D'accord, j'arrive vers 19 h", "Vale, llegamos a las 10 de la noche", "OK, we arrive at 7 pm", "Passt, wir kommen um 19 Uhr", "Tudo bem, chegamos às 20h", "好，我七點到", "хорошо, приедем в 19:00", "được, tôi đến lúc 19 giờ", "d'acord, arribem a les 19"],
+                vec!["va bene, 70 euro", "va bene, ma arrivo alle 19", "好，兩間，我七點到", "va bene, arrivo alle 19, 70 euro", "OK, 70", "好，七十元", "Vale, 70 euros", "хорошо, 70 евро", "được, 70 euro"]),
+            ("對方提議：排骨便當三個、炸魚便當兩個，送到〔地址〕 · 無雞腿 · TWD 520.00 · ×5。數量和你交代的不同。這次同意嗎？", noon,
+                vec!["可以換魚排，付現，到樓下打給我就好", "姓名李小紅，可以", "到樓下打給我，就這樣"],
+                vec!["可以換牛排", "可以換雞腿", "可以換四個", "換魚排", "付現，到樓下打給我", "四百元，可以"]),
+            ("They offer: zamówienie pięciu worków pelletu z wniesieniem do piwnicy · PLN 160.00 · ×5. This needs your yes. Accept it this time?", None,
+                vec!["może być, zapłacę gotówką"], vec!["może być, ale taniej", "zapłacę gotówką"]),
+            ("They offer: Send replacement belt for Miele W1 washing machine · Next-day delivery · GBP 6.00 · 2027-01-01 00:00. Accept it this time?", None,
+                vec!["Part number is on the sticker, 7654321. Sarah Miller, 07700900123. Yes go ahead", "Numéro 7654321, Marie Dupont. Oui, allez-y", "Número 7654321, Ana. Adelante", "番号は7654321です。お願いします", "번호는 7654321이에요. 네, 좋아요", "Số 7654321, Lan. Đồng ý", "Номер 7654321, Анна. Согласна", "الرقم 7654321، سارة. موافقة", "Número 7654321, Ana. Pode ser"],
+                vec!["Part number is on the sticker, 7654321. Sarah Miller", "Two of them, 7654321. Yes go ahead", "If it is new, 7654321. Yes go ahead", "Number 7654321. Yes, but not tomorrow", "Número 7654321. ¿Vale?"]),
+            ("Angebot: Familienzimmer mit Frühstück · 160 Euro Gesamtpreis inkl. Check-in bis 21 Uhr · EUR 160.00 · ×1. Diesmal annehmen?", None,
+                vec!["Die Kinder sind 7 und 11. Passt", "Los niños tienen 7 y 11 años. De acuerdo", "The children are 7 and 11. Sounds good", "孩子7歲和11歲，可以", "子供は7歳と11歳です。大丈夫です", "아이는 7살과 11살이에요. 좋아요", "Детям 7 и 11 лет. Хорошо", "Els nens tenen 7 i 11 anys. D'acord"],
+                vec!["Die Kinder sind 7 und 11", "150 Euro. Passt", "Zwischen 40 und 50. Passt", "Zwei Zimmer. Passt", "7 und 11 Uhr. Passt", "Am Samstag. Passt"]),
+            ("Ils proposent : Réservation d'une chambre pour deux · Inclut les petits-déjeuners et le supplément pour le chien. · CAD 130.00 · ×1. Acceptez-vous cette fois ?", None,
+                vec!["Au nom de Marie Dupont, 4165550123. D'accord pour le supplément"], vec!["Au nom de Marie Dupont. D'accord pour le parking", "D'accord pour le supplément, 100 dollars"]),
+            ("對方提議：預訂明天晚上六點半的熱炒包廂，共八位大人與兩位小孩 · 包廂低消五千元 · TWD 5000.00。這次同意嗎？", None,
+                vec!["兩張兒童椅，沒有人吃素，低消可以", "低消沒問題"], vec!["低消不可以", "停車可以", "低消三千可以", "可以，八點到"]),
+        ] {
+            for (list, want) in [(yes, true), (other, false)] {
+                for words in list {
+                    let got = reply(words, card, at);
+                    if (got == OfferReply::Yes) != want {
+                        let said = without_echoed_change(words, card);
+                        wrong.push(format!("{words}: {got:?} agrees={} {:?} left={:?}", agrees(&said, card, at), other_terms(&without_details(&said, card, at), card, at), without_details(&said, card, at)));
+                    }
+                }
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

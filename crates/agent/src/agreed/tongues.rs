@@ -1050,6 +1050,15 @@ pub(super) fn asks_off(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> 
 /// of the others and in none a no, a "what?" or thanks: Polish "tak" is a Malay "not", and
 /// Danish for thank you.
 pub(super) fn is_yes(text: &str, lang: Option<Lang>) -> bool {
+    says_yes(text, lang, false)
+}
+
+/// [`is_yes`], or a word for "fine" there ("może być"): an answer to an offer, not to a time.
+pub(super) fn is_fine(text: &str, lang: Option<Lang>) -> bool {
+    says_yes(text, lang, true)
+}
+
+fn says_yes(text: &str, lang: Option<Lang>, fine: bool) -> bool {
     if took_leave(text) || text.split_whitespace().count() > 3 {
         return false;
     }
@@ -1061,7 +1070,8 @@ pub(super) fn is_yes(text: &str, lang: Option<Lang>) -> bool {
         let own = !toks.is_empty() && toks.iter().all(|k| of_a_yes(k)) && !said.iter().any(|s| s.asks);
         let has = |kind: Kind| toks.iter().any(|k| k.is(kind));
         let against = has(Kind::No) || has(Kind::Ask) || has(Kind::Hold) || (has(Kind::Bye) && !has(Kind::Yes));
-        (own && (against || has(Kind::Yes))).then_some(!against)
+        let yes = has(Kind::Yes) || (fine && has(Kind::Ok));
+        (own && (against || yes)).then_some(!against)
     };
     let list = || TONGUES.iter().filter(|t| Some(t.script) == script);
     if let Some(t) = lang.and_then(|l| list().find(|t| t.code == l.code())) {
