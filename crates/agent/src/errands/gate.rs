@@ -563,3 +563,6 @@ impl Gate {
         Some((&r.offer, r.delivery.confirmed?))
     }
 }
+
+#[cfg(test)]
+mod tests;
