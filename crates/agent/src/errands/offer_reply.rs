@@ -454,11 +454,114 @@ fn without_details(said: &str, card: &str, at: Option<NaiveDateTime>) -> String 
             left.push(*c);
         }
     }
-    let left: String = left.into_iter().collect();
+    let left = without_time_ago(&left.into_iter().collect::<String>());
     if timed {
         return left;
     }
     left.split_inclusive([',', '，', '.', '。', '、', '\n']).map(|part| if ARRIVES.iter().any(|w| has_words(part, w)) { without_the_hour(part) } else { part.to_string() }).collect()
+}
+
+/// How one language says how long ago something was: `before` the number or `after` the unit,
+/// one of the two. `unless`: with one of these in the same clause it may well be a deadline
+/// ("cancel two days before"), which is a term.
+struct Ago {
+    before: &'static [&'static str],
+    units: &'static [&'static str],
+    after: &'static [&'static str],
+    unless: &'static [&'static str],
+}
+
+const AGO: &[Ago] = &[
+    Ago { before: &[], units: &["day", "days", "week", "weeks", "month", "months", "year", "years"], after: &["ago"], unless: &[] },
+    Ago { before: &[], units: &["天", "週", "周", "星期", "禮拜", "礼拜", "月", "年"], after: &["前", "以前", "之前"], unless: &["前後", "前后", "取消", "通知", "告知", "聯絡", "联系", "提前", "提早", "事先", "最晚", "最遲", "最迟", "付", "訂金", "定金", "確認", "确认", "須", "需", "要"] },
+    Ago { before: &[], units: &["日"], after: &["前から", "前に", "前より", "前です"], unless: &["まで", "キャンセル", "取消", "連絡", "必要", "支払"] },
+    Ago { before: &[], units: &["週間"], after: &["前"], unless: &["まで", "キャンセル", "連絡", "必要", "支払"] },
+    Ago { before: &[], units: &["일", "주", "주일", "달", "개월", "년"], after: &["전", "전부터요", "전부터", "전에"], unless: &["까지", "취소", "연락", "미리", "해야", "필요"] },
+    Ago { before: &["hace"], units: &["día", "días", "semana", "semanas", "mes", "meses", "año", "años"], after: &[], unless: &[" de "] },
+    Ago { before: &["il y a"], units: &["jour", "jours", "semaine", "semaines", "mois", "an", "ans"], after: &[], unless: &[" de ", " d'"] },
+    Ago { before: &["vor"], units: &["tag", "tagen", "woche", "wochen", "monat", "monaten", "jahr", "jahren"], after: &[], unless: &["bis", "spätestens", "mindestens", "storn", "absag"] },
+    Ago { before: &["há", "faz"], units: &["dia", "dias", "semana", "semanas", "mês", "meses", "ano", "anos"], after: &[], unless: &[" de "] },
+    Ago { before: &[], units: &["dia", "dias", "semana", "semanas", "mês", "meses", "ano", "anos"], after: &["atrás"], unless: &[] },
+    Ago { before: &["منذ", "قبل"], units: &["يوم", "يوما", "أيام", "ايام", "أسبوع", "اسبوع", "أسابيع", "شهر", "أشهر", "شهور", "سنة", "سنوات"], after: &[], unless: &["إلغاء", "الغاء", "يجب", "لازم", "مسبق", "على الأقل", " من "] },
+    Ago { before: &[], units: &["giorno", "giorni", "settimana", "settimane", "mese", "mesi", "anno", "anni"], after: &["fa"], unless: &[] },
+    Ago { before: &[], units: &["день", "дня", "дней", "неделю", "недели", "недель", "месяц", "месяца", "месяцев", "год", "года", "лет"], after: &["назад"], unless: &[" на "] },
+    Ago { before: &[], units: &["hari", "minggu", "bulan", "tahun"], after: &["yang lalu", "lalu"], unless: &[] },
+    Ago { before: &[], units: &["วัน", "สัปดาห์", "อาทิตย์", "เดือน", "ปี"], after: &["ที่แล้ว"], unless: &[] },
+    Ago { before: &["เมื่อ"], units: &["วัน", "สัปดาห์", "อาทิตย์", "เดือน", "ปี"], after: &[], unless: &["ยกเลิก", "แจ้ง"] },
+    Ago { before: &["cách đây"], units: &["ngày", "tuần", "tháng", "năm"], after: &[], unless: &[] },
+    Ago { before: &[], units: &["gün", "hafta", "ay", "yıl"], after: &["önce"], unless: &["iptal", "haber", "en az", "en geç"] },
+    Ago { before: &[], units: &["dag", "dagen", "week", "weken", "maand", "maanden", "jaar"], after: &["geleden"], unless: &[] },
+    Ago { before: &[], units: &["dzień", "dni", "tydzień", "tygodnie", "tygodni", "miesiąc", "miesiące", "miesięcy", "rok", "lata", "lat"], after: &["temu"], unless: &[] },
+    Ago { before: &[], units: &["दिन", "हफ्ते", "हफ़्ते", "सप्ताह", "महीने", "साल"], after: &["पहले"], unless: &["रद्द", "कैंसल", "बता", "कम से कम", " से "] },
+];
+
+/// Numbers in words that [number_words] does not know.
+const AGO_COUNTS: &[&str] = &[
+    "due", "tre", "quattro", "два", "две", "три", "четыре", "dua", "tiga", "สอง", "สาม", "hai", "ba", "iki", "üç", "twee", "drie", "dwa", "dwie", "trzy", "दो", "तीन", "ثلاثة", "ثلاث", "أربعة", "أربع",
+];
+
+/// `said` (in small letters) without how long ago something was ("since two days ago"): no
+/// number of an offer. In a language not listed it stays, and the offer is asked about again.
+fn without_time_ago(said: &str) -> String {
+    said.split_inclusive([',', '，', '.', '。', '、', ';', '；', '!', '！', '\n']).map(|clause| {
+        let mut out = clause.to_string();
+        for rule in AGO {
+            let padded = format!(" {out} ");
+            if rule.unless.iter().any(|w| padded.contains(w)) {
+                continue;
+            }
+            while let Some((from, to)) = ago_in(&out, rule) {
+                out.replace_range(from..to, " ");
+            }
+        }
+        out
+    }).collect()
+}
+
+/// Where `text` says how long ago by `rule`, the number and the marker with it.
+fn ago_in(text: &str, rule: &Ago) -> Option<(usize, usize)> {
+    // Written with no space between words.
+    let glued = |w: &str| w.chars().any(|c| is_han(c) || matches!(c, '\u{3040}'..='\u{30ff}' | '\u{ac00}'..='\u{d7a3}' | '\u{0e00}'..='\u{0e7f}'));
+    let letter = |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() || matches!(c, '\u{0900}'..='\u{097f}'));
+    let starts = |i: usize, w: &str| glued(w) || !letter(text[..i].chars().next_back());
+    let ends = |i: usize, w: &str| (glued(w) && !w.chars().any(|c| matches!(c, '\u{ac00}'..='\u{d7a3}'))) || !letter(text[i..].chars().next());
+    let digit = |c: char| c.is_ascii_digit() || "０１２３４５６７８９٠١٢٣٤٥٦٧٨٩一二兩两三四五六七八九十幾几数".contains(c);
+    for unit in rule.units {
+        for (i, _) in text.match_indices(unit) {
+            let mut end = i + unit.len();
+            if !glued(unit) && !ends(end, unit) {
+                continue;
+            }
+            let mut head = text[..i].trim_end();
+            for counter in ["個", "个", "ヶ", "か", "カ", "ケ", "箇", "개"] {
+                head = head.strip_suffix(counter).unwrap_or(head);
+            }
+            let mut from = head.trim_end_matches(digit).len();
+            if from == head.len() {
+                let word = head.rsplit(char::is_whitespace).next().unwrap_or_default();
+                if !AGO_COUNTS.contains(&word) && number_words(word).is_empty() {
+                    continue;
+                }
+                from = head.len() - word.len();
+            } else if text[..from].ends_with(['月', '年', '/']) {
+                // 「3月2日前」 is before that day.
+                continue;
+            }
+            if !rule.before.is_empty() {
+                let lead = text[..from].trim_end();
+                let Some(marker) = rule.before.iter().find(|m| lead.ends_with(**m) && starts(lead.len() - m.len(), m)) else { continue };
+                from = lead.len() - marker.len();
+            }
+            if !rule.after.is_empty() {
+                let rest = text[end..].trim_start();
+                let at = text.len() - rest.len();
+                let Some(marker) = rule.after.iter().find(|m| rest.starts_with(**m) && ends(at + m.len(), m)) else { continue };
+                end = at + marker.len();
+            }
+            return Some((from, end));
+        }
+    }
+    None
 }
 
 /// `part`, in which they say when they arrive, without 「七點半」 and "in the evening".
@@ -737,6 +840,75 @@ mod tests {
 
     fn said(words: &str, p: &Proposal, lang: Lang) -> OwnerReply {
         owner_reply_at(&card(p, lang), &json!({"answer": words}), p.at(), |a, b| a == b)
+    }
+
+    #[test]
+    fn how_long_ago_is_no_term_of_the_offer() {
+        // A day of the month that is none of the numbers said.
+        let today = chrono::Local::now().date_naive();
+        let at = (3..40).map(|n| today + chrono::Duration::days(n)).find(|d| d.day() > 12).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        let card = format!("They offer: Visit · TWD 800.00 · {} 10:00. Accept it this time?", at.date());
+        for answer in ["since two days ago. ok with 800", "it began 3 weeks ago, 800 is fine"] {
+            assert_eq!(reply(answer, &card, Some(at)), OfferReply::Yes, "{answer}");
+        }
+        for answer in ["since two days ago", "ok with 800 for two"] {
+            assert_ne!(reply(answer, &card, Some(at)), OfferReply::Yes, "{answer}");
+        }
+    }
+
+    /// Each language: how long ago, which is no term; then two days to come, a notice or a
+    /// most, which is.
+    #[test]
+    fn how_long_ago_is_read_in_each_language_and_a_term_stays() {
+        let today = chrono::Local::now().date_naive();
+        let at = (3..40).map(|n| today + chrono::Duration::days(n)).find(|d| d.day() > 12).unwrap().and_hms_opt(10, 0, 0).unwrap();
+        let card = format!("They offer: Visit · TWD 800.00 · {} 10:00. Accept it this time?", at.date());
+        let mut wrong = Vec::new();
+        for (ago, yes, term) in [
+            ("兩天前開始痛", "800可以", "兩天後"),
+            ("大概3週前", "800可以", "最多兩個"),
+            ("兩個禮拜以前的事", "800可以", "提前兩天取消"),
+            ("两天前开始的", "800可以", "2天后"),
+            ("since two days ago", "800 is fine", "in two days"),
+            ("3 weeks ago", "800 is fine", "cancel 2 days before"),
+            ("2日前からです", "800で大丈夫です", "2日後"),
+            ("3週間前です", "800で大丈夫です", "2日前までにキャンセル"),
+            ("2일 전부터요", "800원 좋아요", "2일 후"),
+            ("desde hace dos días", "800 está bien", "en dos días"),
+            ("il y a deux jours", "800 ça va", "dans deux jours"),
+            ("vor zwei Tagen", "800 passt", "in zwei Tagen"),
+            ("há dois dias", "800 está bem", "daqui a dois dias"),
+            ("2 semanas atrás", "800 está bem", "no máximo 2"),
+            ("منذ 3 أيام", "موافق، 800", "بعد 3 أيام"),
+            ("2 giorni fa", "800 va bene", "tra 2 giorni"),
+            ("2 дня назад", "800 хорошо", "через 2 дня"),
+            ("2 hari yang lalu", "800 boleh", "2 hari lagi"),
+            ("2 วันที่แล้ว", "800 ได้", "อีก 2 วัน"),
+            ("cách đây 2 ngày", "800 được", "2 ngày nữa"),
+            ("2 gün önce", "800 olur", "2 gün sonra"),
+            ("2 dagen geleden", "800 is goed", "over 2 dagen"),
+            ("2 dni temu", "800 może być", "za 2 dni"),
+            ("2 दिन पहले", "800 ठीक है", "2 दिन बाद"),
+        ] {
+            let answer = format!("{ago}. {yes}");
+            if reply(&answer, &card, Some(at)) != OfferReply::Yes {
+                wrong.push(format!("not yes: {answer} -> {:?}", without_time_ago(&answer.to_lowercase())));
+            }
+            let answer = format!("{term}. {yes}");
+            if without_time_ago(&answer.to_lowercase()) != answer.to_lowercase() {
+                wrong.push(format!("term dropped: {answer}"));
+            }
+            if reply(&answer, &card, Some(at)) == OfferReply::Yes {
+                wrong.push(format!("yes with a term: {answer}"));
+            }
+        }
+        // Not listed (Swedish, Czech): asked about again, never let through.
+        for answer in ["för 2 dagar sedan. 800 is fine", "před 2 dny. 800 is fine"] {
+            if reply(answer, &card, Some(at)) == OfferReply::Yes {
+                wrong.push(format!("not listed, yes: {answer}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

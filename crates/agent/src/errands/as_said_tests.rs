@@ -21,6 +21,8 @@ struct Call<'a> {
     visit: Option<universal::Visit>,
     /// They said yes to this card's offer.
     agreed: Option<universal::Proposal>,
+    /// The day of the call, where "tomorrow" is checked against the machine's own clock.
+    today: Option<chrono::NaiveDate>,
 }
 
 fn card(what: &str, answer: &str) -> Question {
@@ -48,8 +50,9 @@ impl Call<'_> {
         }
         let e = Errand { brief: Some(b.clone()), questions: self.questions.clone(), ..Default::default() };
         let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let today = self.today.unwrap_or(day(31));
         let place = call_days::CallPlace {
-            now: day(31).and_hms_opt(3, 0, 0), sure: true, bases: vec![day(31), day(30)], asked_on: Some(day(31)), currency: self.money.into(),
+            now: today.and_hms_opt(3, 0, 0), sure: true, bases: vec![today, today - chrono::Duration::days(1)], asked_on: Some(today), currency: self.money.into(),
             ..place_of(&e, "", chrono::Local::now().fixed_offset())
         };
         let answers = owner_answers(&e);
@@ -761,6 +764,7 @@ fn r4_called_off_is_done_whatever_they_offered_beside_it() {
 #[test]
 fn r4_what_a_visit_is_for_needs_no_word_of_theirs() {
     let mut wrong = Vec::new();
+    let now = chrono::Local::now().date_naive();
     for (lang, task, when, need, ours, book, what_for) in [
         ("en", "Chiama lo studio medico e prenota dal medico di base domani alle 15.", "domani alle 15", "dal medico di base", "Vorrei prenotare una visita con il medico di base per domani alle 15:00.", "La visita per Mario Rossi è prenotata per domani alle 15:00. Arrivederci.", true),
         ("ar", "اتصل بالعيادة واحجز موعد مع طبيب عام بكرة الساعة 3 العصر.", "بكرة الساعة 3 العصر", "طبيب عام", "أرغب في حجز موعد مع طبيب عام يوم الجمعة الموافق 1 يناير في تمام الساعة الثالثة مساءً.", "تم تأكيد الحجز لمحمد أحمد يوم الجمعة 1 يناير الساعة 3 مساءً.", true),
@@ -771,9 +775,12 @@ fn r4_what_a_visit_is_for_needs_no_word_of_theirs() {
     ] {
         let lines = format!("對方：?\n接聽：{ours}\n對方：?\n接聽：OK.\n對方：{book}");
         let lang = if lang == "vi" { "en" } else { lang };
-        let call = Call { task, lang, lines: &lines, visit: visit(Book, when, &[need]), ..Default::default() };
+        // The Arabic lines write the date out, so they keep the clock of the other tests.
+        let today = (lang != "ar").then_some(now);
+        let call = Call { task, lang, lines: &lines, visit: visit(Book, when, &[need]), today, ..Default::default() };
+        let start = today.map_or("2027-01-01T15:00".to_string(), |d| format!("{}T15:00", d + chrono::Duration::days(1)));
         let reply = |needs: Value| json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": "OK.", "details": "", "confirmed": {"line": 5, "quote": book}, "accepted": true, "as_asked": {"same": true, "differs": "", "needs": needs},
-            "commitments": [{"line": 2, "quote": ours, "text": "x", "kind": "booking", "owner_yes": ""}], "event": {"line": 5, "quote": book, "start": "2027-01-01T15:00", "tz": "Asia/Taipei"}});
+            "commitments": [{"line": 2, "quote": ours, "text": "x", "kind": "booking", "owner_yes": ""}], "event": {"line": 5, "quote": book, "start": start, "tz": "Asia/Taipei"}});
         let r = call.read(reply(if what_for { json!([{"need": need, "line": 2, "quote": ours, "what_for": true}]) } else { json!([]) }));
         if r.outcome != "done" || r.event.is_none() {
             wrong.push(format!("{task}: {r:?}"));
