@@ -808,6 +808,7 @@ pub(crate) mod key_ring;
 pub(crate) mod errand_gate;
 mod answer_out;
 mod offer_hold;
+mod voice_floor;
 mod kick;
 pub(crate) use kick::errand_opening_identity_line;
 mod model;
@@ -8299,6 +8300,12 @@ pub async fn run_session(
     )
     .at_times(errand.as_ref().filter(|_| errand_brief.is_some()).map(|e| e.times_set()).unwrap_or_default())
     .for_visit(errand_brief.as_ref().is_some_and(|b| b.visit.is_some()));
+    // The floor of an errand's voice (voice_floor): off unless switched on.
+    let mut voice_floor = errand.as_ref().filter(|_| crate::errands::consent::on() && !crate::errands::universal::ai_may_decide()).zip(errand_brief.as_ref().filter(|b| !b.only_asks)).map(|(e, b)| {
+        crate::errands::consent::forget(serial);
+        let known = voice_floor::Known::new(&b.outbound_context().task, e.times_set(), b.visit.is_some(), &b.public_facts.callback_number);
+        voice_floor::VoiceFloor::new(known, errand_lang.code(), cantonese, errand_as_owner)
+    });
     let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     // A reply to a new price came without its function call: the note that
     // asks for the call is due.
@@ -9165,6 +9172,9 @@ pub async fn run_session(
                         stream = new_stream;
                         // Nothing of the old connection is held, looked at or dropped on the new one.
                         offer_hold.reconnected();
+                        if let (Some(floor), Some(e)) = (voice_floor.as_mut(), errand.as_ref()) {
+                            e.with_consent(|c| floor.reconnected(c));
+                        }
                         said_again.forget();
                         let_go.clear();
                         conn_opened_at = tokio::time::Instant::now();
@@ -10613,6 +10623,9 @@ pub async fn run_session(
                             }
                         }
                         owner_said.push(text.clone());
+                        if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some()) {
+                            e.with_consent(|c| c.owner_said());
+                        }
                         // They say something new: it may be about the offer they answered before.
                         offer_answered = None;
                         model_turn_pending = true;
@@ -11313,6 +11326,47 @@ pub async fn run_session(
                                 // the matter (SaidAgain)?
                                 let their_words = !extract_transcription_snippets(&v).0.is_empty();
                                 let cut_in = flag("/serverContent/interrupted");
+                                if let (Some(floor), Some(e)) = (voice_floor.as_mut(), errand.as_ref()) {
+                                    floor.language(call_language.lang().map_or("", |l| l.code()), cantonese);
+                                    let asks = called.iter().find(|c| c.name == crate::errands::ASK_OWNER).map(|c| c.args.to_string());
+                                    let offers = called.iter().any(|c| c.name == crate::errands::CHECK_PROPOSAL);
+                                    let m = voice_floor::Message { raw: &t, audio: model_audio_bytes(&v), words: output_transcription_text(&v), turn_complete, generation_complete, cut: cut_in, called: !called.is_empty(), asks: asks.as_deref(), offers };
+                                    let took = crate::errands::consent::taken(serial);
+                                    let take = e.with_consent(|c| {
+                                        if took {
+                                            c.taken_over();
+                                        }
+                                        floor.message(&m, c)
+                                    });
+                                    if floor.take_flush() && play_head.ai_audible(Duration::ZERO) {
+                                        note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                        play_head.request_flush();
+                                    }
+                                    match take {
+                                        voice_floor::Take::Pass => {}
+                                        voice_floor::Take::Kept => continue,
+                                        voice_floor::Take::Go(held) => {
+                                            if floor.closed() {
+                                                goodbye_pending = true;
+                                                end_reason = SessionEndReason::Goodbye;
+                                            }
+                                            next_first(&mut let_go, held);
+                                            continue;
+                                        }
+                                        voice_floor::Take::Tell(note) => {
+                                            info!("Gemini Live errand reply serial={serial} — something of theirs waits for the owner's yes: not heard, the model is told what may be said");
+                                            send_errand_note(&mut sink, serial, note, "gemini errand floor send").await;
+                                            last_activity_at = tokio::time::Instant::now();
+                                            continue;
+                                        }
+                                        voice_floor::Take::HangUp => {
+                                            info!("Gemini Live errand reply serial={serial} — nothing can be said that the program can check: the call ends");
+                                            goodbye_pending = true;
+                                            end_reason = SessionEndReason::Goodbye;
+                                            continue;
+                                        }
+                                    }
+                                }
                                 if server_msg_has_audio(&v) && pickup_unheard.is_none() {
                                     pickup_unheard = Some(errand.is_some() && callback && caller_text_all.trim().is_empty());
                                 }
@@ -12574,6 +12628,27 @@ pub async fn run_session(
                                         owes_answer: answer_out.answer_next(),
                                     };
                                     answer_out.they_spoke();
+                                    if let (Some(floor), Some(e)) = (voice_floor.as_mut().filter(|_| !pickup_words), errand.as_ref()) {
+                                        match e.with_consent(|c| floor.their_words(s, c)) {
+                                            Some(take) => {
+                                                if play_head.ai_audible(Duration::ZERO) {
+                                                    note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                                                    play_head.request_flush();
+                                                }
+                                                match take {
+                                                    voice_floor::Take::Tell(note) => {
+                                                        send_errand_note(&mut sink, serial, note, "gemini errand floor cut send").await;
+                                                    }
+                                                    voice_floor::Take::HangUp => {
+                                                        goodbye_pending = true;
+                                                        end_reason = SessionEndReason::Goodbye;
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                            None => {}
+                                        }
+                                    }
                                     match if pickup_words { offer_hold::Heard::Nothing } else { offer_hold.their_words(s, offer_now, tokio::time::Instant::now()) } {
                                         offer_hold::Heard::Go => let_go.extend(offer_hold.release()),
                                         // A price in words that came after the reply to them had begun
@@ -14263,6 +14338,9 @@ pub async fn run_session(
                     }
                     Some(ToolEvent::AskDelivered { gen, key, id }) => {
                         ask_not_delivered.remove(&key);
+                        if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some()) {
+                            e.with_consent(|c| c.delivered());
+                        }
                         // With the owner now: a turn that starts from here may say so.
                         if let Some(g) = &errand_gate {
                             errand_gate::with(g, |g| g.on_ask_owner_result(&key, true));
@@ -14342,6 +14420,10 @@ pub async fn run_session(
                 // tells the model what to do instead). One that did is not in the gate.
                 // An offer's question is the owner's question too (check_proposal).
                 let owner_ask = done.name == crate::errands::ASK_OWNER || done.name == crate::errands::CHECK_PROPOSAL;
+                if let Some(e) = errand.as_ref().filter(|_| voice_floor.is_some() && done.name == crate::errands::ASK_OWNER) {
+                    // A question about something else is over, answered or not: it is no yes to an offer.
+                    e.with_consent(|c| c.answer(None, crate::errands::consent::Reply::Other));
+                }
                 if owner_ask {
                     if let Some(g) = &errand_gate {
                         errand_gate::with(g, |g| {

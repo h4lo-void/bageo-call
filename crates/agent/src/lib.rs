@@ -5694,6 +5694,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     c.push_event("owner_takeover");
                                 }
                                 live_feed::took_over(&serial);
+                                errands::consent::took_over(&serial);
                                 info!("owner_takeover serial={serial} — stopped AI without hangup");
                                 let _ = send_json(
                                     &sink,

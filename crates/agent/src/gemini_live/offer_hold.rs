@@ -724,7 +724,7 @@ fn puts_forward(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
 }
 
 /// `words` name a day or an hour that is none of `known`; none known, or a phone number: no.
-fn names_other_time(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
+pub(super) fn names_other_time(words: &str, known: &[chrono::NaiveDateTime]) -> bool {
     // The Vietnamese for "name" is read as ten, "this year" as this day, and a car's year is none.
     let words = words.to_lowercase().replace("tên", " ").replace("今年", " ");
     let of_a_year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()) && !known.iter().any(|t| t.format("%Y").to_string() == w);

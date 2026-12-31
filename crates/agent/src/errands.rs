@@ -25,6 +25,7 @@
 mod as_asked;
 mod as_said;
 mod call_days;
+pub(crate) mod consent;
 #[allow(dead_code)] // Isolated until the call audio and result paths use it.
 pub(crate) mod gate;
 mod offer_reply;
@@ -3568,6 +3569,7 @@ impl ErrandStore {
             told_right: Mutex::new(told_right::Told::default()),
             last_offer: Mutex::new(None),
             agreed_offer: Mutex::new(None),
+            consent: Mutex::new(consent::Consent::default()),
             script_plan,
             spoken,
             script_lang,
@@ -3833,6 +3835,8 @@ pub struct CallHooks {
     last_offer: Mutex<Option<universal::Proposal>>,
     /// The offer the owner said yes to last, whole.
     agreed_offer: Mutex<Option<universal::Proposal>>,
+    /// What the owner has said yes to on this call, in order ([`consent`]).
+    consent: Mutex<consent::Consent>,
     pub(crate) script_plan: Option<crate::gemini_live::CallLangPlan>,
     /// What the call's script speaks when not its written language ([`ScriptLang::spoken`]).
     spoken: Option<&'static str>,
@@ -4545,6 +4549,11 @@ impl CallHooks {
         }
     }
 
+    /// This call's record of what the owner has said yes to.
+    pub(crate) fn with_consent<R>(&self, f: impl FnOnce(&mut consent::Consent) -> R) -> R {
+        f(&mut self.consent.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
     /// The AI speaks as the owner on this errand (identity `owner`), not as their assistant.
     pub fn as_owner(&self) -> bool {
         self.store.get(&self.errand_id).is_some_and(|e| e.identity == "owner")
@@ -4603,6 +4612,19 @@ impl CallHooks {
             }
             out = Some((verdict, p));
         });
+        if let Some((verdict, p)) = out.as_ref().filter(|_| consent::on()) {
+            let verdict = match verdict {
+                universal::ProposalVerdict::AsAsked => Some(consent::Verdict::AsAsked),
+                universal::ProposalVerdict::Allow { .. } => Some(consent::Verdict::Allowed),
+                universal::ProposalVerdict::AskOwner(_) => Some(consent::Verdict::AskOwner),
+                // Nothing new is on the table: what stood before stands.
+                universal::ProposalVerdict::QueryExistingOnly | universal::ProposalVerdict::StaleRevision => None,
+                _ => Some(consent::Verdict::Unsettled),
+            };
+            if let Some(verdict) = verdict {
+                self.with_consent(|c| c.offer(0, &p.proposal_id, universal::numbers_in(&args.to_string()), verdict));
+            }
+        }
         if out.is_some() {
             self.store.persist().await;
         }
@@ -4704,6 +4726,19 @@ impl CallHooks {
                 brief = Some(b.clone());
             }
         });
+        if consent::on() {
+            let reply = match (yes, decided, not_now.is_some()) {
+                (true, _, false) if approved => Some(consent::Reply::Yes),
+                // A yes that comes for an older state, or once again, changes nothing.
+                (true, _, _) => None,
+                // A no counts whenever it comes: a yes taken back is no yes.
+                (false, true, _) => Some(consent::Reply::No),
+                _ => Some(consent::Reply::Other),
+            };
+            if let Some(reply) = reply {
+                self.with_consent(|c| c.answer(Some(&p.proposal_id), reply));
+            }
+        }
         if let Some(v) = not_now {
             info!(errand = self.errand_id.as_str(), proposal = p.proposal_id.as_str(), decision = v.code(), "errand offer: the owner's reply came for an older offer");
             let mut now = own_voice(self.as_owner(), v.to_live_json());
