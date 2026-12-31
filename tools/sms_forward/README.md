@@ -292,7 +292,7 @@ Look at `sms_forward.log` and `health.json` in `SMS_HOME` first.
 | Old messages did not arrive after the first start | Intended: only messages that arrive after a phone was first seen are forwarded. |
 | A notice says messages were skipped | More than `SMS_FLOOD_CAP` new messages appeared at once. They stay in the phone's inbox. |
 | The same SMS arrives twice | `adb devices` lists the phone twice (USB and wireless debugging). Name one of them in `SMS_SERIALS`. |
-| A phone never appears under System → SMS forwarding, and the log says `standalone edition` | That phone runs the phone-only edition. It is skipped on purpose. This script does not forward its texts. |
+| A phone never appears under System → SMS forwarding, and the log says `standalone edition` | That phone runs the phone-only edition. It is skipped on purpose. This script does not forward its texts. The phone app forwards them itself only when you turn on *Forward received texts* in its settings (off by default). |
 | Phones drop their connection to the agent when this script starts | Two different adb versions are installed and each restarts the adb server. Set `ADB_BIN` to the adb the agent uses. The script itself never runs `adb kill-server`. |
 | `another sms_forward.py holds the lock` | It is already running, for example from the login task. |
 | Labels are in the wrong language | Set `SMS_LANG`. Without it the agent's language is used; messages wait up to three minutes for the agent to answer, then go out in English. |

@@ -154,6 +154,10 @@ On the phone-only app, *Do Not Disturb while AI answers* keeps the phone quiet w
 
 A Telegram, Discord, Slack, or Matrix channel can turn on **Take commands from this chat**. See [Chat commands](CHAT_COMMANDS.md).
 
+### Forward received texts (standalone phone app)
+
+*Settings ? Permissions and advanced ? Forward received texts*. Off by default; the phone app forwards nothing until you turn it on and allow it to receive texts. Each text the phone receives, **verification codes included**, then goes to your notification channels (the ones under *Notifications*, with *Also send notifications to chats* on). The app keeps no copy: a text waits in its private queue only until a channel took it (at most 100 texts, 3 days), and turning the switch off empties the queue. With no channel set up, nothing is forwarded or kept.
+
 ## Summary & calendar
 
 After each call the AI writes a short summary. There is normally nothing else to set.

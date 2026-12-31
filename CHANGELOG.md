@@ -1,5 +1,11 @@
 # Unreleased
 
+## Texts — 簡訊 — 短信
+
+- **The standalone phone app can forward received texts.** *Forward received texts* under *Permissions and advanced* sends each text the phone receives, verification codes included, to your notification channels. It is off by default. See [Settings](docs/en/SETTINGS.md).
+- **手機獨立版可以轉發收到的簡訊。** 「權限與進階」的「轉發收到的簡訊」把手機收到的簡訊（含驗證碼）送到通知管道。預設關閉。見[設定參考](docs/zh-TW/SETTINGS.md)。
+- **手机独立版可以转发收到的短信。** 「权限与进阶」的「转发收到的短信」把手机收到的短信（含验证码）发到通知渠道。默认关闭。见[设置参考](docs/zh-CN/SETTINGS.md)。
+
 ## AI errands · AI 代打 · AI 代打
 
 - **A shop's price is no longer written a hundred times too high.** On an errand call the model was asked to turn the price into the smallest unit, and it multiplied what the shop said (yen, yuan) by a hundred. The amount is now the number they said; Bageo converts it.

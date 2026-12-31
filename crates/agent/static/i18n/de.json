@@ -1795,7 +1795,7 @@
     "m_nset_fwd_on": "Benachrichtigungen auch an Chats senden",
     "m_nset_fwd_h": "Telegram, Discord, Webhook … Handy-Benachrichtigungen bleiben unberührt.",
     "f_sms_fwd": "Empfangene SMS weiterleiten",
-    "f_sms_fwd_h": "Der ganze Text, auch Best?tigungscodes, geht an deine Benachrichtigungskan?le.",
+    "f_sms_fwd_h": "Der ganze Text, auch Bestätigungscodes, geht an deine Benachrichtigungskanäle.",
     "sms_fwd_noperm": "SMS-Empfang ist nicht erlaubt, daher wird nichts weitergeleitet. Zum Erlauben den Schalter antippen.",
     "sms_fwd_nochan": "Richte zuerst einen Benachrichtigungskanal ein. Nichts wird weitergeleitet.",
     "m_nset_sv_perm_off": "Erlaubnis aus",
