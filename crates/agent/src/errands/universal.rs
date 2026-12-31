@@ -3378,11 +3378,20 @@ fn held_summary(lang: crate::locale::Lang, code: &str, summary: &str, details: &
 
 /// The sentences of `text`, each with its mark and what stands before it.
 pub(super) fn sentences(text: &str) -> Vec<String> {
+    /// How the months begin where the day before them is written "1.".
+    const MONTHS: &[&str] = &[
+        "jan", "jän", "feb", "mär", "mar", "apr", "mai", "maj", "maí", "jun", "jún", "jul", "júl", "aug", "ág", "sep", "okt", "nov", "nóv", "dez", "dec", "des", "led", "úno", "bře", "dub", "kvě", "čer", "srp", "zář", "říj", "lis", "pro", "tam", "hel", "maa", "huh", "tou", "kes", "hei", "elo", "syy", "lok", "jaan", "vee", "juu", "sij", "velj", "ožu", "tra", "svi", "lip", "kol", "ruj", "stu", "avg",
+    ];
     let c: Vec<char> = text.chars().collect();
+    // "Freitag, 1. Januar" is one sentence.
+    let of_a_date = |i: usize| {
+        let after: String = c[i + 1..].iter().skip_while(|ch| ch.is_whitespace()).take(4).flat_map(|ch| ch.to_lowercase()).collect();
+        c[i] == '.' && i > 0 && c[i - 1].is_ascii_digit() && MONTHS.iter().any(|m| after.starts_with(m))
+    };
     let mut out = Vec::new();
     let mut from = 0;
     for i in 0..c.len() {
-        let end = matches!(c[i], '。' | '！' | '？' | '؟' | '।' | '۔' | '\n') || (matches!(c[i], '.' | '!' | '?') && c.get(i + 1).is_none_or(|n| n.is_whitespace()));
+        let end = matches!(c[i], '。' | '！' | '？' | '؟' | '।' | '۔' | '\n') || (matches!(c[i], '.' | '!' | '?') && c.get(i + 1).is_none_or(|n| n.is_whitespace()) && !of_a_date(i));
         if end || i + 1 == c.len() {
             out.push(c[from..=i].iter().collect());
             from = i + 1;

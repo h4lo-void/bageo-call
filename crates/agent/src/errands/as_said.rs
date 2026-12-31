@@ -89,7 +89,8 @@ pub(super) fn hour_heard(lines: &[&str], at: NaiveDateTime, counts: &[u32]) -> H
     }
     // "Halb zehn" names ten.
     let next = clock + chrono::Duration::hours(1);
-    if at.minute() == 30 && plain.iter().any(|t| crate::booking::names_time(t, next) && HALF_BEFORE.iter().any(|w| has_words(&t.to_lowercase(), w))) {
+    let of_next = |t: &str| crate::booking::names_time(t, next) || number_words(t).iter().any(|n| [next.hour(), next.hour() % 12].iter().any(|h| u64::from(*h) == *n));
+    if at.minute() == 30 && plain.iter().map(|t| t.to_lowercase()).any(|t| HALF_BEFORE.iter().any(|w| has_words(&t, w)) && of_next(&t)) {
         return Heard::Yes;
     }
     let all = lines.join("\n");
@@ -146,6 +147,15 @@ pub(super) fn times_written(text: &str) -> Vec<NaiveTime> {
 /// `text` without them: the 19 of "19:00" is no day of a month.
 fn without_times(text: &str) -> String {
     clock_in(text).1
+}
+
+/// `text` with 「1 月 2 日」 as 「1月2日」, the way dates are read.
+fn closed_up(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let unit = |ch: Option<&char>| ch.is_some_and(|ch| "年月日號号년월일".contains(*ch));
+    let figure = |ch: Option<&char>| ch.is_some_and(char::is_ascii_digit);
+    let beside = |i: usize| i > 0 && ((figure(c.get(i - 1)) && unit(c.get(i + 1))) || (unit(c.get(i - 1)) && figure(c.get(i + 1))));
+    c.iter().enumerate().filter(|(i, ch)| **ch != ' ' || !beside(*i)).map(|(_, ch)| *ch).collect()
 }
 
 fn clock_in(text: &str) -> (Vec<NaiveTime>, String) {
@@ -244,7 +254,7 @@ impl Said<'_> {
         let mut gone = false;
         for s in sentences(text) {
             let times = times_written(&s);
-            let named = said_day::dated(&without_times(&s), self.today);
+            let named = said_day::dated(&closed_up(&without_times(&s)), self.today);
             let on_closed = !times.is_empty() && named.iter().any(|d| self.closed.contains(d));
             if on_closed || times.iter().any(|t| !self.has_time(*t)) {
                 gone = true;
@@ -271,7 +281,7 @@ fn with_day(text: &str, wrong: NaiveDate, right: NaiveDate, today: NaiveDate) ->
     use chrono::Datelike;
     let text = right_days(text, &[(wrong, right)]);
     let is_right = |t: &str| {
-        let t = without_times(t);
+        let t = closed_up(&without_times(t));
         let days = said_day::dated(&t, today);
         days.contains(&right) && !days.contains(&wrong) && !crate::booking::other_date(&t, &[right.and_time(NaiveTime::MIN)], None)
     };

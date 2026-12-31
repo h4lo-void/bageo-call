@@ -7746,7 +7746,7 @@ fn menu_note(dialogue: &str) -> String {
     let mut said: Vec<&str> = Vec::new();
     for line in dialogue.lines().filter_map(|l| l.strip_prefix("對方：")) {
         for s in line.split_inclusive(['.', '!', '?', '。', '！', '？', '।', '؟']).map(str::trim) {
-            if s.chars().filter(|c| c.is_alphanumeric()).count() > 2 && !crate::stall_review::ivr_cue(s) && !["請按", "请按"].iter().any(|w| s.contains(w)) && !said.contains(&s) {
+            if s.chars().filter(|c| c.is_alphanumeric()).count() > 2 && !crate::stall_review::ivr_cue(s) && !["請按", "请按", "tapez ", "appuyez "].iter().any(|w| s.to_lowercase().contains(w)) && !said.contains(&s) {
                 said.push(s);
             }
         }
