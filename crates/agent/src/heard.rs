@@ -99,6 +99,12 @@ impl TurnHeard {
         hardly
     }
 
+    /// The share of this reply heard, when it was cut with more than a moment of it left.
+    pub fn share(&self) -> Option<f64> {
+        let (heard, made) = (self.heard_ms?, self.made_24k / 48);
+        (made > heard.saturating_add(MIN_UNHEARD_MS)).then(|| heard as f64 / made as f64)
+    }
+
     /// The reply was cut: where its words start and the share of them heard,
     /// once (None: not cut, no words, or only a moment of it unheard).
     pub fn take(&mut self) -> Option<(usize, f64)> {
@@ -225,6 +231,11 @@ fn words_len(s: &str) -> usize {
         .rev()
         .find(|&(_, g)| base(g).is_alphanumeric())
         .map_or(0, |(i, g)| i + g.len())
+}
+
+/// The part of `text`, a reply's words, that `share` of its sound says.
+pub fn heard_part(text: &str, share: f64) -> &str {
+    said_part(text, say_time(text) * share.clamp(0.0, 1.0))
 }
 
 /// What [`cut_ai_words`] took out of the transcript.

@@ -806,6 +806,7 @@ pub fn persona_system_prompt(
 
 pub(crate) mod key_ring;
 pub(crate) mod errand_gate;
+mod answer_out;
 mod offer_hold;
 mod kick;
 pub(crate) use kick::errand_opening_identity_line;
@@ -5668,6 +5669,15 @@ async fn send_still_asking_note(
     }
 }
 
+/// What goes with "the owner is being asked": what they have not heard whole yet, and the
+/// number to call back when `question` asks for it beside other things.
+fn told_first(out: &answer_out::AnswerOut, e: &crate::errands::CallHooks, question: Option<&String>) -> Option<String> {
+    let owed = out.owes().then(|| out.owed(e.number_to_give()).text(false));
+    let number = question.and_then(|q| e.number_beside(q));
+    let first: Vec<String> = owed.into_iter().chain(number).collect();
+    (!first.is_empty()).then(|| first.join(" "))
+}
+
 /// A function call's answer, back from its task.
 struct ToolDone {
     /// Live socket generation it was asked on (a rotation drops older ones).
@@ -8352,6 +8362,11 @@ pub async fn run_session(
     let mut number_slips = 0usize;
     let mut number_slip_at: Option<usize> = None;
     let mut number_reply = false;
+    // What the owner answered (or a number, or something said wrong) that the other side
+    // has not heard whole yet, and the answers that wait while the AI tells them one.
+    let mut answer_out = answer_out::AnswerOut::default();
+    let mut answers_held: Vec<ToolDone> = Vec::new();
+    let mut answers_held_since: Option<tokio::time::Instant> = None;
     // Bookings the model knows of: their start, and the audio delivered when it
     // was told (the caller hears of one in what plays after that).
     let mut appt_told: Vec<(String, u64)> = Vec::new();
@@ -9110,6 +9125,7 @@ pub async fn run_session(
                         post_rotate_rekicked = false;
                         hour_told = next_hour;
                         reply_redo.reconnected();
+                        answer_out.reconnected();
                         reply_clock.disarm();
                         turn_out_text.clear();
                         turn_base_bytes = delivered_bytes.load(Ordering::Relaxed);
@@ -10176,6 +10192,7 @@ pub async fn run_session(
             && !ai_playing
             && play_head.drained_for(ERRAND_VM_QUIET, PLAYER_DRAIN_SLACK_BYTES)
             && last_caller_voice_at.map_or(true, |t| t.elapsed() >= ERRAND_VM_QUIET)
+            && !(answer_out.correcting(tokio::time::Instant::now()) || reply_redo.awaited())
         {
             if persona {
                 closing_sm.hangup(if errand_vm_silent { "errand_voicemail_silent" } else { "errand_voicemail_left" });
@@ -10856,6 +10873,67 @@ pub async fn run_session(
             last_activity_at = tokio::time::Instant::now();
         }
 
+        // An answer of the owner's that came while the AI was telling them the one before.
+        let still_telling = model_generating || ai_turn_open || play_head.ai_audible(Duration::ZERO);
+        if !answers_held.is_empty() && (!still_telling || answers_held_since.is_none_or(|t| t.elapsed() >= answer_out::HELD_MAX)) {
+            for done in answers_held.drain(..) {
+                let _ = tool_tx.send(ToolEvent::Done(done));
+            }
+        }
+        if !still_telling && answers_held.is_empty() {
+            answers_held_since = None;
+        }
+
+        // What broke off before the other side had heard it, or was said wrong: with their
+        // next words, now on a quiet line, and before any goodbye of the AI's. Theirs ends
+        // the call as ever.
+        if let Some(e) = errand.as_ref().filter(|_| {
+            answer_out.owes()
+                && !still_telling
+                && !wrap_up_sent
+                && !model_turn_pending
+                && tool_open.is_empty()
+                && own_ask.is_none()
+                && answers_held.is_empty()
+                && !reply_redo.awaited()
+                && !offer_hold.holding()
+                && errand_menu_since.is_none()
+                && errand_carrier.is_none()
+                && !(errand_queue || errand_voicemail || errand_vm_silent)
+                && !(goodbye_pending && (bye_from_caller || caller_end_signal))
+        }) {
+            answer_out.they_said(&store_turn_text, e.own_number().as_ref());
+            let now = tokio::time::Instant::now();
+            let quiet = !activity_open && last_caller_voice_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(600));
+            if let Some(at_once) = answer_out.due(quiet, goodbye_pending, now) {
+                let owed = answer_out.owed(e.number_to_give());
+                match send_text_before_deadline(&mut sink, owed.content(at_once, goodbye_pending), now + KICK_SEND_TIMEOUT, "gemini errand owed note send").await {
+                    Ok(()) => {
+                        info!(
+                            "errand_owed_note serial={serial} answer={} number={} fixes={} at_once={at_once} goodbye={goodbye_pending}",
+                            owed.answer.is_some(),
+                            owed.number.is_some(),
+                            owed.fixes.len()
+                        );
+                        answer_out.told(at_once, goodbye_pending, now);
+                        if at_once {
+                            model_turn_pending = true;
+                            reply_clock.disarm();
+                            repeat_guard.clear();
+                            last_activity_at = now;
+                        }
+                        if goodbye_pending {
+                            goodbye_pending = false;
+                            output_goodbye_at = None;
+                            end_reason = SessionEndReason::WsClosed;
+                            out_tx_window.clear();
+                        }
+                    }
+                    Err(err) => warn!("Errand owed note send failed serial={serial}: {err:#}"),
+                }
+            }
+        }
+
         // The owner is asked by the program: the model said that it would and did not, or
         // they answered an offer with neither a yes nor a no. For the call it is a question
         // like one the model dropped: it hears that they are being asked, and their answer
@@ -11410,6 +11488,9 @@ pub async fn run_session(
                                         }
                                         // owner may take up to ASK_WAIT).
                                         if let Some(e) = errand.clone() {
+                                            if model_generating || ai_turn_open {
+                                                answer_out.called(&turn_out_text, !play_head.ai_audible(Duration::ZERO), e.own_number().as_ref());
+                                            }
                                             // A universal errand's offer (plan §4.3, §5.1): the program
                                             // decides. Nothing of this turn goes out meanwhile; only an
                                             // offer the owner must decide goes on to them, as a question
@@ -11422,6 +11503,7 @@ pub async fn run_session(
                                                     if play_head.ai_audible(Duration::ZERO) {
                                                         reply_goes_on |= note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                                         play_head.request_flush();
+                                                        answer_out.cut(&turn_out_text, heard_turn.share(), e.own_number().as_ref());
                                                     }
                                                 }
                                                 // The offer the owner already has a question about: no second card.
@@ -11511,8 +11593,12 @@ pub async fn run_session(
                                                 .filter(|(k, _)| ask_waiting.contains(*k) && !ask_not_delivered.contains(*k))
                                                 .map(|(_, q)| q);
                                             let so_far = told_with_answers.take_if(|at| *at == local_eou_sent && proposal.is_none()).and_then(|_| e.answer_so_far());
+                                            let one_thing = proposal.is_none() && call_args["things"].as_array().is_none_or(|t| t.len() < 2);
+                                            let at_hand = if one_thing { e.has_at_hand(&question) } else { None };
                                             let again = if proposal.is_some() {
                                                 None
+                                            } else if let Some(answer) = at_hand {
+                                                Some((answer, "it is among the details the AI has"))
                                             } else if let Some(answer) = so_far {
                                                 Some((answer, "what the owner has said so far"))
                                             } else {
@@ -11618,6 +11704,7 @@ pub async fn run_session(
                                                 if !reached && play_head.ai_audible(Duration::ZERO) {
                                                     reply_goes_on |= note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
                                                     play_head.request_flush();
+                                                    answer_out.cut(&turn_out_text, heard_turn.share(), errand.as_ref().and_then(|e| e.own_number()).as_ref());
                                                 }
                                             }
                                             if reached {
@@ -11626,12 +11713,13 @@ pub async fn run_session(
                                                 ask_note_owed = true;
                                                 // An offer's question with the owner: the call hears to hold off, never the question.
                                                 let unheard = unheard_calls.remove(&key);
+                                                let first = told_first(&answer_out, &e, ask_questions.get(&key).filter(|_| proposal.is_none()));
                                                 let msg = match proposal.as_ref() {
                                                     Some(_) => crate::errands::check_proposal_answer(
                                                         &call.id,
-                                                        crate::errands::with_goodbye(crate::errands::with_unheard(crate::errands::own_voice(errand_as_owner, crate::errands::universal::with_owner_live_json()), unheard), leaving),
+                                                        crate::errands::told_right::with_first(crate::errands::with_goodbye(crate::errands::with_unheard(crate::errands::own_voice(errand_as_owner, crate::errands::universal::with_owner_live_json()), unheard), leaving), first),
                                                     ),
-                                                    None => crate::errands::ask_response(&call.id, crate::errands::with_goodbye(crate::errands::with_unheard(crate::errands::ask_sent_response(), unheard), leaving), true),
+                                                    None => crate::errands::ask_response(&call.id, crate::errands::told_right::with_first(crate::errands::with_goodbye(crate::errands::with_unheard(crate::errands::ask_sent_response(), unheard), leaving), first), true),
                                                 };
                                                 match send_text_before_deadline(
                                                     &mut sink,
@@ -12894,6 +12982,9 @@ pub async fn run_session(
                                     );
                                     if let Some(e) = &errand {
                                         e.turn_done();
+                                        if model_generating || ai_turn_open {
+                                            answer_out.cut(&turn_out_text, heard_turn.share(), e.own_number().as_ref());
+                                        }
                                     }
                                     model_generating = false;
                                     ai_turn_open = false;
@@ -12997,6 +13088,9 @@ pub async fn run_session(
                                 }
                                 if n > 0 {
                                     reply_redo.begun();
+                                    if first_heard || answer_out.goes_on() {
+                                        answer_out.begun();
+                                    }
                                     // A reply is heard: the next farewell may be cut again.
                                     stall_turn_kept = false;
                                     // Reply latency (measurement only): the first audio of a model
@@ -13311,7 +13405,7 @@ pub async fn run_session(
                                     && number_slips < NUMBER_SLIPS_MAX
                                     && (new_turn_audio || their_words || turn_done || !out_tx.is_empty())
                                     && persona
-                                    && outbound == Outbound::Incoming
+                                    && (outbound == Outbound::Incoming || errand.is_some())
                                     && caller_had_voice
                                     && !stall_on
                                     && !stall_detected
@@ -13322,7 +13416,37 @@ pub async fn run_session(
                                     && ivr_since.is_none()
                                 {
                                     let sim = crate::call_sim_country(serial);
-                                    let own = number_own.get_or_insert_with(|| crate::said_number::Own::of(&review_ctx().number, sim.as_deref()));
+                                    // On an errand it is the AI that gives the number: what it reads
+                                    // out, and what they have it down as once it has answered that.
+                                    if let Some((e, own)) = errand.as_ref().and_then(|e| Some((e, e.own_number()?))) {
+                                        let aloud = own.said_wrong(&turn_out_text, turn_done).filter(|_| turn_done || !number_reply).map(|s| (s, true, 0));
+                                        let found = aloud.or_else(|| {
+                                            e.number_taken_wrong(&own).filter(|(_, at)| turn_done && number_slip_at != Some(*at)).map(|(s, at)| (s, false, at))
+                                        });
+                                        if let Some((slip, aloud, at)) = found {
+                                            number_slips += 1;
+                                            if !aloud {
+                                                number_slip_at = Some(at);
+                                            }
+                                            number_reply = true;
+                                            e.number_is_put_right();
+                                            info!("Gemini Live errand: the number to call back {} wrong serial={serial} n={number_slips}", if aloud { "read out" } else { "taken down" });
+                                            let number = e.number_to_give().unwrap_or_else(|| slip.digits.clone());
+                                            reply_redo.number(crate::errands::told_right::number_note(&slip, aloud, &number));
+                                            // Nobody hangs up on a wrong number.
+                                            if goodbye_pending {
+                                                goodbye_pending = false;
+                                                bye_from_caller = false;
+                                                caller_end_signal = false;
+                                                output_goodbye_at = None;
+                                                end_reason = SessionEndReason::WsClosed;
+                                                in_tx_window.clear();
+                                                out_tx_window.clear();
+                                            }
+                                        }
+                                    }
+                                    let incoming = errand.is_none();
+                                    let own = number_own.get_or_insert_with(|| if incoming { crate::said_number::Own::of(&review_ctx().number, sim.as_deref()) } else { None });
                                     let written = || transcript_out.as_ref().and_then(|b| b.lock().ok().map(|g| who_said_what(&g))).unwrap_or_default();
                                     let lines = |talk: &[(bool, String)]| talk.iter().filter(|(caller, _)| *caller).count();
                                     let mut found = None;
@@ -13351,6 +13475,13 @@ pub async fn run_session(
                                             numbers_told.push(slip.said);
                                             reply_redo.number(note);
                                         }
+                                    }
+                                }
+                                // They said the day of a message back as another one: before the AI agrees.
+                                if new_turn_audio && !activity_open && tool_open.is_empty() && !reply_redo.awaited() && errand_vm_at.is_none() {
+                                    if let Some(note) = errand.as_ref().and_then(|e| e.their_day_wrong()) {
+                                        info!("Gemini Live errand: they have the day wrong serial={serial}");
+                                        reply_redo.number(note);
                                     }
                                 }
                                 // The reply's words so far: in the language the caller has
@@ -13543,6 +13674,17 @@ pub async fn run_session(
                                     // Once per turn of the other side's. This note and the one
                                     // at cancellation share the count, and only a send that
                                     // lands uses one.
+                                    if let Some(e) = errand.as_ref().filter(|_| turn_had_audio && !tool_quiet && !redo_awaited) {
+                                        let own = e.own_number();
+                                        match heard_turn.share() {
+                                            Some(s) => answer_out.cut(&turn_out_text, Some(s), own.as_ref()),
+                                            None => answer_out.over(&turn_out_text, own.as_ref()),
+                                        }
+                                        if let Some(fix) = e.to_put_right(errand_vm_at.is_some()) {
+                                            info!("errand_said_wrong_note serial={serial} at_once={}", fix.at_once);
+                                            answer_out.fix(fix);
+                                        }
+                                    }
                                     let delivered = ask_waiting.iter().filter(|key| !ask_not_delivered.contains(*key));
                                     let waiting_now = delivered.clone().next().is_some();
                                     let told_now = waiting_now && !ask_told && turn_had_audio && !tool_quiet;
@@ -13567,7 +13709,7 @@ pub async fn run_session(
                                         if errand_vm_at == Some(AFTER_THIS_TURN) {
                                             errand_vm_at = Some(audio_chunks_out);
                                         }
-                                        if waiting_now {
+                                        if waiting_now || answer_out.owes() {
                                             same_line.clear();
                                         } else if turn_had_audio && !tool_quiet {
                                             circling = same_line.turn(&turn_out_text, &store_turn_text);
@@ -13974,7 +14116,8 @@ pub async fn run_session(
                             // An offer's question is answered as check_proposal, with what to tell them.
                             let unheard = unheard_calls.remove(&key);
                             let leaving = ask_leaving_until.is_some();
-                            let told = |r: Value| crate::errands::with_goodbye(crate::errands::with_unheard(r, unheard), leaving);
+                            let first = errand.as_ref().and_then(|e| told_first(&answer_out, e, ask_questions.get(&key).filter(|_| !ask_offers.contains_key(&key))));
+                            let told = |r: Value| crate::errands::told_right::with_first(crate::errands::with_goodbye(crate::errands::with_unheard(r, unheard), leaving), first);
                             let msg = if ask_offers.contains_key(&key) {
                                 crate::errands::check_proposal_answer(&id, told(crate::errands::own_voice(errand_as_owner, crate::errands::universal::with_owner_live_json())))
                             } else {
@@ -13999,6 +14142,22 @@ pub async fn run_session(
                     }
                     None => continue,
                 };
+                // The AI is telling them the owner's last answer, or reading the number out: a
+                // note now would cut that off. It goes in once they have heard it.
+                if errand.is_some()
+                    && still_telling
+                    && !goodbye_pending
+                    && ask_waiting.contains(&done.key)
+                    && (done.gen != live_gen || !tool_open.contains(&done.key))
+                    && done.response.get("superseded").is_none()
+                    && answers_held_since.is_none_or(|t| t.elapsed() < answer_out::HELD_MAX)
+                    && (answer_out.is_telling() || errand.as_ref().and_then(|e| e.own_number()).is_some_and(|own| own.broken_off(&turn_out_text)))
+                {
+                    answers_held_since.get_or_insert_with(tokio::time::Instant::now);
+                    info!("Gemini Live errand answer waits for the end of the AI's turn serial={serial} id={}", done.key);
+                    answers_held.push(done);
+                    continue;
+                }
                 tool_dropped.remove(&done.key);
                 // A question that never reached the owner is settled now (its answer
                 // tells the model what to do instead). One that did is not in the gate.
@@ -14045,6 +14204,9 @@ pub async fn run_session(
                 }
                 let asked_question = ask_questions.remove(&done.key).unwrap_or_default();
                 let superseded = done.response.get("superseded").and_then(Value::as_bool) == Some(true);
+                if let Some(answer) = done.response["answer"].as_str().filter(|_| asked && !superseded) {
+                    answer_out.given(answer);
+                }
                 if asked && done.response.get("answer").is_some_and(Value::is_string) {
                     owner_answered = Some((done.response.clone(), local_eou_sent, asked_question));
                 }

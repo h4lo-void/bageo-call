@@ -9,6 +9,7 @@
 //! and that waits for one of the session's long timers (tens of seconds) then
 //! pauses tokio's clock ([`fast_clock`]), which jumps to the next timer.
 
+mod told_right;
 mod unagreed;
 
 use super::*;
@@ -232,6 +233,8 @@ enum Step {
     Send(Value),
     /// Wait until this connection has received `n` messages of this kind.
     Await(&'static str, usize),
+    /// Wait until a note with these words has come in.
+    AwaitText(&'static str),
     AwaitSignal(tokio::sync::oneshot::Receiver<()>),
     /// A pong confirms that the preceding websocket messages were processed.
     Sync(tokio::sync::oneshot::Sender<()>),
@@ -421,6 +424,9 @@ impl Fake {
                             }
                             Step::Await(kind, n) => {
                                 wait_until(|| count(&g, conn, kind) >= n).await;
+                            }
+                            Step::AwaitText(words) => {
+                                wait_until(|| g.lock().unwrap().iter().any(|m| m.conn == conn && m.kind == "clientContent" && cc_text(&m.v).contains(words))).await;
                             }
                             Step::AwaitSignal(signal) => {
                                 let _ = signal.await;

@@ -1415,7 +1415,7 @@ fn term_marks(clause: &str) -> Vec<(usize, bool)> {
 }
 
 /// `clause` says "not" or "without", in the languages the calls are in.
-fn negates(clause: &str) -> bool {
+pub(super) fn negates(clause: &str) -> bool {
     // "Free of charge", "no problem", "always"; "no dia" is "on the day".
     const OTHER: &[&str] = &["無料", "无料", "沒問題", "没问题", "沒關係", "没关系", "非常", "no problem", "no dia"];
     let low = OTHER.iter().fold(clause.to_lowercase(), |s, w| s.replace(w, " "));
@@ -3995,8 +3995,9 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
             Some(Value::Array(a)) => a.iter().map(|w| str_of(Some(w), ITEM_MAX)).collect(),
             one => vec![str_of(one, ITEM_MAX)],
         };
-        // Words that are the whole errand say more than that.
-        said.into_iter().filter(|w| grounded(w) && fold(w) != fold(&masked)).take(LIST_MAX).collect()
+        // Words that are the whole errand say more than that, and so do the ones that say
+        // what is to be done.
+        said.into_iter().filter(|w| grounded(w) && fold(w) != fold(&masked) && !super::told_right::says_what_it_is_for(&masked, w)).take(LIST_MAX).collect()
     };
     let hidden = words_of("hidden");
     // What the call is for, by the words that say it: how many exactly and

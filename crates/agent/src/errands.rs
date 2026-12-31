@@ -27,6 +27,7 @@ mod call_days;
 mod offer_reply;
 pub(crate) mod private_facts;
 mod they_booked;
+pub(crate) mod told_right;
 pub(crate) mod unagreed;
 pub(crate) mod universal;
 
@@ -3543,6 +3544,7 @@ impl ErrandStore {
             read_back: AtomicBool::new(false),
             address_fixes: std::sync::atomic::AtomicU32::new(0),
             unagreed: Mutex::new(unagreed::Told::default()),
+            told_right: Mutex::new(told_right::Told::default()),
             last_offer: Mutex::new(None),
             agreed_offer: Mutex::new(None),
             script_plan,
@@ -3797,6 +3799,8 @@ pub struct CallHooks {
     address_fixes: std::sync::atomic::AtomicU32,
     /// What the AI was told of a yes nobody gave, or of what nobody told it.
     unagreed: Mutex<unagreed::Told>,
+    /// What the program has put right of what was said on this call.
+    told_right: Mutex<told_right::Told>,
     /// The offer `check_proposal` had last ([`universal::Proposal::reworded`]).
     last_offer: Mutex<Option<universal::Proposal>>,
     /// The offer the owner said yes to last, whole.
@@ -4137,9 +4141,10 @@ impl CallHooks {
                 "answer": text,
                 "owner_available": true,
                 "instruction": format!(
-                    "{} {}",
+                    "{} {}{}",
                     EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
                     unagreed::answer_covers(&unagreed::Asked { question: &asked.text.replace(['«', '»'], "\""), things: &[], options: &asked.options, again }, &text, self.as_owner()),
+                    self.number_is_known(),
                 ),
             })
         };
@@ -4480,9 +4485,10 @@ impl CallHooks {
             Some(a) => json!({
                 "owner_available": true,
                 "instruction": format!(
-                    "{} {}",
+                    "{} {}{}",
                     EN_ERRANDS_ANSWER_PASSED_ON.fill(&[("owner", &owner), ("call_language", &CALL_LANGUAGE)]),
                     unagreed::answer_covers(&unagreed::Asked { question: &asked, things: &things, options: &options, again: saved.as_ref().is_some_and(|e| unagreed::asked_before(&e.questions, &qid)) }, &a, self.as_owner()),
+                    self.number_is_known(),
                 ),
                 "answer": a,
             }),
@@ -5692,7 +5698,7 @@ fn begins_word(low: &str, w: &str) -> bool {
 /// that registers people asks, in lower case, beginnings where words bend. Only to
 /// tell a sentence that asks for nothing else; a language not here is asked about.
 const PHONE_ASKED: &[&str] = &[
-    "電話", "电话", "聯絡方式", "联系方式", "手機", "手机", "連絡先", "전화", "연락처", "휴대폰", "phone", "mobile", "contact number", "telefon", "telefón", "teléf", "téléphone", "portable", "handy", "rückruf", "telemóvel", "celular", "recapito",
+    "電話", "电话", "聯絡方式", "联系方式", "手機", "手机", "連絡先", "전화", "연락처", "휴대폰", "phone", "mobile", "contact number", "número de contacto", "número de contato", "numéro de contact", "numero di contatto", "kontaktnummer", "contactnummer", "numer kontaktowy", "kontaktní číslo", "kontaktné číslo", "контактный номер", "контактний номер", "telefon", "telefón", "teléf", "téléphone", "portable", "handy", "rückruf", "telemóvel", "celular", "recapito",
     "телефон", "τηλέφων", "утасны", "טלפון", "هاتف", "الجوال", "جوال", "موبایل", "موبائل", "تلفن", "تماس", "فون", "फोन", "फ़ोन", "मोबाइल", "ফোন", "মোবাইল", "điện thoại", "nomor hp", "เบอร์", "โทร", "ເບີ", "ဖုန်း", "ទូរស័ព្ទ", "simu", "puhelin",
 ];
 const NAME_ASKED: &[&str] = &[
@@ -6400,6 +6406,16 @@ fn matter_weekdays(b: &universal::UniversalBrief, clock: &CallClock) -> String {
     } else {
         format!("\nTimes in the matter: {}. Say each in full, the minutes too.", times.join(", "))
     };
+    // "The day after tomorrow" was said with the date of tomorrow (a voicemail in Korean, a
+    // Thursday): counted here. Today and tomorrow have their own marks.
+    let today = clock.owner.date_naive();
+    let counted: Vec<String> = crate::appointments::said_day::counted(&task)
+        .into_iter()
+        .filter(|n| *n >= 2 && !clock.day_unknown)
+        .map(|n| (n, today + chrono::Duration::days(n)))
+        .map(|(n, d)| format!("{} is {} {}", if n == 2 { "the day after tomorrow".to_string() } else { format!("the day {n} days from now") }, d.format("%A"), d.format("%Y-%m-%d")))
+        .collect();
+    let times = if counted.is_empty() { times } else { format!("\nDays counted in the matter: {}. Say each with exactly that weekday and date, or without any.{times}", counted.join("; ")) };
     if dates.is_empty() {
         return times;
     }
@@ -6672,6 +6688,7 @@ fn clock_block(clock: &CallClock, owner: &str) -> String {
             match (d - speak).num_days() {
                 0 => " (today)",
                 1 => " (tomorrow)",
+                2 => " (the day after tomorrow)",
                 -1 => " (yesterday)",
                 _ => "",
             }
@@ -8052,6 +8069,10 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
     let phone = brief.public_facts.callback_number.trim();
     r.summary = own_number_kept(&r.summary, phone);
     r.details = own_number_kept(&r.details, phone);
+    let place = place_of(e, &e.sim_country, chrono::Local::now().fixed_offset());
+    for line in told_right::left_wrong(e, &place, dialogue, locale::notify_lang()) {
+        r.summary = if r.summary.trim().is_empty() { line } else { format!("{}\n{line}", r.summary.trim_end()) };
+    }
     // Allowed to leave a message, the AI may still have said nothing.
     let nothing_left = r.outcome == "voicemail" && !store.ai_spoke(id) && !dialogue.lines().any(|l| l.starts_with("接聽："));
     if vm_silent || nothing_left {

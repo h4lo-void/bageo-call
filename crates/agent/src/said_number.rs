@@ -87,6 +87,10 @@ const DIGITS: &[&str] = &[
     "பூஜ்ஜியம்,பூஜ்யம்,சைபர்|ஒன்று,ஒன்னு|இரண்டு,ரெண்டு|மூன்று,மூணு|நான்கு,நாலு|ஐந்து,அஞ்சு|ஆறு|ஏழு|எட்டு|ஒன்பது",
     "సున్నా|ఒకటి|రెండు|మూడు|నాలుగు|ఐదు|ఆరు|ఏడు|ఎనిమిది|తొమ్మిది",
     "බිංදුව,බින්දුව|එක|දෙක|තුන|හතර|පහ|හය|හත|අට|නවය,නමය",
+    "പൂജ്യം,സീറോ|ഒന്ന്|രണ്ട്|മൂന്ന്|നാല്|അഞ്ച്|ആറ്|ഏഴ്|എട്ട്|ഒൻപത്,ഒമ്പത്,ഒന്‍പത്",
+    "ಸೊನ್ನೆ,ಶೂನ್ಯ|ಒಂದು|ಎರಡು|ಮೂರು|ನಾಲ್ಕು|ಐದು|ಆರು|ಏಳು|ಎಂಟು|ಒಂಬತ್ತು",
+    "શૂન્ય,ઝીરો|એક|બે|ત્રણ|ચાર|પાંચ,પાઁચ|છ|સાત|આઠ|નવ",
+    "ਸਿਫ਼ਰ,ਸਿਫਰ,ਜ਼ੀਰੋ,ਜ਼ੀਰੋ|ਇੱਕ,ਇਕ|ਦੋ|ਤਿੰਨ|ਚਾਰ|ਪੰਜ|ਛੇ|ਸੱਤ|ਅੱਠ|ਨੌਂ,ਨੌ",
     "~ศูนย์|หนึ่ง|สอง,โท|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า",
     "~ສູນ|ໜຶ່ງ,ຫນຶ່ງ,ນຶ່ງ|ສອງ|ສາມ|ສີ່|ຫ້າ|ຫົກ|ເຈັດ|ແປດ|ເກົ້າ",
     "~សូន្យ|មួយ|ពីរ|បី|បួន|ប្រាំ|ប្រាំមួយ|ប្រាំពីរ|ប្រាំបី|ប្រាំបួន",
@@ -344,6 +348,23 @@ impl Own {
         slip(number_in(reply, self)?)
     }
 
+    /// `text` has this very number in it, whole.
+    pub fn reads_right(&self, text: &str) -> bool {
+        matches!(number_in(text, self), Some(Number::Theirs { off: 0, .. }))
+    }
+
+    /// `heard`, a reply that was cut off, ends in the middle of this number: its first
+    /// digits are the last thing in it, and it was not in there whole before.
+    pub fn broken_off(&self, heard: &str) -> bool {
+        let text = fold(heard);
+        !self.reads_right(heard)
+            && WORDS.iter().any(|words| {
+                let (runs, open) = runs_and_open(&text, words);
+                let said = runs.last().filter(|_| open >= 3).map(|r| r.concat()).unwrap_or_default();
+                !said.is_empty() && self.ways.iter().any(|way| said.len() < way.len() && apart(&said, &way[..said.len()]) <= usize::from(said.len() > 4))
+            })
+    }
+
     /// The AI has read this very number out to them.
     fn was_read(&self, talk: &[(bool, String)]) -> bool {
         talk.iter().any(|(caller, text)| !caller && matches!(number_in(text, self), Some(Number::Theirs { off: 0, .. })))
@@ -419,6 +440,23 @@ fn slip(n: Number) -> Option<Slip> {
 pub fn misheard(talk: &[(bool, String)], own: &Own) -> Option<Slip> {
     let at = talk.iter().rposition(|(caller, _)| *caller)?;
     slip(number_in(&talk[at].1, own)?).filter(|_| !own.was_read(&talk[..at]))
+}
+
+/// On a call the AI makes the number is the one it gives out: their last word on it has a
+/// digit or two wrong, and the AI has not read the right one to them since.
+pub fn taken_down_wrong(talk: &[(bool, String)], own: &Own) -> Option<Slip> {
+    let from = talk.iter().rposition(|(theirs, text)| !theirs && own.reads_right(text)).map_or(0, |i| i + 1);
+    talk[from..].iter().rev().filter(|(theirs, _)| *theirs).find_map(|(_, text)| number_in(text, own)).and_then(slip)
+}
+
+/// The same once the call is over: the last time either side said this number whole it had a
+/// digit or two wrong.
+pub fn left_wrong(talk: &[(bool, String)], own: &Own) -> Option<Slip> {
+    let said = |text: &str| match number_in(text, own) {
+        Some(Number::Theirs { off, said, digits }) if off <= MAX_OFF => Some(Number::Theirs { off, said, digits }),
+        _ => None,
+    };
+    talk.iter().rev().find_map(|(_, text)| said(text)).and_then(slip)
 }
 
 /// What the AI is to be told of the number the caller left, now that it has answered

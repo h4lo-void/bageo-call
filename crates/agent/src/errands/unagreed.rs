@@ -64,7 +64,7 @@ fn parts(answer: &str) -> usize {
 }
 
 /// Letters in pairs, for a script without spaces, or whole words.
-fn tokens(text: &str) -> Vec<String> {
+pub(super) fn tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for w in text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
         let chars: Vec<char> = w.to_lowercase().chars().collect();
