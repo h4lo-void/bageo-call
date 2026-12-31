@@ -2282,7 +2282,8 @@ fn kept_to_agreed(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, quotes: &[Chec
     let mut times: Vec<chrono::NaiveDateTime> = Vec::new();
     for l in &brief.limits {
         let LimitRule::Time { local, window_end, .. } = &l.kind else { continue };
-        let tomorrow = || chrono::Local::now().date_naive() + chrono::Duration::days(1);
+        // Counted from the day it is where the call went, not from this machine's.
+        let tomorrow = || ctx.place.today_there().unwrap_or_else(|| chrono::Local::now().date_naive()) + chrono::Duration::days(1);
         let at = parse_local(local).or_else(|| chrono::NaiveTime::parse_from_str(local.trim(), "%H:%M").ok().map(|t| tomorrow().and_time(t)));
         match at.filter(|_| window_end.trim().is_empty()) {
             Some(at) => times.push(at),

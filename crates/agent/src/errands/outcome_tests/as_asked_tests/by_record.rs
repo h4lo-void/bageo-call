@@ -206,6 +206,19 @@ fn by_record_the_leave_of_a_record() {
     let mut as_asked = Consent::default();
     as_asked.offer(3, "1-1", vec![15_000], Verdict::AsAsked);
     assert_eq!(as_asked.leave(), Leave::Free);
+    // Words to a card that are neither a yes nor a no ("three is fine, but 600 is too much",
+    // "no. I want the day after tomorrow at four"): open, and a yes to nothing, until a yes comes.
+    let mut other = asked(Reply::Other);
+    assert_eq!(other.leave(), Leave::Open);
+    other.answer(Some("1-1"), Reply::Yes);
+    assert_eq!(other.leave(), Leave::Yes);
+    let mut dear = Consent::default();
+    dear.terms(2, vec![600_000], vec![vec![600_000]], false, false);
+    dear.delivered(vec![600_000], true);
+    dear.note(Event::Answer { offer: None, reply: Reply::Other, yes: vec![600_000], named: vec![3_000, 600_000] });
+    assert_eq!((dear.leave(), dear.yes_amounts()), (Leave::Open, Vec::new()));
+    dear.theirs_answered(Some(true), "");
+    assert_eq!((dear.leave(), dear.yes_amounts()), (Leave::Yes, vec![600_000]));
     // Amounts: said yes to by name, and taken back by a no to the same card or a plain no.
     let mut c = Consent::default();
     c.terms(2, vec![800_000], vec![vec![800_000]], false, false);

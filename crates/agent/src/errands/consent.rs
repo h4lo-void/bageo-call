@@ -483,9 +483,13 @@ impl Consent {
             return if last == Some(true) { Leave::No } else { Leave::Open };
         }
         let needed = self.events.iter().any(|e| matches!(e, Event::Terms { .. } | Event::Offer { verdict: Verdict::AskOwner | Verdict::Unsettled, .. }));
-        // A yes given "whenever" closes what they named; for the result a no after it takes it back.
-        let free = if self.last_is_no() {
+        // A yes given "whenever" closes what they named; for the result a no after it takes it
+        // back, and words to a card that are neither a yes nor a no leave it open.
+        let (no, unsettled) = self.last_to_a_card();
+        let free = if no {
             Leave::No
+        } else if unsettled {
+            Leave::Open
         } else if needed {
             Leave::Yes
         } else {
@@ -501,17 +505,20 @@ impl Consent {
         });
         match last {
             Some((_, Reply::No)) => Leave::No,
-            Some((i, Reply::Yes)) if !self.events[i..].iter().any(|e| matches!(e, Event::OwnerSaid { no: true, .. })) => Leave::Yes,
+            Some((i, Reply::Yes)) if !unsettled && !self.events[i..].iter().any(|e| matches!(e, Event::OwnerSaid { no: true, .. })) => Leave::Yes,
             _ => Leave::Open,
         }
     }
 
-    /// The owner's last word to a card, or typed on the call, is a no. Their no to a
-    /// question that is no card ("is anybody allergic?") is none to what was offered; and
-    /// words of theirs after a no that say yes to an amount, or name a number of the card
-    /// they had said no to, are no plain no any more ("no. Fish instead, 520 at most").
-    fn last_is_no(&self) -> bool {
-        let (mut card, mut no) = (false, false);
+    /// The owner's last word to a card, or typed on the call, is a no; and (second) their
+    /// last word to a card was neither a yes nor a no ("three is fine, but 600 is too much",
+    /// "no. I want the day after tomorrow at four"): no yes and no refusal, until a yes
+    /// comes after it. Their no to a question that is no card ("is anybody allergic?") is
+    /// none to what was offered; and words of theirs after a no that say yes to an amount,
+    /// or name a number of the card they had said no to, are no plain no any more ("no.
+    /// Fish instead, 520 at most").
+    fn last_to_a_card(&self) -> (bool, bool) {
+        let (mut card, mut no, mut unsettled) = (false, false, false);
         let mut on_card: &[i128] = &[];
         for e in &self.events {
             match e {
@@ -521,22 +528,30 @@ impl Consent {
                         on_card = shows;
                     }
                 }
-                Event::Answer { offer, reply, .. } if card || offer.is_some() => no = *reply == Reply::No,
+                Event::Answer { offer, reply, .. } if card || offer.is_some() => {
+                    no = *reply == Reply::No;
+                    unsettled = matches!(reply, Reply::Other | Reply::Expired);
+                }
                 Event::OwnerSaid { no: true, .. } => no = true,
                 Event::Answer { yes, named, .. } | Event::OwnerSaid { yes, named, .. } if !yes.is_empty() || named.iter().any(|n| on_card.contains(n)) => no = false,
                 _ => {}
             }
         }
-        no
+        (no, unsettled)
     }
 
     /// The amounts the owner said yes to by name and has not taken back: a no to the same
-    /// offer, or a plain no typed after them, takes them back.
+    /// offer, or a plain no typed after them, takes them back. Words to a card that are
+    /// neither a yes nor a no say yes to none of its amounts.
     pub(crate) fn yes_amounts(&self) -> Vec<i128> {
         let mut said: Vec<(&Option<String>, &Vec<i128>)> = Vec::new();
+        let mut card = false;
         for e in &self.events {
             match e {
+                Event::Asked { offer, theirs, .. } => card = *theirs || offer.is_some(),
                 Event::Answer { offer, reply: Reply::No | Reply::Expired, .. } => said.retain(|(of, _)| *of != offer),
+                // To a card only a yes is one: words that are neither say yes to nothing on it.
+                Event::Answer { offer, reply: Reply::Other, .. } if card || offer.is_some() => {}
                 Event::Answer { offer, yes, .. } => said.push((offer, yes)),
                 Event::OwnerSaid { no: true, .. } => said.clear(),
                 Event::OwnerSaid { yes, .. } => said.push((&None, yes)),
