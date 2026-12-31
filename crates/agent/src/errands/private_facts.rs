@@ -797,6 +797,12 @@ fn number_in(t: &Tok<'_>) -> Option<usize> {
     Some(c.get(i).map_or(t.text.len(), |x| x.0))
 }
 
+/// What stands at `at` goes on with a number: the 00 of "115.00".
+fn in_a_number(text: &str, at: usize) -> bool {
+    let mut before = text[..at].chars().rev();
+    matches!(before.next(), Some('.' | ',')) && before.next().is_some_and(|c| c.is_ascii_digit())
+}
+
 /// Word `i` is a number of something else: an hour, people, things.
 fn counts(text: &str, t: &[Tok<'_>], i: usize) -> bool {
     const AFTER: &[&str] = &[
@@ -979,7 +985,8 @@ fn street_addresses(text: &str, t: &[Tok<'_>]) -> Vec<(Range<usize>, &'static st
                 }
             }
             Place::NameAfter => {
-                let first = i.checked_sub(1).filter(|j| gap(text, t, *j) == Gap::Space && number_in(&t[*j]).is_some_and(|n| n == t[*j].text.len()));
+                // The 00 of "115.00 via Pix" is no house number, and an Italian one stands after the name.
+                let first = i.checked_sub(1).filter(|j| gap(text, t, *j) == Gap::Space && number_in(&t[*j]).is_some_and(|n| n == t[*j].text.len()) && w.low != "via" && !in_a_number(text, t[*j].range.start));
                 let mut j = i + 1;
                 let mut named = None;
                 while j < t.len() && j <= i + 5 && gap(text, t, j - 1) == Gap::Space && number_in(&t[j]).is_none() && !NUMBER_WORDS.contains(&t[j].low.as_str()) {

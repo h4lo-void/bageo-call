@@ -31,8 +31,6 @@ const TAKE_BACK_MAX: usize = 2;
 const UNSOURCED_MAX: usize = 3;
 /// How many questions the program sends to the owner itself.
 const ITSELF_MAX: usize = 3;
-/// How many things it said on its own the owner reads in the result.
-const UNSAID_MAX: usize = 2;
 
 /// What the program has said and done of this on one call.
 #[derive(Debug, Default)]
@@ -661,38 +659,6 @@ pub fn put_right_context(as_owner: bool, said: &str, asked: bool) -> String {
     super::context_note(&format!("[System note, not said by the other person] You told the other side «{said}». {text} {}", CALL_LANGUAGE.get()))
 }
 
-/// What the AI told them on errand `e`'s call (`said`, in order) that they had asked and
-/// the owner never said, whatever they answered since.
-pub(super) fn told_unsaid(said: &[(&'static str, String)], e: &super::Errand) -> Vec<String> {
-    if e.brief.is_none() {
-        return Vec::new();
-    }
-    let phone = AtHand::of(e).phone;
-    let mut out: Vec<String> = Vec::new();
-    for (i, (_, reply)) in said.iter().enumerate().filter(|(_, (who, _))| *who == "ai") {
-        // What they say after it is only what they took from it.
-        let known = sources(&said[..i], e);
-        let known: Vec<&str> = known.iter().map(String::as_str).collect();
-        let reply = without_number(reply, &phone);
-        let given = Given::of(e, said);
-        let asked: Vec<&str> = asked_before_line(said, i).into_iter().filter(|q| given.reads_back(q) != Some(true)).collect();
-        let mut found = invented(&asked, &reply, &known);
-        let theirs = said[..i].iter().rfind(|(who, _)| *who == "callee").map_or("", |(_, t)| t.as_str());
-        if found.is_empty() && unsourced(theirs, &reply, &known).is_some() {
-            // "The dog is called Woof", and they put Woof down.
-            let source: std::collections::HashSet<String> = known.iter().chain([&theirs]).flat_map(|k| telling(k)).collect();
-            let taken: std::collections::HashSet<String> = said[i + 1..].iter().filter(|(who, _)| *who == "callee").flat_map(|(_, t)| telling(t)).filter(|t| !source.contains(t)).collect();
-            found = assertions(&reply).into_iter().filter(|c| telling(c).iter().any(|t| taken.contains(t))).map(str::to_string).collect();
-        }
-        for c in found {
-            if out.len() < UNSAID_MAX && !foreign(&c, e) && !in_other_words(&reply, e) && !out.iter().any(|o| same_question(o, &c)) {
-                out.push(one_line(&c, SAY_MAX_CHARS));
-            }
-        }
-    }
-    out
-}
-
 /// `reply` without the sentences that give the number to call back.
 fn without_number(reply: &str, phone: &str) -> String {
     sentences(reply).into_iter().filter(|s| s.chars().filter(|c| c.is_numeric()).count() < 5 && !spells(s, phone, true)).collect()
@@ -1225,46 +1191,6 @@ mod tests {
             ("Vuole il dolce?", "Alle otto, per quattro persone.", "Prenota per quattro alle otto"),
         ] {
             assert!(invented(&[asked], reply, &[known]).is_empty(), "{reply}");
-        }
-    }
-
-    /// The result names what the AI said on its own, by what the owner has said at the end.
-    #[test]
-    fn j2_the_result_says_which_words_were_not_the_owners() {
-        let call = |asked: &str, reply: &str| vec![("ai", "Hello, an AI assistant.".to_string()), ("callee", asked.to_string()), ("ai", reply.to_string())];
-        let errand = |answer: Option<&str>| {
-            let brief = universal::prepare(None, "Book a doctor", "Book a doctor", "Alex Lee", "0912345678", "");
-            let questions = answer.map(|a| Question { id: "q1".into(), answer: Some(a.into()), ..Default::default() }).into_iter().collect();
-            super::super::Errand { task: "Book a doctor".into(), brief: Some(brief), questions, ..Default::default() }
-        };
-        for (lang, asked, reply, answer) in [
-            (Lang::En, "Does he have a cough?", "He has a cough.", "a cough, yes"),
-            (Lang::Es, "¿Toma alguna medicina?", "No toma medicina.", "medicina ninguna"),
-            (Lang::De, "Hat er Husten?", "Er hat Husten.", "Husten ja"),
-            (Lang::Ja, "保険証はお持ちですか？", "保険証は持っています。", "保険証あります"),
-            (Lang::ZhTw, "有過敏嗎？", "他沒有過敏。", "沒有過敏"),
-            (Lang::Pt, "Ele tem alergia?", "Ele tem alergia.", "alergia sim"),
-        ] {
-            let said = told_unsaid(&call(asked, reply), &errand(None));
-            assert_eq!(said.len(), 1, "{reply}: {said:?}");
-            let line = universal::told_unsaid(lang, &said);
-            assert!(line.contains(said[0].as_str()) && !line.contains("{what}"), "{line}");
-            assert!(told_unsaid(&call(asked, reply), &errand(Some(answer))).is_empty(), "{reply}: they said so since");
-            // What they repeat of it does not make it the owner's.
-            let mut more = call(asked, reply);
-            more.push(("callee", format!("OK. {reply}")));
-            assert_eq!(told_unsaid(&more, &errand(None)).len(), 1, "{reply}");
-        }
-        for (asked, reply, taken, part) in [
-            ("我請教狗主的姓名佮電話，請互乎我。", "狗狗叫旺旺。", "會替旺旺安排注射。", "旺旺"),
-            ("¿Cómo se llama la perra?", "Responde al nombre Canela.", "Entonces anoto Canela para mañana.", "Canela"),
-            ("Как зовут собаку?", "Собаку зовут Шарик.", "Записала, Шарик, завтра.", "Шарик"),
-        ] {
-            let mut said = call(asked, reply);
-            assert!(told_unsaid(&said, &errand(None)).iter().all(|s| s.contains(part)));
-            said.push(("callee", taken.to_string()));
-            let found = told_unsaid(&said, &errand(None));
-            assert!(found.len() == 1 && found[0].contains(part), "{reply}: {found:?}");
         }
     }
 

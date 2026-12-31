@@ -7682,7 +7682,17 @@ fn place_of(e: &Errand, home: &str, now: chrono::DateTime<chrono::FixedOffset>) 
         cards: e.questions.iter().filter(card).map(|q| q.text.clone()).collect(),
         no_yes: e.questions.iter().filter(by_owner).filter(|q| if card(q) { no_yes(q) && (turned(q) || !elsewhere.contains(&answer(q))) } else { turned(q) }).map(answer).chain(typed).collect(),
         not_chosen: e.questions.iter().filter(by_owner).filter(|q| !card(q) && q.options.len() > 1 && !as_said::names_choice(&q.options, &answer(q))).flat_map(|q| q.options.clone()).collect(),
+        chosen: e.questions.iter().filter(by_owner).filter(|q| !card(q)).flat_map(|q| as_said::choices_taken(&q.options, &answer(q))).collect(),
     }
+}
+
+/// Their last words, a goodbye, have the price the owner agreed to: they had put it down, and
+/// left nothing to hear.
+fn left_with_it(brief: &universal::UniversalBrief, dialogue: &str) -> bool {
+    let guard = &brief.commit_guard;
+    let price = guard.agreed.as_ref().filter(|_| guard.owner_approved).and_then(|a| Some(universal::whole_amount(a.total_minor?, &a.currency)));
+    let last = dialogue.lines().rev().find_map(|l| l.strip_prefix("對方："));
+    price.zip(last).is_some_and(|(price, last)| universal::numbers_in(last).contains(&price) && crate::agreed::took_leave(last))
 }
 
 /// The waits before each round of asking for a result while the service is busy.
@@ -8071,7 +8081,6 @@ pub async fn after_call(
         keep_left_questions(store, &mut e);
     }
     let ai_missed = store.live().get(id).is_some_and(|l| l.ai_missed) && (!answered || !store.ai_spoke(id));
-    let said = if answered && !e.is_final() { store.all_said(id) } else { Vec::new() };
     store.end_live(id);
     if e.is_final() {
         // Its words are saved, masked: nothing needs the values any more.
@@ -8159,13 +8168,6 @@ pub async fn after_call(
                 let r = Outcome { outcome: "not_done".into(), summary: said, details: r.summary, ..Default::default() };
                 (r, "not_open", plan::GrabCase::NotOpenYet)
             } else {
-                let mut r = r;
-                let made_up = unagreed::told_unsaid(&said, &store.get(id).unwrap_or_else(|| e.clone()));
-                if !made_up.is_empty() {
-                    let line = private_facts::cover(&universal::told_unsaid(locale::notify_lang(), &made_up), &e.private);
-                    info!(errand = id, n = made_up.len(), "errand: the AI said what the owner had not, the result says so");
-                    r.summary = if r.summary.is_empty() { line } else { format!("{}\n{line}", r.summary) };
-                }
                 (r, "answered", plan::GrabCase::PickedUp)
             }
         }
@@ -8218,7 +8220,7 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
     let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up);
     store.update(id, |e| e.quote_left = quote_left);
     let declined = store.late_answer(id).is_some_and(|(no, _)| late && no);
-    let (mut r, effects) = universal_result(cb, e, brief, dialogue, call_summary, !late && store.yes_unheard(id, one_answer), late).await;
+    let (mut r, effects) = universal_result(cb, e, brief, dialogue, call_summary, !late && store.yes_unheard(id, one_answer) && !left_with_it(brief, dialogue), late).await;
     if effects.as_asked {
         store.update(id, |e| e.quote_left = false);
         drop_offer_cards(store, id);

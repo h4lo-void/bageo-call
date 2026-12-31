@@ -440,6 +440,32 @@ pub(super) fn changed(q: &str, a: &str) -> bool {
     o.word || o.day || asks(a) || has_any(a, STOPS) || has_any(a, TIES) || !said_day::days_of(q, chrono::Local::now().date_naive()).is_empty()
 }
 
+/// What `text` of theirs names that is too much for an hour or a day, and that nobody gave
+/// them: in a language whose word for money is not known here, a price.
+pub(super) fn strange_amounts(b: &UniversalBrief, said: &[String], text: &str) -> Vec<i128> {
+    if b.visit.is_none() {
+        return Vec::new();
+    }
+    let known = known_numbers(b, said, None);
+    numbers(&without_places(text)).into_iter().filter(|n| *n >= 60 && !(1900..2100).contains(n) && !known.contains(n)).map(|n| i128::from(n) * MILLI).collect()
+}
+
+/// The errand names an hour in its own words, and `at` is another one.
+pub(super) fn another_hour_asked(b: &UniversalBrief, at: NaiveDateTime) -> bool {
+    let Some(visit) = b.visit.as_ref().filter(|v| !b.only_asks && v.kind != VisitKind::Cancel) else { return false };
+    let of_date = [at.day(), at.month(), at.year() as u32].map(|n| i128::from(n) * MILLI);
+    numbers_in(&visit.when).iter().any(|n| !of_date.contains(n) && *n < 25 * MILLI) && hour_asked(b, visit, at) == Hour::Other
+}
+
+/// The owner still wants it called off: they typed nothing else, and took no other time that
+/// they were offered. Their no to one is no change of mind.
+fn still_off(h: &Heard<'_>) -> bool {
+    let pairs: Vec<(&str, &str)> = h.answered.iter().filter_map(|a| a.split_once('\n')).collect();
+    let typed = h.said.iter().filter(|s| !pairs.iter().any(|(_, a)| a == s));
+    let took = |q: &str, a: &str| !owner_took(&[], &[format!("{q}\n{a}")], h.lang).is_empty();
+    typed.into_iter().all(|s| !asks(s) && !has_any(s, STOPS)) && !pairs.iter().any(|(q, a)| (hour_said(&q.to_lowercase()) || !h.place.days_named(q).is_empty()) && took(q, a))
+}
+
 /// `at` is when the owner wanted it: the day and the hour of the errand, or what they said
 /// themselves on the call. Where they left it open ("tomorrow afternoon"), the other side
 /// has to have named that one time and no other: a choice is the owner's.
@@ -592,7 +618,11 @@ fn settles(visit: &Visit, lines: &[(bool, &str)], line: usize, quote: &str, at: 
         VisitKind::Move => hour(quote) || (numbers(quote).is_empty() && !names_term(quote) && before(&hour)),
         VisitKind::Cancel => {
             let which = |t: &str| hour(t) || names_day(t) || (!numbers(t).is_empty() && numbers(t).iter().all(|n| known_numbers(&UniversalBrief { task: visit.when.clone(), ..Default::default() }, &[], None).contains(n)));
-            said.iter().any(|s| names_term(s) || booked(s) || which(s)) && !h.place.another_than(whole, wanted) && (visit.when.trim().is_empty() || which(whole) || before(&which))
+            // In a language whose words for it, for the days or the hours are not known here, the
+            // model's reading stands.
+            let unread = crate::urgency::read_language(whole).is_none_or(|r| !r.clear);
+            let timeless = unread && !lines[..=line].iter().any(|(_, t)| !h.place.days_named(t).is_empty() || !numbers(t).is_empty());
+            said.iter().any(|s| names_term(s) || booked(s) || which(s) || unread) && !h.place.another_than(whole, wanted) && (visit.when.trim().is_empty() || which(whole) || before(&which) || timeless)
         }
     }
 }
@@ -623,8 +653,13 @@ pub(super) fn came_to_another(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, co
         let wanted = place.days_wanted(&visit.when, if b.task.trim().is_empty() { &b.public_task } else { &b.task });
         let known = known_numbers(b, ctx.owner_said, errand_at(b, visit, place));
         let small = |t: &str| numbers(t).into_iter().filter(|n| *n <= 31).collect::<Vec<u64>>();
-        let last = said[..=line].iter().rfind(|(_, t)| !small(t).is_empty() || !place.days_named(t).is_empty());
-        return last.is_some_and(|(_, t)| place.another_than(t, &wanted) || small(t).iter().any(|n| !known.contains(n)));
+        // "Would the day after do instead?" is another one they offer, where the owner was asked
+        // about it and did not take it; else it may be the only one they see.
+        let lang = Lang::parse_any(ctx.owner_lang).unwrap_or(Lang::En);
+        let turned = ctx.owner_answered.iter().any(|qa| qa.split_once('\n').is_some_and(|(q, _)| hour_said(&q.to_lowercase()) || place.days_named(q).iter().any(|d| !wanted.contains(d))) && owner_took(&[], std::slice::from_ref(qa), lang).is_empty());
+        let stated: Vec<String> = said[..=line].iter().map(|(theirs, t)| if *theirs && turned { sentences(t).into_iter().filter(|s| !asks(s)).collect() } else { t.to_string() }).collect();
+        let last = stated.iter().rfind(|t| !small(t).is_empty() || !place.days_named(t).is_empty());
+        return last.is_some_and(|t| place.another_than(t, &wanted) || small(t).iter().any(|n| !known.contains(n)));
     }
     let of = |side: bool| said.iter().filter(|(theirs, _)| *theirs == side).map(|(_, t)| *t).collect::<Vec<&str>>();
     let Some((_, _, DayRead::At(at))) = event_day(lines, v.get("event"), place, &place.shifts(&of(true), &of(false))) else { return false };
@@ -640,59 +675,67 @@ fn spoken(lines: &[&str]) -> Vec<(bool, String)> {
 
 /// What came of the call is just what the errand asked for: the model that read it says so
 /// (`v`), and nothing in the words says otherwise. `confirmed`: the line and the words of
-/// theirs that settle it.
-pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, confirmed: &(usize, String)) -> bool {
+/// theirs that settle it. Err: what does not hold, for the log.
+pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, confirmed: &(usize, String)) -> Result<(), &'static str> {
     let b = ctx.brief;
-    let Some(visit) = b.visit.as_ref().filter(|_| !b.only_asks && !ai_may_decide() && !bound(b)) else { return false };
+    let Some(visit) = b.visit.as_ref().filter(|_| !b.only_asks && !ai_may_decide()) else { return Err("the errand is no single visit") };
+    let cancels = visit.kind == VisitKind::Cancel;
+    let hold = |is: bool, what: &'static str| if is { Ok(()) } else { Err(what) };
+    hold(!bound(b), "the errand has a limit")?;
     let since = |key: &str| evidence(lines, v.get(key), Side::Callee).is_some_and(|(at, _)| at >= confirmed.0);
     let any = |key: &str, field: &str| v.get(key).and_then(Value::as_array).into_iter().flatten().any(|x| x.get(field).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()));
     let fee = v.get("commitments").and_then(Value::as_array).into_iter().flatten().any(|c| c.get("kind").and_then(Value::as_str) == Some("fee"));
-    let said_same = v["as_asked"]["same"] == true && v["as_asked"]["differs"].as_str().is_some_and(is_nothing);
-    if !said_same || !b.commit_guard.refused.is_empty() || since("waits_for_us") || since("refused") || since("not_placed") || any("added", "what") || fee {
-        return false;
-    }
+    hold(v["as_asked"]["same"] == true && v["as_asked"]["differs"].as_str().is_some_and(is_nothing), "the model says that something differs")?;
+    hold(cancels || b.commit_guard.refused.is_empty(), "the owner said no to an offer")?;
+    hold(!since("waits_for_us"), "they wait for us")?;
+    hold(!since("refused") && !since("not_placed"), "they did not put it down")?;
+    hold(!any("added", "what") && !fee, "they added something")?;
     let said = spoken(lines);
     let said: Vec<(bool, &str)> = said.iter().map(|(theirs, t)| (*theirs, t.as_str())).collect();
     let quote = without_places(&confirmed.1);
     let theirs: Vec<&str> = said.iter().filter(|(theirs, _)| *theirs).map(|(_, t)| *t).collect();
     let line = lines[..confirmed.0].iter().filter(|l| side_of(l).0 != Side::Other).count() - 1;
     let since_then: Vec<&str> = said[line..].iter().filter(|(theirs, _)| *theirs).map(|(_, t)| *t).collect();
-    if theirs.iter().any(|t| costs(t)) || waits(&theirs) || since_then.iter().any(|t| not_final(t)) || came_to_another(v, lines, ctx, confirmed) {
-        return false;
-    }
+    hold(!theirs.iter().any(|t| costs(t)), "they named money or a charge")?;
+    hold(!waits(&theirs) && !since_then.iter().any(|t| not_final(t)), "it counts only later")?;
+    hold(!came_to_another(v, lines, ctx, confirmed), "they came to another time or number")?;
     let like = |a: &str, b: &str| {
         let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         plain(a) == plain(b)
     };
-    let shown = |need: &String| v["as_asked"]["needs"].as_array().into_iter().flatten().any(|n| n["need"].as_str().is_some_and(|s| like(s, need)) && evidence(lines, Some(n), Side::Callee).is_some());
-    if !needs_of(b, visit).iter().all(shown) {
-        return false;
-    }
+    // In their words; what the visit is for ("the family doctor") only has to have been told them.
+    let shown = |need: &String| {
+        let in_words = theirs.iter().any(|t| sentences(t).iter().any(|s| !asks(s) && !negates(s) && has_words(&s.to_lowercase(), &need.to_lowercase())));
+        in_words || v["as_asked"]["needs"].as_array().into_iter().flatten().filter(|n| n["need"].as_str().is_some_and(|s| like(s, need))).any(|n| evidence(lines, Some(n), Side::Callee).is_some() || (n["what_for"] == true && evidence(lines, Some(n), Side::Ai).is_some_and(|(at, _)| at < confirmed.0)))
+    };
+    hold(needs_of(b, visit).iter().all(shown), "a condition of the errand was not confirmed")?;
     let of = |side: bool| said.iter().filter(|(theirs, _)| *theirs == side).map(|(_, t)| *t).collect::<Vec<&str>>();
     let shifts = ctx.place.shifts(&of(true), &of(false));
     let heard = Heard { place: &ctx.place, lines: &said, said: ctx.owner_said, answered: ctx.owner_answered, lang: Lang::parse_any(ctx.owner_lang).unwrap_or(Lang::En) };
     let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
     let wanted = ctx.place.days_wanted(&visit.when, task);
-    let known = |at: Option<NaiveDateTime>| known_numbers(b, ctx.owner_said, at);
+    if cancels {
+        hold(still_off(&heard), "the owner wants something else now")?;
+    }
     let nothing_else = |at: Option<NaiveDateTime>| {
-        let known = known(at);
-        !theirs.iter().any(|t| others_counted(b, visit, ctx.owner_said, t, &known))
-            && !numbers(said[line].1).iter().any(|n| !known.contains(n))
-            && settles(visit, &said, line, &quote, at, &wanted, &heard)
+        let known = known_numbers(b, ctx.owner_said, at);
+        hold(!theirs.iter().any(|t| others_counted(b, visit, ctx.owner_said, t, &known)), "they spoke of another number")?;
+        hold(cancels || !numbers(said[line].1).iter().any(|n| !known.contains(n)), "a number the owner never gave")?;
+        hold(settles(visit, &said, line, &quote, at, &wanted, &heard), "their words do not settle it")
     };
     match event_day(lines, v.get("event"), &ctx.place, &shifts) {
-        Some((_, _, DayRead::At(at))) => {
+        Some((_, _, DayRead::At(at))) if !cancels => {
             // The owner has said yes to another time since.
             let other = b.commit_guard.owner_approved && b.commit_guard.agreed.as_ref().and_then(|a| parse_local(&a.time_local)).is_some_and(|t| t != at);
             // Another time said where it was settled, or after it.
-            let gone = visit.kind != VisitKind::Cancel && (since_then[1..].iter().any(|t| takes_off(t, Some(at)) || crate::booking::names_beyond(t, &[at])) || (visit.kind == VisitKind::Book && crate::booking::names_beyond(since_then[0], &[at])));
-            !other && !gone && !ctx.place.another_day(&said, at) && nothing_else(Some(at)) && time_fits(b, visit, &heard, at)
+            let gone = since_then[1..].iter().any(|t| takes_off(t, Some(at)) || crate::booking::names_beyond(t, &[at])) || (visit.kind == VisitKind::Book && crate::booking::names_beyond(since_then[0], &[at]));
+            hold(!other && !gone && !ctx.place.another_day(&said, at), "another day or hour")?;
+            nothing_else(Some(at))?;
+            hold(time_fits(b, visit, &heard, at), "not the day and the hour asked for")
         }
-        Some((_, _, DayRead::Unsaid)) => false,
-        None => {
-            let at = errand_at(b, visit, &ctx.place);
-            visit.kind == VisitKind::Cancel && nothing_else(at) && owner_on(&heard, at.unwrap_or_default()) != Own::Else
-        }
+        _ if cancels => nothing_else(errand_at(b, visit, &ctx.place)),
+        Some(_) => Err("nobody said for which day"),
+        None => Err("no day and hour in the result"),
     }
 }
 

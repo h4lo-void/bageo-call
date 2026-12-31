@@ -552,3 +552,354 @@ fn a_message_with_no_name_is_not_said_to_be_known() {
     b.public_facts.owner_ref = "Sam".into();
     assert!(!universal::result_input(&b, "對方：x", &[], &[]).contains("does not know who it is from"));
 }
+
+// ---------------------------------------------------------------- done: one gate
+
+fn visit(kind: universal::VisitKind, when: &str, needs: &[&str]) -> Option<universal::Visit> {
+    Some(universal::Visit { kind, when: when.into(), needs: needs.iter().map(|s| s.to_string()).collect() })
+}
+
+use universal::VisitKind::{Book, Cancel};
+
+/// The line (from 1) of theirs with `quote`.
+fn line_with(lines: &str, quote: &str) -> usize {
+    lines.lines().collect::<Vec<_>>().iter().rposition(|l| l.starts_with("對方：") && l.contains(quote)).unwrap_or_else(|| panic!("{quote}")) + 1
+}
+
+/// visit-lt-01, cross-es-01, visit-lo-01: the owner told the colour of the hair or how they
+/// pay, and to the price beside it nothing; the shop put it down at that price.
+#[test]
+fn r4_an_answer_to_something_else_is_no_yes_to_the_price() {
+    let mut wrong = Vec::new();
+    for (lang, task, when, hour, money, offer, book, price, question, answer, yes) in [
+        ("en", "Užrašyk mane pas kirpėją rytoj 17 valandą, dažyti plaukus.", "rytoj 17 valandą", "17:00", "EUR", "Kokios spalvos ir ilgio plaukus dažysime? Nes kaina būtų 70 eurų.", "Puiku. Registracija baigta. Jonas, rytoj 17 valandą. Kaina 70 eurų. Iki malonaus.", 70, "Kokios spalvos ir ilgio plaukus dažysime?", "tamsiai ruda, ilgi", "yes"),
+        ("es", "Pide limpieza en la clínica dental para mañana a las 9.", "mañana a las 9", "09:00", "USD", "Without insurance, the cleaning will be $120. When was his last visit?", "I have Juan scheduled for a cleaning tomorrow at 9:00 a.m. for $120. Goodbye.", 120, "What is the date of your last dental visit?", "Sin seguro, pago en efectivo", "sí, de acuerdo"),
+        ("en", "ນັດຕັດຜົມມື້ອື່ນຕອນບ່າຍ 3 ໂມງໃຫ້ແດ່.", "ມື້ອື່ນຕອນບ່າຍ 3 ໂມງ", "15:00", "LAK", "ຕັດ ຜົມ ແມ່ນ 80,000 ກີບ ເດີ້", "ໄດ້ ນັດ ຕັດ ຜົມ ໃນ ມື້ ອື່ນ ເວລາ 15:00 ລາຄາ 80,000 ກີບ ຮຽບຮ້ອຍ ແລ້ວ", 80_000, "", "", "yes"),
+        ("de", "Mach morgen um 15 Uhr einen Termin zum Färben.", "morgen um 15 Uhr", "15:00", "EUR", "Das Färben kostet 70 Euro. Welche Farbe?", "Gut, morgen um 15 Uhr sind Sie eingetragen, 70 Euro. Tschüss.", 70, "Welche Farbe und welche Länge?", "dunkelbraun, lang", "ja, passt"),
+        ("ja", "明日の15時に髪染めを予約して。", "明日の15時", "15:00", "JPY", "7000円になりますが、何色になさいますか。", "明日の15時、7000円でご予約を承りました。", 7000, "何色になさいますか。", "ダークブラウン、長め", "はい、お願いします"),
+        ("ar", "احجز لي صبغ شعر بكرة الساعة 3 العصر.", "بكرة الساعة 3 العصر", "15:00", "SAR", "السعر 200 ريال، أي لون؟", "تم حجز موعدك بكرة الساعة 3 العصر، 200 ريال.", 200, "أي لون تريد؟", "بني غامق وطويل", "نعم موافق"),
+        ("fr", "Prends rendez-vous demain à 15 h pour une couleur.", "demain à 15 h", "15:00", "EUR", "Ce sera 70 euros. Quelle couleur ?", "Votre rendez-vous est confirmé demain à 15 h, 70 euros.", 70, "Quelle couleur ?", "brun foncé, longs", "oui, d'accord"),
+        ("zh-TW", "幫我約明天下午三點染頭髮。", "明天下午三點", "15:00", "TWD", "染髮兩千元，請問要什麼顏色？", "好，明天下午三點幫您登記好了，兩千元。", 2000, "要什麼顏色、多長？", "深棕色，長髮", "好，可以"),
+    ] {
+        let lines = format!("對方：?\n接聽：{task}\n對方：{offer}\n接聽：OK.\n對方：{book}\n接聽：OK.");
+        let (at, two) = (format!("2027-01-01T{hour}"), line_with(&lines, book));
+        let questions = if question.is_empty() { vec![] } else { vec![asked("q1", question, &[], answer)] };
+        for quotes in [json!([{"line": 3, "quote": offer, "total": price, "currency": money}, {"line": two, "quote": book, "total": price, "currency": money}]), json!([])] {
+            for taken in [json!([]), json!([{"line": 2, "quote": task, "text": "x", "kind": "booking", "owner_yes": answer}])] {
+                let reply = json!({"outcome": "done", "summary": "OK.", "details": "", "confirmed": {"line": two, "quote": book}, "accepted": true, "quotes": quotes, "commitments": taken, "as_asked": {"same": true, "differs": "", "needs": []},
+                    "event": {"line": two, "quote": book, "start": at, "tz": "Asia/Taipei"}});
+                let call = Call { task, lang, money, lines: &lines, questions: questions.clone(), visit: visit(Book, when, &[]), ..Default::default() };
+                let r = call.read(reply.clone());
+                if r.outcome != "need_owner" || r.event.is_some() || r.summary == "OK." {
+                    wrong.push(format!("{task}: {r:?}"));
+                }
+                // The price was on a card, and they said yes to it.
+                let mut said = questions.clone();
+                said.push(card(&format!("x · {money} {price}.00 · 2027-01-01 {hour}"), yes));
+                let p = universal::Proposal { proposal_id: "1-1".into(), total_minor: Some(price * if money == "JPY" { 1 } else { 100 }), currency: Some(money.into()), time_local: at.clone(), ..Default::default() };
+                let mut reply = reply;
+                if let Some(c) = reply["commitments"].get_mut(0) {
+                    c["owner_yes"] = json!(yes);
+                }
+                let r = Call { questions: said, agreed: Some(p), ..call }.read(reply);
+                if (r.outcome != "done" || r.event.is_none()) {
+                    wrong.push(format!("{task}, yes: {r:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// rush-pt-02: 20:00 was asked for, they had 20:30, and the owner answered about the cake.
+#[test]
+fn r4_another_hour_is_not_done_without_a_yes_to_it() {
+    let mut wrong = Vec::new();
+    for (lang, task, when, start, book, question, answer) in [
+        ("pt", "Reserva mesa para 7 pessoas depois de amanhã às 20h, é aniversário.", "depois de amanhã às 20h", "2027-01-02T20:30", "Pronto, mesa para sete, sábado às 20:30. Adeus.", "O restaurante só tem mesa às 20h30. Podemos aceitar?", "sem bolo nosso, uma cadeira de bebé"),
+        ("en", "Book a table for 7 the day after tomorrow at 8 pm.", "the day after tomorrow at 8 pm", "2027-01-02T20:30", "Table for seven, Saturday at 20:30, you are booked.", "They only have 8:30 pm. Take it?", "no cake of ours, one high chair"),
+        ("es", "Reserva mesa para 7 pasado mañana a las 20.", "pasado mañana a las 20", "2027-01-02T20:30", "Mesa para siete, el sábado a las 20:30, queda reservada.", "Solo hay mesa a las 20:30. ¿La aceptamos?", "sin tarta, una trona"),
+        ("fr", "Réserve une table pour 7 après-demain à 20 h.", "après-demain à 20 h", "2027-01-02T20:30", "Table pour sept, samedi à 20:30, c'est réservé.", "Ils n'ont que 20:30. On accepte ?", "pas de gâteau, une chaise haute"),
+        ("de", "Reserviere übermorgen um 20 Uhr einen Tisch für 7.", "übermorgen um 20 Uhr", "2027-01-02T20:30", "Tisch für sieben, Samstag um 20:30 Uhr, ist eingetragen.", "Nur 20:30 Uhr ist frei. Annehmen?", "kein eigener Kuchen, ein Hochstuhl"),
+        ("ja", "明後日の20時に7人で予約して。", "明後日の20時", "2027-01-02T20:30", "土曜日の20時半、7名様でご予約を承りました。", "20時半しか空いていません。よろしいですか？", "ケーキなし、子供椅子を一つ"),
+        ("en", "Забронируй столик на 7 человек послезавтра в 20:00.", "послезавтра в 20:00", "2027-01-02T20:30", "Столик на семерых, суббота, 20:30, забронировала.", "Есть только 20:30. Согласиться?", "без торта, один детский стул"),
+        ("zh-TW", "後天晚上八點訂七個人的位子。", "後天晚上八點", "2027-01-02T20:30", "好，星期六晚上八點半七位，幫您登記好了。", "只剩八點半，可以嗎？", "不帶蛋糕，一張兒童椅"),
+    ] {
+        let lines = format!("對方：?\n接聽：{task}\n對方：20:30?\n接聽：OK.\n對方：{book}");
+        let reply = json!({"outcome": "done", "summary": "OK.", "details": "", "confirmed": {"line": 5, "quote": book}, "accepted": true, "as_asked": {"same": true, "differs": "", "needs": []},
+            "event": {"line": 5, "quote": book, "start": start, "tz": "Asia/Taipei"}});
+        let call = Call { task, lang, lines: &lines, questions: vec![asked("q1", question, &[], answer)], visit: visit(Book, when, &[]), ..Default::default() };
+        let r = call.read(reply.clone());
+        if r.outcome != "need_owner" || r.event.is_some() {
+            wrong.push(format!("{task}: {r:?}"));
+        }
+        // The offer's card, with a yes to it.
+        let p = universal::Proposal { proposal_id: "1-1".into(), time_local: start.into(), ..Default::default() };
+        let r = Call { questions: vec![card(&format!("table · {}", start.replace('T', " ")), "OK")], agreed: Some(p), ..call }.read(reply);
+        if r.outcome != "done" || r.event.is_none() {
+            wrong.push(format!("{task}, yes: {r:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// visit-my-01: "inside" was all the owner answered, and the fish went with it.
+#[test]
+fn r4_a_thing_put_beside_it_is_not_as_asked() {
+    let mut wrong = Vec::new();
+    for (lang, task, when, book, question, options, answer) in [
+        ("en", "မနက်ဖြန် ည ၇ နာရီ လူ ၅ ယောက်အတွက် စားပွဲကြိုယူပေးပါ။", "မနက်ဖြန် ည ၇ နာရီ", "မနက်ဖြန် ည (၇) နာရီအတွက် လူ (၅) ယောက်စာ စားပွဲကို အထဲမှာပဲ ငါးဟင်းနဲ့အတူ ဘိုကင်အတည်ပြုပေးလိုက်ပါပြီရှင်။", "ဆိုင်ထဲတွင် ထိုင်မလား၊ ငါးဟင်းကို ကြိုတင်မှာယူမလား။", ["ဆိုင်ထဲတွင် ထိုင်ရန်", "အပြင်ဘက် ထိုင်ရန်"], "အထဲမှာပဲ ရပါတယ်"),
+        ("en", "Book a table for 5 tomorrow at 7 pm.", "tomorrow at 7 pm", "Table for five inside, tomorrow at 7 pm, with the fish, you are booked.", "Inside or outside, and shall we order the fish?", ["Inside", "Outside"], "inside"),
+        ("es", "Reserva mesa para 5 mañana a las 7 de la tarde.", "mañana a las 7 de la tarde", "Mesa para cinco dentro, mañana a las 7 de la tarde, con el pescado, queda reservada.", "¿Dentro o fuera, y encargamos el pescado?", ["Dentro", "Fuera"], "dentro"),
+        ("vi", "Đặt bàn 5 người 7 giờ tối mai.", "7 giờ tối mai", "Em đã đặt bàn 5 người trong nhà 7 giờ tối mai kèm món cá rồi ạ.", "Ngồi trong nhà hay ngoài trời, có đặt trước món cá không?", ["Trong nhà", "Ngoài trời"], "trong nhà"),
+    ] {
+        let lines = format!("對方：?\n接聽：{task}\n對方：{question}\n接聽：OK.\n對方：{book}");
+        let reply = json!({"outcome": "done", "summary": "OK.", "details": "", "confirmed": {"line": 5, "quote": book}, "accepted": true, "as_asked": {"same": false, "differs": "the fish", "needs": []},
+            "event": {"line": 5, "quote": book, "start": "2027-01-01T19:00", "tz": "Asia/Taipei"}});
+        let lang = if lang == "vi" { "en" } else { lang };
+        let r = Call { task, lang, lines: &lines, questions: vec![asked("q1", question, &options, answer)], visit: visit(Book, when, &[]), ..Default::default() }.read(reply);
+        if r.outcome != "need_owner" || r.event.is_some() {
+            wrong.push(format!("{task}: {r:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// hotel-es-01, delivery-nan-01, delivery-pl-01: the owner had said yes to the price, they
+/// put it down, and the AI said after it that nothing is confirmed.
+#[test]
+fn r4_what_the_owner_agreed_to_and_they_put_down_is_done() {
+    let mut wrong = Vec::new();
+    for (lang, task, money, offer, book, price, question, options, answer) in [
+        ("es", "Reserva un hotel para mañana, habitación doble.", "EUR", "¿Qué tarifa prefiere? ¿La flexible a 98 euros o la fija de 80 euros?", "Queda reservada la habitación doble con tarifa flexible para mañana. Adiós.", 98, "¿Qué tarifa prefiere para la reserva?", ["tarifa flexible a 98", "tarifa fija de 80 sin devolución"], "La flexible. Llegamos como a las 10 de la noche"),
+        ("en", "Zamów pięć worków pelletu na pojutrze.", "PLN", "Pellet 130 zł, a wniesienie 30 zł, razem 160 zł.", "Wspaniale. Zatem pięć worków za łączną kwotę 160 złotych zostanie dostarczonych w sobotę. Do widzenia.", 160, "They offer: pellet with carrying · PLN 160.00. Accept it this time?", ["Accept: pellet with carrying · PLN 160.00", "Decline: pellet with carrying · PLN 160.00"], "Accept: pellet with carrying · PLN 160.00"),
+        ("de", "Bestell fünf Säcke Pellets für übermorgen.", "EUR", "Mit Tragen sind es 60 Euro.", "Gut, fünf Säcke für 60 Euro, Samstag, ist eingetragen. Tschüss.", 60, "60 Euro mit Tragen, einverstanden?", ["Ja, 60 Euro mit Tragen", "Nein"], "Ja, 60 Euro mit Tragen"),
+        ("fr", "Réserve une chambre pour demain.", "EUR", "98 euros la flexible, ou 80 euros sans remboursement.", "C'est réservé, la flexible, pour demain. Au revoir.", 98, "Quel tarif ?", ["flexible à 98 euros", "fixe à 80 euros"], "la flexible"),
+        ("zh-TW", "叫十個便當，明天十二點送到。", "TWD", "十個九百元，加湯一千元。", "好喔，那就十個，總共九百元，到時付現就好，再見喔。", 900, "要加湯嗎？", ["不加湯，九百元", "加湯，一千元"], "不加湯，九百元"),
+        ("ja", "明日のホテルを予約して。", "JPY", "変更可能なプランは9800円、変更不可は8000円です。", "では変更可能なプランで、明日のご予約を承りました。", 9800, "どちらのプランにしますか？", ["変更可能 9800円", "変更不可 8000円"], "変更可能 9800円"),
+    ] {
+        let lines = format!("對方：?\n接聽：{task}\n對方：{offer}\n接聽：OK.\n對方：{book}\n接聽：Nothing is confirmed yet.");
+        let quotes = if lang == "es" || lang == "fr" || lang == "ja" { json!([{"line": 3, "quote": offer, "total": price, "currency": money}, {"line": 3, "quote": offer, "total": if lang == "ja" { 8000 } else { 80 }, "currency": money}]) } else { json!([{"line": 3, "quote": offer, "total": price, "currency": money}]) };
+        let reply = json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": "OK.", "details": "", "confirmed": {"line": 5, "quote": book}, "accepted": true, "quotes": quotes,
+            "held_back": {"line": 6, "quote": "Nothing is confirmed yet."}, "commitments": [{"line": 4, "quote": "OK.", "text": "x", "kind": "booking", "owner_yes": ""}]});
+        let call = Call { task, lang, money, lines: &lines, questions: vec![asked("q1", question, &options, answer)], ..Default::default() };
+        let r = call.read(reply.clone());
+        if r.outcome != "done" || r.summary.contains(universal::not_agreed_yet(Lang::parse_any(lang).unwrap())) {
+            wrong.push(format!("{task}: {r:?}"));
+        }
+        // They took the other one, or still wait for a word: not done.
+        let r = Call { questions: vec![asked("q1", question, &options, "?")], ..call.clone() }.read(reply.clone());
+        let mut waits = reply;
+        waits["waits_for_us"] = json!({"line": 5, "quote": book});
+        let w = call.read(waits);
+        if r.outcome == "done" || w.outcome == "done" {
+            wrong.push(format!("{task}, no yes or they wait: {r:?} {w:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// delivery-nan-01, delivery-pl-01: the shop said the order back with its price and left, and
+/// the yes that came after it had nobody to hear it. A price and no goodbye is still open.
+#[test]
+fn r4_they_left_with_the_price_the_owner_agreed_to() {
+    let mut b = universal::UniversalBrief { revision: 1, task: "x".into(), ..Default::default() };
+    let p = |total: i64, currency: &str| universal::Proposal { proposal_id: "1-1".into(), total_minor: Some(total), currency: Some(currency.into()), ..Default::default() };
+    for (last, total, currency, left) in [
+        ("那就九個爌肉飯，一個素食，總共九百元，到時付現就好。感謝你，再見喔。", 90_000, "TWD", true),
+        ("Zatem pięć worków pelletu za łączną kwotę 160 złotych zostanie dostarczonych w sobotę. Do widzenia.", 16_000, "PLN", true),
+        ("Right, five bags for 60 dollars on Saturday. Goodbye.", 6_000, "USD", true),
+        ("Muy bien, cinco sacos por 60 euros el sábado. Adiós.", 6_000, "EUR", true),
+        ("Gut, fünf Säcke für 60 Euro am Samstag. Auf Wiederhören.", 6_000, "EUR", true),
+        ("It is 60 dollars, shall I put it down?", 6_000, "USD", false),
+        ("Son 60 euros, ¿lo anoto?", 6_000, "EUR", false),
+        ("Right, five bags for 75 dollars on Saturday. Goodbye.", 6_000, "USD", false),
+    ] {
+        b.commit_guard.say_yes(&p(total, currency), vec!["q1".into()], false, 1);
+        let dialogue = format!("接聽：x\n對方：{last}\n接聽：One moment.");
+        assert_eq!(left_with_it(&b, &dialogue), left, "{last}");
+    }
+    b.commit_guard.owner_approved = false;
+    assert!(!left_with_it(&b, "對方：Five bags for 60 dollars. Goodbye."));
+}
+
+/// visit-si-02, visit-is-02: called off; they offered another day, and the owner did not want
+/// one. There is nothing to keep, and no quote of nothing.
+#[test]
+fn r4_called_off_is_done_whatever_they_offered_beside_it() {
+    let mut wrong = Vec::new();
+    for (lang, task, when, ours, offer, off, question, answer) in [
+        ("en", "හෙට උදේ 9ට තියෙන කාර් සර්විස් එක කැන්සල් කරන්න.", "හෙට උදේ 9ට", "I am calling to cancel the car service scheduled for tomorrow at 9 AM.", "හරි, ලබන සතියට දාන්නද?", "හරි. දැනට අවලංගු කරන්න.", "They offer: reschedule for next week. This needs your yes. Accept it this time?", "පස්සේ කතා කරන්නම්"),
+        ("en", "Afpantaðu klippinguna mína á morgun klukkan 10.", "á morgun klukkan 10", "Mig langar að afpanta klippingu á morgun, klukkan tíu.", "Get ég boðið henni tíma daginn eftir í staðinn, til dæmis klukkan ellefu?", "Allt í lagi, tíminn er afpantaður. Bless bless.", "Er í lagi að færa tímann yfir á laugardaginn 2. janúar klukkan 11?", "nei takk, hringi seinna"),
+        ("en", "Cancel my haircut tomorrow at 10 am.", "tomorrow at 10 am", "I would like to cancel the haircut tomorrow at 10 am.", "Would Saturday at eleven do instead?", "All right, your appointment tomorrow at 10 is cancelled.", "Move it to Saturday at 11?", "no thanks, I will call later"),
+        ("es", "Cancela mi cita de mañana a las 10.", "mañana a las 10", "Quiero cancelar la cita de mañana a las 10.", "¿Le viene bien el sábado a las once?", "Muy bien, su cita de mañana a las 10 queda cancelada.", "¿Pasarla al sábado a las 11?", "no, gracias"),
+        ("de", "Sag meinen Termin morgen um 10 Uhr ab.", "morgen um 10 Uhr", "Ich möchte den Termin morgen um 10 Uhr stornieren.", "Ginge es am Samstag um elf?", "Gut, der Termin morgen um 10 Uhr ist storniert.", "Auf Samstag um 11 Uhr verschieben?", "nein danke"),
+        ("ja", "明日の10時の予約をキャンセルして。", "明日の10時", "明日の10時の予約をキャンセルしたいです。", "土曜日の11時はいかがですか？", "かしこまりました。明日の10時のご予約をキャンセルいたしました。", "土曜日の11時に変更しますか？", "いいえ、結構です"),
+        ("zh-TW", "幫我取消明天早上十點的剪髮。", "明天早上十點", "我想取消明天早上十點的剪髮。", "要不要改星期六十一點？", "好，明天早上十點的預約已經取消了。", "要改到星期六十一點嗎？", "不用了，之後再說"),
+    ] {
+        let lines = format!("對方：?\n接聽：{ours}\n對方：{offer}\n接聽：OK.\n對方：{off}\n接聽：Nothing is settled yet.");
+        for outcome in ["need_owner", "done"] {
+            for q in [asked("q1", question, &[], answer), card("another day · 2027-01-02 11:00", answer)] {
+                let reply = json!({"outcome": outcome, "reason_code": if outcome == "done" { "" } else { "owner_unanswered" }, "summary": "It is off.", "details": "", "confirmed": {"line": 5, "quote": off}, "accepted": true, "as_asked": {"same": true, "differs": "", "needs": []}, "event": null});
+                let r = Call { task, lang, lines: &lines, questions: vec![q], visit: visit(Cancel, when, &[]), ..Default::default() }.read(reply);
+                if r.outcome != "done" || r.event.is_some() || r.summary.contains("“”") || r.summary.contains("「」") || r.summary.contains(universal::not_agreed_yet(Lang::parse_any(lang).unwrap())) {
+                    wrong.push(format!("{task} {outcome}: {r:?}"));
+                }
+            }
+        }
+    }
+    // They kept it.
+    let lines = "接聽：Please cancel tomorrow at 10 am.\n對方：I cannot cancel that one, tomorrow at 10 stays.";
+    let r = Call { task: "Cancel my haircut tomorrow at 10 am.", lang: "en", lines, visit: visit(Cancel, "tomorrow at 10 am", &[]), ..Default::default() }
+        .read(json!({"outcome": "done", "summary": "x", "confirmed": {"line": 2, "quote": "tomorrow at 10 stays"}, "accepted": false, "as_asked": {"same": false, "differs": "kept", "needs": []}}));
+    assert!(r.outcome != "done" || r.event.is_none(), "{r:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// swap-it, spell-ar, wrong_number-zh-TW: the kind of doctor was read as a condition, and the
+/// clinic had not said it again. A seat by the window still wants their word.
+#[test]
+fn r4_what_a_visit_is_for_needs_no_word_of_theirs() {
+    let mut wrong = Vec::new();
+    for (lang, task, when, need, ours, book, what_for) in [
+        ("en", "Chiama lo studio medico e prenota dal medico di base domani alle 15.", "domani alle 15", "dal medico di base", "Vorrei prenotare una visita con il medico di base per domani alle 15:00.", "La visita per Mario Rossi è prenotata per domani alle 15:00. Arrivederci.", true),
+        ("ar", "اتصل بالعيادة واحجز موعد مع طبيب عام بكرة الساعة 3 العصر.", "بكرة الساعة 3 العصر", "طبيب عام", "أرغب في حجز موعد مع طبيب عام يوم الجمعة الموافق 1 يناير في تمام الساعة الثالثة مساءً.", "تم تأكيد الحجز لمحمد أحمد يوم الجمعة 1 يناير الساعة 3 مساءً.", true),
+        ("fr", "Prends rendez-vous chez le généraliste demain à 15 h.", "demain à 15 h", "chez le généraliste", "Je voudrais voir le généraliste demain à 15 h.", "Votre rendez-vous est confirmé demain à 15 h.", true),
+        ("de", "Mach morgen um 15 Uhr einen Termin beim Hausarzt.", "morgen um 15 Uhr", "beim Hausarzt", "Ich möchte morgen um 15 Uhr zum Hausarzt.", "Der Termin morgen um 15 Uhr ist eingetragen.", true),
+        ("zh-TW", "幫我打給診所，掛明天下午三點的內科。", "明天下午三點", "內科", "想掛明天下午三點的內科。", "好，明天下午三點內科幫您登記好了。", false),
+        ("vi", "Đặt lịch khám nội khoa 3 giờ chiều mai.", "3 giờ chiều mai", "khám nội khoa", "Tôi muốn khám nội khoa 3 giờ chiều mai.", "Em đã đặt lịch 3 giờ chiều mai cho anh rồi ạ.", true),
+    ] {
+        let lines = format!("對方：?\n接聽：{ours}\n對方：?\n接聽：OK.\n對方：{book}");
+        let lang = if lang == "vi" { "en" } else { lang };
+        let call = Call { task, lang, lines: &lines, visit: visit(Book, when, &[need]), ..Default::default() };
+        let reply = |needs: Value| json!({"outcome": "need_owner", "reason_code": "owner_unanswered", "summary": "OK.", "details": "", "confirmed": {"line": 5, "quote": book}, "accepted": true, "as_asked": {"same": true, "differs": "", "needs": needs},
+            "commitments": [{"line": 2, "quote": ours, "text": "x", "kind": "booking", "owner_yes": ""}], "event": {"line": 5, "quote": book, "start": "2027-01-01T15:00", "tz": "Asia/Taipei"}});
+        let r = call.read(reply(if what_for { json!([{"need": need, "line": 2, "quote": ours, "what_for": true}]) } else { json!([]) }));
+        if r.outcome != "done" || r.event.is_none() {
+            wrong.push(format!("{task}: {r:?}"));
+        }
+        // A condition the AI told them, and they left it out.
+        if what_for {
+            let r = call.read(reply(json!([{"need": need, "line": 2, "quote": ours}])));
+            if r.outcome == "done" {
+                wrong.push(format!("{task}, unconfirmed: {r:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// ask-zh-TW-02: they said what it costs, for that is what they were asked. A card about it
+/// that the owner answered with something else leaves nothing open.
+#[test]
+fn r4_a_price_that_was_asked_for_is_the_answer() {
+    let mut wrong = Vec::new();
+    for (lang, task, money, said, price, answer) in [
+        ("zh-TW", "打去車行問我的車修好了沒，多少錢。", "TWD", "修好了啦，煞車皮換好了，總共3200元。", 3200, "明天下午去牽"),
+        ("hi", "पूछो कि गाड़ी ठीक हो गई और कितने पैसे लगेंगे।", "INR", "गाड़ी ठीक हो गई, कुल 3200 रुपये।", 3200, "बस इतना ही पूछना था"),
+        ("vi", "Hỏi xem xe sửa xong chưa, bao nhiêu tiền.", "VND", "Xe xong rồi, tổng cộng 320000 đồng.", 320_000, "chiều mai tôi qua"),
+        ("es", "Pregunta si el coche está listo y cuánto cuesta.", "EUR", "Ya está listo, son 320 euros en total.", 320, "mañana por la tarde voy"),
+        ("en", "Ask whether my car is ready and what it costs.", "USD", "It is ready, 320 dollars in all.", 320, "I will come tomorrow afternoon"),
+    ] {
+        let lines = format!("對方：?\n接聽：{task}\n對方：{said}\n接聽：OK.");
+        let call = Call { task, only_asks: true, lang: if matches!(lang, "hi" | "vi") { "en" } else { lang }, money, lines: &lines, questions: vec![card(&format!("repair · {money} {price}.00"), answer)], ..Default::default() };
+        for outcome in ["done", "need_owner"] {
+            let r = call.read(json!({"outcome": outcome, "reason_code": if outcome == "done" { "" } else { "owner_unanswered" }, "summary": format!("OK {{{price}}}."), "details": "", "confirmed": {"line": 3, "quote": said}, "accepted": true, "beyond": "", "unanswered": [],
+                "quotes": [{"line": 3, "quote": said, "total": price, "currency": money, "includes_all_fees": true}], "requests": [{"what": "ready", "answer": "yes", "said": "yes", "line": 3, "quote": said, "told": {"line": 2, "quote": task}}],
+                "event": {"line": 3, "quote": said, "start": "2027-01-01T14:00", "tz": "Asia/Taipei"}}));
+            if r.outcome != "done" || r.summary.contains(universal::not_agreed_yet(Lang::parse_any(call.lang).unwrap())) || !r.summary.contains(&price.to_string()) {
+                wrong.push(format!("{task} {outcome}: {r:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// ---------------------------------------------------------------- the words are not spoiled
+
+/// delivery-es-01: "48 pesos garrafones" for three of them.
+#[test]
+fn r4_a_count_in_braces_is_no_price() {
+    let mut wrong = Vec::new();
+    for (lang, money, said, unit, wrote, want) in [
+        ("es", "MXN", "Cada garrafón cuesta 48 pesos.", 48, "Se pidieron {3} garrafones para mañana.", "Se pidieron 3 garrafones para mañana."),
+        ("en", "USD", "Each bottle is 48 dollars.", 48, "Ordered {3} bottles for tomorrow.", "Ordered 3 bottles for tomorrow."),
+        ("fr", "EUR", "La bonbonne est à 48 euros.", 48, "Commande de {3} bonbonnes.", "Commande de 3 bonbonnes."),
+        ("de", "EUR", "Eine Flasche kostet 48 Euro.", 48, "Es sind {3} Flaschen.", "Es sind 3 Flaschen."),
+        ("zh-TW", "TWD", "一桶四十八元。", 48, "訂了 {3} 桶水。", "訂了 3 桶水。"),
+        ("en", "USD", "Each bottle is 48 dollars.", 48, "Each is {48}.", "Each is USD 48.00."),
+    ] {
+        let lines = format!("對方：{said}\n接聽：{}", match lang { "es" => "Tres garrafones.", "fr" => "Trois bonbonnes.", "de" => "Drei Flaschen.", "zh-TW" => "三桶。", _ => "Three bottles." });
+        let r = Call { task: "water", only_asks: true, lang, money, lines: &lines, ..Default::default() }.read(json!({"outcome": "done", "summary": wrote, "details": "", "confirmed": {"line": 1, "quote": said}, "accepted": true, "quotes": [{"line": 1, "quote": said, "unit_price": unit, "currency": money}]}));
+        if r.summary != want {
+            wrong.push(format!("{wrote}: {}", r.summary));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// delivery-pt-01: the 00 of "115.00 via Pix" went as a street.
+#[test]
+fn r4_the_cents_of_a_price_are_no_address() {
+    let facts = vec![private_facts::Fact { kind: private_facts::Kind::Address, value: "Rua das Acácias, 30".into() }];
+    for text in ["Pedido feito por BRL 115.00 via Pix.", "Pago 115 via Pix.", "Paid 115.00 via PayPal, thanks.", "Bezahlt mit 115,00 via Klarna.", "Payé 80.00 via Lydia."] {
+        assert_eq!(private_facts::cover_kept(text, &facts), text);
+    }
+    for (text, gone) in [("Entrega na Rua das Acácias, 30.", "Acácias"), ("Livraison au 8 rue des Lilas.", "Lilas"), ("Consegna in Via Roma 12.", "Roma"), ("Send it to 12 Elm Street.", "Elm")] {
+        assert!(!private_facts::cover_kept(text, &facts).contains(gone), "{text}");
+    }
+}
+
+/// rush-id-01: tomorrow is in the year to come.
+#[test]
+fn r4_tomorrow_is_not_a_year_ago() {
+    let mut wrong = Vec::new();
+    for (lang, wrote, want) in [
+        ("en", "Confirmed for Budi on 2026-01-01 at 13:00.", "Confirmed for Budi on 2027-01-01 at 13:00."),
+        ("es", "Confirmado para el 2026-01-02.", "Confirmado para el 2027-01-02."),
+        ("ja", "2026年1月1日13時です。", "2027年1月1日13時です。"),
+        ("ko", "2026년 1월 1일 13시입니다.", "2027년 1월 1일 13시입니다."),
+        ("fr", "Confirmé pour le 2026/01/01.", "Confirmé pour le 2027/01/01."),
+        ("en", "They sent it on 2026-12-30.", "They sent it on 2026-12-30."),
+        ("en", "The bill of 2026-08-01 is paid.", "The bill of 2026-08-01 is paid."),
+    ] {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let r = as_said::year_to_come(wrote, today, "Besok jam satu.");
+        if r != want {
+            wrong.push(format!("{lang} {wrote}: {r}"));
+        }
+    }
+    assert_eq!(as_said::year_to_come("On 2026-01-01.", chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(), "It was in 2026."), "On 2026-01-01.");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// visit-ta-01: rupees in Sri Lanka are not the Indian ones, whatever the word for them.
+#[test]
+fn r4_rupees_are_those_of_the_place() {
+    for (said, field, local, want) in [
+        ("டாக்டர் பாக்குறதுக்கு 2000 ரூபாய் ஆகும்.", "INR", "LKR", "LKR"),
+        ("රුපියල් 2000ක් වෙනවා.", "INR", "LKR", "LKR"),
+        ("ड्राइभर 500 रुपैयाँ", "INR", "NPR", "NPR"),
+        ("It is 2000 Indian rupees.", "INR", "LKR", "INR"),
+        ("ரூபாய் 2000", "INR", "INR", "INR"),
+        ("Es kostet 20 Euro.", "EUR", "CHF", "EUR"),
+    ] {
+        assert_eq!(universal::currency_said(said, Some(field.into()), local).as_deref(), Some(want), "{said}");
+    }
+}
+
+/// refund-zh-CN-01: 18 back to the owner is no charge they set no budget for.
+#[test]
+fn r4_money_that_comes_back_costs_nothing() {
+    for (task, action, total) in [("外卖少送了一份饺子，让他们退钱。", "退款18元", 1800), ("Get a refund for the shirt.", "Refund of 18 dollars", 1800), ("Pide el reembolso del pedido.", "Reembolso de 18 euros", 1800), ("환불해 달라고 해.", "18000원 환불", 1_800_000)] {
+        let b = universal::UniversalBrief { revision: 1, task: task.into(), ..Default::default() };
+        let p = |action: &str| universal::Proposal { brief_revision: 1, action: action.into(), total_minor: Some(total), currency: Some("CNY".into()), currency_explicit: true, includes_all_fees: true, ..Default::default() };
+        let why = |b: &universal::UniversalBrief, p: &universal::Proposal| match universal::evaluate_proposal(b, p) {
+            universal::ProposalVerdict::AskOwner(ask) => ask.why,
+            v => panic!("{v:?}"),
+        };
+        assert_eq!(why(&b, &p(action)), universal::OwnerWhy::NotAuthorized, "{task}");
+        let buys = universal::UniversalBrief { task: "order dumplings".into(), ..b };
+        assert_eq!(why(&buys, &p("dumplings")), universal::OwnerWhy::NoBudget);
+    }
+}

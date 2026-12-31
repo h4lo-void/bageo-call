@@ -171,7 +171,8 @@ async fn as_asked_is_not_a_deposit_another_time_or_a_call_back() {
     let mut wrong = Vec::new();
     for row in ROWS {
         let code = row.code;
-        let need = row.task.chars().take(4).collect::<String>().trim().to_string();
+        // Not in their words.
+        let need = row.task.to_string();
         for (what, said, time) in [("deposit", format!("{} {}", row.free, row.deposit), "15:00"), ("later", row.later.to_string(), "16:30"), ("calls back", row.calls_back.to_string(), "15:00"), ("needs", row.free.to_string(), "15:00")] {
             let needs: &[&str] = if what == "needs" { &[need.as_str()] } else { &[] };
             let mut call = Call::new(read(row.task, row.when, "book", needs, Some((row.when, "15:00"))));
@@ -294,8 +295,10 @@ async fn as_asked_wants_their_word_for_every_condition() {
         for shown in [true, false] {
             let mut call = Call::new(read(task, when, "book", &[need], None));
             call.says(false, task);
-            call.says(true, said);
+            let said = if shown { said.to_string() } else { said.replace(" con el doctor Ruiz", "").replace(" am Fenster", "") };
+            call.says(true, &said);
             let needs = if shown { json!([{"need": need, "line": 2, "quote": said}]) } else { json!([]) };
+            let said = said.as_str();
             let (r, _, _) = call.over("done", said, Some(&at(1, "19:00")), json!({"as_asked": {"same": true, "differs": "", "needs": needs}})).await;
             if (r.outcome == "done") != shown {
                 wrong.push(format!("{task} {shown}: {r:?}"));

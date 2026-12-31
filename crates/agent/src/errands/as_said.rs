@@ -489,14 +489,66 @@ fn telling(text: &str) -> Vec<String> {
 
 /// The owner's `answer` names one of the `options` they were given.
 pub(super) fn names_choice(options: &[String], answer: &str) -> bool {
+    !choices_named(options, answer).is_empty()
+}
+
+/// The `options` the owner's `answer` names.
+pub(super) fn choices_named<'a>(options: &'a [String], answer: &str) -> Vec<&'a String> {
+    // "The flexible one. We arrive at ten": the ten is of something else.
+    let parts: Vec<String> = sentences(answer).into_iter().chain([answer.to_string()]).collect();
+    let in_part = |answer: &str| choices_in(options, answer);
+    parts.iter().map(|p| in_part(p)).find(|named| !named.is_empty()).unwrap_or_default()
+}
+
+fn choices_in<'a>(options: &'a [String], answer: &str) -> Vec<&'a String> {
     let said = telling(answer);
     let numbers = numbers_in(answer);
-    options.iter().any(|o| {
+    options.iter().filter(|o| {
         let of_it = numbers_in(o);
         let other = !of_it.is_empty() && !numbers.is_empty() && !of_it.iter().any(|n| numbers.contains(n));
         let short = |a: &str, b: &str| !a.trim().is_empty() && b.to_lowercase().contains(&a.trim().to_lowercase());
         !other && (short(o, answer) || short(answer, o) || telling(o).iter().any(|w| said.contains(w) && !options.iter().all(|x| telling(x).contains(w))))
-    })
+    }).collect()
+}
+
+/// The `options` the owner's `answer` takes: not "do not take it at half past eight", which has
+/// the numbers of the choice beside it.
+pub(super) fn choices_taken(options: &[String], answer: &str) -> Vec<String> {
+    let same_numbers = |o: &String| options.iter().any(|x| x != o && numbers_in(x) == numbers_in(o));
+    let declines = |o: &str| crate::agreed::says_no_outright(o) || crate::agreed::reply_to_offer(o, None, Some(crate::locale::notify_lang())) == crate::agreed::OfferReply::No;
+    choices_named(options, answer).into_iter().filter(|o| !(same_numbers(o) && declines(o))).cloned().collect()
+}
+
+/// `text` with the year to come for this one, where it writes a day as "2026-01-01" that is
+/// long past and so near ahead a year on. A year in `known`, their words, stays.
+pub(super) fn year_to_come(text: &str, today: NaiveDate, known: &str) -> String {
+    use chrono::Datelike;
+    let c: Vec<char> = text.chars().collect();
+    let year = today.year().to_string();
+    if known.contains(&year) || !text.contains(&year) {
+        return text.to_string();
+    }
+    let number = |from: usize| {
+        let digits: String = c[from.min(c.len())..].iter().take_while(|c| c.is_ascii_digit()).take(3).collect();
+        digits.parse::<u32>().ok().filter(|_| digits.len() < 3).map(|n| (n, from + digits.len()))
+    };
+    let mark = |at: usize| c.get(at).is_some_and(|c| matches!(c, '-' | '/' | '.' | '年' | '月' | '년' | '월'));
+    let gap = |at: usize| at + usize::from(c.get(at) == Some(&' '));
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < c.len() {
+        let here = c[i..].iter().take(4).collect::<String>() == year && (i == 0 || !c[i - 1].is_ascii_digit());
+        let day = here.then_some(i + 4).filter(|at| mark(*at)).and_then(|at| number(gap(at + 1))).filter(|(_, at)| mark(*at)).and_then(|(m, at)| number(gap(at + 1)).map(|(d, _)| (m, d)));
+        let ahead = day.and_then(|(m, d)| NaiveDate::from_ymd_opt(today.year() + 1, m, d)).is_some_and(|next| (0..=60).contains(&(next - today).num_days()));
+        if ahead {
+            out.push_str(&(today.year() + 1).to_string());
+            i += 4;
+        } else {
+            out.push(c[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// What `line` settles is one of the `options`.

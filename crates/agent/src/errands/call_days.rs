@@ -36,6 +36,8 @@ pub struct CallPlace {
     pub no_yes: Vec<String>,
     /// The choices they were given in a question and named none of.
     pub not_chosen: Vec<String>,
+    /// The choices of a question they did name.
+    pub chosen: Vec<String>,
 }
 
 /// Saturday and Sunday in one word.
