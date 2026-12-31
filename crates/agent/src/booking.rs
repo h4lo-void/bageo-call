@@ -1922,7 +1922,11 @@ pub fn names_beyond(text: &str, known: &[NaiveDateTime]) -> bool {
     let midnight = base.date().and_time(chrono::NaiveTime::MIN);
     (0..12).any(|h| {
         let same: Vec<&NaiveDateTime> = known.iter().filter(|k| k.hour() % 12 == h).collect();
-        let at = same.first().map_or(midnight + Duration::hours(i64::from(h)), |k| **k);
+        let mut at = same.first().map_or(midnight + Duration::hours(i64::from(h)), |k| **k);
+        // "21 Uhr", "21時": by the clock of 24 hours.
+        if same.is_empty() && !names_hour(text, &spaced, &compact, at) {
+            at += Duration::hours(12);
+        }
         if !names_hour(text, &spaced, &compact, at) {
             return false;
         }
