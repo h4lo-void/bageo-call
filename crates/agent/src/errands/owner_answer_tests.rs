@@ -112,8 +112,8 @@ async fn t1_an_answer_about_something_else_is_not_agreed_to_the_price() {
 async fn t2_naming_the_price_or_the_time_of_the_card_is_agreed() {
     let mut wrong = Vec::new();
     for (price, at, yes, other) in [
-        (Some((800, "TWD")), "10:00", vec!["since two days ago. I have a passport, no health card. ok with 800", "800 is fine", "八百可以", "沒有健保卡，800元", "800 está bien", "800 passt", "800 ça va", "800円で大丈夫です", "800원 좋아요", "được, 800", "800 va bene", "800 хорошо", "d'acord, 800"],
-            vec!["since two days ago", "ok with 700", "800 is too much", "800太貴", "800 at most", "最多800", "800?", "not 800", "800 no", "nicht 800", "800 es demasiado", "ask if 800 is with tax"]),
+        (Some((800, "TWD")), "10:00", vec!["since two days ago. I have a passport, no health card. ok with 800", "800 is fine", "八百可以", "800 está bien", "800 passt", "800 ça va", "800円で大丈夫です", "800원 좋아요", "được, 800", "800 va bene", "800 хорошо", "d'acord, 800"],
+            vec!["since two days ago", "沒有健保卡，800元", "ok with 700", "800 is too much", "800太貴", "800 at most", "最多800", "800?", "not 800", "800 no", "nicht 800", "800 es demasiado", "ask if 800 is with tax"]),
         (Some((18, "CNY")), "", vec!["没拍照，退这份就行，18块", "18元", "18元可以"], vec!["没拍照", "20块", "18块不行", "18块太少"]),
         (None, "16:00", vec!["ਸ਼ਾਮ 4 ਵਜੇ ਠੀਕ ਹੈ", "Ora 4, jemi tre veta", "4 pm works", "下午四點", "16時で", "a las cuatro", "à seize heures", "um 16 Uhr", "4 giờ chiều", "в четыре", "الساعة 4"],
             vec!["ਸ਼ਾਮ 5 ਵਜੇ ਠੀਕ ਹੈ", "ਸ਼ਾਮ 4 ਵਜੇ ਨਹੀਂ", "Ora 5", "Jo në orën 4", "4 pm does not work", "下午四點不行", "下午五點", "nicht um 16 Uhr", "à dix-sept heures", "4 giờ không được", "не в четыре", "jemi tre veta"]),
@@ -277,7 +277,257 @@ async fn t4_what_they_answered_and_what_they_left_out_are_told_apart() {
         let line = Line::new();
         line.they(theirs);
         let told = line.asks(question, &[], &options, answer).await;
-        assert!(told.contains("that is not in the answer is not agreed either") && (options.is_empty() || told.contains("their own words count")), "{answer}: {told}");
+        assert!(options.is_empty() || told.contains("their own words count"), "{answer}: {told}");
         assert!(price.is_empty() || (told.contains("the price is not agreed") && told.contains(price)), "{answer}: {told}");
+    }
+}
+
+impl Line {
+    /// They said `theirs` and the AI took it: what the owner reads, with the questions as the
+    /// call kept them. `quotes`: the price as the model read it.
+    fn result(&self, task: &str, visit: bool, theirs: &str, quotes: Value) -> Outcome {
+        self.store.update("a", |e| {
+            let b = e.brief.as_mut().unwrap();
+            (b.task, b.public_task) = (task.into(), task.into());
+            b.visit = visit.then(|| universal::Visit { kind: universal::VisitKind::Book, when: "x".into(), ..Default::default() });
+        });
+        let e = self.store.get("a").unwrap();
+        let b = e.brief.clone().unwrap();
+        let answers = owner_answers_but(&e, |q| b.commit_guard.of_another_offer(&q.id));
+        let answered: Vec<String> = answers.iter().filter_map(|(q, a)| a.as_ref().map(|a| format!("{q}\n{a}"))).collect();
+        let said: Vec<String> = answers.into_iter().filter_map(|(_, a)| a).chain(e.owner_instructions.clone()).collect();
+        let (label, zone) = (|o: &str| format!("<{o}>"), |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600));
+        let dialogue = format!("接聽：{task}\n對方：{theirs}\n接聽：OK.");
+        let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &answered, dialogue: &dialogue, owner_lang: "zh-TW", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: place_of(&e, "", chrono::Local::now().fixed_offset()) };
+        let reply = json!({"outcome": "done", "summary": "OK.", "details": "", "confirmed": {"line": 2, "quote": theirs}, "accepted": true, "quotes": quotes, "commitments": [{"line": 3, "quote": "OK.", "text": "x", "kind": "booking", "action": "", "owner_yes": ""}]});
+        universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome
+    }
+
+    fn undecided(&self) -> bool {
+        self.hooks.instead_of("Thank you very much, goodbye then.", true, true, false) == unagreed::Instead::Undecided
+    }
+}
+
+fn quoted(theirs: &str, total: i64, currency: &str) -> Value {
+    json!([{"line": 2, "quote": theirs, "total": total, "currency": currency, "includes_all_fees": true}])
+}
+
+/// "Too expensive, 800" says the price of the card and no yes to it.
+#[tokio::test]
+async fn u1_a_price_said_with_a_complaint_is_not_agreed() {
+    let mut wrong = Vec::new();
+    for (list, want) in [
+        (vec!["太貴了，800", "800，太貴了", "好貴喔，800", "這價錢不行，800", "800, too expensive", "too expensive, 800", "muy caro, 800", "800, zu teuer", "800, c'est cher", "高いですね、800円", "비싸네요, 800원", "đắt quá, 800", "дорого, 800", "caro, 800", "غالي، 800", "molt car, 800", "沒有健保卡，800元"], false),
+        (vec!["好", "可以，800", "800可以", "ok with 800", "800", "800元，麻煩你", "退这份就行，800块", "está bien, 800", "OK, 800", "passt, 800", "d'accord, 800", "800円、お願いします", "네, 800원", "được, 800", "хорошо, 800", "حسنا، 800", "d'acord, 800"], true),
+    ] {
+        for answer in list {
+            let line = Line::new();
+            let (q, p) = line.card("Visit", Some((800, "TWD")), "10:00", "").await;
+            let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+            if (told["agreed"] == "yes") != want || line.guard().owner_approved != want {
+                wrong.push(format!("{answer} (want {want}): {}", told["agreed"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same with the hour of a card that has no price.
+#[tokio::test]
+async fn u1_an_hour_said_with_a_complaint_is_not_agreed() {
+    let mut wrong = Vec::new();
+    for (list, want) in [
+        (vec!["下午四點，太早了", "4 pm, too early", "a las cuatro, demasiado temprano", "um 16 Uhr, zu früh", "à seize heures, trop tôt", "16時、早すぎます"], false),
+        (vec!["好", "下午四點", "下午四點，我們三個人", "4 pm works", "a las cuatro", "um 16 Uhr, wir sind zu dritt", "16時で", "Ora 4, jemi tre veta"], true),
+    ] {
+        for answer in list {
+            let line = Line::new();
+            let (q, p) = line.card("Visit", None, "16:00", "").await;
+            let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
+            if (told["agreed"] == "yes") != want {
+                wrong.push(format!("{answer} (want {want}): {}", told["agreed"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A yes to an amount is one to the call and to its result alike; one that is held back in
+/// the same breath is none to either.
+#[tokio::test]
+async fn u2_the_call_and_the_result_read_one_yes() {
+    let mut wrong = Vec::new();
+    for (theirs, question, answer, booked, total, currency, yes) in [
+        // cross-en-02: they name the fee, the AI asks something else.
+        ("沒有健保卡的話，自費診察費是 800 元。請問什麼時候開始的？", "Since when, and do you have a passport?", "since two days ago. I have a passport, no health card. ok with 800", "好，幫您登記好了，費用 800 元。", 800, "TWD", true),
+        ("La consulta cuesta 40 euros. ¿Desde cuándo le duele?", "¿Desde cuándo le duele?", "desde ayer, 40 está bien", "Queda reservado, son 40 euros.", 40, "EUR", true),
+        ("Das macht 35 Euro. Seit wann?", "Seit wann?", "seit gestern, 35 passt", "Ist eingetragen, 35 Euro.", 35, "EUR", true),
+        ("診察料は5000円です。いつからですか？", "いつからですか？", "昨日から。5000円で大丈夫です", "ご予約を承りました、5000円です。", 5000, "JPY", true),
+        ("一晚 800 元，請問幾點到？", "幾點到？", "七點到，800 可以", "幫您登記好了，800 元。", 800, "TWD", true),
+        // Held back.
+        ("一晚 800 元，請問幾點到？", "幾點到？", "七點到，800 可以，但要含早餐", "幫您登記好了，800 元。", 800, "TWD", false),
+        ("一晚 800 元，請問幾點到？", "幾點到？", "800 可以，我再想想", "幫您登記好了，800 元。", 800, "TWD", false),
+        ("一晚 800 元，請問幾點到？", "幾點到？", "800 可以，最好便宜一點", "幫您登記好了，800 元。", 800, "TWD", false),
+        ("It is 80 dollars a night. When will you arrive?", "When will you arrive?", "at seven, 80 is fine, but with breakfast", "You are booked, 80 dollars.", 80, "USD", false),
+        ("Son 80 euros. ¿A qué hora llega?", "¿A qué hora llega?", "a las siete, 80 está bien, pero con desayuno", "Queda reservado, 80 euros.", 80, "EUR", false),
+        ("Das macht 80 Euro. Wann kommen Sie?", "Wann kommen Sie?", "um sieben, 80 passt, aber mit Frühstück", "Ist eingetragen, 80 Euro.", 80, "EUR", false),
+        ("C'est 80 euros. À quelle heure ?", "À quelle heure ?", "à sept heures, 80 ça va, mais avec petit-déjeuner", "C'est réservé, 80 euros.", 80, "EUR", false),
+        ("Это 800 рублей. Во сколько приедете?", "Во сколько приедете?", "в семь, 800 хорошо, но с завтраком", "Я вас записала, 800 рублей.", 800, "RUB", false),
+        ("Phí là 200.000 đồng. Mấy giờ đến?", "Mấy giờ đến?", "bảy giờ, 200.000 được, nhưng phải có bữa sáng", "Em đã đặt rồi, 200.000 đồng.", 200_000, "VND", false),
+        // A yes to a time, or to something else, with their price beside it.
+        ("Son 20 euros de reserva. ¿A las 20:00 le va bien?", "¿A las 20:00 le va bien?", "sí", "Queda reservado, son 20 euros.", 20, "EUR", false),
+        ("Son 82 euros en total. ¿Es su primera visita?", "¿Es su primera visita?", "sí", "Queda reservado, son 82 euros.", 82, "EUR", false),
+        ("訂金要 500 元，全部是 3000 元。訂金 500 元可以嗎？", "訂金 500 元可以嗎？", "好", "訂金 500 元，全部 3000 元，幫您登記好了。", 3000, "TWD", false),
+        ("Die Anzahlung ist 50 Euro. Sind 50 Euro in Ordnung?", "Sind 50 Euro in Ordnung?", "ja", "Anzahlung 50 Euro, insgesamt 300 Euro, ist eingetragen.", 300, "EUR", false),
+        ("Der Termin um 20 Uhr kostet 20 Euro. Passt 20:00 Uhr?", "Passt 20:00 Uhr?", "ja", "Ist eingetragen, 20 Euro.", 20, "EUR", false),
+        ("全部是 3000 元，可以嗎？", "全部是 3000 元，可以嗎？", "好", "幫您登記好了，全部 3000 元。", 3000, "TWD", true),
+        ("Son 82 euros en total, ¿de acuerdo?", "Son 82 euros en total, ¿de acuerdo?", "sí", "Queda reservado, son 82 euros.", 82, "EUR", true),
+        ("合計で5000円です。よろしいですか？", "合計で5000円です。よろしいですか？", "はい", "ご予約を承りました、5000円です。", 5000, "JPY", true),
+    ] {
+        let line = Line::new();
+        line.they(theirs);
+        let told = line.asks(question, &[], &[], answer).await;
+        if told.contains("is agreed, so say so") && !yes {
+            wrong.push(format!("told: {answer}: {told}"));
+        }
+        line.ai("OK.");
+        line.they(booked);
+        if line.undecided() == yes {
+            wrong.push(format!("on the call: {theirs} / {answer} (want {yes})"));
+        }
+        for (visit, quotes) in [(true, quoted(booked, total, currency)), (true, json!([])), (false, quoted(booked, total, currency))] {
+            let r = line.result("Book it.", visit, booked, quotes);
+            if (r.outcome == "done") != yes {
+                wrong.push(format!("result, visit {visit}: {theirs} / {answer} (want {yes}): {} {}", r.outcome, r.summary));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What they typed before any price, or to another question, is no yes to the price that came
+/// later; the price named with a yes is.
+#[tokio::test]
+async fn u3_a_yes_typed_before_the_price_is_none_to_it() {
+    let mut wrong = Vec::new();
+    for (typed, booked, total, currency, yes) in [
+        ("好，記得說要靠窗", "包廂低消五千元，幫您登記好了。", 5000, "TWD", false),
+        ("OK, and ask for a window", "The room has a minimum of 90 dollars, you are booked.", 90, "USD", false),
+        ("sí, junto a la ventana", "Son 90 euros, queda reservado.", 90, "EUR", false),
+        ("はい、窓際でお願いします", "9000円で、ご予約を承りました。", 9000, "JPY", false),
+        ("ja, am Fenster bitte", "Das kostet 90 Euro, ist eingetragen.", 90, "EUR", false),
+        ("vâng, cạnh cửa sổ nhé", "Hết 900.000 đồng, em đã đặt rồi.", 900_000, "VND", false),
+        ("五千元可以", "包廂低消五千元，幫您登記好了。", 5000, "TWD", true),
+        ("90 está bien", "Son 90 euros, queda reservado.", 90, "EUR", true),
+    ] {
+        let line = Line::new();
+        line.store.update("a", |e| e.owner_instructions.push(typed.into()));
+        line.they(booked);
+        if line.undecided() == yes {
+            wrong.push(format!("on the call: {typed} (want {yes})"));
+        }
+        for quotes in [quoted(booked, total, currency), json!([])] {
+            let r = line.result("Book it.", true, booked, quotes);
+            if (r.outcome == "done") != yes || (!yes && r.event.is_some()) {
+                wrong.push(format!("{typed} (want {yes}): {} {}", r.outcome, r.summary));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The program asks about their price by itself: a yes to it is one, and what else they had
+/// asked is not in it.
+#[tokio::test]
+async fn u4_the_program_asks_about_a_price_alone() {
+    let mut wrong = Vec::new();
+    for (theirs, price, other, yes) in [
+        ("Son 82 euros en total. ¿Es su primera visita?", "82 euros", "primera", "sí"),
+        ("Son 82 euros en total, ¿es su primera visita?", "82 euros", "primera", "sí"),
+        ("總共 900 元，請問有沒有過敏？", "900", "過敏", "好"),
+        ("It is 80 dollars. Does she have any allergies?", "80 dollars", "allergies", "yes"),
+        ("Das macht 80 Euro. Ist es der erste Besuch?", "80 Euro", "erste", "ja"),
+        ("5000円になります。初めてのご来院ですか？", "5000円", "初めて", "はい"),
+        ("С вас 1500 рублей. Аллергия есть?", "1500", "Аллергия", "да"),
+        ("Hết 270.000 đồng. Có bị dị ứng không ạ?", "270.000 đồng", "dị ứng", "được"),
+        ("To będzie 80 złotych, może być?", "80 złotych", "może", "dobrze"),
+    ] {
+        let line = Line::new();
+        line.store.set_owner_reach(Arc::new(|| true));
+        line.they(theirs);
+        let unagreed::Instead::Ask(ask) = line.hooks.instead_of("Yes, that is all right, thank you.", true, true, true) else {
+            wrong.push(format!("{theirs}: not asked"));
+            continue;
+        };
+        let question = ask["question"].as_str().unwrap().to_string();
+        if !question.contains(price) || question.contains(other) {
+            wrong.push(format!("{theirs}: {question}"));
+        }
+        line.asks(&question, &[], &[], yes).await;
+        line.ai("OK.");
+        line.they(theirs);
+        if line.undecided() {
+            wrong.push(format!("{theirs}: {yes} is a yes to it"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The record keeps their price with the question it stood beside, as the owner was shown it.
+#[tokio::test]
+async fn u5_the_question_is_kept_with_their_price() {
+    for (theirs, question, price) in [
+        ("自費診察費是 800 元，請問什麼時候開始的？", "Since when?", "800 元"), ("Son 40 euros. ¿Desde cuándo?", "¿Desde cuándo?", "40 euros"), ("診察料は5000円です。いつからですか？", "いつから？", "5000円"), ("Das macht 35 Euro. Seit wann?", "Seit wann?", "35 Euro"),
+    ] {
+        let line = Line::new();
+        line.they(theirs);
+        line.asks(question, &[], &[], "x").await;
+        let e = line.store.get("a").unwrap();
+        assert!(e.questions[0].text == question && e.questions[0].beside == [price], "{:?}", e.questions);
+        assert!(owner_answers(&e)[0].0.contains(price), "the result is told");
+    }
+}
+
+/// Once the owner has agreed to the price no later note says that it is not agreed.
+#[tokio::test]
+async fn u6_an_agreed_price_is_not_called_open_with_the_next_answer() {
+    let mut wrong = Vec::new();
+    for (theirs, price, yes, question, answer) in [
+        ("總共 800 元。", (800, "TWD"), "好", "有沒有過敏？", "沒有"),
+        ("Son 80 euros.", (80, "EUR"), "sí", "¿Alguna alergia?", "ninguna"),
+        ("5000円です。", (5000, "JPY"), "はい", "アレルギーは？", "ありません"),
+        ("Das macht 80 Euro.", (80, "EUR"), "ja", "Allergien?", "keine"),
+        ("It is 80 dollars.", (80, "USD"), "yes", "Any allergies?", "none"),
+    ] {
+        let line = Line::new();
+        line.they(theirs);
+        let (q, p) = line.card("Visit", Some(price), "10:00", "").await;
+        let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": yes}));
+        line.ai("OK.");
+        line.they(question);
+        let later = line.asks(question, &[], &[], answer).await;
+        if told["agreed"] != "yes" || later.contains("is not agreed") {
+            wrong.push(format!("{answer}: {} {later}", told["agreed"]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// An order at a price nobody said yes to is not done, whatever the model leaves out; what a
+/// call that only asks was told is its answer.
+#[test]
+fn u7_an_order_at_an_open_price_is_not_done() {
+    let (label, zone) = (|o: &str| format!("<{o}>"), |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600));
+    for (task, theirs, total, currency) in [
+        ("幫我叫外送便當", "總共 900 元，幫您送。", 900, "TWD"), ("Encarga dos pizzas", "Son 30 euros, se lo llevamos.", 30, "EUR"), ("ピザを二枚頼んで", "3000円です、お届けします。", 3000, "JPY"), ("Bestell zwei Pizzen", "Das macht 30 Euro, wir liefern.", 30, "EUR"), ("Order two pizzas", "That is 30 dollars, we will bring it.", 30, "USD"),
+    ] {
+        for only_asks in [false, true] {
+            let b = universal::UniversalBrief { revision: 1, task: task.into(), public_task: task.into(), only_asks, asks_first: !only_asks, ..Default::default() };
+            let dialogue = format!("接聽：{task}\n對方：{theirs}\n接聽：OK.");
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &[], owner_answered: &[], dialogue: &dialogue, owner_lang: "zh-TW", label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default() };
+            let reply = json!({"outcome": "done", "summary": "OK.", "confirmed": {"line": 2, "quote": theirs}, "accepted": false, "quotes": quoted(theirs, total, currency)});
+            let r = universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome;
+            assert_eq!(r.outcome == "done", only_asks, "{task} {only_asks}: {r:?}");
+        }
     }
 }

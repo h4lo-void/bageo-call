@@ -241,6 +241,10 @@ pub struct Question {
     /// language when it was asked in another one.
     pub text: String,
     pub options: Vec<String>,
+    /// The money the other side had just named and the question does not: the owner was not
+    /// asked about it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
     /// The question as the AI asked it, in the language of the call, when
     /// `text` is its translation; empty otherwise.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -4250,7 +4254,9 @@ impl CallHooks {
         let options: Vec<String> = options.iter().map(|o| call_days::right_days(o, &shifts)).collect();
         // The other side's conditions go with it when the AI left them out.
         let as_asked = question.clone();
-        let question = unagreed::with_their_terms(&question, &options, &self.store.last_said(&self.errand_id));
+        let theirs = self.store.last_said(&self.errand_id);
+        let question = unagreed::with_their_terms(&question, &options, &theirs);
+        let beside: Vec<String> = if universal::is_offer_card(&options) { Vec::new() } else { universal::money_mentions(&theirs).into_iter().filter(|m| !as_asked.contains(m.as_str())).collect() };
         // The AI asks in the language of the call (a question in the owner's
         // language came out aloud on the call): it goes out as asked. An
         // errand sends nothing to a translation service (plan §14.0, scope cut
@@ -4365,6 +4371,7 @@ impl CallHooks {
                 id: qid.clone(),
                 text: as_asked.clone(),
                 options: options.clone(),
+                beside,
                 answer: None,
                 answered_by: None,
                 asked_at: asked_at.clone(),
@@ -7660,10 +7667,12 @@ impl ErrandStore {
 /// The questions to the owner as the one result request reads them: the
 /// question, and the owner's answer (None: not answered).
 fn owner_answers(e: &Errand) -> Vec<(String, Option<String>)> {
-    owner_answers_but(e, |_| false)
+    let beside = |q: &Question| if q.beside.is_empty() { q.text.clone() } else { format!("{} («{}»)", q.text, q.beside.join(", ")) };
+    let shown = e.questions.iter().filter(|q| q.answered_by.as_deref() != Some(SUPERSEDED)).map(beside);
+    shown.zip(owner_answers_but(e, |_| false)).map(|(text, (_, answer))| (text, answer)).collect()
 }
 
-/// The same without the questions `but`.
+/// The same without the questions `but`, and without the money that stood beside one.
 fn owner_answers_but(e: &Errand, but: impl Fn(&Question) -> bool) -> Vec<(String, Option<String>)> {
     e.questions
         .iter()
@@ -7702,6 +7711,7 @@ fn place_of(e: &Errand, home: &str, now: chrono::DateTime<chrono::FixedOffset>) 
         no_yes: e.questions.iter().filter(by_owner).filter(|q| if card(q) { no_yes(q) && (turned(q) || !elsewhere.contains(&answer(q))) } else { turned(q) }).map(answer).chain(typed).collect(),
         not_chosen: e.questions.iter().filter(by_owner).filter(|q| !card(q) && q.options.len() > 1 && !as_said::names_choice(&q.options, &answer(q))).flat_map(|q| q.options.clone()).collect(),
         chosen: e.questions.iter().filter(by_owner).filter(|q| !card(q)).flat_map(|q| as_said::choices_taken(&q.options, &answer(q))).collect(),
+        agreed: unagreed::owner_agreed(e),
     }
 }
 

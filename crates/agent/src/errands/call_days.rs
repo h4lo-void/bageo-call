@@ -38,6 +38,8 @@ pub struct CallPlace {
     pub not_chosen: Vec<String>,
     /// The choices of a question they did name.
     pub chosen: Vec<String>,
+    /// The amounts they said yes to, in thousandths ([`super::unagreed::owner_agreed`]).
+    pub agreed: Vec<i128>,
 }
 
 /// Saturday and Sunday in one word.

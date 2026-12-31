@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 use serde_json::{json, Value};
 
-use super::offer_reply::{other_terms, yes_to_amounts};
+use super::offer_reply::{amounts_agreed, other_terms, yes_to_amounts};
 use super::universal::{self, money_mentions, numbers_in, MILLI};
 use super::{
     answers_given, details_in, one_line, promises_to_check, questions_in, said_weight, same_question, sentences, spells, AtHand, CallHooks, Question, ASKS_PER_CALL_MAX,
@@ -193,7 +193,7 @@ pub fn answer_covers(asked: &Asked<'_>, answer: &str, as_owner: bool) -> String 
         (OfferReply::Neither, _) if !yes_to_amounts(answer).is_empty() => out.push_str(" It says yes to the amount it names: when that is what the other side asks for, it is agreed, so say so and never that it is not decided. It is a yes to nothing else."),
         (OfferReply::Neither, _) => out.push_str(" There is no plain yes in it: it agrees to no price, time, charge, change or order. Nor is there a no in it: turn nothing of theirs down, put these words to them as they are."),
     }
-    out.push_str(" What was asked and is in neither the answer, the task nor the details has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money. A price, a time or a condition the other side has named that is not in the answer is not agreed either.");
+    out.push_str(" What was asked and is in neither the answer, the task nor the details has no answer: never fill it in, guess it, or say that they said, agreed to or confirmed it, least of all about health, medicine, allergies or money.");
     out.push_str(if asked.again {
         " They have been asked this before: do not ask them again. Say of what is still open that you do not have it, and ask whether it can go on without it."
     } else {
@@ -656,13 +656,39 @@ fn answered(e: &super::Errand, sentence: &str) -> bool {
     result
 }
 
-/// What of `theirs` the owner is to be asked: what the AI was not given ([`to_be_told`]) and
-/// they have said nothing of yet; with `priced` also the price or the condition in it.
+/// Every amount the owner has said yes to on the call of `e`, in thousandths: that of the offer
+/// they approved, those in their answers ([`amounts_agreed`]), those they typed with a yes.
+pub(super) fn owner_agreed(e: &super::Errand) -> Vec<i128> {
+    let guard = e.brief.as_ref().map(|b| &b.commit_guard);
+    let offer = guard.filter(|g| g.owner_approved).and_then(|g| g.agreed.as_ref()).map(|a| [a.total_minor, a.unit_minor].into_iter().flatten().map(|n| universal::whole_amount(n, &a.currency)).collect::<Vec<_>>());
+    let standing = e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id)));
+    let answered = standing.flat_map(|q| answers_given(std::slice::from_ref(q)).flat_map(|a| amounts_agreed(&q.text, &q.options, &q.beside, a)).collect::<Vec<_>>());
+    offer.into_iter().flatten().chain(answered).chain(e.owner_instructions.iter().flat_map(|s| yes_to_amounts(s))).collect()
+}
+
+/// `sentence`, which has a price or a condition in it (`costs`), without what else it asks:
+/// "82 euros in all, is it her first visit?" is about the 82 euros.
+fn only_costs(sentence: &str, costs: impl Fn(&str) -> bool) -> String {
+    let parts = super::offer_reply::pieces(sentence);
+    let kept: Vec<&str> = parts.iter().copied().filter(|p| costs(p) || !asks_something(p)).collect();
+    if kept.len() == parts.len() || !kept.iter().any(|p| costs(p)) {
+        return sentence.to_string();
+    }
+    kept.join(if sentence.contains('，') { "，" } else { ", " })
+}
+
+/// What of `theirs` the owner is to be asked: with `priced` the price or the condition in it
+/// and nothing else, for a yes to be one to that; else what the AI was not given
+/// ([`to_be_told`]) and they have said nothing of yet.
 fn for_the_owner(e: &super::Errand, said: &[(&'static str, String)], theirs: &str, priced: bool) -> String {
     let open = to_be_told(theirs, &AtHand::of(e), &Given::of(e, said));
     let open: Vec<&str> = sentences(&open).into_iter().map(str::trim).filter(|s| !s.is_empty() && !answered(e, s)).collect();
-    let costs = |s: &str| priced && (!amounts_named(s, &[]).is_empty() || universal::names_term(s));
-    unbroken(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric) && (costs(s) || open.iter().any(|o| s.contains(o)))).collect::<Vec<_>>().join(" ")
+    let costs = |s: &str| !amounts_named(s, &[]).is_empty() || universal::names_term(s);
+    let all: Vec<&str> = unbroken(theirs).into_iter().map(str::trim).filter(|s| s.chars().any(char::is_alphanumeric)).collect();
+    if priced && all.iter().any(|s| costs(s)) {
+        return all.into_iter().filter(|s| costs(s)).map(|s| only_costs(s, costs)).collect::<Vec<_>>().join(" ");
+    }
+    all.into_iter().filter(|s| open.iter().any(|o| s.contains(o))).collect::<Vec<_>>().join(" ")
 }
 
 /// `text` in sentences, "270.000" and "4.30" in one piece.
@@ -863,18 +889,17 @@ pub(super) fn made_up_note(as_owner: bool, said: &str) -> String {
 }
 
 impl CallHooks {
+    /// The owner has said yes to what the other side said last: to every amount in it (one that
+    /// is said to be in another goes with that), or, with no money in it, to an offer or a question.
     fn owner_said_yes(&self, e: &super::Errand) -> bool {
+        let theirs = self.store.last_said(&self.errand_id);
+        let named = amounts_named(&theirs, &[]);
+        if !named.is_empty() {
+            let agreed = owner_agreed(e);
+            return if universal::says_all_included(&theirs) { named.iter().any(|n| agreed.contains(n)) } else { named.iter().all(|n| agreed.contains(n)) };
+        }
         let guard = e.brief.as_ref().map(|b| &b.commit_guard);
-        guard.is_some_and(|g| g.owner_approved) || self.yes_to_their_price(e) || e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id))).any(|q| answers_given(std::slice::from_ref(q)).any(|a| says_yes_to(&q.text, &q.options, a)))
-    }
-
-    /// The owner has said yes, by name, to every amount in what the other side said last.
-    fn yes_to_their_price(&self, e: &super::Errand) -> bool {
-        let named = money_mentions(&self.store.last_said(&self.errand_id));
-        let guard = e.brief.as_ref().map(|b| &b.commit_guard);
-        let standing = e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id)));
-        let agreed: Vec<i128> = if named.is_empty() { Vec::new() } else { standing.filter_map(|q| q.answer.as_deref()).flat_map(yes_to_amounts).collect() };
-        !named.is_empty() && named.iter().all(|m| numbers_in(m).iter().any(|n| agreed.contains(n)))
+        guard.is_some_and(|g| g.owner_approved) || e.questions.iter().filter(|q| !guard.is_some_and(|g| g.of_another_offer(&q.id))).any(|q| answers_given(std::slice::from_ref(q)).any(|a| says_yes_to(&q.text, &q.options, a)))
     }
 
     /// For the note with an `answer` of the owner's: the price the other side named last, when
@@ -884,8 +909,7 @@ impl CallHooks {
         let priced = self.store.all_said(&self.errand_id).into_iter().rev().filter(|(who, _)| *who == "callee").find_map(|(_, t)| money_mentions(&t).pop());
         let Some(price) = priced.filter(|_| !e.brief.as_ref().is_some_and(|b| b.commit_guard.owner_approved)) else { return String::new() };
         let of_it = |list: Vec<i128>| numbers_in(&price).iter().any(|n| list.contains(n));
-        let answered = |q: &Question| q.answer.as_deref().is_some_and(|a| of_it(yes_to_amounts(a)) || (of_it(numbers_in(&q.text)) && says_yes_to(&q.text, &q.options, a)));
-        if of_it(numbers_in(&e.task)) || of_it(yes_to_amounts(answer)) || e.questions.iter().any(answered) {
+        if of_it(numbers_in(&e.task)) || of_it(yes_to_amounts(answer)) || of_it(owner_agreed(&e)) {
             return String::new();
         }
         let text = format!(" The other side named a price ({}), and the person you call for has said no yes to it: the price is not agreed. Hand it to check_proposal before you take anything at that price.", one_line(&price, SAY_MAX_CHARS));

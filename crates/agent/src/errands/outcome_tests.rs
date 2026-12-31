@@ -632,12 +632,15 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
     assert_eq!(read(&yes, "zh-TW", &[], call, deal("TWD", took("保留兩盒"))).outcome.outcome, "done");
     let mut own = took("保留兩盒");
     own[0]["owner_yes"] = json!("可以就訂");
-    assert_eq!(read(&b, "zh-TW", &["可以就訂".to_string()], call, deal("TWD", own)).outcome.outcome, "done");
+    assert_eq!(read(&b, "zh-TW", &["可以就訂".to_string()], call, deal("TWD", own.clone())).outcome.outcome, "need_owner", "a yes typed with no price in it");
+    own[0]["owner_yes"] = json!("900元可以");
+    assert_eq!(read(&b, "zh-TW", &["900元可以".to_string()], call, deal("TWD", own)).outcome.outcome, "done");
     let opening = "接聽：您好，我想預訂兩盒。\n對方：總共900元。\n接聽：我會轉達。";
     let r = read(&b, "zh-TW", &[], opening, json!({"outcome": "need_owner", "summary": "店家報價，等你決定", "quotes": [{"line": 2, "quote": "總共900元", "total": 900, "currency": "TWD"}],
         "commitments": [{"line": 1, "quote": "我想預訂兩盒", "text": "預訂兩盒", "kind": "order", "owner_yes": ""}]}));
     assert_eq!(r.outcome.summary, "店家報價，等你決定");
-    let r = read(&b, "zh-TW", &[], opening, json!({"outcome": "done", "summary": "兩盒 900 元", "confirmed": {"line": 2, "quote": "總共900元"}, "accepted": false, "quotes": [{"line": 2, "quote": "總共900元", "total": 900, "currency": "TWD"}]}));
+    let asked = universal::UniversalBrief { only_asks: true, ..b.clone() };
+    let r = read(&asked, "zh-TW", &[], opening, json!({"outcome": "done", "summary": "兩盒 900 元", "confirmed": {"line": 2, "quote": "總共900元"}, "accepted": false, "quotes": [{"line": 2, "quote": "總共900元", "total": 900, "currency": "TWD"}]}));
     assert_eq!((r.outcome.outcome.as_str(), r.outcome.summary.as_str()), ("done", "兩盒 900 元"));
 }
 
@@ -1256,9 +1259,9 @@ fn done_reading(line: usize, quote: &str) -> Value {
     json!({"outcome": "done", "summary": "店家說好了", "details": "", "accepted": false, "quotes": [], "confirmed": {"line": line, "quote": quote}})
 }
 
-/// Asking a price and closing as usual stays done, the summary as read.
-/// A quote and a goodbye on a call that only asks the price does not become
-/// "may already be registered" either: nothing on the brief needs a decision.
+/// Asking a price and closing as usual stays done, the summary as read, on a call that only
+/// asks. A quote and a goodbye does not become "may already be registered" on either:
+/// nothing on the brief needs a decision.
 #[tokio::test]
 async fn a_price_asked_on_a_call_that_ends_as_usual_stays_done() {
     let line = locale::words(locale::notify_lang()).er_quote_left.clone();
@@ -1273,7 +1276,13 @@ async fn a_price_asked_on_a_call_that_ends_as_usual_stays_done() {
     ] {
         for only_asks in [true, false] {
             let (r, _, e) = ended_universal(b(only_asks), done_reading(2, quote), call).await;
-            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("done", "店家說好了"), "{only_asks} {hung} {call}: {r:?}");
+            if !only_asks {
+                // Not known to be a question only: a price nobody said yes to is the owner's.
+                assert!(r.outcome == "need_owner" && r.summary.starts_with("店家說好了") && !r.summary.contains("AI 沒得到你同意"), "{hung} {call}: {r:?}");
+                assert!(!e.quote_left && !r.summary.contains(&line), "{call}: {r:?}");
+                continue;
+            }
+            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("done", "店家說好了"), "{hung} {call}: {r:?}");
             assert!(!e.quote_left && !r.summary.contains(&line) && !r.summary.contains("可能已經登記"), "{call}: {r:?}");
         }
     }

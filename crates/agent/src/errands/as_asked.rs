@@ -258,14 +258,19 @@ pub(super) fn no_yes(q: &str, options: &[String], a: &str, task: &str) -> bool {
     }
     let of_them = sentences(q).iter().rfind(|s| asks(s)).is_some_and(|s| has_any(s, EVER) && numbers(s).is_empty() && !costs(s));
     let of_the_deal = || q.is_empty() || (!of_them && (costs(q) || hour_said(&q.to_lowercase()) || has_any(q, BOOKS) || !said_day::days_of(q, chrono::Local::now().date_naive()).is_empty()));
-    // 「接受兩盒九百元優惠」
-    let takes_it = || AGREES.iter().any(|w| low.trim().starts_with(w)) && !asks(a) && !has_any(a, TIES);
+
     match reply(a, q, None) {
         OfferReply::Yes => false,
         _ if asks_them(a) => true,
         OfferReply::No => of_the_deal(),
-        OfferReply::Neither => (!money_mentions(q).is_empty() || (costs(q) && !numbers(q).is_empty())) && !takes_it() && !super::as_said::names_choice(options, a),
+        OfferReply::Neither => (!money_mentions(q).is_empty() || (costs(q) && !numbers(q).is_empty())) && !takes_it_up(a) && !super::as_said::names_choice(options, a),
     }
+}
+
+/// `answer` begins with "I accept" and goes on with nothing of its own (「接受兩盒九百元優惠」).
+pub(super) fn takes_it_up(answer: &str) -> bool {
+    let low = answer.to_lowercase();
+    AGREES.iter().any(|w| low.trim().starts_with(w)) && !asks(answer) && !has_any(answer, TIES)
 }
 
 /// The numbers of the errand that are no day and no hour of it.

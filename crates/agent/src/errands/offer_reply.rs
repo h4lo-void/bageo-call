@@ -8,7 +8,7 @@
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 
-use super::universal::{has_words, money_mentions, numbers_in, MILLI};
+use super::universal::{day_or_count, has_words, is_offer_card, money_mentions, numbers_in, MILLI};
 use crate::agreed::{agreed_alone, but_no_change, named_beside_a_yes, names_hour_there, refuses, reply_to_offer, takes_hour, undecided_parts, OfferReply};
 use crate::appointments::said_day;
 use crate::locale::notify_lang;
@@ -96,8 +96,8 @@ pub(super) fn reply(answer: &str, card: &str, at: Option<NaiveDateTime>) -> Offe
     let (hours, on) = (han_hours(answer), han_hours(card));
     let prices = prices_on(card);
     let yes = || match prices.is_empty() {
-        true => agrees(&said, card, at) || at.is_some_and(|at| takes(&said, at, |p| takes_the_hour(p, at))),
-        false => (agrees(&said, card, at) && !at.is_some_and(|at| only_the_hour(&said, card, at))) || takes(&said, at.unwrap_or_default(), |p| takes_price(p, &prices)),
+        true => agrees(&said, card, at) || at.is_some_and(|at| takes(&said, at, |p| takes_the_hour(p, at)) && !pieces(&said).into_iter().any(|p| !takes_the_hour(p, at) && refuses(&[p], at, &[], Some(notify_lang())))),
+        false => (agrees(&said, card, at) && !at.is_some_and(|at| only_the_hour(&said, card, at))) || takes_the_price(&said, at.unwrap_or_default(), &prices),
     };
     match reply_to_offer(answer, at, Some(notify_lang())) {
         OfferReply::No => OfferReply::No,
@@ -114,7 +114,7 @@ pub(super) fn prices_on(card: &str) -> Vec<i128> {
 }
 
 /// `text` between its stops; a mark inside a number is none.
-fn pieces(text: &str) -> Vec<&str> {
+pub(super) fn pieces(text: &str) -> Vec<&str> {
     let c: Vec<(usize, char)> = text.char_indices().collect();
     let digit = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(|(_, c)| c.is_ascii_digit());
     let mut out = Vec::new();
@@ -180,20 +180,100 @@ fn takes_the_hour(part: &str, at: NaiveDateTime) -> bool {
     takes_hour(part, at, lang) || takes_hour(&undated, at, lang) || (crate::booking::names_time(part, at) && !refuses(&[part], at, &[], lang) && begins())
 }
 
-fn takes_price(part: &str, prices: &[i128]) -> bool {
-    beside_the_price(part, prices).is_some_and(|left| is_courtesy(&left) || agreed_alone(&left, None, Some(notify_lang())))
+/// `said` takes the offer by one of its `prices`: named with a yes, or by itself where nothing
+/// but a yes stands beside it. "Too expensive, 800" does not.
+fn takes_the_price(said: &str, at: NaiveDateTime, prices: &[i128]) -> bool {
+    let lang = Some(notify_lang());
+    let rest: Vec<&str> = pieces(said).into_iter().filter(|p| beside_the_price(p, prices).is_none()).collect();
+    // 「退这份就行」
+    let ends_on_yes = |p: &str| !refuses(&[p], at, &[], lang) && p.char_indices().any(|(i, c)| (i == 0 || is_han(c) || p[..i].ends_with(' ')) && agreed_alone(&p[i..], None, lang));
+    let alone = rest.iter().all(|p| is_courtesy(p)) || rest.iter().any(|p| ends_on_yes(p));
+    takes(said, at, |p| beside_the_price(p, prices).is_some_and(|left| (alone && is_courtesy(&left)) || agreed_alone(&left, None, lang)))
 }
 
-/// The amounts `answer` says yes to by name ("ok with 800"), whatever it was asked: in thousandths.
+/// `answer` to `question` keeps something back, whatever yes is in it: a no, a "but", a doubt,
+/// something to ask first, a limit or a change that was not in the question.
+fn holds_back(question: &str, answer: &str) -> bool {
+    let lang = Some(notify_lang());
+    let (low, asked) = (but_no_change(answer), question.to_lowercase());
+    answer.contains(['?', '？', '؟'])
+        || asks_them(answer)
+        || CHANGES.iter().chain(LIMITS).any(|w| has_words(&low, w) && !has_words(&asked, w))
+        || match reply_to_offer(answer, None, lang) {
+            OfferReply::Yes => false,
+            OfferReply::No => true,
+            OfferReply::Neither => undecided_parts(answer, None, lang).is_empty(),
+        }
+}
+
+/// The amounts `answer` says yes to by name ("ok with 800"), whatever it was asked: in
+/// thousandths. None when it keeps something back, or names other money too.
 pub(super) fn yes_to_amounts(answer: &str) -> Vec<i128> {
-    if answer.contains(['?', '？', '؟']) || asks_them(answer) || reply_to_offer(answer, None, Some(notify_lang())) == OfferReply::No {
+    if holds_back("", answer) {
         return Vec::new();
     }
     let yes = |p: &str, n: &i128| beside_the_price(p, &[*n]).is_some_and(|left| agreed_alone(&left, None, Some(notify_lang())));
-    pieces(answer).into_iter().flat_map(|p| {
+    let agreed: Vec<i128> = pieces(answer).into_iter().flat_map(|p| {
         let named = numbers_in(p).into_iter().chain(number_words(&p.to_lowercase()).into_iter().map(|n| i128::from(n) * MILLI));
         named.filter(|n| *n > 2 * MILLI && yes(p, n)).collect::<Vec<_>>()
-    }).collect()
+    }).collect();
+    let other = money_mentions(answer).iter().any(|m| !numbers_in(m).iter().any(|n| agreed.contains(n)));
+    if other { Vec::new() } else { agreed }
+}
+
+/// The money `text`, a question to the owner or a choice of theirs, is about. An hour, a day
+/// or a number of people is none.
+fn money_in(text: &str) -> Vec<i128> {
+    let named = [prices_on(text), super::unagreed::amounts_named(text, &[])].concat();
+    if !named.is_empty() {
+        return named;
+    }
+    let c: Vec<char> = text.chars().collect();
+    let of_clock = |i: usize| {
+        let from = c[..i].iter().rposition(|c| !c.is_ascii_digit()).map_or(0, |n| n + 1);
+        let to = c[i..].iter().position(|c| !c.is_ascii_digit()).map_or(c.len(), |n| i + n);
+        let colon = |j: Option<usize>| j.and_then(|j| c.get(j)).is_some_and(|c| matches!(c, ':' | '：'));
+        c[i].is_ascii_digit() && (colon(from.checked_sub(1)) || colon(Some(to)))
+    };
+    let rest: String = (0..c.len()).map(|i| if of_clock(i) { ' ' } else { c[i] }).collect();
+    let worded = number_words(&rest.to_lowercase()).into_iter().map(|n| i128::from(n) * MILLI);
+    numbers_in(&rest).into_iter().chain(worded).filter(|n| !day_or_count(*n)).collect()
+}
+
+/// The amounts, in thousandths, the owner's `answer` to `question` agrees to: those in the
+/// choice they took, in the question they said yes to, or named with a yes. `beside`: what the
+/// other side had named and the question did not ask: only naming it is a yes to that. The one
+/// reading of it, for the call and for its result.
+pub(super) fn amounts_agreed(question: &str, options: &[String], beside: &[String], answer: &str) -> Vec<i128> {
+    let lang = Some(notify_lang());
+    let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+    let no = reply_to_offer(answer, None, lang) == OfferReply::No;
+    let held = holds_back(question, answer);
+    let taken = match options.iter().position(|o| same(o, answer)) {
+        // "Do not take the 80", beside "Take the 80"; 「不加湯，九百元」 is a choice like another.
+        Some(i) if no && (is_offer_card(options) || options.iter().enumerate().any(|(j, o)| j != i && numbers_in(o) == numbers_in(&options[i]))) => Vec::new(),
+        Some(1) if is_offer_card(options) => return Vec::new(),
+        Some(i) => money_in(&options[i]),
+        None if held => Vec::new(),
+        None => super::as_said::choices_taken(options, answer).iter().flat_map(|o| money_in(o)).collect(),
+    };
+    if !taken.is_empty() || no {
+        return taken;
+    }
+    let mut out = yes_to_amounts(answer);
+    let asked = money_in(question);
+    // 「接受兩盒九百元優惠」
+    let again = || !held && super::as_asked::takes_it_up(answer) && numbers_in(answer).iter().any(|n| asked.contains(n));
+    // Which of two prices a bare yes is to nobody can tell.
+    let several = !is_offer_card(options) && options.iter().filter(|o| !money_in(o).is_empty()).count() > 1;
+    if !several && (reply(answer, question, None) == OfferReply::Yes || again()) {
+        out.extend(asked);
+    }
+    let beside: Vec<i128> = beside.iter().flat_map(|m| numbers_in(m)).collect();
+    if !held && !beside.is_empty() && takes_the_price(answer, NaiveDateTime::default(), &beside) {
+        out.extend(numbers_in(answer).into_iter().filter(|n| beside.contains(n)));
+    }
+    out
 }
 
 /// `said` names the hour of `at`.

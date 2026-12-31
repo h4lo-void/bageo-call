@@ -1571,7 +1571,7 @@ fn program_total(p: &Proposal) -> Result<Option<i64>, ()> {
     }
 }
 
-pub(super) fn parse_local(s: &str) -> Option<chrono::NaiveDateTime> {
+pub(crate) fn parse_local(s: &str) -> Option<chrono::NaiveDateTime> {
     let s = s.trim();
     ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"]
         .iter()
@@ -2584,16 +2584,15 @@ fn prices_asked(lines: &[&str], quotes: &[CheckedQuote], now: Option<&(i64, Stri
     let in_whole = |minor: i64, code: &str| i128::from(minor).checked_mul(MILLI).map(|t| t / 10i128.pow(minor_exponent(code)));
     let last = quotes.iter().filter(|q| q.said.or(q.unit).is_some()).map(|q| q.line).max();
     let of_line = |line: usize| quotes.iter().filter(move |q| q.line == line);
+    let since = || settled_on.into_iter().flat_map(|at| lines[at - 1..].iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee)).flat_map(|(_, t)| sentences(t)).filter(|s| !pays_back(task, s));
     let mut out: Vec<i128> = match last {
         Some(line) if of_line(line).all(|q| pays_back(task, &super::as_said::sentence_with(side_of(lines[line - 1]).1, &q.words))) => Vec::new(),
         Some(line) => of_line(line).flat_map(|q| [q.said, q.unit].into_iter().flatten().filter_map(|n| in_whole(n, q.shown.as_deref().unwrap_or_default()))).collect(),
-        None => settled_on
-            .into_iter()
-            .flat_map(|at| lines[at - 1..].iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee))
-            .flat_map(|(_, t)| sentences(t))
-            .filter(|s| !pays_back(task, s))
-            .flat_map(|s| money_mentions(&s).iter().flat_map(|m| numbers_in(m)).chain(as_asked::strange_amounts(ctx.brief, ctx.owner_said, &s)).collect::<Vec<_>>())
-            .collect(),
+        // A number that is not called money is a price only where none is.
+        None => {
+            let named: Vec<i128> = since().flat_map(|s| money_mentions(&s)).flat_map(|m| numbers_in(&m)).collect();
+            if named.is_empty() { since().flat_map(|s| as_asked::strange_amounts(ctx.brief, ctx.owner_said, &s)).collect() } else { named }
+        }
     };
     if last.is_some() && !out.is_empty() {
         out.extend(now.and_then(|(n, code)| in_whole(*n, code)));
@@ -2793,9 +2792,13 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let own_task = if ctx.brief.task.trim().is_empty() { &ctx.brief.public_task } else { &ctx.brief.task };
     let asks_price = prices_asked(&lines, &quotes, price_now.as_ref(), confirmed.as_ref().map(|(line, _)| *line), ctx);
     let owners_yes = yes_words(ctx, owner_lang);
-    let yes_numbers: Vec<i128> = owners_yes.iter().chain(&place.chosen).flat_map(|t| numbers_said(t)).collect();
-    let typed_yes = ctx.owner_said.iter().any(|s| !place.no_yes.contains(s) && !ctx.owner_answered.iter().any(|a| a.split_once('\n').is_some_and(|(_, a)| a == s)) && crate::agreed::reply_to_offer(s, None, Some(owner_lang)) == crate::agreed::OfferReply::Yes);
-    let price_agreed = !asks_price.is_empty() && (typed_yes || asks_price.iter().any(|n| yes_numbers.contains(n)));
+    let answers = ctx.owner_answered.iter().filter_map(|qa| qa.split_once('\n')).flat_map(|(q, a)| offer_reply::amounts_agreed(q, &[], &[], a));
+    let yes_numbers: Vec<i128> = place.agreed.iter().copied().chain(answers).chain(ctx.owner_said.iter().flat_map(|s| offer_reply::yes_to_amounts(s))).collect();
+    // Of several amounts one is enough where they are choices, or the price of one and of all.
+    // Of "500 ahead, 3000 in all" it is the whole.
+    let in_all = asks_price.iter().max().filter(|most| theirs.iter().any(|t| super::as_said::is_in_all(t) && numbers_in(t).contains(most)));
+    let by_one = last.is_some_and(|q| q.said.is_some() && q.unit.zip(q.quantity).map(|(one, n)| one * i64::from(n)) == q.said);
+    let price_agreed = asks_price.iter().any(|n| yes_numbers.contains(n) && (by_one || in_all.is_none_or(|most| most == n)));
     // They had said yes to the price before this one: what is open is the difference.
     let priced_answer = ctx.owner_answered.iter().any(|a| !money_mentions(a).is_empty());
     let answered_price = |q: &(i64, String)| i128::from(q.0).checked_mul(MILLI).is_some_and(|t| answered.contains(&(t / 10i128.pow(minor_exponent(&q.1)))));
@@ -2907,7 +2910,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         && outcome != "voicemail"
         && (put_down
             || (accepted && (offered || !taken.is_empty()))
-            || (claimed && (!taken.is_empty() || (price_open && ctx.brief.visit.is_some())))
+            || (claimed && (!taken.is_empty() || (price_open && !ctx.brief.only_asks && settled(&outcome))))
             || (outcome != "not_done" && priced_at.is_some_and(|at| taken.iter().any(|c| c.line as usize > at))));
     if without_yes {
         outcome = "need_owner".into();
@@ -3209,7 +3212,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         // All of it hung on an amount nobody named.
         summary = nothing_agreed_summary(owner_lang, Some((ctx.label)(outcome.as_str()).trim_end_matches([':', '：', ' '])), task, None);
     }
-    if put_down && without_yes && taken.is_empty() {
+    if without_yes && taken.is_empty() && (put_down || !accepted) {
         // The AI took nothing: they put it down themselves.
         let words = booked.clone().or_else(|| confirmed.as_ref().map(|(_, quote)| quote.clone())).unwrap_or_default();
         summary = held_summary(owner_lang, ctx.owner_lang, &summary, &details, &words);
@@ -3749,7 +3752,7 @@ fn marks_amount(inner: &str) -> bool {
 }
 
 /// A number that may be a day, an hour, a few people or a year.
-fn day_or_count(n: i128) -> bool {
+pub(super) fn day_or_count(n: i128) -> bool {
     n % MILLI == 0 && (n <= 31 * MILLI || (1900 * MILLI..=2100 * MILLI).contains(&n))
 }
 
@@ -7601,9 +7604,13 @@ mod tests {
             let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?",
                 "quotes": [{"line": 3, "quote": "60 US dollars", "total": 45, "currency": "USD", "includes_all_fees": true}]}));
             assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "missing_evidence"), "{outcome}");
-            let r = read(&b, SHOP, json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"},
-                "quotes": [{"line": 3, "quote": "60 US dollars", "total": 45, "currency": "USD", "includes_all_fees": true}]}));
-            assert_eq!(r.outcome.outcome, outcome, "checked: it stands");
+            let own = json!({"outcome": outcome, "summary": "?", "confirmed": {"line": 4, "quote": "put the order in"},
+                "quotes": [{"line": 3, "quote": "60 US dollars", "total": 45, "currency": "USD", "includes_all_fees": true}]});
+            let r = read(&b, SHOP, own.clone());
+            assert_eq!((r.outcome.outcome.as_str(), r.outcome.reason_code.as_str()), ("need_owner", "owner_unanswered"), "{outcome}: a price nobody said yes to");
+            let mut yes = b.clone();
+            yes.commit_guard.owner_approved = true;
+            assert_eq!(read(&yes, SHOP, own).outcome.outcome, outcome, "checked: it stands");
         }
     }
 
