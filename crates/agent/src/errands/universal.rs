@@ -2595,6 +2595,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .filter_map(|r| evidence(&lines, Some(r), Side::Callee))
         .collect();
     let confirmed = confirmed.or_else(|| replies.iter().max_by_key(|(line, _)| *line).cloned());
+    let confirmed = confirmed.filter(|(line, quote)| !as_asked::left_at_free(ctx.brief, &lines, *line, quote));
     let accepted = v.get("accepted").and_then(Value::as_bool).unwrap_or(false) && confirmed.is_some();
 
     // Every quote they gave, worked out by the program: one past a limit
@@ -2726,6 +2727,12 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             place.open.iter().flat_map(|q| money_mentions(q)).flat_map(|m| numbers_in(&m)).any(|n| Some(n) == price)
         });
     let mut said_yes_to_it = ctx.brief.commit_guard.owner_approved;
+    let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
+    // After a no of theirs only a yes is one, and none is to a time they never heard of.
+    let last_no = ctx.owner_said.iter().rposition(|s| place.no_yes.contains(s));
+    let another = confirmed.as_ref().is_some_and(|c| as_asked::came_to_another(&v, &lines, ctx, c));
+    let is_yes = |s: &str| crate::agreed::reply_to_offer(s, None, Some(owner_lang)) == crate::agreed::OfferReply::Yes;
+    let yeses: Vec<&String> = ctx.owner_said.iter().enumerate().filter(|(i, s)| !another && last_no.is_none_or(|no| *i > no && is_yes(s))).map(|(_, s)| s).collect();
     let said_commitments: Vec<AiCommitment> = v
         .get("commitments")
         .and_then(Value::as_array)
@@ -2743,7 +2750,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     // Their yes on the call, in words they really said; one the program
                     // took itself stands in where the answer leaves the field out.
                     let owner_yes = match c.get("owner_yes").and_then(Value::as_str) {
-                        Some(yes) => !(placed && price_open) && ctx.owner_said.iter().filter(|said| !placed || !place.no_yes.contains(said)).any(|said| quote_in(yes, said)),
+                        Some(yes) => !(placed && price_open) && ctx.owner_said.iter().filter(|said| !placed || yeses.contains(said)).any(|said| quote_in(yes, said)),
                         None => placed && ctx.brief.commit_guard.owner_approved,
                     };
                     agreed |= placed && owner_yes;
@@ -2777,7 +2784,6 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // or to cancel, never done. The AI's words count once a price was named
     // (before that they are what it called for), or where a deal came of them.
     let taken: Vec<&AiCommitment> = said_commitments.iter().filter(|c| matches!(c.kind.as_str(), "order" | "booking" | "fee")).collect();
-    let owner_lang = crate::locale::Lang::parse_any(ctx.owner_lang).unwrap_or(crate::locale::Lang::En);
     // Their "no" to an offer's question is no word of theirs that could be a yes.
     let no = owner_words(owner_lang).decline.split("{offer}").next().unwrap_or_default().trim();
     let booked = super::they_booked::their_words(&lines);
@@ -2789,7 +2795,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let not_chosen = !agreed
         && !place.not_chosen.is_empty()
         && confirmed.as_ref().is_some_and(|(line, _)| super::as_said::settles_on(&place.not_chosen, side_of(lines[line - 1]).1) || texts.iter().any(|t| super::as_said::settles_on(&place.not_chosen, t)));
-    let agreed = agreed || (!gone && taken.is_empty() && !price_open && !not_chosen && ctx.owner_said.iter().any(|s| !s.trim().starts_with(no) && !place.no_yes.contains(s)));
+    let agreed = agreed || (!gone && taken.is_empty() && !price_open && !not_chosen && yeses.iter().any(|s| !s.trim().starts_with(no)));
     let priced_at = quotes.iter().filter(|q| q.said.is_some() || q.unit.is_some()).map(|q| q.line).min();
     let dated = v.get("event").is_some_and(|e| e.is_object());
     let offered = priced_at.is_some() || ctx.brief.commit_guard.state != CommitState::None || dated;
@@ -2798,7 +2804,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let buys = ctx.brief.limits.iter().any(|l| matches!(l.kind, LimitRule::Money { .. } | LimitRule::Quantity { .. }));
     let own_message = !gone && priced_at.is_none() && (ctx.brief.only_asks || (taken.is_empty() && !buys && !dated));
     // They put it down though the owner had been asked and had not said yes.
-    let put_down = !ai_may_decide() && !agreed && !as_agreed && !asked && (not_chosen || !place.no_yes.is_empty()) && if ctx.brief.only_asks { accepted && (dated || booked.is_some()) } else { accepted || claimed };
+    let put_down = !ai_may_decide() && !agreed && !as_agreed && !asked && (not_chosen || another || !place.no_yes.is_empty()) && if ctx.brief.only_asks { accepted && (dated || booked.is_some()) } else { accepted || claimed };
     let own_message = own_message && !put_down;
     // An errand that only asks: what they told is the answer, unless the AI took something.
     let only_told = ctx.brief.only_asks && taken.is_empty() && !gone && !put_down;

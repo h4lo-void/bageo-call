@@ -29,6 +29,37 @@ pub(super) const LOOKS: &[&str] = &[
     "ich schaue", "ich schau", "ich sehe nach", "mal sehen", "deixa eu ver", "vou ver", "vou verificar", "vediamo", "controllo", "verifico", "ik kijk", "even kijken", "ขอดูก่อน", "ขอเช็ก", "ขอเช็ค", "เดี๋ยวดู", "để em xem", "để xem", "kiểm tra", "خليني أشوف", "بشوف", "سأتحقق", "посмотрю", "проверю", "подивлюся", "sprawdzę", "podívám se", "bakayım", "bakacağım", "saya cek", "देखता हूँ", "देखती हूँ",
 ];
 
+/// The owner takes it, and says what.
+pub(super) const AGREES: &[&str] = &["接受", "同意", "承諾", "수락", "동의", "accept", "i accept", "i agree", "acepto", "j'accepte", "ich nehme", "annehmen", "aceito", "ยอมรับ", "أوافق", "موافق", "đồng ý", "согласен", "согласна", "accetto", "akkoord"];
+/// They go away for a moment.
+pub(super) const HOLDS: &[&str] = &[
+    "稍等", "等一下", "稍候", "少々", "お待ちください", "잠시만", "잠깐만", "one moment", "a moment", "one second", "hold on", "bear with me", "un momento", "un segundo", "un instant", "un moment", "une seconde", "einen moment", "moment bitte", "augenblick", "um momento", "só um", "un attimo", "momentje", "รอสักครู่", "สักครู่", "chờ chút", "đợi chút", "chờ một", "đợi một", "لحظة", "دقيقة", "минутку", "секунду", "chwileczkę", "sebentar", "bir dakika",
+];
+/// The time is free: an offer, and no booking.
+pub(super) const FREE_THEN: &[&str] = &[
+    "有空", "有位", "可以", "還有", "还有", "空的", "空いて", "空きが", "可能です", "取れます", "お取りできます", "가능합니다", "가능해요", "비어", "자리 있", "is free", "are free", "have free", "available", "is open", "works", "is possible", "hay hueco", "hay sitio", "libre", "disponible", "es posible", "se puede", "c'est possible", "est possible", "est libre",
+    "ist frei", "wäre frei", "noch frei", "ist möglich", "geht", "está livre", "disponível", "tem vaga", "é possível", "è libero", "è possibile", "c'è posto", "is vrij", "ว่าง", "còn trống", "còn chỗ", "متاح", "فاضي", "свободно", "есть место", "вільно", "jest wolne", "wolny termin", "je volno", "kosong", "tersedia", "müsait", "boş",
+];
+/// They look forward to it: that is a booking.
+pub(super) const AWAITED: &[&str] = &["不見不散", "不见不散", "等您", "等你", "お待ち", "le espero", "te espero", "le esperamos", "we'll expect you", "expect you", "vi aspettiamo", "l'aspetto", "la aspettiamo", "ждем вас", "ждём вас", "chờ anh", "chờ chị", "ننتظرك", "erwarten sie", "vous attend", "esperamos"];
+/// Asked of what has been: a "no" to it is about them, and not about the appointment.
+pub(super) const EVER: &[&str] = &[
+    "第一次", "初診", "初诊", "來過", "来过", "過嗎", "过吗", "初めて", "たことは", "처음", "적이", "first time", "first visit", "have you ever", "have you been", "have you booked", "have you had", "primera vez", "primera visita", "alguna vez", "ha tenido", "ha venido", "première fois", "première visite", "avez-vous déjà", "êtes-vous déjà", "schon einmal", "schon mal", "erste mal", "erste besuch",
+    "primeira vez", "primeira consulta", "já veio", "já teve", "prima volta", "è già stato", "è già stata", "al eens", "eerste keer", "เคย", "ครั้งแรก", "đã từng", "lần đầu", "bao giờ", "من قبل", "أول مرة", "впервые", "первый раз", "были у нас", "вперше", "pernah", "pertama kali", "daha önce", "ilk kez",
+];
+/// A number with one of these is of no time and no amount.
+pub(super) const PLACE_AFTER: &[&str] = &[
+    "樓", "楼", "階", "층", "診", "诊", "號診", "号诊", "號櫃", "号柜", "號窗", "号窗", "號房", "号房", "號桌", "号桌", "番診察", "番窓口", "番の", "番カウンター", "호실", "번 창구", "번 진료실", "번 방", "碼", "码", "桁", "floor", "piso", "planta", "étage", "stock", "etage", "andar", "piano", "verdieping", "этаж", "поверх", "piętr", "patro", "kat",
+];
+pub(super) const PLACE_BEFORE: &[&str] = &[
+    "room", "floor", "desk", "counter", "gate", "suite", "window", "door", "you're number", "you are number", "ending in", "ends in", "sala", "consultorio", "consultório", "ventanilla", "puerta", "piso", "planta", "terminado en", "terminación", "andar", "salle", "bureau", "étage", "guichet", "cabinet", "se terminant par", "zimmer", "raum", "schalter", "endet auf", "stanza", "ambulatorio", "sportello", "kamer", "balie", "кабинет", "кабинете", "кабінет", "этаж", "окно", "gabinet",
+    "phòng", "tầng", "quầy", "ห้อง", "ชั้น", "เคาน์เตอร์", "غرفة", "الغرفة", "الطابق", "الدور", "ruang", "lantai", "loket", "末三碼", "末三码", "末四碼", "末四码", "後三碼", "后三码", "碼", "码", "下3桁", "下4桁", "끝자리", "뒷자리",
+];
+/// "2nd", "2e", "2º".
+pub(super) const ORDINALS: &[&str] = &["st ", "nd ", "rd ", "th ", "er ", "e ", "ème ", "º", "°", "ª", ".", "-й ", "-м ", "-ом "];
+/// After an hour.
+pub(super) const CLOCK: &[&str] = &["點", "点", "時", "时", "시", ":", "：", "am", "a.m", "pm", "p.m", "uhr", "h ", "o'clock", "uur", "giờ", "час", "ч.", "โมง", "ทุ่ม", "de la"];
+
 /// To bring: no condition.
 pub(super) const PAPERS: &[&str] = &[
     "健保卡", "健保", "證件", "证件", "身分證", "身份證", "身份证", "病歷", "病历", "轉診", "转诊", "保険証", "身分証", "診察券", "紹介状", "신분증", "보험증", "보험카드", "진료의뢰서", "id", "identity", "identification", "passport", "insurance card", "health card", "referral", "documento", "documentos", "identificación", "dni", "tarjeta sanitaria", "volante",
@@ -49,7 +80,7 @@ pub(super) const MORE_CHARGES: &[&str] = &[
     "低消", "最低消費", "最低消费", "掛號費", "挂号费", "費用", "费用", "收費", "收费", "付費", "付费", "違約金", "违约金", "開瓶費", "最低料金", "料金", "費用が", "キャンセル料", "요금", "비용", "위약금", "최소 주문", "minimum spend", "minimum charge", "no-show", "prepay", "pay in advance", "paid in advance", "payer d'avance", "consumo mínimo", "seña", "penalización", "señal de", "cobramos", "cobra",
     "minimum de consommation", "pénalité", "payant", "mindestverzehr", "mindestumsatz", "ausfallhonorar", "ausfallgebühr", "kosten", "consumação mínima", "sinal de", "multa", "cobramos", "caparra", "acconto", "penale", "cauzione", "consumazione minima", "aanbetaling", "borg", "toeslag", "minimale besteding", "no-showkosten", "ขั้นต่ำ", "ค่าปรับ", "ค่าใช้จ่าย", "เรียกเก็บ", "phí", "đặt cọc", "cọc", "tối thiểu",
     "عربون", "رسوم", "الحد الأدنى", "غرامة", "تأمين مسترد", "предоплата", "предоплату", "залог", "депозит", "штраф", "завдаток", "передоплата", "zadatek", "zaliczka", "záloha", "zálohu", "kaucja", "kaparo", "depozito", "uang muka", "deposito", "handpenning", "depositum", "varausmaksu", "avans", "előleg", "foglaló", "προκαταβολή", "अग्रिम", "एडवांस", "অগ্রিম",
-    "euro", "euros", "dollars", "dollar", "bucks", "quid", "pesos", "reais", "rupees", "lira", "tl", "liras", "ribu", "juta", "dp", "zł", "złotych", "kč", "korun", "грн", "гривень", "гривні", "lei", "forint", "kronor", "kroner", "franken", "francs", "ευρώ", "שקל", "שקלים", "ש\"ח", "nghìn", "ngàn", "triệu", "giá", "taksa", "cobro", "tarif", "tarifa",
+    "ユーロ", "ドル", "유로", "달러", "евро", "євро", "долларов", "доларів", "ยูโร", "يورو", "دولار", "euro", "euros", "dollars", "dollar", "bucks", "quid", "pesos", "reais", "rupees", "lira", "tl", "liras", "ribu", "juta", "dp", "zł", "złotych", "kč", "korun", "грн", "гривень", "гривні", "lei", "forint", "kronor", "kroner", "franken", "francs", "ευρώ", "שקל", "שקלים", "ש\"ח", "nghìn", "ngàn", "triệu", "giá", "taksa", "cobro", "tarif", "tarifa",
 ];
 /// Beginnings of words of paying.
 pub(super) const PAY_BEGINS: &[&str] = &["pay", "paid", "price", "billed", "billing", "invoice", "copay", "co-pay", "card on file", "credit card", "debit card", "pago", "paga", "pagu", "abonar", "abono", "coût", "verser", "règle", "régl", "regler", "maksu", "maksa", "hinta", "cena je", "cena wizyty", "plată", "plăt", "fizet", "taxă", "avgift", "gebyr", "betal"];

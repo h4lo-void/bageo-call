@@ -7665,8 +7665,12 @@ fn place_of(e: &Errand, home: &str, now: chrono::DateTime<chrono::FixedOffset>) 
     let by_owner = |q: &&Question| q.answered_by.as_deref() == Some("owner");
     let card = |q: &&Question| universal::is_offer_card(&q.options);
     let answer = |q: &Question| q.answer.clone().unwrap_or_default();
+    let task = e.brief.as_ref().map_or(e.task.as_str(), |b| b.task.as_str());
+    // A question that is no card may have had their offer in it all the same.
+    let turned = |q: &Question| as_asked::no_yes(&q.text, &q.options, &answer(q), task);
     // The same words to another question may well agree to something there.
-    let elsewhere: Vec<String> = e.questions.iter().filter(by_owner).filter(|q| !card(q)).map(answer).collect();
+    let elsewhere: Vec<String> = e.questions.iter().filter(by_owner).filter(|q| !card(q) && !turned(q)).map(answer).collect();
+    let typed = e.owner_instructions.iter().filter(|s| as_asked::no_yes("", &[], s, task)).cloned();
     let no_yes = |q: &&Question| guard.is_some_and(|g| !g.owner_approved && !g.of_another_offer(&q.id));
     call_days::CallPlace {
         now: Some(clock.theirs.as_ref().map_or(clock.owner, |(t, _)| *t).naive_local()),
@@ -7676,7 +7680,7 @@ fn place_of(e: &Errand, home: &str, now: chrono::DateTime<chrono::FixedOffset>) 
         currency: universal::country_currency(&terms_country(&e.sim_country, &e.number, home)).unwrap_or_default(),
         open: unanswered(e),
         cards: e.questions.iter().filter(card).map(|q| q.text.clone()).collect(),
-        no_yes: e.questions.iter().filter(by_owner).filter(card).filter(no_yes).map(answer).filter(|a| !elsewhere.contains(a)).collect(),
+        no_yes: e.questions.iter().filter(by_owner).filter(|q| if card(q) { no_yes(q) && (turned(q) || !elsewhere.contains(&answer(q))) } else { turned(q) }).map(answer).chain(typed).collect(),
         not_chosen: e.questions.iter().filter(by_owner).filter(|q| !card(q) && q.options.len() > 1 && !as_said::names_choice(&q.options, &answer(q))).flat_map(|q| q.options.clone()).collect(),
     }
 }

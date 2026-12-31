@@ -14,7 +14,7 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde_json::Value;
 
 use super::call_days::{CallPlace, DayRead};
-use super::offer_reply::{number_words, other_terms, without_weekdays};
+use super::offer_reply::{asks_them, hour_said, number_words, other_terms, reply, without_weekdays, GOODBYES};
 use super::universal::{
     ai_may_decide, charge_words, declines_offer, event_day, evidence, has_words, money_mentions, names_condition, names_term, negates, numbers_in, owner_took, parse_local, says_hour, sentences, side_of, unread_time_limit, unspaced, without_no_charge, without_waived, CommitState, LimitRule, Proposal,
     Side, UniversalBrief, VerifyCtx, Visit, VisitKind, MILLI,
@@ -90,6 +90,37 @@ fn is_number(c: char) -> bool {
     c.is_numeric() || "零〇一二兩两三四五六七八九十".contains(c)
 }
 
+/// `text` without the number of a floor, a room or a queue, and without the last digits of a
+/// telephone number: 「請到二樓」, "room 4", 「您是 12 號」 are of no time and no amount.
+fn without_places(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = c.clone();
+    let glued = |w: &str| w.chars().next().is_some_and(unspaced);
+    let of_place = |before: &str, rest: &str| {
+        let (before, mut rest) = (before.trim_end(), rest.trim_start());
+        if CLOCK.iter().any(|w| rest.starts_with(w)) {
+            return false;
+        }
+        rest = ORDINALS.iter().find_map(|w| rest.strip_prefix(w)).unwrap_or(rest).trim_start();
+        PLACE_AFTER.iter().any(|w| rest.starts_with(w))
+            || PLACE_BEFORE.iter().any(|w| before.strip_suffix(w).is_some_and(|b| glued(w) || !b.chars().next_back().is_some_and(char::is_alphabetic)))
+            || (rest.starts_with(['號', '号']) && before.ends_with(['是', '路', '街', '巷', '弄', '段', '第']))
+    };
+    let mut i = 0;
+    while i < c.len() {
+        let from = i;
+        i += c[from..].iter().take_while(|c| is_number(**c)).count();
+        if i > from && of_place(&c[from.saturating_sub(24)..from].iter().collect::<String>().to_lowercase(), &c[i..c.len().min(i + 20)].iter().collect::<String>().to_lowercase()) {
+            out[from..i].fill(' ');
+        }
+        i = i.max(from + 1);
+    }
+    let text: String = out.into_iter().collect();
+    let words: Vec<&str> = text.split(' ').collect();
+    let beside = |i: usize| of_place(&words[..i].join(" ").to_lowercase(), &words[i + 1..].join(" ").to_lowercase());
+    words.iter().enumerate().filter(|(i, w)| number_words(&w.to_lowercase()).is_empty() || !beside(*i)).map(|(_, w)| *w).collect::<Vec<_>>().join(" ")
+}
+
 /// `text` without a telephone number, and without how many minutes early they are to come.
 fn plain(text: &str) -> String {
     let mut c: Vec<char> = without_weekdays(&text.to_lowercase()).chars().collect();
@@ -155,7 +186,7 @@ fn known_numbers(b: &UniversalBrief, said: &[String], at: Option<NaiveDateTime>)
 
 /// How many people `text` speaks of: "for four people", 「四位」, "a table for four".
 fn people(text: &str) -> Vec<u64> {
-    let low = plain(text);
+    let low = plain(text).replace("個人", "人").replace("个人", "人");
     let mut out = Vec::new();
     let number = |t: &str| -> Option<u64> {
         let near: String = t.chars().take(14).collect();
@@ -173,7 +204,8 @@ fn people(text: &str) -> Vec<u64> {
             };
             let whole = low[..i].ends_with(' ') || !w.chars().next().is_some_and(|c| c.is_alphabetic() && !unspaced(c));
             if whole || last.chars().all(is_number) {
-                out.extend(number(&last));
+                // Only with its counter is the Korean four a number.
+                out.extend(number(&format!("{last}{w}")));
             }
         }
     }
@@ -197,6 +229,43 @@ fn others_counted(b: &UniversalBrief, visit: &Visit, said: &[String], t: &str, k
     };
     let more = party(b).is_some_and(|n| n > 1);
     people(t).iter().any(|n| !own.contains(n) && (*n > 1 || more)) || numbers(t).iter().any(|n| *n >= 60 && !known.contains(n))
+}
+
+fn clauses(text: &str) -> Vec<&str> {
+    text.split([',', '，', '。', '.', ';', '；', '!', '！', '?', '？', '\n', '،', '؟']).collect()
+}
+
+/// The hour either side named last in `lines` is not that of `at`: "three is gone, would half
+/// past four do?" and "yes" before a "done" that names none. (To move it takes both times.)
+fn another_hour(kind: VisitKind, lines: &[(bool, &str)], at: NaiveDateTime, known: &[u64]) -> bool {
+    let other = |c: &str| crate::booking::names_beyond(c, &[at]) || names_beyond_there(c, at) || numbers(c).iter().any(|n| *n <= 24 && !known.contains(n));
+    let is_it = |c: &str| crate::booking::names_time(c, at) || names_hour_there(c, at);
+    let last = lines.iter().rev().find_map(|(theirs, t)| {
+        let text = plain(t);
+        let named = clauses(&text).into_iter().rfind(|c| other(c) || is_it(c)).map(|c| other(c) && !(kind == VisitKind::Move && is_it(c)))?;
+        Some(named || (*theirs && takes_off(t, Some(at))))
+    });
+    last.unwrap_or(false)
+}
+
+/// The owner's answer `a` to `q` (empty: typed on the call) agrees to nothing: a no, a stop,
+/// or something to ask or to haggle about first. To a price only a yes, or one of the
+/// `options`, is one. `task`: what they have called off is no stop.
+pub(super) fn no_yes(q: &str, options: &[String], a: &str, task: &str) -> bool {
+    let (low, known) = (a.to_lowercase().replace("幫我保留", " ").replace("帮我保留", " "), format!("{q}\n{task}").to_lowercase());
+    if STOPS.iter().any(|w| says(&low, w) && !says(&known, w)) {
+        return true;
+    }
+    let of_them = sentences(q).iter().rfind(|s| asks(s)).is_some_and(|s| has_any(s, EVER) && numbers(s).is_empty() && !costs(s));
+    let of_the_deal = || q.is_empty() || (!of_them && (costs(q) || hour_said(&q.to_lowercase()) || has_any(q, BOOKS) || !said_day::days_of(q, chrono::Local::now().date_naive()).is_empty()));
+    // 「接受兩盒九百元優惠」
+    let takes_it = || AGREES.iter().any(|w| low.trim().starts_with(w)) && !asks(a) && !has_any(a, TIES);
+    match reply(a, q, None) {
+        OfferReply::Yes => false,
+        _ if asks_them(a) => true,
+        OfferReply::No => of_the_deal(),
+        OfferReply::Neither => (!money_mentions(q).is_empty() || (costs(q) && !numbers(q).is_empty())) && !takes_it() && !super::as_said::names_choice(options, a),
+    }
 }
 
 /// The numbers of the errand that are no day and no hour of it.
@@ -358,7 +427,7 @@ fn owner_on(h: &Heard<'_>, at: NaiveDateTime) -> Own {
         let born = numbers_in(a).iter().any(|n| (1900 * MILLI..2020 * MILLI).contains(n));
         let day = !born && h.place.owner_days(a).iter().any(|d| *d != at.date());
         let hour = other_terms(a, q, Some(at)).day && crate::booking::names_beyond(a, &[at]) && !born && h.place.owner_days(a).is_empty() && numbers(a).iter().any(|n| *n < 25);
-        if (more.word && !took) || day || hour || asks(a) || has_any(a, STOPS) || (!took && has_any(a, TIES)) {
+        if (more.word && !took) || day || hour || asks(a) || has_any(a, STOPS) || (!took && (has_any(a, TIES) || asks_them(a))) {
             return Own::Else;
         }
     }
@@ -419,7 +488,7 @@ fn as_many(b: &UniversalBrief, visit: &Visit, said: &[String], n: Option<u32>) -
 
 /// They go and look after the last they said of the time in `text`.
 fn goes_to_look(text: &str, at: Option<NaiveDateTime>) -> bool {
-    let clauses: Vec<&str> = text.split([',', '，', '。', '.', ';', '；', '!', '！', '?', '？', '\n', '،', '؟']).collect();
+    let clauses = clauses(text);
     let time = at.and_then(|at| clauses.iter().rposition(|c| says_hour(c, at) || names_hour_there(c, at)));
     clauses.iter().rposition(|c| has_any(c, LOOKS)).is_some_and(|look| time.is_none_or(|t| look >= t))
 }
@@ -435,6 +504,9 @@ fn takes_off(text: &str, at: Option<NaiveDateTime>) -> bool {
 /// owner set beside the time ("only with Dr. Li") is theirs to look at.
 pub(super) fn offer_fits(b: &UniversalBrief, p: &Proposal, h: &Heard<'_>) -> bool {
     let Some(visit) = b.visit.as_ref().filter(|v| !b.only_asks && !ai_may_decide() && !bound(b) && needs_of(b, v).is_empty()) else { return false };
+    let lines: Vec<(bool, String)> = h.lines.iter().map(|(theirs, t)| (*theirs, without_places(t))).collect();
+    let lines: Vec<(bool, &str)> = lines.iter().map(|(theirs, t)| (*theirs, t.as_str())).collect();
+    let h = &Heard { place: h.place, lines: &lines, said: h.said, answered: h.answered, lang: h.lang };
     let g = &b.commit_guard;
     let free = |price: Option<i64>| price.is_none_or(|p| p == 0);
     let theirs: Vec<&str> = h.lines.iter().filter(|(theirs, _)| *theirs).map(|(_, t)| *t).collect();
@@ -511,9 +583,11 @@ fn settles(visit: &Visit, lines: &[(bool, &str)], line: usize, quote: &str, at: 
         return false;
     }
     let before = |keep: &dyn Fn(&str) -> bool| lines[..line].iter().any(|(theirs, t)| !*theirs && keep(t));
+    // "Three is free", with nobody saying that it is booked.
+    let holds = || lines[line + 1..].iter().rfind(|(theirs, _)| *theirs).is_some_and(|(_, t)| has_any(t, HOLDS));
     let names_day = |t: &str| h.place.days_named(t).iter().any(|d| wanted.contains(d));
     match visit.kind {
-        VisitKind::Book => said.iter().any(|s| booked(s) || hour(s)),
+        VisitKind::Book => said.iter().any(|s| booked(s) || (hour(s) && !only_free(s) && !holds())),
         // The old one is off, and the new one is not in their book yet.
         VisitKind::Move => hour(quote) || (numbers(quote).is_empty() && !names_term(quote) && before(&hour)),
         VisitKind::Cancel => {
@@ -521,6 +595,47 @@ fn settles(visit: &Visit, lines: &[(bool, &str)], line: usize, quote: &str, at: 
             said.iter().any(|s| names_term(s) || booked(s) || which(s)) && !h.place.another_than(whole, wanted) && (visit.when.trim().is_empty() || which(whole) || before(&which))
         }
     }
+}
+
+/// `text` says no more than that a time is free.
+fn only_free(text: &str) -> bool {
+    has_any(text, FREE_THEN) && !has_any(text, GOODBYES) && !has_any(text, AWAITED)
+}
+
+/// All they said of it (`quote`, on `line`) is that the time is free, and the last they said is
+/// "one moment": nothing is settled.
+pub(super) fn left_at_free(b: &UniversalBrief, lines: &[&str], line: usize, quote: &str) -> bool {
+    let theirs: Vec<&str> = lines[line - 1..].iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee).map(|(_, t)| t).collect();
+    let booked = theirs.iter().flat_map(|t| sentences(t)).any(|s| they_booked::says(&s) == Some(true));
+    b.visit.as_ref().is_some_and(|v| v.kind == VisitKind::Book) && !b.commit_guard.owner_approved && !booked && only_free(quote) && theirs.last().is_some_and(|t| has_any(t, HOLDS))
+}
+
+/// What the two sides came to is another time, other people or, called off, another booking
+/// than the errand's, by what was spoken of last before their words that settle it
+/// (`confirmed`), where those name none. No answer of the owner's to anything else is a yes to it.
+pub(super) fn came_to_another(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, confirmed: &(usize, String)) -> bool {
+    let (b, place) = (ctx.brief, &ctx.place);
+    let Some(visit) = b.visit.as_ref().filter(|_| !b.only_asks) else { return false };
+    let said = spoken(lines);
+    let said: Vec<(bool, &str)> = said.iter().map(|(theirs, t)| (*theirs, t.as_str())).collect();
+    let line = lines[..confirmed.0].iter().filter(|l| side_of(l).0 != Side::Other).count() - 1;
+    if visit.kind == VisitKind::Cancel {
+        let wanted = place.days_wanted(&visit.when, if b.task.trim().is_empty() { &b.public_task } else { &b.task });
+        let known = known_numbers(b, ctx.owner_said, errand_at(b, visit, place));
+        let small = |t: &str| numbers(t).into_iter().filter(|n| *n <= 31).collect::<Vec<u64>>();
+        let last = said[..=line].iter().rfind(|(_, t)| !small(t).is_empty() || !place.days_named(t).is_empty());
+        return last.is_some_and(|(_, t)| place.another_than(t, &wanted) || small(t).iter().any(|n| !known.contains(n)));
+    }
+    let of = |side: bool| said.iter().filter(|(theirs, _)| *theirs == side).map(|(_, t)| *t).collect::<Vec<&str>>();
+    let Some((_, _, DayRead::At(at))) = event_day(lines, v.get("event"), place, &place.shifts(&of(true), &of(false))) else { return false };
+    let own = party(b).map_or_else(|| own_counts(b, visit, ctx.owner_said), |n| vec![n]);
+    let named = says_hour(said[line].1, at) || names_hour_there(said[line].1, at);
+    let table = said[..=line].iter().rev().filter(|(theirs, _)| *theirs).map(|(_, t)| people(t)).find(|n| !n.is_empty()).unwrap_or_default();
+    (!named && another_hour(visit.kind, &said[..line], at, &known_numbers(b, ctx.owner_said, Some(at)))) || (!own.is_empty() && table.iter().any(|n| *n > 1 && !own.contains(n)))
+}
+/// What each side said, true: theirs, [without_places].
+fn spoken(lines: &[&str]) -> Vec<(bool, String)> {
+    lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side != Side::Other).map(|(side, t)| (side == Side::Callee, without_places(t))).collect()
 }
 
 /// What came of the call is just what the errand asked for: the model that read it says so
@@ -536,11 +651,13 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
     if !said_same || !b.commit_guard.refused.is_empty() || since("waits_for_us") || since("refused") || since("not_placed") || any("added", "what") || fee {
         return false;
     }
-    let said: Vec<(bool, &str)> = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side != Side::Other).map(|(side, t)| (side == Side::Callee, t)).collect();
+    let said = spoken(lines);
+    let said: Vec<(bool, &str)> = said.iter().map(|(theirs, t)| (*theirs, t.as_str())).collect();
+    let quote = without_places(&confirmed.1);
     let theirs: Vec<&str> = said.iter().filter(|(theirs, _)| *theirs).map(|(_, t)| *t).collect();
     let line = lines[..confirmed.0].iter().filter(|l| side_of(l).0 != Side::Other).count() - 1;
     let since_then: Vec<&str> = said[line..].iter().filter(|(theirs, _)| *theirs).map(|(_, t)| *t).collect();
-    if theirs.iter().any(|t| costs(t)) || waits(&theirs) || since_then.iter().any(|t| not_final(t)) {
+    if theirs.iter().any(|t| costs(t)) || waits(&theirs) || since_then.iter().any(|t| not_final(t)) || came_to_another(v, lines, ctx, confirmed) {
         return false;
     }
     let like = |a: &str, b: &str| {
@@ -561,7 +678,7 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
         let known = known(at);
         !theirs.iter().any(|t| others_counted(b, visit, ctx.owner_said, t, &known))
             && !numbers(said[line].1).iter().any(|n| !known.contains(n))
-            && settles(visit, &said, line, &confirmed.1, at, &wanted, &heard)
+            && settles(visit, &said, line, &quote, at, &wanted, &heard)
     };
     match event_day(lines, v.get("event"), &ctx.place, &shifts) {
         Some((_, _, DayRead::At(at))) => {

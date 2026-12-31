@@ -7,6 +7,7 @@
 use super::*;
 use universal::{ProposalVerdict, Visit, VisitKind};
 
+mod last_word;
 mod not_asked;
 
 /// One language: the errand, its words for when, and what the other side may say.
