@@ -124,6 +124,8 @@ rm -f /data/adb/pixelcallai/daemon.pid 2>/dev/null || true
   done
   if [ "$STANDALONE_MOD" -eq 1 ]; then
     pm grant "$PKG" android.permission.READ_CONTACTS >/dev/null 2>&1 || true
+    # Text forwarding (off until the owner turns it on); the phone app reads no inbox.
+    pm grant "$PKG" android.permission.RECEIVE_SMS >/dev/null 2>&1 || true
   else
     for p in RECEIVE_SMS READ_SMS; do
       pm grant "$PKG" "android.permission.$p" >/dev/null 2>&1 || true

@@ -617,6 +617,10 @@ pub struct RuntimeSettings {
     /// console hides its Texts tab; sending texts is not affected.
     #[serde(default = "default_true")]
     pub sms_receive: bool,
+    /// The phone app only: texts the phone receives go to the notification channels
+    /// ([`crate::sms_relay`]). Off unless the owner turns it on.
+    #[serde(default)]
+    pub sms_forward: bool,
     /// Backups ("Back up now", automatic ones, the copy made before an import)
     /// are encrypted with `backup_password` ([`crate::backup_crypt`]). Never
     /// on without a password.
@@ -2128,6 +2132,7 @@ impl RuntimeSettings {
             backup_items: default_backup_items(),
             backup_include_calls: false,
             sms_receive: true,
+            sms_forward: false,
             backup_encrypt: false,
             backup_password: String::new(),
             calls_data_dir: base.calls_data_dir.clone(),
@@ -3063,6 +3068,9 @@ impl RuntimeSettings {
         if let Some(v) = ov.sms_receive {
             self.sms_receive = v;
         }
+        if let Some(v) = ov.sms_forward {
+            self.sms_forward = v;
+        }
         if let Some(v) = ov.backup_encrypt {
             self.backup_encrypt = v;
         }
@@ -3649,6 +3657,7 @@ struct Overrides {
     backup_include_calls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sms_receive: Option<bool>,
+    sms_forward: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     backup_encrypt: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5213,6 +5222,7 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     }
     patch_backup_items(ov, patch);
     p_bool(patch, "sms_receive", &mut ov.sms_receive);
+    p_bool(patch, "sms_forward", &mut ov.sms_forward);
     p_bool(patch, "backup_encrypt", &mut ov.backup_encrypt);
     p_secret(patch, "backup_password", &mut ov.backup_password);
 }
@@ -6243,6 +6253,27 @@ mod tests {
         assert_eq!(normal(None), 5);
         assert_eq!(normal(Some("360")), 30, "the normal cap is not raised with the stall cap");
         assert_eq!(normal(Some("2")), 3);
+    }
+
+    #[test]
+    fn sms_forward_is_off_until_turned_on_and_an_older_backup_turns_it_off() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-smsfwd-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        std::fs::write(dir.join("config").join("settings.json"), r#"{"sms_receive": true}"#).unwrap();
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        let store = SettingsStore::load(base.clone());
+        assert!(!store.snapshot().sms_forward);
+        assert_eq!(store.masked_json()["sms_forward"], json!(false));
+        assert!(store.apply_patch(&json!({ "sms_forward": true })).unwrap().sms_forward);
+        let again = SettingsStore::load(base);
+        assert!(again.snapshot().sms_forward);
+        assert_eq!(again.masked_json()["sms_forward"], json!(true));
+        let kept = String::from_utf8(again.overrides_json()).unwrap();
+        let older = r#"{"owner_name": "Lee"}"#;
+        assert!(!again.replace_from_backup(older, true, false, false).unwrap().sms_forward);
+        assert!(again.replace_from_backup(&kept, true, false, false).unwrap().sms_forward);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

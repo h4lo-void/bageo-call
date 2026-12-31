@@ -480,6 +480,7 @@ apply_ai() {
   done
   if [ "$STANDALONE_MOD" -eq 1 ]; then
     q pm grant "$PKG" "android.permission.READ_CONTACTS"
+    q pm grant "$PKG" "android.permission.RECEIVE_SMS"
     if [ "$NODND" -eq 1 ]; then rm -f "$DIR/spare_mute"; else echo 1 > "$DIR/spare_mute"; fi
   fi
   q cmd appops set "$PKG" ACCESS_NOTIFICATION_POLICY allow

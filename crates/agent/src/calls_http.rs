@@ -9867,7 +9867,8 @@ pub(crate) mod tests {
 /// phone's own messages app keeps the texts.
 fn sms_router(texts: bool) -> Router<CallsState> {
     if !texts {
-        return Router::new();
+        // The phone app keeps no texts: it only hands over one to forward.
+        return Router::new().route("/api/sms/forward", post(sms_forward));
     }
     Router::new()
         .route("/api/sms", get(sms_list))
@@ -9879,6 +9880,18 @@ fn sms_router(texts: bool) -> Router<CallsState> {
         .route("/api/sms/send", post(sms_send))
         .route("/api/sms/{id}/retry", post(sms_retry))
         .route("/api/sms/{id}", axum::routing::delete(sms_delete))
+}
+
+async fn sms_forward(
+    State(state): State<CallsState>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+    Json(msg): Json<Value>,
+) -> Response {
+    if !token_ok(&state.settings, &headers, &query) {
+        return unauthorized();
+    }
+    Json(crate::sms_relay::forward(&state.settings_store, &state.settings, &state.http, &msg).await).into_response()
 }
 
 pub fn router(state: CallsState) -> Router {

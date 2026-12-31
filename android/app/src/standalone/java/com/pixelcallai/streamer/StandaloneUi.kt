@@ -272,6 +272,7 @@ class StandaloneUi(private val activity: Activity) {
     fun onResume() {
         // A permission given in the phone's settings has no callback.
         CallAudioService.onCalendarAccessChanged()
+        SmsForward.resume(activity)
         PhoneModeManager.reconcileLocalMirror(activity)
         PhoneModeManager.addListener(modeListener)
         PhoneModeManager.addResultListener(resultListener)
@@ -974,6 +975,7 @@ class StandaloneUi(private val activity: Activity) {
             .put("contacts_perm", contactsPerm)
             .put("uplink_ok", canInject && telephonyOut)
             .put("sms_ok", isGranted(Manifest.permission.SEND_SMS))
+            .put("sms_rx_ok", isGranted(Manifest.permission.RECEIVE_SMS))
             .put("notif_ok", androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled())
 
         val prefs = JSONObject()
@@ -1345,6 +1347,11 @@ class StandaloneUi(private val activity: Activity) {
                     )
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun requestSmsReceivePermission() {
+            activity.runOnUiThread { requestSmsPermission(Manifest.permission.RECEIVE_SMS) }
         }
 
         @JavascriptInterface
@@ -1738,6 +1745,8 @@ class StandaloneUi(private val activity: Activity) {
             val body = if (bodyBase64.isEmpty()) null else Base64.decode(bodyBase64, Base64.DEFAULT)
             val verb = method.trim().uppercase().ifEmpty { "GET" }
             val res = EmbeddedAgent.http(verb, target, headers, body)
+            // A saved or restored setting may have switched text forwarding off.
+            if (verb != "GET") SmsForward.resume(activity)
             if (res == null) {
                 reply.put("status", 0)
                 return reply
@@ -2155,9 +2164,8 @@ class StandaloneUi(private val activity: Activity) {
         ActivityCompat.requestPermissions(activity, missing.toTypedArray(), REQ_GRANT_ALL)
     }
 
-    /** Sending texts (the reply to a caller's booking); settings when it was turned down for good. */
-    private fun requestSmsPermission() {
-        val perm = Manifest.permission.SEND_SMS
+    /** Sending texts (the reply to a caller's booking) or receiving them (forwarding); settings when it was turned down for good. */
+    private fun requestSmsPermission(perm: String = Manifest.permission.SEND_SMS) {
         if (isGranted(perm)) {
             pushNativeState()
             return

@@ -9349,6 +9349,26 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_sms_fwd": {
+    "where": "phone settings, Permissions and advanced: switch that sends received SMS to the owner's notification channels; off by default. English: Forward received texts",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_sms_fwd_h": {
+    "where": "one line under that switch; warns that verification codes are sent too. English: The full text, verification codes included, goes to your notification channels.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_fwd_noperm": {
+    "where": "warning under the switch: the switch was turned on but Android does not allow receiving SMS. English: Receiving texts is not allowed, so nothing is forwarded. Tap the switch to allow it.",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "sms_fwd_nochan": {
+    "where": "warning under the switch: no notification channel (Telegram etc.) is on. English: Set up a notification channel first. Nothing is forwarded.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "m_nset_sv_perm_off": {
     "where": "grey value of the Notifications row on the settings home: the phone permission is off. English: Permission off",
     "who": "the owner",

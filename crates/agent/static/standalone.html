@@ -2287,6 +2287,12 @@ html.kb-tight:not(.kb-manual) #sp-prompt>.bcard:first-child:focus-within{
           <div class="help" data-i18n="f_simlang_h_phone"></div>
         </div>
 
+        <div class="bcard">
+          <label class="bsw"><span><b data-i18n="f_sms_fwd"></b><small data-i18n="f_sms_fwd_h"></small></span><span class="switch icon"><input type="checkbox" id="smsFwdOn" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
+          <div class="help" id="smsFwdNoPerm" data-i18n="sms_fwd_noperm" role="status" hidden></div>
+          <div class="help" id="smsFwdNoChan" data-i18n="sms_fwd_nochan" role="status" hidden></div>
+        </div>
+
         <div class="bcard" id="stayOwnerField">
           <label class="bsw"><span><b data-i18n="f_stay_owner"></b><small data-i18n="f_stay_owner_h"></small></span><span class="switch icon"><input type="checkbox" data-k="persona_stay_owner" data-t="bool" /><span><i></i><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9"/></svg></i></span></span></label>
         </div>
@@ -8173,7 +8179,23 @@ function setServerSettings(s) {
   S = s || {};
   serverS = JSON.parse(JSON.stringify(S));
   boSync();
+  renderSmsForward();
 }
+// Text forwarding shows as on only while the app may receive texts.
+function renderSmsForward() {
+  const on = !!(S && S.sms_forward);
+  const perm = !(native.checks && native.checks.sms_rx_ok === false);
+  const chan = !!S && S.call_notify !== false && Array.isArray(S.notify_channels) && S.notify_channels.some((c) => c.enabled !== false && c.kind);
+  $("smsFwdOn").checked = on && perm;
+  $("smsFwdNoPerm").hidden = !(on && !perm);
+  $("smsFwdNoChan").hidden = !(on && perm && !chan);
+}
+$("smsFwdOn").addEventListener("change", async (ev) => {
+  const on = ev.target.checked;
+  if (on && native.checks && native.checks.sms_rx_ok === false && window.BageoAndroid) window.BageoAndroid.requestSmsReceivePermission();
+  await savePatch({ sms_forward: on });
+  renderSmsForward();
+});
 // Fields of a saved change that Bageo's reply does not have: a Bageo without that setting
 // took the change but did not keep it.
 function notKeptFields(send) {
@@ -11269,6 +11291,7 @@ async function saveSimNumberNow(key, serial, subId, country, rawVal) {
 }
 
 function renderAdvPermsAndSims() {
+  renderSmsForward();
   const pBox = clear($("advPermsList"));
   if (pBox) {
     const ch = native.checks || {};
