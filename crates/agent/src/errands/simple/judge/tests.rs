@@ -196,6 +196,40 @@ fn simple_a_second_time_read_as_a_wish_is_a_range_of_time() {
     }
 }
 
+/// table-ja-else-eight, in seven languages: the second hour was left out of the read. Asked
+/// once more, the errand has both; where its words say no such thing, or nobody answers, the
+/// first alone.
+#[tokio::test]
+async fn simple_a_second_hour_the_read_left_out_is_asked_about() {
+    let _on = simple::testing::on();
+    let yes = service(Duration::ZERO, |_| json!({"without": [true]})).await;
+    let no = service(Duration::ZERO, |_| json!({"without": [false]})).await;
+    let keys = ["stand-in".to_string()];
+    for (task, when) in [
+        ("明日の夜7時に3人で予約して。7時がだめなら8時でもいいよ。", "明日の夜7時"),
+        ("幫我訂四位，明天晚上七點，沒有的話八點也可以。", "明天晚上七點"),
+        ("Book a table for 2 tomorrow at 7 pm, if that is taken 8 pm is fine too.", "tomorrow at 7 pm"),
+        ("Reserva una mesa para 4 mañana a las 7 de la noche; si no hay, a las 8 también está bien.", "mañana a las 7 de la noche"),
+        ("幫我訂四位，聽日晚上七點，冇嘅話八點都得。", "聽日晚上七點"),
+        ("내일 저녁 7시에 4명 예약해 줘. 안 되면 8시도 괜찮아.", "내일 저녁 7시"),
+        ("احجز طاولة لشخصين بكرة الساعة 7 مساءً، وإذا ما في فالساعة 8 تمام.", "بكرة الساعة 7 مساءً"),
+    ] {
+        let reply = json!({"limits": [], "actions": [], "leave": [], "hidden": [], "public_task": task, "only_asks": false, "message": "", "agreed": "", "visit": {"kind": "book", "when": when, "needs": []}}).to_string();
+        let read = || universal::parse_terms(&reply, task, "tw").expect("it reads");
+        let both = |t: &universal::Terms| t.limits.iter().any(|l| matches!(&l.kind, universal::LimitRule::Time { local, window_end, .. } if local == "19:00" && window_end == "20:00"));
+        for (base, want) in [(yes.as_str(), true), (no.as_str(), false), ("http://127.0.0.1:9", false)] {
+            let mut t = read();
+            simple::settle_second_hour(base, &keys, task, &mut t).await;
+            assert_eq!(both(&t), want, "{task} {base}: {:?}", t.limits);
+        }
+    }
+    // One hour only, or a number that is none: nothing is asked.
+    for (task, when) in [("明天晚上七點訂位，四個人。", "明天晚上七點"), ("Book a table for 8 tomorrow at 7 pm, under the name Lin.", "tomorrow at 7 pm")] {
+        let reply = json!({"limits": [], "actions": [], "leave": [], "hidden": [], "public_task": task, "only_asks": false, "message": "", "agreed": "", "visit": {"kind": "book", "when": when, "needs": []}}).to_string();
+        assert!(simple::hour_left_out(task, &universal::parse_terms(&reply, task, "tw").unwrap()).is_none(), "{task}");
+    }
+}
+
 /// By hand, with a real model: `BAGEO_TEST_JUDGE_KEY` has the key. Every case above as it is
 /// asked on a call, with how long it took; nothing is asserted but printed.
 #[tokio::test]

@@ -2383,6 +2383,7 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
                 if let Some(visit) = terms.visit.as_mut() {
                     crate::errands::simple::settle_wishes(base, keys, masked_words, visit).await;
                 }
+                crate::errands::simple::settle_second_hour(base, keys, masked_words, &mut terms).await;
                 terms
             }
             Ok(Err(e)) => {

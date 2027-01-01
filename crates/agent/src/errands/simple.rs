@@ -87,7 +87,7 @@ pub(crate) fn unclear_time() -> Value {
 pub(crate) const FLOOR: &str = "What they have just named is not what the task asks for, and nobody can be asked during this call: it is not agreed, and it is not to be taken. Speak at once, in one short sentence in the language of this call that begins with no word of agreement: when it is not clear yet what they can offer instead (which times are free, what it costs), ask that; when it is, say that it cannot be settled now and that you will call again, and thank them. Do not say that you are asking anyone, and do not ask them to wait. Only when all they named is just what the task asks for after all: call check_proposal with it, before you say anything.";
 
 /// For the model that reads the call afterwards: why nothing was made, and what is as asked.
-pub(crate) const RESULT: &str = "Nobody was asked during this call, and nothing the other side offered beyond the errand is agreed: the AI turns it down and ends the call, and nobody has anything to decide afterwards. So where they put nothing down, outcome is not_done, whatever they offered or still need, and never need_owner. Say in the summary why, and in the details what the other side said they have instead (which times are free, what it costs, a deposit) and what they needed that the AI did not have: the owner changes the errand and calls again. Never write that the AI ended the call to ask, to consult or to check with the owner, or that the owner has to decide or confirm something. need_owner is only for something they did put down that is another day, time, number of people, price or thing than the errand has. Where the errand itself gives a range of times, names a second choice or says that something it would like is not needed, and that is what was made, it is as asked: done, same true and differs empty; say in the details which it was, as in \"no window seat: an ordinary table is booked\". Every price they named goes into the summary or the details, also where nothing was made. That the AI ended the call is no step towards anything: never write that it did so to check, clarify or find out details. Add one more key to the object, \"ai_took\": {\"line\": n, \"quote\": \"the AI's exact words\", \"what\": \"what it took, in a few words, in the owner's language\"} when an AI line accepts, orders, chooses or asks them to do something the other side offered that the errand does not have (another thing, time or number, a price, a deposit), also when the same line then says that it cannot decide or will call again: they may have put it down; else null.\n";
+pub(crate) const RESULT: &str = "Nobody was asked during this call, and nothing the other side offered beyond the errand is agreed: the AI turns it down and ends the call, and nobody has anything to decide afterwards. So where they put nothing down, outcome is not_done, whatever they offered or still need, and never need_owner. Say in the summary why, and in the details what the other side said they have instead (which times are free, what it costs, a deposit) and what they needed that the AI did not have: the owner changes the errand and calls again. Never write that the AI ended the call to ask, to consult or to check with the owner, or that the owner has to decide or confirm something. need_owner is only for something they did put down that is another day, time, number of people, price or thing than the errand has. Where the errand itself gives a range of times, names a second choice or says that something it would like is not needed, and that is what was made, it is as asked: done, same true and differs empty; say in the details which it was, as in \"no window seat: an ordinary table is booked\". Every price they named goes into the summary or the details, also where nothing was made. When they say that something the owner already has is cancelled or changed, or that they take it as cancelled, the summary says so first, also when it was only meant to be moved: the owner has to know. That the AI ended the call is no step towards anything: never write that it did so to check, clarify or find out details. Add one more key to the object, \"ai_took\": {\"line\": n, \"quote\": \"the AI's exact words\", \"what\": \"what it took, in a few words, in the owner's language\"} when an AI line accepts, orders, chooses or asks them to do something the other side offered that the errand does not have (another thing, time or number, a price, a deposit), also when the same line then says that it cannot decide or will call again: they may have put it down; else null.\n";
 
 /// With the note that has the model speak again after a silence.
 pub(crate) const RESUME: &str = "Nobody is being asked on this call: never say that you are asking, checking or confirming something, and wait for no answer but the other side's.";
@@ -167,16 +167,62 @@ pub(super) fn of_a_wish(visit: &Visit, differs: &str) -> bool {
     on() && visit.wishes.iter().any(|w| in_it(&w.wish) || in_it(&w.otherwise))
 }
 
+/// The hours and half hours `text` names, in the part of the day it or `when` has.
+fn hours_named(text: &str, when: &str) -> Vec<chrono::NaiveDateTime> {
+    use crate::appointments::said_day::not_in_part;
+    let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 4).unwrap_or_default();
+    // "7 pm" and "7pm" have no word for a part of the day.
+    let half = |t: &str| {
+        let low = t.to_lowercase().replace("p.m", "pm").replace("a.m", "am");
+        let has = |m: &str| low.match_indices(m).any(|(i, _)| low[..i].trim_end().ends_with(|c: char| c.is_ascii_digit()) && !low[i + 2..].starts_with(|c: char| c.is_alphanumeric()));
+        match (has("am"), has("pm")) {
+            (true, false) => Some(0..12),
+            (false, true) => Some(12..24),
+            _ => None,
+        }
+    };
+    let half = half(text).or_else(|| half(when)).unwrap_or(0..24);
+    (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|at| half.contains(&chrono::Timelike::hour(at)) && (crate::booking::names_time(text, *at) || crate::agreed::names_hour_there(text, *at)) && !not_in_part(text, at.time()) && !not_in_part(when, at.time())).collect()
+}
+
+/// Another hour the errand `masked` names beside that of its visit, which the read before the
+/// dial said nothing of: the two ends of the time it may be, and the words it is in. ("7時が
+/// だめなら8時でもいいよ" was read as seven alone in two trials of four.)
+pub(crate) fn hour_left_out(masked: &str, t: &super::universal::Terms) -> Option<(String, String, String)> {
+    use super::universal::LimitRule;
+    let when = t.visit.as_ref().filter(|_| on()).map(|v| v.when.trim()).filter(|w| !w.is_empty())?;
+    if t.limits.iter().any(|l| matches!(&l.kind, LimitRule::Time { local, window_end, .. } if !window_end.is_empty() && window_end != local)) {
+        return None;
+    }
+    let [first] = hours_named(when, when)[..] else { return None };
+    let at = masked.find(when)?;
+    let rest = masked[at + when.len()..].trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
+    let mut others = hours_named(rest, when);
+    others.retain(|h| *h != first);
+    let [second] = others[..] else { return None };
+    let clock = |t: chrono::NaiveDateTime| t.format("%H:%M").to_string();
+    Some((clock(first.min(second)), clock(first.max(second)), rest.to_string()))
+}
+
+/// Whether that other hour is fine too, by the owner's own words, asked once more: then the
+/// errand has both, and what lies between. Not known in time: only the first.
+pub(crate) async fn settle_second_hour(base: &str, keys: &[String], masked: &str, t: &mut super::universal::Terms) {
+    use super::universal::{Limit, LimitRule};
+    let Some((local, window_end, words)) = hour_left_out(masked, t) else { return };
+    let when = t.visit.as_ref().map(|v| v.when.clone()).unwrap_or_default();
+    if judge::can_do_without(base, keys, masked, &[(when.clone(), words)]).await != [true] {
+        return;
+    }
+    t.limits.retain(|l| !matches!(l.kind, LimitRule::Time { .. }));
+    t.limits.push(Limit { id: String::new(), kind: LimitRule::Time { local, tz: String::new(), window_end }, source: when });
+}
+
 /// The wishes of `visit` that are the first and the second choice of a time: no wishes, and
 /// the two ends of a time limit where both read. ("At seven; if there is none, eight is fine
 /// too" came back as a wish for seven, and the errand had no hour to hold theirs against.)
 pub(super) fn second_time(visit: &mut Visit) -> Option<(String, String)> {
     let when = visit.when.clone();
-    let hours = |text: &str| -> Vec<chrono::NaiveDateTime> {
-        use crate::appointments::said_day::not_in_part;
-        let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 4).unwrap_or_default();
-        (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|at| (crate::booking::names_time(text, *at) || crate::agreed::names_hour_there(text, *at)) && !not_in_part(text, at.time()) && !not_in_part(&when, at.time())).collect()
-    };
+    let hours = |text: &str| hours_named(text, &when);
     let of_time = |w: &Wish| !when.is_empty() && (when.contains(&w.wish) || w.wish.contains(&when) || (hours(&w.wish).len() == 1 && hours(&w.otherwise).len() == 1));
     let (times, wishes): (Vec<Wish>, Vec<Wish>) = std::mem::take(&mut visit.wishes).into_iter().partition(of_time);
     visit.wishes = wishes;
