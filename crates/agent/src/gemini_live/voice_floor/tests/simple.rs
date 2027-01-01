@@ -135,6 +135,24 @@ fn simple_a_reply_that_takes_it_or_gives_the_number_is_not_heard() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// They go on talking with no question and nothing new: the third reply is heard too, as it
+/// comes. Said over and over, the call is wound up.
+#[test]
+fn simple_a_third_reply_is_heard_and_the_call_still_ends() {
+    let _on = simple::testing::on();
+    for row in ROWS {
+        let mut c = up_to(row);
+        for n in 1..=4 {
+            let (heard, first, _) = stream(&mut c, row.short);
+            assert!(heard && first.is_some_and(|n| n <= 4), "{} reply {n}: {}", row.code, c.note);
+        }
+        let (heard, _, _) = stream(&mut c, row.short);
+        assert!(!heard && c.note.contains("Say goodbye now"), "{}: {}", row.code, c.note);
+        assert!(c.a(row.short), "{}: the goodbye is heard", row.code);
+        assert!(c.floor.closed(), "{}", row.code);
+    }
+}
+
 /// doctor-ko: a card to bring to the hospital is no price, and the AI goes on. An amount in
 /// won still is one.
 #[test]

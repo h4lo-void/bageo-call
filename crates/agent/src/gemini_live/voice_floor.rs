@@ -556,9 +556,11 @@ impl VoiceFloor {
         if m.busy { Take::Kept } else { self.tell(c, why) }
     }
 
-    /// They have heard twice that it is not settled, and asked nothing since.
+    /// They have heard twice that it is not settled, and asked nothing since. On a simple
+    /// errand a reply is no promise to ask anybody: a few more of them may go out.
     fn says_it_again(&self, c: &Consent) -> bool {
-        matches!(c.standing(), Standing::Asking | Standing::Open) && !self.closing && !c.owner_has_answered() && c.said_since_change() >= ASKING_MAX && !self.answering.contains(['?', '？', '؟', '¿'])
+        let most = if crate::errands::simple::on() { 2 * ASKING_MAX } else { ASKING_MAX };
+        matches!(c.standing(), Standing::Asking | Standing::Open) && !self.closing && !c.owner_has_answered() && c.said_since_change() >= most && !self.answering.contains(['?', '？', '؟', '¿'])
     }
 
     /// A kept reply is over: it goes out, or it is not heard.
