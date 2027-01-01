@@ -240,6 +240,34 @@ object NotifyRules {
     fun setLegacyLeft(kv: NotifyKv, left: List<String>) = kv.put("n.legacy_left", left.joinToString(","))
 
     /**
+     * Events whose channel is made only when a notice of theirs is to be posted. Errands do not ask
+     * the owner anything during the call now, so the channel would sit in the system's list unused.
+     */
+    fun madeOnDemand(e: NotifyEvent): Boolean = e == NotifyEvent.AI_QUESTION
+
+    /** The events whose channels are made ready at start. */
+    fun readyAtStart(): List<NotifyEvent> = NotifyEvent.entries.filterNot { madeOnDemand(it) }
+
+    /**
+     * Takes away, once, the [madeOnDemand] channels an older version made at start. One with a notice
+     * still up, or that [delete] could not remove, stays as it is and waits for a later try. A channel
+     * made for a real notice after that is kept like any other.
+     */
+    fun retireOnDemand(kv: NotifyKv, activeChannelIds: Set<String>?, delete: (String) -> Boolean) {
+        for (e in NotifyEvent.entries.filter { madeOnDemand(it) }) {
+            val k = NotifyDefaults.eventKey(e)
+            if (kv.get("n.$k.ch_retired") != null) continue
+            val id = kv.get("n.$k.ch_id")
+            if (id != null) {
+                if (!canDelete(id, activeChannelIds) || !delete(id)) continue
+                // `ch_n` stays: the system would bring a deleted channel's old state back under the same id.
+                for (field in listOf("ch_id", "ch_sig", "drift_ok", "heal")) kv.remove("n.$k.$field")
+            }
+            kv.put("n.$k.ch_retired", "1")
+        }
+    }
+
+    /**
      * Whether the AI's call notice may alert now. Only the first post of a call alerts, once;
      * later updates (lines, verdict, buttons) stay quiet. Sound and vibration come from the
      * channel (built from the same settings), so `alert` only means "do not silence this post".
@@ -650,7 +678,11 @@ object NotifyPolicy {
         val channels = linkedMapOf<NotifyEvent, ChannelDiag>()
         for (e in NotifyEvent.entries) {
             val s = settings.events[e] ?: continue
-            channels[e] = channelDiag(ctx, nm, e, s)
+            channels[e] = if (nm != null && waitsForNotice(ctx, nm, e)) {
+                NotifyRules.channelDiag("", null, hasSound = false, groupBlocked = false, s = s, event = e)
+            } else {
+                channelDiag(ctx, nm, e, s)
+            }
         }
         return NotifyDiagnostics(
             notifEnabled = notifEnabled,
@@ -841,9 +873,20 @@ object NotifyPolicy {
             val e = NotifySettingsStore.eventOfKey(group)
             if (e != null && nm != null) {
                 ensureReady(ctx, kv, nm)
-                ensureChannel(ctx, kv, nm, e, heal = true)
+                if (!waitsForNotice(ctx, nm, e)) ensureChannel(ctx, kv, nm, e, heal = true)
             }
             return true
+        }
+    }
+
+    /** No channel yet, and it is made only for a notice ([NotifyRules.madeOnDemand]). */
+    private fun waitsForNotice(ctx: Context, nm: NotificationManager, e: NotifyEvent): Boolean {
+        if (!NotifyRules.madeOnDemand(e)) return false
+        synchronized(lock) {
+            val kv = NotifySettingsStore.kv(ctx)
+            ensureReady(ctx, kv, nm)
+            val id = kv.get("n.${NotifyDefaults.eventKey(e)}.ch_id") ?: return true
+            return nm.getNotificationChannel(id) == null
         }
     }
 
@@ -861,6 +904,7 @@ object NotifyPolicy {
             val kv = NotifySettingsStore.kv(ctx)
             ensureReady(ctx, kv, nm)
             ensureChannel(ctx, kv, nm, NotifyEvent.AI_LIVE)
+            retireOnDemand(kv, nm)
             purgeLegacy(kv, nm)
         }
     }
@@ -957,14 +1001,25 @@ object NotifyPolicy {
         migrateLegacy(ctx, kv)
         if (reconciled) return
         reconciled = true
-        for (e in NotifyEvent.entries) {
+        for (e in NotifyRules.readyAtStart()) {
             try {
                 ensureChannel(ctx, kv, nm, e, reconcile = true)
             } catch (_: Exception) {
             }
         }
+        retireOnDemand(kv, nm)
         purgeLegacy(kv, nm)
     }
+
+    private fun retireOnDemand(kv: NotifyKv, nm: NotificationManager) =
+        NotifyRules.retireOnDemand(kv, activeChannelIds(nm)) { id ->
+            try {
+                nm.deleteNotificationChannel(id)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
 
     private fun ensureChannel(
         ctx: Context,
