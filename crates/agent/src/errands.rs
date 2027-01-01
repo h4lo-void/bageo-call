@@ -2288,6 +2288,9 @@ struct LateTold {
     text: String,
     /// The question had given way to another one on the call ([`Live::replaced`]).
     replaced: bool,
+    /// It was the program's card with the other side's own words, and the yes (true) or the
+    /// no they pressed on it counts ([`consent::Consent::replaced_answered`]).
+    counted: Option<bool>,
 }
 
 /// See [`Live::over`].
@@ -4177,7 +4180,7 @@ impl CallHooks {
     /// waited for, one at a time, as the note for it: the other side had only sounded as if
     /// they were leaving.
     pub fn take_late_answer(&self) -> Option<String> {
-        let LateTold { asked, text, replaced } = {
+        let LateTold { asked, text, replaced, counted } = {
             let mut all = self.store.live();
             let l = all.get_mut(&self.errand_id)?;
             let told = l.late_told.pop_front()?;
@@ -4208,13 +4211,13 @@ impl CallHooks {
                 ),
             })
         };
-        // A question that another one had taken the place of: on record as what the owner said
-        // on the call. A yes only where it was the other side's own words and nothing has been
-        // named or offered since; an offer's card is read as ever, against the offer as it stands.
-        if replaced && asked.offer.is_none() && consent::on() {
-            let theirs = universal::is_offer_card(&asked.options);
-            let pressed = universal::card_choice(&text, locale::notify_lang());
-            self.with_consent(|c| c.replaced_answered(theirs, pressed, &text));
+        // A question that another one had taken the place of is on record since the owner
+        // answered it ([`answer_replaced`]). The yes or the no pressed on the other side's own
+        // words, where it counts: the AI is told so, as with the card still open.
+        let mut response = response;
+        if let Some(yes) = counted.filter(|_| replaced) {
+            let told = if yes { consent::THEIRS_YES } else { consent::THEIRS_NO };
+            response["instruction"] = json!(if self.as_owner() { universal::in_own_voice(told) } else { told.to_string() });
         }
         info!(errand = self.errand_id.as_str(), question = asked.id.as_str(), "errand question: the answer to an earlier one goes to the call");
         Some(late_answer_client_content(&response))
@@ -5286,6 +5289,11 @@ impl AskTicket {
     /// The question as the owner sees it, their terms beside it.
     pub fn sent(&self) -> &str {
         &self.sent
+    }
+
+    /// The id it went out with.
+    pub fn qid(&self) -> &str {
+        &self.qid
     }
 
     /// The question already reached a live route without waiting on a send.
@@ -10378,22 +10386,42 @@ fn keep_said(store: &ErrandStore, id: &str, text: &str, qid: Option<&str>) -> St
 /// instructions, and it is a yes to nothing that is open now.
 fn answer_replaced(store: &ErrandStore, e: &Errand, qid: &str, text: &str) -> Result<(), &'static str> {
     let kept = keep_said(store, &e.id, text, Some(qid));
-    let same = {
+    // The card that is open now is the program's with their words again, and they have named
+    // and offered nothing since the one that is answered went out: it asks the same.
+    let record = store.live().get(&e.id).and_then(|l| l.consent.clone());
+    let nothing_new = consent::on() && record.as_ref().is_some_and(|r| {
+        let c = r.lock().unwrap_or_else(|p| p.into_inner());
+        c.nothing_since(qid)
+    });
+    let their_card = |q: &LateAsk| q.offer.is_none() && universal::is_offer_card(&q.options);
+    let (same, left) = {
         let mut all = store.live();
         let l = all.get_mut(&e.id).filter(|l| !l.cancel && l.say.as_ref().is_some_and(|line| !line.is_closed())).ok_or("question_closed")?;
         let at = l.replaced.iter().position(|q| q.id == qid).ok_or("question_closed")?;
-        let newer = l.asking().map(|p| p.as_late(&l.offer)).filter(|newer| l.replaced[at].answers(newer));
+        let newer = l.asking().map(|p| p.as_late(&l.offer)).filter(|newer| l.replaced[at].answers(newer) || (nothing_new && their_card(&l.replaced[at]) && their_card(newer)));
         let asked = l.replaced.remove(at);
         match newer {
             // A choice by its place: the card may be worded anew.
-            Some(newer) => Some((newer.id.clone(), asked.options.iter().position(|o| o == text).and_then(|i| newer.options.get(i)).cloned().unwrap_or_else(|| text.to_string()))),
-            None => {
-                l.line("owner", text);
-                l.late_told.push_back(LateTold { asked, text: text.to_string(), replaced: true });
-                None
-            }
+            Some(newer) => (Some((newer.id.clone(), asked.options.iter().position(|o| o == text).and_then(|i| newer.options.get(i)).cloned().unwrap_or_else(|| text.to_string()))), None),
+            None => (None, Some((asked, l.consent.clone()))),
         }
     };
+    // On record the moment they answer, in the order it happened, and whether or not the AI
+    // gets to hear of it before the call is over. A yes only where it was the other side's own
+    // words and they have named or offered nothing since; an offer's card is read as ever,
+    // against the offer as it stands ([`CallHooks::take_late_answer`]).
+    if let Some((asked, record)) = left {
+        let counted = record.filter(|_| asked.offer.is_none() && consent::on()).and_then(|record| {
+            let theirs = universal::is_offer_card(&asked.options);
+            let pressed = universal::card_choice(text, locale::notify_lang());
+            let mut c = record.lock().unwrap_or_else(|p| p.into_inner());
+            c.replaced_answered(&asked.id, theirs, pressed, text)
+        });
+        let mut all = store.live();
+        let l = all.get_mut(&e.id).ok_or("question_closed")?;
+        l.line("owner", text);
+        l.late_told.push_back(LateTold { asked, text: text.to_string(), replaced: true, counted });
+    }
     match same {
         Some((newer, text)) => say(store, &e.id, &text, Some(&newer)),
         None => {
@@ -10461,7 +10489,7 @@ fn answer_late(store: &ErrandStore, e: &Errand, qid: &str, text: &str) -> Result
         l.answered_seq = Some(asked.seq);
         if on_call {
             l.late_answer = Some((declined, l.seq));
-            l.late_told.push_back(LateTold { asked: asked.clone(), text: text.to_string(), replaced: false });
+            l.late_told.push_back(LateTold { asked: asked.clone(), text: text.to_string(), replaced: false, counted: None });
         }
         (asked, on_call)
     };

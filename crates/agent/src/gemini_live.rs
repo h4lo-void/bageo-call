@@ -8315,10 +8315,9 @@ pub async fn run_session(
     let mut theirs_card_next = false;
     // What each of the model's own questions showed the owner, by its numbers.
     let mut ask_shows: std::collections::HashMap<String, Vec<i128>> = std::collections::HashMap::new();
-    /// What the call hears when the owner pressed the yes, or the no, under the other side's
-    /// own words.
-    const THEIRS_YES: &str = "The person you call for was shown what the other side said, in their own words, and said yes to it: you may accept just that now, once, and tell them so; nobody is being asked any more. Nothing else is agreed: when they add to it or change it, hand that to check_proposal before you answer it.";
-    const THEIRS_NO: &str = "The person you call for was shown what the other side said, in their own words, and said no to it: decline it politely and accept nothing in its place.";
+    // What the call hears when the owner pressed the yes, or the no, under the other side's
+    // own words.
+    use crate::errands::consent::{THEIRS_NO, THEIRS_YES};
     /// With the owner's yes: what the other side asked for while it was waited for.
     const WAITED_FOR: &str = "While this waited, the other side said: \"{theirs}\". In the same reply in which you tell them the answer, give them everything in those words they asked you for and have not been given, as far as you have it: the name, the telephone number, how it will be paid and the like. Do not say goodbye before they have it and have said that it is written down.";
     let mut let_go: std::collections::VecDeque<String> = std::collections::VecDeque::new();
@@ -11076,13 +11075,23 @@ pub async fn run_session(
         if let Some((args, card)) = own_ask.take() {
             let instead = std::mem::take(&mut own_ask_instead);
             let made_up = args["said"].as_str().map(str::to_string);
-            if let Some(e) = errand.clone().filter(|_| !goodbye_pending && !wrap_up_sent) {
+            // Their words were to go to the owner, and the yes to them has come in the
+            // meantime (pressed on the card this one would have followed): nothing to ask.
+            let settled = theirs_card_next && card.is_none() && voice_floor.is_some() && errand.as_ref().is_some_and(|e| e.with_consent(|c| c.standing() == crate::errands::consent::Standing::Free));
+            if settled {
+                theirs_card_next = false;
+            }
+            if let Some(e) = errand.clone().filter(|_| !goodbye_pending && !wrap_up_sent && !settled) {
                 match e.ask_send(&args, crate::errands::ASK_WAIT) {
                     Ok(ticket) => {
                         tool_seq += 1;
                         let key = format!("own#{tool_seq}");
                         if std::mem::take(&mut theirs_card_next) && card.is_none() {
                             theirs_cards.insert(key.clone());
+                            // What they name or offer from here on is not on this card.
+                            if voice_floor.is_some() {
+                                e.with_consent(|c| c.card_sent(ticket.qid()));
+                            }
                         }
                         let reached = ticket.reached_owner();
                         if let Some((q, p)) = card.as_ref() {
@@ -11094,6 +11103,12 @@ pub async fn run_session(
                             Some((_, p)) => brief_now.as_ref().map(|b| crate::errands::universal::public_offer_summary(b, p)).unwrap_or_default(),
                             None => args["question"].as_str().unwrap_or_default().to_string(),
                         };
+                        // A chat took it at once: it is with the owner, and no word of a
+                        // delivery will follow to say so.
+                        if reached && voice_floor.is_some() {
+                            let shows = crate::errands::universal::numbers_in(&kept);
+                            e.with_consent(|c| c.delivered(shows, theirs_cards.contains(&key)));
+                        }
                         ask_waiting.insert(key.clone());
                         ask_questions.insert(key.clone(), kept);
                         if let Some((q, p)) = card.as_ref() {
@@ -11940,6 +11955,12 @@ pub async fn run_session(
                                                 Some((_, p)) => e.brief().map(|b| crate::errands::universal::public_offer_summary(&b, p)).unwrap_or_default(),
                                                 None => question,
                                             };
+                                            // A chat took it at once: it is with the owner, and no
+                                            // word of a delivery will follow to say so.
+                                            if reached && voice_floor.is_some() {
+                                                let shows = ask_shows.get(&key).cloned().unwrap_or_else(|| crate::errands::universal::numbers_in(&kept_question));
+                                                e.with_consent(|c| c.delivered(shows, false));
+                                            }
                                             ask_questions.insert(key.clone(), kept_question);
                                             if let Some((q, p)) = proposal.as_ref() {
                                                 ask_offers.insert(key.clone(), p.clone());

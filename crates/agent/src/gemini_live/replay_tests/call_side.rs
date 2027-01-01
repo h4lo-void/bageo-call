@@ -394,3 +394,5 @@ async fn replay_side4_with_the_switch_off_nothing_of_it_runs() {
     assert!(cards.is_empty(), "no card with their words: {cards:?}");
     assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
 }
+
+mod v27p;
