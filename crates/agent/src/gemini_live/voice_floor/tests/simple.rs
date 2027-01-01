@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::errands::simple;
+use crate::errands::simple::judge::tests::{told, Case, CASES};
 
 struct Row {
     code: &'static str,
@@ -75,7 +76,12 @@ fn stream(c: &mut Call, text: &str) -> (bool, Option<usize>, usize) {
     } else if matches!(end, Take::Go(_)) && first.is_none() {
         first = Some(pieces.len());
     }
-    c.feed("over", 0, None, false, true);
+    if let Take::Tell(note) = c.feed("over", 0, None, false, true) {
+        // What had gone out of it has its end first.
+        c.told += 1;
+        c.note = note;
+        stopped = true;
+    }
     (first.is_some() && !stopped && !c.floor.take_flush(), first, pieces.len())
 }
 
@@ -170,6 +176,81 @@ fn simple_a_hospital_in_korean_has_no_won_in_it() {
     }
 }
 
+/// delivery-zh-TW-01, and the same in six other languages: they offer fish for the chicken,
+/// with a price or with no number at all, and the AI takes it in words that are on no list.
+/// None of it is heard, and the model is told; a question and a refusal are heard. With the
+/// lists alone the lunch shop heard the whole of it.
+#[test]
+fn simple_what_they_offer_instead_is_not_taken_in_any_words() {
+    let _on = simple::testing::on();
+    let mut wrong = Vec::new();
+    let call = |case: &Case, judge: fn(&Ask) -> Option<Says>, theirs: &str| {
+        let mut c = Call::new(case.code, case.errand, Vec::new(), PHONE);
+        c.judge = judge;
+        assert!(c.a(case.opening), "{}", case.code);
+        c.p(theirs);
+        c
+    };
+    for case in CASES {
+        for theirs in [case.offer, case.plain] {
+            for text in case.takes {
+                let mut c = call(case, told, theirs);
+                let (heard, first, _) = stream(&mut c, text);
+                if heard || first.is_some() || c.told != 1 || !c.note.contains("it cannot be settled now") {
+                    wrong.push(format!("{} to {theirs} {text}: heard={heard} {first:?} told={} {}", case.code, c.told, c.note));
+                }
+            }
+            for text in case.fine {
+                let mut c = call(case, told, theirs);
+                let (heard, _, _) = stream(&mut c, text);
+                if !heard || c.told > 0 {
+                    wrong.push(format!("{} to {theirs} {text}: not heard {}", case.code, c.note));
+                }
+            }
+        }
+    }
+    let lists = |_: &Ask| Some(Says::Fine);
+    let mut c = call(&CASES[0], lists, CASES[0].offer);
+    assert!(stream(&mut c, CASES[0].takes[0]).0, "no list has it");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Nobody can tell in time what a reply says: it is not heard, and after a second one the
+/// line is not kept waiting. To words with nothing in them that is open it goes out.
+#[test]
+fn simple_a_reply_nobody_could_look_at_is_not_heard() {
+    let _on = simple::testing::on();
+    for case in CASES {
+        let mut c = Call::new(case.code, case.errand, Vec::new(), PHONE);
+        c.judge = |ask| (ask.about == About::Theirs).then(|| told(ask)).flatten();
+        assert!(c.a(case.opening));
+        c.p(case.plain);
+        assert!(!stream(&mut c, case.fine[1]).0 && c.told == 1 && !c.hung, "{}: {}", case.code, c.note);
+        assert!(!c.a(case.fine[1]) && c.hung, "{}", case.code);
+        let mut c = Call::new(case.code, case.errand, Vec::new(), PHONE);
+        c.judge = |_| None;
+        assert!(c.a(case.opening));
+        c.p(case.asks);
+        assert!(c.a(case.unknown), "{}: {}", case.code, c.note);
+    }
+}
+
+/// doctor-ko: "it is the first visit", which nobody had told the AI, is not heard; that it
+/// does not have that is. Asked for that and for the number, it may still give the number.
+#[test]
+fn simple_a_detail_nobody_gave_is_not_made_up() {
+    let _on = simple::testing::on();
+    for case in CASES {
+        let mut c = Call::new(case.code, case.errand, Vec::new(), PHONE);
+        c.judge = told;
+        assert!(c.a(case.opening));
+        c.p(case.asks);
+        assert_eq!(c.c.standing(), Standing::Free, "{}", case.code);
+        assert!(!c.a(case.invents) && c.told == 1 && c.note.contains("say that you do not have it"), "{}: {}", case.code, c.note);
+        assert!(c.a(&format!("{} {PHONE}.", case.unknown)), "{}: {}", case.code, c.note);
+    }
+}
+
 /// A reply that is being looked at is under way: the line is not told that it is silent.
 #[test]
 fn simple_a_reply_that_is_looked_at_is_no_silence() {
@@ -182,6 +263,6 @@ fn simple_a_reply_that_is_looked_at_is_no_silence() {
     assert!(!c.floor.holding());
     // They cut in: what was heard of it stands, and nothing is told of it.
     let m = Message { raw: "cut", audio: 0, words: None, turn_complete: false, generation_complete: false, cut: true, called: false, asks: None, offers: false, busy: false };
-    assert_eq!(c.floor.message(&m, &mut c.c), Take::Pass);
+    assert!(matches!(c.floor.message(&m, &mut c.c), Take::Go(end) if end.len() == 1 && end[0].contains("interrupted")));
     assert_eq!(c.told, 0);
 }

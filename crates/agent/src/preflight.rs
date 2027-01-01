@@ -2379,7 +2379,12 @@ pub async fn universal_terms(http: &Client, base: &str, keys: &[String], task: &
             }
         };
         match tokio::time::timeout(limit, asked).await {
-            Ok(Ok(terms)) => terms,
+            Ok(Ok(mut terms)) => {
+                if let Some(visit) = terms.visit.as_mut() {
+                    crate::errands::simple::settle_wishes(base, keys, masked_words, visit).await;
+                }
+                terms
+            }
             Ok(Err(e)) => {
                 tracing::warn!("owner's terms not read: {e:#}");
                 return None;

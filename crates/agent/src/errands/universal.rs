@@ -2927,7 +2927,9 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                     // that, whatever the model put down for their yes. (A visit the owner had
                     // said yes to on the card was done, "beyond their leave", and had no entry:
                     // the model had left the yes to its booking line empty.)
-                    let by_record_yes = placed && record.said_yes() && !price_open;
+                    // The simple errand: just what the errand asked needed no yes, whatever the model
+                    // put down for one (a table at the second hour of the errand had no entry).
+                    let by_record_yes = placed && ((record.said_yes() && !price_open) || (super::simple::on() && by_record && but_for.is_none()));
                     agreed |= placed && owner_yes;
                     said_yes_to_it |= placed && owner_yes;
                     let exceeded = if forbidden || (over && placed) {
@@ -3580,6 +3582,19 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         let (colon, stop) = if spaced(w) { (": ", ".") } else { ("：", "。") };
         let line = if beyond { format!("{}{colon}{}{stop}", w.no_entry.split([':', '：']).next().unwrap_or_default().trim(), w.not_authorized) } else { w.no_entry_unread.to_string() };
         details = if details.trim().is_empty() { line } else { format!("{}\n{line}", details.trim_end()) };
+    }
+    // The simple errand: nothing of theirs says that it is down, and the AI had told them to
+    // do something the errand does not have. They may have it down: the owner is told what
+    // the AI said, and to call it off.
+    let took_beyond = super::simple::took_beyond(&v, &lines).filter(|_| !ctx.brief.only_asks && !accepted && matches!(outcome.as_str(), "not_done" | "need_owner"));
+    let (mut commit, mut event) = (commit, event);
+    if let Some((what, quote)) = &took_beyond {
+        outcome = "need_owner".into();
+        reason = "owner_unanswered".into();
+        (commit, event) = (Some(CommitState::PossibleCommit), None);
+        let what = Some(listed(no_refs(what.clone()))).filter(|t| !t.trim().is_empty() && !wrong_language(ctx.owner_lang, t)).unwrap_or_else(|| quote.clone());
+        summary = taken_without_yes(owner_lang, &what, price_line);
+        details = format!("{}\n{}", in_marks(w, quote), details.trim()).trim().to_string();
     }
     let can_redial = !(unheard || do_not_call || over_limit_accepted || without_yes || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
     let hint = NextCallHint {
@@ -4665,6 +4680,11 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
         // Words that are not the owner's say nothing of what they asked for.
         ((when.is_empty() || grounded(&when)) && list.iter().all(|n| grounded(n))).then(|| super::simple::visit(Visit { kind, when, needs: list, wishes: Vec::new() }, w, &masked, &spare))
     });
+    if let Some((local, window_end)) = t.visit.as_mut().and_then(super::simple::second_time).filter(|_| !t.limits.iter().any(|l| matches!(l.kind, LimitRule::Time { .. }))) {
+        let source = t.visit.as_ref().map(|v| v.when.clone()).unwrap_or_default();
+        t.limits.retain(|l| !unread_time_limit(l));
+        t.limits.push(Limit { id: String::new(), kind: LimitRule::Time { local, tz: String::new(), window_end }, source });
+    }
     // The model's wording stands only when nothing the call is for is gone and
     // no number is new; else the owner's own words go, cut ([apply_terms]).
     let public = str_of(v.get("public_task"), 1000);

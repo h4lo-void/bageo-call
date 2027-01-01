@@ -204,8 +204,8 @@ async fn simple_only_a_wish_the_errand_can_do_without_may_be_missing() {
         let hard = || errand_of(l, l.hard, &[], json!({"needs": [l.wish]}));
         for (what, brief, more, done) in [
             ("a wish", soft(), missing(""), true),
-            // The read before the dial missed it; the model that read the call found the words.
-            ("a wish nobody read", errand_of(l, l.soft, &[], json!({})), missing(l.otherwise), true),
+            // The read before the dial missed it: nobody can tell, and it is the owner's.
+            ("a wish nobody read", errand_of(l, l.soft, &[], json!({})), missing(l.otherwise), false),
             ("a condition", hard(), missing(""), false),
             ("a condition, found as asked", hard(), json!({}), false),
             ("a condition, taken for leave", hard(), missing(l.hard.trim_end_matches(['。', '.'])), false),

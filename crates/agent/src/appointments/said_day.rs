@@ -629,6 +629,7 @@ fn without_days_later(text: &str) -> String {
 /// How many days on from today the days are that `text` counts that way, each once, in
 /// every language there is a word for.
 pub(crate) fn counted(text: &str) -> Vec<i64> {
+    let text = &cantonese(text);
     let mut out: Vec<i64> = mentions(text).into_iter().map(|(days, _)| days).collect();
     let mut rest = plain_words(text);
     for (days, words) in MORE {
@@ -683,14 +684,21 @@ fn more_weekdays(text: &str) -> Vec<u32> {
     (0..7).zip(MORE_WEEKDAYS).filter(|(_, words)| words.iter().any(|w| says(w))).map(|(d, _)| d).collect()
 }
 
+/// `text` with the Cantonese words for days that the lists have only apart or in Mandarin:
+/// 聽晚 and 聽朝, tomorrow night and morning, and 後日, the day after tomorrow, which in
+/// Japanese is "some other day" (never written without kana). Off with the simple errand.
+fn cantonese(text: &str) -> String {
+    let kana = |c: char| ('\u{3040}'..='\u{30FF}').contains(&c);
+    if !crate::errands::simple::on() || text.contains(kana) {
+        return text.to_string();
+    }
+    text.replace("聽晚", "聽日晚").replace("聽朝", "聽日朝").replace("後日", "後天")
+}
+
 /// Every day `text` names, `today` being the date: counted from it, by its weekday or by
 /// its date (the next one there is).
 pub(crate) fn days_of(text: &str, today: NaiveDate) -> Vec<NaiveDate> {
-    // The day after tomorrow in Cantonese; "some other day" in Japanese, which is never
-    // written without kana. (Off with the simple errand, as it was.)
-    let kana = |c: char| ('\u{3040}'..='\u{30FF}').contains(&c);
-    let cantonese = crate::errands::simple::on() && text.contains("後日") && !text.contains(kana);
-    let text = &if cantonese { text.replace("後日", "後天") } else { text.to_string() };
+    let text = &cantonese(text);
     let mut out: Vec<NaiveDate> = counted(text).into_iter().map(|n| today + Duration::days(n)).collect();
     out.extend(dated(text, today));
     out.sort_unstable();

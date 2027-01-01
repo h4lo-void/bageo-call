@@ -8310,6 +8310,9 @@ pub async fn run_session(
         known.today = e.day_there();
         voice_floor::VoiceFloor::new(known)
     });
+    // The simple errand: what the floor asks the small model, and its answers.
+    let judge = crate::errands::simple::judge::Judge::new(api_keys);
+    let (judged_tx, mut judged_rx) = mpsc::unbounded_channel::<(u64, Option<crate::errands::simple::judge::Says>)>();
     // The questions in which the program put the other side's own words to the owner, and
     // that the next one it sends is such.
     let mut theirs_cards: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -11273,6 +11276,48 @@ pub async fn run_session(
             last_activity_at = tokio::time::Instant::now();
         }
 
+        // The simple errand: what was asked of the small model has its answer, and the reply
+        // that waited for it goes out or is stopped.
+        if let (Some(floor), Some(e)) = (voice_floor.as_mut(), errand.as_ref().filter(|_| crate::errands::simple::on())) {
+            while let Ok((id, says)) = judged_rx.try_recv() {
+                e.with_consent(|c| floor.judged(id, says, c));
+            }
+            let take = if let_go.is_empty() { e.with_consent(|c| floor.step(!tool_open.is_empty(), c)) } else { voice_floor::Take::Kept };
+            for ask in floor.take_asks() {
+                let (judge, tx) = (judge.clone(), judged_tx.clone());
+                crate::call_snap::spawn_in_scope(async move {
+                    let _ = tx.send((ask.id, judge.says(&ask).await));
+                });
+            }
+            if floor.take_flush() && play_head.ai_audible(Duration::ZERO) {
+                note_reply_cut(&mut heard_turn, &play_head, phone_sr, false);
+                play_head.request_flush();
+            }
+            match take {
+                voice_floor::Take::Go(held) => {
+                    if floor.closed() {
+                        goodbye_pending = true;
+                        end_reason = SessionEndReason::Goodbye;
+                    }
+                    next_first(&mut let_go, held);
+                }
+                voice_floor::Take::Tell(note) => {
+                    info!("Gemini Live errand reply serial={serial} — it takes or makes up something, or nobody can tell: not heard, the model is told what may be said");
+                    send_errand_note(&mut sink, serial, note, "gemini errand floor send").await;
+                    last_activity_at = tokio::time::Instant::now();
+                }
+                voice_floor::Take::HangUp => {
+                    info!("Gemini Live errand reply serial={serial} — reply after reply could not go out: the call ends");
+                    break SessionExit {
+                        reason: SessionEndReason::Goodbye,
+                        force_hangup: true,
+                        wait_playout: None,
+                    };
+                }
+                voice_floor::Take::Pass | voice_floor::Take::Kept => {}
+            }
+        }
+
         // Fast poll: hangup must cut Live billing within ~20ms, not wait on next audio frame.
         let cancel_tick = tokio::time::sleep(Duration::from_millis(20));
         tokio::pin!(cancel_tick);
@@ -13981,7 +14026,10 @@ pub async fn run_session(
                                             Some(s) => answer_out.cut(&turn_out_text, Some(s), own.as_ref()),
                                             None => answer_out.over(&turn_out_text, own.as_ref()),
                                         }
-                                        answer_out.wants_number(own.as_ref().is_some_and(|own| e.number_wanted(own)));
+                                        // The simple errand gives no number for what it does not take: told to give it
+                                        // and told not to, the AI fell silent for twenty seconds.
+                                        let may = !crate::errands::simple::on() || e.with_consent(|c| c.standing()) == crate::errands::consent::Standing::Free;
+                                        answer_out.wants_number(may && own.as_ref().is_some_and(|own| e.number_wanted(own)));
                                         if let Some(fix) = e.to_put_right(errand_vm_at.is_some()) {
                                             info!("errand_said_wrong_note serial={serial} at_once={}", fix.at_once);
                                             answer_out.fix(fix);

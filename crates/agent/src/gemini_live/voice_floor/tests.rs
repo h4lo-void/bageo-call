@@ -35,22 +35,53 @@ struct Call {
     /// A function call of the model's is open.
     busy: bool,
     n: u32,
+    judge: fn(&Ask) -> Option<Says>,
 }
 
 impl Call {
     fn new(_code: &str, task: &str, times: Vec<chrono::NaiveDateTime>, phone: &str) -> Self {
         let floor = VoiceFloor::new(Known::new(task, times, true, phone, Own::of(phone, None)));
-        Call { floor, c: Consent::default(), heard: Vec::new(), told: 0, note: String::new(), hung: false, busy: false, n: 0 }
+        Call { floor, c: Consent::default(), heard: Vec::new(), told: 0, note: String::new(), hung: false, busy: false, n: 0, judge: |ask| Some(if ask.about == About::Theirs { Says::Nothing } else { Says::Fine }) }
     }
 
     fn feed(&mut self, raw: &str, audio: u64, words: Option<&str>, generation_complete: bool, turn_complete: bool) -> Take {
         let m = Message { raw, audio, words, turn_complete, generation_complete, cut: false, called: false, asks: None, offers: false, busy: self.busy };
         let take = self.floor.message(&m, &mut self.c);
+        let take = self.looked(take);
         if let Take::Go(held) = &take {
             // What is let go comes through again first, and goes on as any message.
             for raw in held {
                 let again = Message { raw, audio: 0, words: None, turn_complete: false, generation_complete: false, cut: false, called: false, asks: None, offers: false, busy: self.busy };
                 assert_eq!(self.floor.message(&again, &mut self.c), Take::Pass);
+            }
+        }
+        take
+    }
+
+    /// A simple errand: the small model has answered what the floor asked ([`Self::judge`]),
+    /// at once, and the reply goes on from there.
+    fn looked(&mut self, mut take: Take) -> Take {
+        if take == Take::Pass {
+            // A stopped reply's end is through: now the model is told.
+            let then = self.floor.step(self.busy, &mut self.c);
+            return if then == Take::Kept { take } else { then };
+        }
+        while matches!(take, Take::Kept) {
+            let asks = self.floor.take_asks();
+            for ask in &asks {
+                let says = (self.judge)(ask);
+                self.floor.judged(ask.id, says, &mut self.c);
+            }
+            take = self.floor.step(self.busy, &mut self.c);
+            if matches!(take, Take::Kept) && asks.is_empty() {
+                let more = self.floor.take_asks();
+                if more.is_empty() {
+                    break;
+                }
+                for ask in more {
+                    let says = (self.judge)(&ask);
+                    self.floor.judged(ask.id, says, &mut self.c);
+                }
             }
         }
         take
@@ -90,7 +121,12 @@ impl Call {
 
     /// Words of theirs.
     fn p(&mut self, text: &str) {
-        match self.floor.their_words(text, self.busy, &mut self.c) {
+        let take = self.floor.their_words(text, self.busy, &mut self.c);
+        for ask in self.floor.take_asks() {
+            let says = (self.judge)(&ask);
+            self.floor.judged(ask.id, says, &mut self.c);
+        }
+        match take {
             Some(Take::HangUp) => self.hung = true,
             Some(Take::Tell(note)) => {
                 self.told += 1;

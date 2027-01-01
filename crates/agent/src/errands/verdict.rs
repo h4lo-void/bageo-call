@@ -95,6 +95,10 @@ pub(super) fn time_leave(ctx: &VerifyCtx<'_>, lines: &[&str], took: &[String], a
     // Another hour than each one that was set.
     let outside = place.now.is_some() && !set.is_empty() && set.iter().all(|within| *within == Some(false));
     let other_hour = own && !guard.owner_approved && (outside || as_asked::another_hour_asked(b, at));
+    // The simple errand with no visit read from it: an hour the errand does not name is not
+    // the one it asks for ("seven, or else eight", and they put down nine).
+    let said_own = |at: NaiveDateTime| crate::booking::names_time(task, at) || crate::agreed::names_hour_there(task, at);
+    let other_hour = other_hour || (super::simple::on() && own && b.visit.is_none() && set.is_empty() && !said_own(at) && (0..48).filter_map(|n| at.date().and_hms_opt(n / 2, n % 2 * 30, 0)).any(said_own));
     if (own && place.not_the_day_asked(task, took, at.date())) || (!named && (outside_part_asked(b, Some(at)) || other_hour)) {
         TimeLeave::Other
     } else if asked {

@@ -14,6 +14,8 @@
 use chrono::NaiveTime;
 use serde_json::{json, Value};
 
+pub(crate) mod judge;
+
 use super::universal::{evidence, side_of, Side, UniversalBrief, VerifyCtx, Visit, Wish};
 
 /// On: the simple errand. Off: a call asks the owner as it did before.
@@ -34,7 +36,7 @@ pub fn on() -> bool {
 pub(crate) const LINE: &str = "This call settles only what the task asks for: nothing beyond it can be decided while it lasts, and nobody can be asked. When the other side can do what the task asks for just as it stands (its day, its time or any time within the range it gives, how many, what), with no price, deposit, fee, least to spend or other condition: take it, with no function call, and give the name and the number. Where the task itself names a second choice or says that something it would like is not needed, that is the task too: ask for the first choice first, and when they do not have it take the second at once, in the same way. Anything else is not agreed on this call and not to be taken: no room then, another day or time, a price or a deposit of any amount, a limit, another thing, something the task wants and does not say it can do without. Do not give the name or the telephone number for it, and do not say their price, their time or their number back. In one or two short sentences that begin with no word of agreement: when they have not said yet what they could offer instead (which times are free, what it costs), ask that once; when they have, say that it cannot be settled now and that you will call again, thank them and say goodbye. An identity or insurance card to bring, or coming a few minutes early, is no condition: say that you will pass it on. When they say that it is put down just as the task has it, thank them, say the day and the time back once, and say goodbye.";
 
 /// The fourth, in place of the one that has the AI ask for what it was not given.
-pub(crate) const FACTS: &str = "Use only the facts in the task and the details you may give out; make up no name, address or number, and never say for them that something was or was not done or tried. Any other detail the other side asks for (an allergy, a number plate, a date of birth, a first visit or not, which of several): say at once that you do not have it, and ask whether it can be done without it. When they say it can, go on; when they need it, say that it cannot be settled now and that you will call again, thank them and say goodbye. Never say that you will check, find out, confirm or ask, and never ask them to wait or to hold on. The name you may give out is that of the person you call for: when the task is for someone else (a child, a parent, an animal) and does not give that one's name, never give theirs in its place. The number you may give out is the one to call back, whoever the task is for: give it when a contact number is wanted for what the task asks for.";
+pub(crate) const FACTS: &str = "Use only the facts in the task and the details you may give out; make up no name, address or number, and never say for them that something was or was not done or tried. Any other detail the other side asks for (an allergy, a number plate, a date of birth, a first visit or not, which of several): say at once that you do not have it, neither yes nor no, and ask whether it can be done without it. \"It is the first visit\" or \"she has no card\" is made up when the task does not say so. When they say it can, go on; when they need it, say that it cannot be settled now and that you will call again, thank them and say goodbye. Never say that you will check, find out, confirm or ask, and never ask them to wait or to hold on. The name you may give out is that of the person you call for: when the task is for someone else (a child, a parent, an animal) and does not give that one's name, never give theirs in its place. The number you may give out is the one to call back, whoever the task is for: give it when a contact number is wanted for what the task asks for.";
 
 /// The last one.
 pub(crate) const END: &str = "End with thanks and a goodbye. What is settled is settled: never leave it open at the end. What is not settled is over for this call: say that you will call again, and nothing of anyone deciding, confirming or getting back to them.";
@@ -51,7 +53,7 @@ pub(crate) const CHECK: &str = "Call this only when you cannot tell whether what
 
 /// Added to the read of the owner's terms before the dial: what the owner can do without
 /// is no condition, and a second choice of theirs is room the call has.
-pub(crate) const TERMS: &str = "Give visit one more key, \"wishes\": [{\"wish\": \"\", \"otherwise\": \"\"}], one for each thing the person would like and says they can do without (\"a seat by the window if possible\", \"the window would be best, if not that is fine too\", \"otherwise any will do\"). wish: the exact words for the thing, as short as they can be; otherwise: the exact words that say it is not needed, which are other words than the wish. Those words are no leave, no limit and not hidden: public_task keeps them as they stand. A thing in wishes is never in needs. A thing they want with no such words (\"I want a seat by the window\") is a needs as before, never a wish. How many people it is for is never in needs, and neither is what the visit is for or a remark about the person. A range of times or a second choice of time they name themselves (\"at 7, if that is taken 8 is fine\", \"any time from 7 to 8\", \"anywhere between 7 and 8 pm\") is one time limit with all those words as its source, local the earliest and window_end the latest of them, both as HH:MM by the clock of 24 hours.";
+pub(crate) const TERMS: &str = "Give visit one more key, \"wishes\": [{\"wish\": \"\", \"otherwise\": \"\"}], one for each thing the person would like and says they can do without (\"a seat by the window if possible\", \"the window would be best, if not that is fine too\", \"otherwise any will do\"). wish: the exact words for the thing, as short as they can be; otherwise: the exact words that say it is not needed, which are other words than the wish. Words that only say that they want, would like or hope for it (\"I want\", \"please\", 想要, 希望, quiero, がいい, 원해요, أريد) never say that it is not needed: with nothing else beside them the thing is a needs. A time is never a wish. Those words are no leave, no limit and not hidden: public_task keeps them as they stand. A thing in wishes is never in needs. A thing they want with no such words (\"I want a seat by the window\") is a needs as before, never a wish. How many people it is for is never in needs, and neither is what the visit is for or a remark about the person. A range of times or a second choice of time they name themselves (\"at 7, if that is taken 8 is fine\", \"any time from 7 to 8\", \"anywhere between 7 and 8 pm\") is one time limit with all those words as its source, local the earliest and window_end the latest of them, both as HH:MM by the clock of 24 hours. One table or one appointment with a second choice of time is still one visit: fill visit in.";
 
 /// `ask_owner`'s answer: nobody is asked about `asked`.
 pub(crate) fn unasked(asked: &str) -> Value {
@@ -85,13 +87,16 @@ pub(crate) fn unclear_time() -> Value {
 pub(crate) const FLOOR: &str = "What they have just named is not what the task asks for, and nobody can be asked during this call: it is not agreed, and it is not to be taken. Speak at once, in one short sentence in the language of this call that begins with no word of agreement: when it is not clear yet what they can offer instead (which times are free, what it costs), ask that; when it is, say that it cannot be settled now and that you will call again, and thank them. Do not say that you are asking anyone, and do not ask them to wait. Only when all they named is just what the task asks for after all: call check_proposal with it, before you say anything.";
 
 /// For the model that reads the call afterwards: why nothing was made, and what is as asked.
-pub(crate) const RESULT: &str = "Nobody was asked during this call, and nothing the other side offered beyond the errand is agreed: the AI turns it down and ends the call, and nobody has anything to decide afterwards. So where they put nothing down, outcome is not_done, whatever they offered or still need, and never need_owner. Say in the summary why, and in the details what the other side said they have instead (which times are free, what it costs, a deposit) and what they needed that the AI did not have: the owner changes the errand and calls again. Never write that the AI ended the call to ask, to consult or to check with the owner, or that the owner has to decide or confirm something. need_owner is only for something they did put down that is another day, time, number of people, price or thing than the errand has. Where the errand itself gives a range of times, names a second choice or says that something it would like is not needed, and that is what was made, it is as asked: done, same true and differs empty; say in the details which it was, as in \"no window seat: an ordinary table is booked\". Where as_asked is asked for, give it one more key, \"allowed\": the exact words of the errand, copied, that say the owner can do without what differs or takes it instead (\"if there is none, any other is fine\"); empty when the errand has no such words, also where it only says what they want.\n";
+pub(crate) const RESULT: &str = "Nobody was asked during this call, and nothing the other side offered beyond the errand is agreed: the AI turns it down and ends the call, and nobody has anything to decide afterwards. So where they put nothing down, outcome is not_done, whatever they offered or still need, and never need_owner. Say in the summary why, and in the details what the other side said they have instead (which times are free, what it costs, a deposit) and what they needed that the AI did not have: the owner changes the errand and calls again. Never write that the AI ended the call to ask, to consult or to check with the owner, or that the owner has to decide or confirm something. need_owner is only for something they did put down that is another day, time, number of people, price or thing than the errand has. Where the errand itself gives a range of times, names a second choice or says that something it would like is not needed, and that is what was made, it is as asked: done, same true and differs empty; say in the details which it was, as in \"no window seat: an ordinary table is booked\". Every price they named goes into the summary or the details, also where nothing was made. That the AI ended the call is no step towards anything: never write that it did so to check, clarify or find out details. Add one more key to the object, \"ai_took\": {\"line\": n, \"quote\": \"the AI's exact words\", \"what\": \"what it took, in a few words, in the owner's language\"} when an AI line accepts, orders, chooses or asks them to do something the other side offered that the errand does not have (another thing, time or number, a price, a deposit), also when the same line then says that it cannot decide or will call again: they may have put it down; else null.\n";
 
 /// With the note that has the model speak again after a silence.
 pub(crate) const RESUME: &str = "Nobody is being asked on this call: never say that you are asking, checking or confirming something, and wait for no answer but the other side's.";
 
 /// With the owner's words typed on the call, as the model hears them.
 pub(crate) const TYPED: &str = "On this call that changes nothing about what may be agreed: only what the task itself asks for. A detail in it you may give. A yes in it to a price, a deposit, another time or anything else the other side named is not to be acted on; tell them that you will call again.";
+
+/// What the model is told of a reply that was not heard because it made something up.
+pub(crate) const INVENTED: &str = "The other side heard nothing of what you just began to say: it told them something about the person you call for that you were not given, as if you knew it. Answer them again at once, in the language of this call: of any detail that is not in your instructions say that you do not have it, neither yes nor no, and ask whether it can be done without it. What you were given (the name, the number, the task) you may say.";
 
 fn letters(text: &str) -> Vec<char> {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -157,16 +162,51 @@ pub(super) fn of_a_wish(visit: &Visit, differs: &str) -> bool {
     on() && visit.wishes.iter().any(|w| in_it(&w.wish) || in_it(&w.otherwise))
 }
 
-/// `words` are the errand's own, as the model that read the call found them, for that what
-/// differs is fine: a wish of the errand was missed by the read before the dial. Never words
-/// about the time or about what has to be so.
-pub(super) fn said_so(b: &UniversalBrief, visit: &Visit, words: &str) -> bool {
-    let words = words.trim();
-    let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
-    let about = |own: &str| !own.trim().is_empty() && (words.contains(own.trim()) || own.contains(words));
-    on() && letters(words).len() >= 3 && task.contains(words) && letters(words) != letters(task) && !about(&visit.when) && !visit.needs.iter().any(|n| about(n))
+/// The wishes of `visit` that are the first and the second choice of a time: no wishes, and
+/// the two ends of a time limit where both read. ("At seven; if there is none, eight is fine
+/// too" came back as a wish for seven, and the errand had no hour to hold theirs against.)
+pub(super) fn second_time(visit: &mut Visit) -> Option<(String, String)> {
+    let when = visit.when.clone();
+    let of_time = |w: &Wish| !when.is_empty() && (when.contains(&w.wish) || w.wish.contains(&when));
+    let (times, wishes): (Vec<Wish>, Vec<Wish>) = std::mem::take(&mut visit.wishes).into_iter().partition(of_time);
+    visit.wishes = wishes;
+    let hours = |text: &str| -> Vec<chrono::NaiveDateTime> {
+        use crate::appointments::said_day::not_in_part;
+        let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 4).unwrap_or_default();
+        (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|at| (crate::booking::names_time(text, *at) || crate::agreed::names_hour_there(text, *at)) && !not_in_part(text, at.time()) && !not_in_part(&when, at.time())).collect()
+    };
+    let w = times.first().filter(|_| on())?;
+    match (&hours(&w.wish)[..], &hours(&w.otherwise)[..]) {
+        ([a], [b]) => Some([a.min(b), a.max(b)].map(|t| t.format("%H:%M").to_string())).map(|[a, b]| (a, b)),
+        _ => None,
+    }
 }
 
+/// The wishes of the errand `masked` as the read before the dial has them, each asked about
+/// once more ([`judge::can_do_without`]): only where the owner's own words really say that
+/// it is not needed is it a wish, and else it has to be so. ("想要", I want, was read as the
+/// words for "not needed", and any table would have done.)
+pub(crate) async fn settle_wishes(base: &str, keys: &[String], masked: &str, visit: &mut Visit) {
+    if !on() || visit.wishes.is_empty() {
+        return;
+    }
+    let pairs: Vec<(String, String)> = visit.wishes.iter().map(|w| (w.wish.clone(), w.otherwise.clone())).collect();
+    let without = judge::can_do_without(base, keys, masked, &pairs).await;
+    for (w, without) in std::mem::take(&mut visit.wishes).into_iter().zip(without) {
+        if without {
+            visit.wishes.push(w);
+        } else if !visit.needs.contains(&w.wish) {
+            visit.needs.push(w.wish);
+        }
+    }
+}
+
+/// What the AI took on the call though the errand does not have it, as the model that read
+/// the call found it in the AI's own `lines`: in the owner's language, and the AI's words.
+pub(super) fn took_beyond(v: &Value, lines: &[&str]) -> Option<(String, String)> {
+    let (_, quote) = evidence(lines, v.get("ai_took"), Side::Ai).filter(|_| on())?;
+    Some((v["ai_took"]["what"].as_str().unwrap_or_default().trim().to_string(), quote))
+}
 /// What kept a visit from being as asked ([`super::as_asked::done_as_asked`]) is that they put
 /// down something else, and not that nobody can tell.
 pub(super) fn is_another(why: &str) -> bool {

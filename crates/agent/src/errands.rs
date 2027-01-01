@@ -6865,9 +6865,10 @@ fn matter_weekdays(b: &universal::UniversalBrief, clock: &CallClock) -> String {
     let today = clock.owner.date_naive();
     let counted: Vec<String> = crate::appointments::said_day::counted(&task)
         .into_iter()
-        .filter(|n| *n >= 2 && !clock.day_unknown)
+        // The simple errand: tomorrow too. "聽晚" was said to the shop as tonight.
+        .filter(|n| *n >= if simple::on() { 1 } else { 2 } && !clock.day_unknown)
         .map(|n| (n, today + chrono::Duration::days(n)))
-        .map(|(n, d)| format!("{} is {} {}", if n == 2 { "the day after tomorrow".to_string() } else { format!("the day {n} days from now") }, d.format("%A"), d.format("%Y-%m-%d")))
+        .map(|(n, d)| format!("{} is {} {}", if n == 1 { "tomorrow, not today,".to_string() } else if n == 2 { "the day after tomorrow".to_string() } else { format!("the day {n} days from now") }, d.format("%A"), d.format("%Y-%m-%d")))
         .collect();
     let times = if counted.is_empty() { times } else { format!("\nDays counted in the matter: {}. Say each with exactly that weekday and date, or without any.{times}", counted.join("; ")) };
     if dates.is_empty() {
