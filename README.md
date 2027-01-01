@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml"><img src="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.6"><img src="https://img.shields.io/badge/release-v2.7.6-brightgreen.svg" alt="Release v2.7.6"></a>
+  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.7"><img src="https://img.shields.io/badge/release-v2.7.7-brightgreen.svg" alt="Release v2.7.7"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg" alt="License: AGPL-3.0-only"></a>
   <a href="COMMERCIAL_LICENSE.md"><img src="https://img.shields.io/badge/commercial-dual%20license-gold.svg" alt="Commercial license available"></a>
 </p>
@@ -35,7 +35,7 @@ Bageo answers calls on your own number, and can place calls for you. Self-hosted
 
 - **Answers calls.** It lets the phone ring once, then picks up in the answer style you chose. It hangs up when the other person says goodbye.
 - **Screens sales and scam calls.** With "Keep them talking" on, the AI keeps asking, gives nothing out, and agrees to nothing.
-- **Places calls for you.** Write down what needs doing, and it makes the call. If it is not sure, it asks you on screen. It does not agree on its own.
+- **Places calls for you.** Write down what needs doing, with any second choice you'd take, such as "7 pm, or 8 if 7 is full". It agrees only to what you wrote, never to a deposit or an extra charge, and does not ask you during the call. If it can't be done, the result says why.
 - **Answers in the caller's language.** Only languages the voice model officially supports. For how many, and how to choose Cantonese, see [Features](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 How to set up each one: [Features](docs/en/FEATURES.md).

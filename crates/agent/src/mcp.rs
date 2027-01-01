@@ -431,7 +431,13 @@ pub fn tools(rt: &RuntimeSettings) -> Vec<Value> {
         } else {
             " It is queued at once."
         };
-        let asks = if crate::errands::universal::ai_may_decide() { "" } else { " The AI agrees to nothing on its own: it asks the owner about every offer, whatever the task says." };
+        let asks = if crate::errands::simple::on() {
+            " Put any second choice the owner would take in the task (\"7 pm, or 8 if 7 is full\"). The AI agrees only to what the task says, never to a price, a deposit or another change, and asks nobody during the call; the result says why when it could not be done."
+        } else if crate::errands::universal::ai_may_decide() {
+            ""
+        } else {
+            " The AI agrees to nothing on its own: it asks the owner about every offer, whatever the task says."
+        };
         out.push(tool(
             "request_call",
             "Have the AI make a call",
@@ -486,14 +492,16 @@ pub fn tools(rt: &RuntimeSettings) -> Vec<Value> {
             &["id", "approve"],
             false,
         ));
-        out.push(tool(
-            "answer_ai_question",
-            "Answer the AI's question",
-            &format!("The owner's answer to a question the AI asked during an AI call (the same as answering in the chat).{how}{data}"),
-            json!({ "text": { "type": "string", "maxLength": 300, "description": "what the owner wants the AI told" } }),
-            &["text"],
-            false,
-        ));
+        if !crate::errands::simple::on() {
+            out.push(tool(
+                "answer_ai_question",
+                "Answer the AI's question",
+                &format!("The owner's answer to a question the AI asked during an AI call (the same as answering in the chat).{how}{data}"),
+                json!({ "text": { "type": "string", "maxLength": 300, "description": "what the owner wants the AI told" } }),
+                &["text"],
+                false,
+            ));
+        }
         out.push(tool(
             "set_phone_mode",
             "Switch a phone",

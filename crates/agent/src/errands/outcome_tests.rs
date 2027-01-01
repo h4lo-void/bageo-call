@@ -7,6 +7,9 @@ use std::sync::Mutex as StdMutex;
 
 use super::*;
 
+mod as_asked_tests;
+mod private_tests;
+
 struct Rig {
     root: PathBuf,
     store: Arc<ErrandStore>,
@@ -185,7 +188,8 @@ async fn ended_universal_at(brief: universal::UniversalBrief, base: String, dial
     let env = rig.env();
     after_call(&env.cb(), &rig.store, "ue", "rec-ue", dialogue, "", true).await;
     let e = rig.store.get("ue").expect("the errand");
-    let r = e.result.clone().expect("a result");
+    // Dialed again: the result is that of the try before.
+    let r = e.result.clone().or_else(|| e.history.last().and_then(|h| h.result.clone())).expect("a result");
     (r, e)
 }
 
@@ -248,6 +252,34 @@ async fn universal_errand_waits_for_a_busy_service() {
     let base = format!("{}/v1", super::terms_tests::busy_then(2, payload).await);
     let (r, _) = ended_universal_at(brief, base, call, false).await;
     assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("done", ""), "{r:?}");
+}
+
+/// voicemail-ko-01: the errand asked for a message, the AI said nothing, and
+/// the read of the call took the one for the other ("I left a voice message").
+/// The program's own words stand, in the result and in its label.
+#[tokio::test]
+async fn a_message_nobody_left_is_never_said_to_be_left() {
+    let silent = redial_words(locale::notify_lang()).voicemail;
+    for (recording, claimed) in [
+        ("지금은 전화를 받을 수 없습니다. 삐 소리가 난 후 메시지를 남겨 주세요.", "음성사서함으로 연결되어 음성 메시지를 남겼습니다."),
+        ("Lämna ett meddelande efter tonen.", "Ett meddelande lämnades."),
+        ("Laissez un message après le bip.", "Un message a été laissé."),
+        ("Please leave a message after the tone.", "A message was left on the voicemail."),
+        ("發信音後請留言。", "已留言。"),
+    ] {
+        // Seen and kept silent, or allowed to talk and nothing said.
+        for vm_silent in [true, false] {
+            let reply = json!({"outcome": "voicemail", "summary": claimed, "details": claimed});
+            let (r, _, _) = ended_universal_on(gift_brief(), reply, &format!("對方：{recording}"), vm_silent).await;
+            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("voicemail", silent.as_str()), "{claimed}: {r:?}");
+            assert!(!r.details.contains(claimed) && r.details.contains(recording), "{claimed}: {r:?}");
+            assert_eq!(result_label(locale::notify_lang(), &r), silent, "{claimed}");
+        }
+    }
+    // One the AI did leave stays as it is.
+    let reply = json!({"outcome": "voicemail", "summary": "已留言，請對方回電"});
+    let (r, _, _) = ended_universal_on(gift_brief(), reply, "對方：Please leave a message after the tone.\n接聽：Hello, a message for Sunny Bakery: please call back.", false).await;
+    assert_ne!(r.summary, silent, "{r:?}");
 }
 
 /// A recording answered and no message was left, but the result could not
@@ -338,6 +370,178 @@ async fn universal_errand_owner_reply_for_an_older_offer_is_not_a_yes() {
     assert!(!said["answer"].as_str().unwrap_or("50").contains("50"), "the limit cut: {said}");
 }
 
+/// The other side quoted, put it down and hung up in one breath while the offer was
+/// with the owner. Their yes a moment later makes it a done order; their no, one to
+/// call off; before the result is written or after it, picked on the card or typed.
+#[tokio::test]
+async fn an_answer_after_they_left_still_counts_for_the_result() {
+    for (i, ((said, quote, yes, after, own), typed)) in [
+        ("總共830元，已經幫您訂好了，再見！", "已經幫您訂好了", true, false, "好，可以"),
+        ("That's 51 dollars, I've put the order in for you. Goodbye.", "I've put the order in", true, false, "Yes, that's fine"),
+        ("Das macht 24 Euro, die Bestellung ist notiert. Auf Wiederhören.", "die Bestellung ist notiert", true, false, "Ja, passt"),
+        ("Son 45 euros, el pedido ya está hecho. Adiós.", "el pedido ya está hecho", true, true, "Sí, de acuerdo"),
+        ("全部で4500円、ご注文を承りました。失礼します。", "ご注文を承りました", false, false, "いいえ、やめてください"),
+        ("Fanno 30 euro, ordine confermato. Arrivederci.", "ordine confermato", false, true, "No, grazie"),
+    ].into_iter().flat_map(|c| [(c, false), (c, true)]).enumerate() {
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": quote}, "accepted": true});
+        let base = stand_in(Replies { summary: reply, review: "{}".into(), review_after: Duration::ZERO, review_finish: "stop" }, seen.clone()).await;
+        let mut rig = Rig::new();
+        rig.eff.summary_api_base = base;
+        rig.eff.summary_api_key = "stand-in".into();
+        rig.eff.summary_model = "stand-in-model".into();
+        rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+        let id = format!("late-{i}");
+        let brief = universal::UniversalBrief { revision: 1, task: "訂一份".into(), public_task: "訂一份".into(), asks_first: true, ..Default::default() };
+        rig.store.insert(Errand { id: id.clone(), number: crate::phone_region::routing_example("tw"), task: "訂一份".into(), identity: "assistant".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief), ..Default::default() });
+        let hooks = rig.store.attach_call(&id, &format!("rec-{i}"));
+        let args = json!({"action": "order", "total": 51, "quantity": 1, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+        let Some((universal::ProposalVerdict::AskOwner(ask), p)) = hooks.check_proposal(&args).await else { panic!("asked") };
+        let q = hooks.proposal_question(&ask, &p).unwrap();
+        let ticket = hooks.ask_send(&q.ask_args(), Duration::from_secs(40)).unwrap_or_else(|r| panic!("{r}"));
+        hooks.note_offer(&ticket, &q, &p);
+        let waiting = tokio::spawn({
+            let hooks = hooks.clone();
+            async move { hooks.ask_wait(ticket).await }
+        });
+        tokio::task::yield_now().await;
+        hooks.end_questions();
+        waiting.await.unwrap();
+        let open = rig.store.get(&id).unwrap().questions[0].clone();
+        assert!(open.still_open && open.answered_by.as_deref() != Some("owner"), "{open:?}");
+        assert_eq!(rig.store.live_view(&id, 0).unwrap()["question"]["id"], json!(open.id), "the page still has it");
+        let answer: &str = if typed { own } else if yes { &open.options[0] } else { &open.options[1] };
+        let dialogue = format!("接聽：您好，想訂一份。\n對方：{said}");
+        let env = rig.env();
+        let record = format!("rec-{i}");
+        if after {
+            after_call(&env.cb(), &rig.store, &id, &record, &dialogue, "", true).await;
+            let e = rig.store.get(&id).unwrap();
+            assert!(e.status == DONE && e.result.as_ref().is_some_and(|r| r.outcome != "done"), "not theirs to decide for the owner: {e:?}");
+            assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Ok(()), "{said}");
+            assert!(rig.store.next_due().is_some());
+            due(&env).await;
+        } else {
+            let cb = env.cb();
+            tokio::join!(after_call(&cb, &rig.store, &id, &record, &dialogue, "", true), async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Ok(()), "{said}");
+            });
+        }
+        let e = rig.store.get(&id).unwrap();
+        let r = e.result.clone().unwrap();
+        assert_eq!(r.outcome, if yes { "done" } else { "need_owner" }, "{said}: {r:?}");
+        assert_eq!(e.brief.unwrap().commit_guard.owner_approved, yes);
+        let q = &e.questions[0];
+        assert!(!q.still_open && q.answered_by.as_deref() == Some("owner") && !e.quote_left, "{q:?}");
+        assert!(seen.lock().unwrap().last().unwrap().contains("only after the other side had ended the call"));
+        assert_eq!(say(&rig.store, &id, answer, Some(&open.id)), Err("question_closed"), "once");
+    }
+}
+
+/// The owner says yes to one offer; the other side puts another one down and is gone. That
+/// yes is none to it: with no answer, or a no, to the second card nothing is done.
+#[tokio::test]
+async fn e4_a_yes_is_to_the_offer_it_was_said_to() {
+    for (i, (yes, no, theirs, quote)) in [
+        ("好", "不行，太貴", "那幫您登記五點，600元，再見！", "幫您登記五點"),
+        ("Yes", "No, too much", "I have put you down for five, 600. Goodbye.", "I have put you down for five"),
+        ("Sí", "No, es caro", "Queda anotado a las cinco, 600. Adiós.", "Queda anotado a las cinco"),
+        ("はい", "いいえ、高いです", "5時で600円、ご予約を承りました。失礼します。", "ご予約を承りました"),
+        ("Ja", "Nein, zu teuer", "Ich habe Sie um fünf eingetragen, 600. Tschüss.", "Ich habe Sie um fünf eingetragen"),
+        ("Oui", "Non, trop cher", "C'est noté pour cinq heures, 600. Au revoir.", "C'est noté pour cinq heures"),
+        ("ตกลง", "ไม่เอา แพงไป", "จองให้แล้วห้าโมงเย็น 600 บาท สวัสดีค่ะ", "จองให้แล้วห้าโมงเย็น"),
+        ("Да", "Нет, дорого", "Я записала вас на пять, 600. До свидания.", "Я записала вас на пять"),
+    ].into_iter().enumerate() {
+        // The second card: not answered, or a no. And no second offer at all.
+        for second in [Some(None), Some(Some(no)), None] {
+            let (theirs, quote) = if second.is_some() { (theirs, quote) } else { ("15:00, 500. OK, OK.", "OK, OK") };
+            let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": quote}, "accepted": true});
+            let base = stand_in(Replies { summary: reply, review: "{}".into(), review_after: Duration::ZERO, review_finish: "stop" }, Arc::new(StdMutex::new(Vec::new()))).await;
+            let mut rig = Rig::new();
+            rig.eff.summary_api_base = base;
+            rig.eff.summary_api_key = "stand-in".into();
+            rig.eff.summary_model = "stand-in-model".into();
+            rig.store.set_question_hook(Arc::new(|_: &OwnerQuestion| true));
+            let id = format!("one-yes-{i}");
+            let brief = universal::UniversalBrief { revision: 1, task: "訂位".into(), public_task: "訂位".into(), asks_first: true, ..Default::default() };
+            rig.store.insert(Errand { id: id.clone(), number: crate::phone_region::routing_example("tw"), task: "訂位".into(), identity: "assistant".into(), status: ON_CALL.into(), attempts: 1, brief: Some(brief), ..Default::default() });
+            let hooks = rig.store.attach_call(&id, "rec");
+            let offers = [Some((500, "15:00", Some(yes))), second.map(|answer| (600, "17:00", answer))];
+            for (total, time, answer) in offers.into_iter().flatten() {
+                let args = json!({"action": "book", "total": total, "currency": "TWD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false, "time_local": format!("2030-01-02T{time}")});
+                let Some((universal::ProposalVerdict::AskOwner(ask), p)) = hooks.check_proposal(&args).await else { panic!("{yes}: asked") };
+                assert!(!rig.store.get(&id).unwrap().brief.unwrap().commit_guard.owner_approved, "{yes}: not to this one");
+                let q = hooks.proposal_question(&ask, &p).unwrap();
+                let ticket = hooks.ask_send(&q.ask_args(), Duration::from_millis(50)).unwrap_or_else(|r| panic!("{r}"));
+                hooks.note_offer(&ticket, &q, &p);
+                let open = rig.store.get(&id).unwrap().questions.last().unwrap().id.clone();
+                if let Some(answer) = answer {
+                    say(&rig.store, &id, answer, Some(&open)).unwrap();
+                }
+                let response = hooks.ask_wait(ticket).await;
+                hooks.proposal_answer(&q, &p, &response);
+            }
+            let guard = rig.store.get(&id).unwrap().brief.unwrap().commit_guard;
+            assert_eq!(guard.owner_approved, second.is_none(), "{yes} {second:?}: {guard:?}");
+            hooks.caption(false, "15:00.");
+            hooks.caption(true, theirs);
+            hooks.turn_done();
+            let env = rig.env();
+            after_call(&env.cb(), &rig.store, &id, "rec", &format!("接聽：您好，想訂位。\n對方：{theirs}"), "", true).await;
+            let r = rig.store.get(&id).unwrap().result.unwrap();
+            assert_eq!(r.outcome == "done", second.is_none(), "{yes} {second:?}: {r:?}");
+        }
+    }
+}
+
+/// The choice itself was picked for three o'clock and 500; what they put down is another
+/// hour, or dearer: the owner reads what differs.
+#[test]
+fn e4_what_is_put_down_is_held_against_what_was_agreed_to() {
+    let p = universal::Proposal { proposal_id: "1-1".into(), brief_revision: 1, quote_revision: 1, total_minor: Some(50_000), currency: Some("TWD".into()), time_local: "2030-01-02T15:00".into(), ..Default::default() };
+    for (lang, says) in [("zh-TW", "你還沒同意這部分"), ("en", "You have not agreed to that yet"), ("es", "Eso aún no lo has aceptado"), ("fr", "Vous n'avez pas encore accepté cela"), ("de", "Dem hast du noch nicht zugestimmt"), ("th", "ส่วนนี้คุณยังไม่ได้ตกลง"), ("ar", "لم توافق على ذلك بعد")] {
+        for (total, hour, done) in [(500, "15:00", true), (600, "15:00", false), (500, "17:00", false)] {
+            let mut b = universal::UniversalBrief { revision: 1, task: "Book a table".into(), public_task: "Book a table".into(), ..Default::default() };
+            b.commit_guard.say_yes(&p, vec!["q1".into()], true, 1);
+            let dialogue = format!("接聽：A table on January 2nd at {hour}?\n對方：Yes, January 2nd at {hour}, {total} dollars, I have booked it.");
+            let day = chrono::NaiveDate::from_ymd_opt(2029, 12, 31).unwrap();
+            let place = call_days::CallPlace { now: day.and_hms_opt(12, 0, 0), sure: true, bases: vec![day], asked_on: Some(day), currency: "TWD".into(), ..Default::default() };
+            let (label, zone) = (|o: &str| format!("<{o}>"), |_: &str, _: i64| chrono::FixedOffset::east_opt(8 * 3600));
+            let said = ["好".to_string()];
+            let ctx = universal::VerifyCtx { brief: &b, owner_said: &said, owner_answered: &said, dialogue: &dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place, consent: None };
+            let quote = format!("January 2nd at {hour}");
+            let reply = json!({"outcome": "done", "summary": "OK", "confirmed": {"line": 2, "quote": "I have booked it"}, "accepted": true, "quotes": [{"line": 2, "quote": format!("{total} dollars"), "total": total, "currency": "TWD", "includes_all_fees": true}],
+                "event": {"line": 2, "quote": quote, "start": format!("2030-01-02T{hour}"), "tz": "Asia/Taipei", "title": "x"}});
+            let r = universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome;
+            assert_eq!(r.outcome == "done", done, "{lang} {total} {hour}: {r:?}");
+            assert!(done || (r.summary.contains(says) && r.summary.contains(if total == 600 { "600" } else { "2030-01-02 17:00" }) && r.event.is_none()), "{lang} {total} {hour}: {}", r.summary);
+        }
+    }
+}
+
+/// The offer the owner said yes to comes back after another one: that yes stands.
+#[tokio::test]
+async fn e4_the_offer_agreed_to_may_come_back() {
+    let rig = Rig::new();
+    rig.store.insert(Errand { id: "back".into(), task: "訂兩盒".into(), status: ON_CALL.into(), attempts: 1, brief: Some(gift_brief()), ..Default::default() });
+    let hooks = rig.store.attach_call("back", "");
+    let args = |total: i64| json!({"action": "order", "total": total, "quantity": 2, "currency": "USD", "currency_explicit": true, "includes_all_fees": true, "clarifying_with_callee": false});
+    let approved = || rig.store.get("back").and_then(|e| e.brief).unwrap().commit_guard.owner_approved;
+    let (v, p) = hooks.check_proposal(&args(58)).await.unwrap();
+    let universal::ProposalVerdict::AskOwner(ask) = v else { panic!("{v:?}") };
+    let q = hooks.proposal_question(&ask, &p).unwrap();
+    assert_eq!(hooks.proposal_answer(&q, &p, &json!({"answer": "好"}))["agreed"], "yes");
+    hooks.check_proposal(&args(58)).await.unwrap();
+    assert!(approved(), "the same offer");
+    let (_, dearer) = hooks.check_proposal(&args(70)).await.unwrap();
+    assert!(!approved(), "another one");
+    hooks.offer_is_back(&dearer);
+    assert!(!approved(), "nobody said yes to that");
+    hooks.offer_is_back(&p);
+    assert!(approved());
+}
+
 /// The owner said yes to 900; the shop put bags on top and noted down 980.
 /// The result says what was answered, what they want to add, the price now
 /// and that it is open, never that it is placed at 980, in the model's words
@@ -372,7 +576,8 @@ async fn details_the_result_is_what_the_owner_agreed_to() {
     let reply = json!({"outcome": "done", "summary": "已成功預訂 2 盒", "confirmed": null, "accepted": false});
     let (r, _, _) = ended_universal(brief(), reply, call).await;
     assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "missing_evidence"), "{r:?}");
-    assert!(!r.summary.contains("已成功") && r.summary.contains("你還沒同意這部分"), "{}", r.summary);
+    // No word of theirs for it: the errand under "not confirmed", never the model's line that has it done.
+    assert!(!r.summary.contains("已成功") && r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains("幫我訂 2 盒綜合餅乾禮盒"), "{}", r.summary);
 }
 
 /// The AI took the shop's offer and the owner had said yes to nothing: never
@@ -384,7 +589,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
     let label = |o: &str| format!("<{o}>");
     let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
     let read = |b: &universal::UniversalBrief, lang: &str, said: &[String], dialogue: &str, reply: Value| {
-        let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false };
+        let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default(), consent: None };
         universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap()
     };
     let quote = |currency: &str| json!([{"line": 1, "quote": "兩盒總共900元", "total": 900, "currency": currency, "includes_all_fees": false}]);
@@ -393,7 +598,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
     for (lang, task, text, asks) in [
         ("zh-TW", "幫我訂 2 盒綜合餅乾禮盒", "保留兩盒綜合餅乾禮盒", "取消"),
         ("zh-CN", "帮我订 2 盒饼干礼盒", "保留两盒饼干礼盒", "取消"),
-        ("en", "Order two boxes of cookies", "hold two boxes of cookies", "without your yes"),
+        ("en", "Order two boxes of cookies", "hold two boxes of cookies", "call to cancel"),
         ("ja", "クッキーを2箱注文して", "クッキー2箱の取り置き", "取り消し"),
         ("ko", "쿠키 두 상자 주문해 줘", "쿠키 두 상자 예약", "취소"),
         ("es", "Encarga dos cajas de galletas", "reservar dos cajas de galletas", "cancelar"),
@@ -428,12 +633,15 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
     assert_eq!(read(&yes, "zh-TW", &[], call, deal("TWD", took("保留兩盒"))).outcome.outcome, "done");
     let mut own = took("保留兩盒");
     own[0]["owner_yes"] = json!("可以就訂");
-    assert_eq!(read(&b, "zh-TW", &["可以就訂".to_string()], call, deal("TWD", own)).outcome.outcome, "done");
+    assert_eq!(read(&b, "zh-TW", &["可以就訂".to_string()], call, deal("TWD", own.clone())).outcome.outcome, "need_owner", "a yes typed with no price in it");
+    own[0]["owner_yes"] = json!("900元可以");
+    assert_eq!(read(&b, "zh-TW", &["900元可以".to_string()], call, deal("TWD", own)).outcome.outcome, "done");
     let opening = "接聽：您好，我想預訂兩盒。\n對方：總共900元。\n接聽：我會轉達。";
     let r = read(&b, "zh-TW", &[], opening, json!({"outcome": "need_owner", "summary": "店家報價，等你決定", "quotes": [{"line": 2, "quote": "總共900元", "total": 900, "currency": "TWD"}],
         "commitments": [{"line": 1, "quote": "我想預訂兩盒", "text": "預訂兩盒", "kind": "order", "owner_yes": ""}]}));
     assert_eq!(r.outcome.summary, "店家報價，等你決定");
-    let r = read(&b, "zh-TW", &[], opening, json!({"outcome": "done", "summary": "兩盒 900 元", "confirmed": {"line": 2, "quote": "總共900元"}, "accepted": false, "quotes": [{"line": 2, "quote": "總共900元", "total": 900, "currency": "TWD"}]}));
+    let asked = universal::UniversalBrief { only_asks: true, ..b.clone() };
+    let r = read(&asked, "zh-TW", &[], opening, json!({"outcome": "done", "summary": "兩盒 900 元", "confirmed": {"line": 2, "quote": "總共900元"}, "accepted": false, "quotes": [{"line": 2, "quote": "總共900元", "total": 900, "currency": "TWD"}]}));
     assert_eq!((r.outcome.outcome.as_str(), r.outcome.summary.as_str()), ("done", "兩盒 900 元"));
 }
 
@@ -442,7 +650,7 @@ fn first_offer_taken_without_the_owners_yes_is_never_a_success() {
 fn read_result(b: &universal::UniversalBrief, lang: &str, said: &[String], dialogue: &str, reply: Value) -> Outcome {
     let label = |o: &str| format!("<{o}>");
     let zone = |_: &str, _: i64| -> Option<chrono::FixedOffset> { None };
-    let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false };
+    let ctx = universal::VerifyCtx { brief: b, owner_said: said, owner_answered: &[], dialogue, owner_lang: lang, label: &label, zone: &zone, event_title: "Shop", yes_unheard: false, place: Default::default(), consent: None };
     universal::parse_and_verify_outcome(&reply.to_string(), &ctx).unwrap().outcome
 }
 
@@ -903,8 +1111,15 @@ async fn unheard_yes_is_done_only_when_they_answered_it() {
         let (r, body, e) = ended_after_yes(false, card, &before, &after, if card { &reply } else { &own }).await;
         assert_eq!((r.outcome.as_str(), r.reason_code.as_str()), ("need_owner", "missing_evidence"), "{i}: {r:?}");
         assert!(r.event.is_none() && r.next_call_hint.as_ref().is_some_and(|h| !h.can_redial) && !e.redial, "{i}: {r:?}");
-        assert!(r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains("900"), "{i}: {}", r.summary);
-        assert!(!r.summary.contains("已成功預訂") && !r.details.contains("已登記") && r.details.contains("不可退款"), "{i}: {r:?}");
+        if before == noted {
+            // They had said themselves that it is put down: that stands, and what may not
+            // have been heard is the owner's yes. Never "not confirmed" above a booking.
+            assert!(!r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains(universal::held_unheard(locale::notify_lang())) && r.summary.contains("900"), "{i}: {}", r.summary);
+            assert!(!r.summary.contains("已成功預訂") && r.details.contains("不可退款"), "{i}: {r:?}");
+        } else {
+            assert!(r.summary.starts_with(&words(locale::notify_lang()).not_confirmed) && r.summary.contains("900"), "{i}: {}", r.summary);
+            assert!(!r.summary.contains("已成功預訂") && !r.details.contains("已登記") && r.details.contains("不可退款"), "{i}: {r:?}");
+        }
         assert_eq!(e.brief.as_ref().map(|b| b.commit_guard.state), Some(universal::CommitState::PossibleCommit), "{i}: the next call asks about this one");
         assert!(body.contains("may not have heard"), "{i}: the model is told: {body}");
     }
@@ -1052,9 +1267,9 @@ fn done_reading(line: usize, quote: &str) -> Value {
     json!({"outcome": "done", "summary": "店家說好了", "details": "", "accepted": false, "quotes": [], "confirmed": {"line": line, "quote": quote}})
 }
 
-/// Asking a price and closing as usual stays done, the summary as read.
-/// A quote and a goodbye on a call that only asks the price does not become
-/// "may already be registered" either: nothing on the brief needs a decision.
+/// Asking a price and closing as usual stays done, the summary as read, on a call that only
+/// asks. A quote and a goodbye does not become "may already be registered" on either:
+/// nothing on the brief needs a decision.
 #[tokio::test]
 async fn a_price_asked_on_a_call_that_ends_as_usual_stays_done() {
     let line = locale::words(locale::notify_lang()).er_quote_left.clone();
@@ -1069,7 +1284,13 @@ async fn a_price_asked_on_a_call_that_ends_as_usual_stays_done() {
     ] {
         for only_asks in [true, false] {
             let (r, _, e) = ended_universal(b(only_asks), done_reading(2, quote), call).await;
-            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("done", "店家說好了"), "{only_asks} {hung} {call}: {r:?}");
+            if !only_asks {
+                // Not known to be a question only: a price nobody said yes to is the owner's.
+                assert!(r.outcome == "need_owner" && r.summary.starts_with("店家說好了") && !r.summary.contains("AI 沒得到你同意"), "{hung} {call}: {r:?}");
+                assert!(!e.quote_left && !r.summary.contains(&line), "{call}: {r:?}");
+                continue;
+            }
+            assert_eq!((r.outcome.as_str(), r.summary.as_str()), ("done", "店家說好了"), "{hung} {call}: {r:?}");
             assert!(!e.quote_left && !r.summary.contains(&line) && !r.summary.contains("可能已經登記"), "{call}: {r:?}");
         }
     }

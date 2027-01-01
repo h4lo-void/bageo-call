@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml"><img src="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.6"><img src="https://img.shields.io/badge/release-v2.7.6-brightgreen.svg" alt="Versión v2.7.6"></a>
+  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.7"><img src="https://img.shields.io/badge/release-v2.7.7-brightgreen.svg" alt="Versión v2.7.7"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg" alt="Licencia: AGPL-3.0-only"></a>
   <a href="COMMERCIAL_LICENSE.md"><img src="https://img.shields.io/badge/commercial-dual%20license-gold.svg" alt="Licencia comercial disponible"></a>
 </p>
@@ -19,7 +19,7 @@ Bageo contesta las llamadas de tu propio número y también puede llamar por ti.
 
 - **Contesta llamadas.** Deja que suene una vez y descuelga con el estilo de respuesta que elegiste. Cuelga cuando la otra persona se despide.
 - **Para ventas y estafas.** Con «Entretenerlos» activado, la IA sigue preguntando, no da datos y no acepta nada.
-- **Llama por ti.** Escribe con claridad lo que hay que hacer y llama ella. Si no está segura, te pregunta en pantalla. No acepta por su cuenta.
+- **Llama por ti.** Escribe lo que hay que hacer y las alternativas que te sirvan, como «a las siete, o a las ocho si está lleno». Solo acepta lo que hayas escrito, nunca una señal ni un cargo extra, y no te consulta durante la llamada. Si no es posible, el resultado dice por qué.
 - **Responde en el idioma de quien llama.** Solo idiomas que el modelo de voz admite de forma oficial. Cuántos hay y cómo elegir cantonés: [Funciones](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Cómo se configura cada cosa: [Funciones](docs/en/FEATURES.md).

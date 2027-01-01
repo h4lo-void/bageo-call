@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml"><img src="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.6"><img src="https://img.shields.io/badge/release-v2.7.6-brightgreen.svg" alt="リリース v2.7.6"></a>
+  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.7"><img src="https://img.shields.io/badge/release-v2.7.7-brightgreen.svg" alt="リリース v2.7.7"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg" alt="ライセンス：AGPL-3.0-only"></a>
   <a href="COMMERCIAL_LICENSE.md"><img src="https://img.shields.io/badge/commercial-dual%20license-gold.svg" alt="商用ライセンスあり"></a>
 </p>
@@ -19,7 +19,7 @@ Bageo は、あなた自身の電話番号で電話を受け、代わりにか�
 
 - **電話を受ける。** 一度鳴らしてから出て、選んだ応答スタイルで話します。相手がさよならと言うまで切りません。
 - **勧誘と詐欺を止める。** 「話を引き延ばす」がオンのとき、AI は質問を続け、情報を出さず、何も約束しません。
-- **代わりにかける。** 頼みたいことを書いておくと、AI がかけます。判断がつかないときは画面で聞き、自分では承諾しません。
+- **代わりにかける。** 頼みたいことを、代わりの候補（「19時、満席なら20時でも可」など）も含めて書いておくと、AI がかけます。承諾するのは書かれた内容だけです。予約金や追加料金には応じず、通話中に確認を求めることもありません。できなかったときは、結果に理由が出ます。
 - **相手の言語で返す。** 音声モデルが公式に対応している言語だけです。何語あるか、広東語の選び方は[機能の説明](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation)を見てください。
 
 項目ごとの設定：[機能の説明](docs/en/FEATURES.md)。

@@ -1645,7 +1645,9 @@ fn says_half_past(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
 /// The hour of `at` is said with a part of the day it is not in ("ten at night").
 fn says_other_part(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
     let h12 = if at.hour() % 12 == 0 { 12 } else { at.hour() as usize % 12 };
-    let fits = |parts: &[(Period, &[&str])], word: &str| parts.iter().any(|(p, list)| list.contains(&word) && p.fits(at.hour()));
+    // 「午後7時」 is seven in the evening: all of the day from noon on, as 오후 is above.
+    let from_noon = |word: &str| crate::errands::simple::on() && word == "午后" && at.hour() >= 12;
+    let fits = |parts: &[(Period, &[&str])], word: &str| from_noon(word) || parts.iter().any(|(p, list)| list.contains(&word) && p.fits(at.hour()));
     let glued = PARTS_GLUED.iter().flat_map(|(_, list)| list.iter()).filter(|w| w.chars().count() > 1 && !fits(PARTS_GLUED, **w));
     let hours: Vec<String> = hours_glued(at).into_iter().flat_map(|(n, ends)| ends.iter().map(move |e| format!("{n}{e}"))).collect();
     if glued.into_iter().any(|part| hours.iter().any(|h| compact.contains(&format!("{part}{h}")))) {
@@ -1852,7 +1854,7 @@ fn months_said(text: &str, spaced: &str, compact: &str) -> Vec<u32> {
 /// The words say a year, a month, a week or a day from today that is that of none of
 /// `known`: "March 7th" is not February 7th, though both are a Monday. `today` None: what
 /// is said from today does not count.
-fn other_date(text: &str, known: &[NaiveDateTime], today: Option<NaiveDate>) -> bool {
+pub(crate) fn other_date(text: &str, known: &[NaiveDateTime], today: Option<NaiveDate>) -> bool {
     let (mut spaced, mut compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
     if months_said(text, &spaced, &compact).iter().any(|m| !known.iter().any(|k| k.month() == *m)) {
         return true;
@@ -1900,7 +1902,13 @@ fn other_date(text: &str, known: &[NaiveDateTime], today: Option<NaiveDate>) -> 
 /// The words name a date, a weekday or a time of day that is of none of `known`; with
 /// none known, any weekday, day of the month or time.
 pub fn names_beyond(text: &str, known: &[NaiveDateTime]) -> bool {
-    if !known.is_empty() && other_date(text, known, Some(chrono::Local::now().date_naive())) {
+    names_beyond_on(text, known, chrono::Local::now().date_naive())
+}
+
+/// [names_beyond] where it is `today`: "tomorrow" is counted from the day of the place that
+/// was called, which may not be the day here.
+pub fn names_beyond_on(text: &str, known: &[NaiveDateTime], today: chrono::NaiveDate) -> bool {
+    if !known.is_empty() && other_date(text, known, Some(today)) {
         return true;
     }
     let (spaced, compact) = (crate::urgency::fold_spaced(text), crate::urgency::fold_compact(text));
@@ -1922,7 +1930,11 @@ pub fn names_beyond(text: &str, known: &[NaiveDateTime]) -> bool {
     let midnight = base.date().and_time(chrono::NaiveTime::MIN);
     (0..12).any(|h| {
         let same: Vec<&NaiveDateTime> = known.iter().filter(|k| k.hour() % 12 == h).collect();
-        let at = same.first().map_or(midnight + Duration::hours(i64::from(h)), |k| **k);
+        let mut at = same.first().map_or(midnight + Duration::hours(i64::from(h)), |k| **k);
+        // "21 Uhr", "21時": by the clock of 24 hours.
+        if same.is_empty() && !names_hour(text, &spaced, &compact, at) {
+            at += Duration::hours(12);
+        }
         if !names_hour(text, &spaced, &compact, at) {
             return false;
         }

@@ -94,7 +94,7 @@ Before using Don't answer: send to your phone, switch the phone to Normal phone,
 
 ## Errands
 
-What the AI goes by when it calls someone for you. In the phone app, this page also has the notices for its questions and results.
+What the AI goes by when it calls someone for you. In the phone app, this page also has the notice for its results.
 
 | Setting | What it does |
 |---|---|
@@ -148,7 +148,7 @@ You are notified when a call comes in, and a summary is sent after it ends.
 | Send notifications | Off: no channel receives a message. |
 | Channels | Press Add channel, pick a service, fill in the details, and press Send test to confirm. How to fill in each service is in [Notifications](NOTIFICATIONS.md). |
 | Address in notifications | Links in notices use this address. When you open them from outside home, enter an address that can be reached from there. Empty = automatic. |
-| All phone notifications (standalone phone app) | On by default. Off: no other notification appears on the phone, AI questions included; important callers and urgent calls still ring, and your notification channels (such as Telegram) are unchanged. |
+| All phone notifications (standalone phone app) | On by default. Off: no other notification appears on the phone; important callers and urgent calls still ring, and your notification channels (such as Telegram) are unchanged. |
 
 On the phone-only app, *Do Not Disturb while AI answers* keeps the phone quiet while the AI answers. Turning it off during a call, or while a mode switch has not finished, still lets important callers and urgent calls ring, and Do Not Disturb turns off after the call or the switch ends. While it is on, an ordinary call the AI does not answer rings and vibrates, unless you had set silent, vibrate, or Do Not Disturb before AI answering. If none was saved, it rings. The phone then returns to the quiet state. Sales calls, blacklist numbers, and calls already judged a scam do not ring because of this.
 
@@ -166,7 +166,7 @@ After each call the AI writes a short summary. There is normally nothing else to
 |---|---|
 | Summary service | Uses your Gemini key by default. To use another service, choose Another service, then fill in the API address, the model, and the API key. Any service that speaks the OpenAI format works, for example `https://api.openai.com/v1`. |
 | Suggest calendar events | When a date was agreed on the call (a delivery, an appointment), the summary includes an Add to calendar link. |
-| Appointments | **Off**, **Take a note and ask me** or **AI books from this computer's calendar** (see below). With the note, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app this is *Booking calls*, and the third choice is *Check phone calendar*. |
+| Booking calls | **Off**, **Take a note and ask me** or **AI books from this computer's calendar** (see below). With the note, when the caller wants to set a time the AI takes it down without agreeing. You then press Accept or Decline under To do on the Calls page, or in the notice. In the standalone phone app the third choice is *Check phone calendar*. |
 | Text the caller | After you decide, the phone that took the call texts them (mobile numbers only). Off: the AI calls them back instead. |
 | Default reply | **Automatic (by number)**: a text to a mobile, an AI call-back to a landline. You can also choose Always a text, or Always an AI call-back. A number that cannot be called back (abroad, a toll-free number, and the like) and a hidden number are not told. |
 
@@ -232,7 +232,8 @@ Most people never need the settings here.
 | Language of notifications and summaries | The notices and summaries you read use this language. It does not change the language the AI speaks to callers. The default is the same as Language. |
 | If asked, don't say it's an AI | Applies only when As me is selected. Off: asked whether it is you, or whether it is AI, it says plainly that it is an AI speaking for you. |
 | Languages for each SIM | Press Add a SIM region. Pick a region and a main language for each SIM, and add up to two more languages. A call to that SIM starts in the main language. A number from abroad is judged by its country code, and uses the extra language when that region is one of them. The phone app needs to be 1.0 or newer. |
-| Receive texts from the phone | Off: texts the phone receives are not stored, and you are not notified. A text Bageo sends for you (for example an appointment reply) still goes out. |
+| Receive texts from the phone | On by default. Off: texts the phone receives are not stored, and you are not notified. A text Bageo sends for you (for example an appointment reply) still goes out. |
+| Send the caller's number to Gemini | On by default. The AI uses it to check the call-back number a caller leaves. Off: no digit of it goes to Gemini or the summary service, and a misheard digit is not corrected. You still see the number everywhere. In the standalone phone app it is under *Settings → Permissions and advanced*. |
 
 ### How it answers
 

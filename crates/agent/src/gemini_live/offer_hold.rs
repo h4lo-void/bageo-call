@@ -6,16 +6,17 @@
 //! shop's first price and only then, 0.5 to 1 s later, handed the offer over
 //! (check_proposal); the shop had written the order down by then.
 //!
-//! A reply is held only when the program can tell that an offer is before it:
-//! their words name a price it has not been handed, or they are their first
-//! answer to what the AI calls for, where an offer without a number comes
-//! ("seven is full, I put you down for half past, what name?"). A price is
-//! an amount of money they have not said before or that no offer handed over
-//! has followed ("20 more" when the task is for 20 people is one), and, until
-//! the owner has said yes to an offer, any number new to the call. Once the
-//! owner has said yes only money counts: an order number or a phone number
-//! read out after it is none. It makes no difference whether the owner is
-//! being asked about another offer or they say goodbye in the same breath.
+//! A reply is held only when their own words have in them what the owner has to
+//! say yes to: an amount of money they have not said before or that no offer
+//! handed over has followed ("20 more" when the task is for 20 people is one), a
+//! condition ("half of it if you cancel"), or a question about another time than
+//! the task's ("seven is full, half past?"), a condition once on a call and each time once. A phone
+//! number, an hour, an order number or a number not finished yet ("five
+//! hundred" / "and twenty dollars") is no price: on real calls most of the replies
+//! dropped had been the answer to one of those or to a plain question. It makes
+//! no difference whether the owner is being asked about another offer or they say
+//! goodbye in the same breath. A reply that passes on what the owner answered is
+//! never dropped: the price beside it is asked about once it is out.
 //! Their words are in before the reply's first audio, so the program knows
 //! this as the reply begins and does not have to guess how long to wait:
 //!
@@ -26,7 +27,12 @@
 //!   same and the model is told at once to hand the offer over
 //!   ([`Late::Again`]; the server ends the reply within 20 ms and the next
 //!   begins 0.4 s later, measured). What it says to that is held
-//!   [`PRICE_WAIT`] once more for a call, and then goes out.
+//!   [`PRICE_WAIT`] once more for a call. With none again the program looks at
+//!   what they asked and at the first words of the reply ([`WORDS_WAIT`]): what
+//!   the owner has to answer it asks them itself, and the reply is not heard
+//!   ([`OfferHold::asked_instead`]). A price or a condition they cannot be asked about is
+//!   not agreed to either ([`OfferHold::kept_back`]). Any other goes out, and so does one that
+//!   only says that nothing is decided yet.
 //!
 //! Every other reply goes out as it comes: nothing waits a second for a call
 //! that may not come (that wait let a "yes" with no call through all the same,
@@ -43,6 +49,10 @@
 //! knows what it answered. A price in words that come after a reply has begun
 //! to go out stops it there ([`Heard::Cut`]).
 //!
+//! A turn the program asked for only to have a function called
+//! ([`OfferHold::call_wanted`]) is not heard either unless the call comes: the
+//! model spoke first when told to ask the owner. Nothing is asked again then.
+//!
 //! A dropped reply ends with the server's `interrupted`, `generationComplete`
 //! or `turnComplete` ([`OfferHold::rest_of_dropped`]): what comes after is
 //! the next reply and is never taken for the rest of it. The owner's decision
@@ -54,7 +64,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::errands::universal::{money_mentions, names_add_charge, names_new_price, numbers_in, says_all_included, MILLI};
+use crate::errands::unagreed::{amount_in_words, amounts_named};
+use crate::errands::universal::{money_mentions, names_add_charge, names_condition, names_term, numbers_in, says_all_included, MILLI};
 
 /// How long a reply waits for their words when they are not in yet.
 pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
@@ -63,6 +74,10 @@ pub const HOLD_MAX: Duration = Duration::from_millis(1_000);
 /// the model is asked for it: a call that comes first is there before the
 /// audio; one that came after it took 0.48 s and more (15 real calls).
 pub const PRICE_WAIT: Duration = Duration::from_millis(120);
+
+/// How long the second reply waits at most for words enough to tell whether it answers
+/// from what the AI was given.
+pub const WORDS_WAIT: Duration = Duration::from_millis(1_200);
 
 /// How often on one call the model is asked again; after that a reply to a
 /// price goes out when its wait is over.
@@ -74,6 +89,9 @@ const DROP_MAX: Duration = Duration::from_secs(1);
 
 /// How long the line stays open for the answer to a note after their goodbye.
 const TOLD_MAX: Duration = Duration::from_secs(3);
+
+/// How long the turn after [`OfferHold::call_wanted`] is taken for the one asked for.
+const WANTED_MAX: Duration = Duration::from_secs(8);
 
 /// Characters kept from a fragment that names an extra charge but not yet an
 /// amount, so the next fragment can complete it ("另外加 80" / "元可以嗎").
@@ -88,6 +106,8 @@ pub struct Now {
     pub approved: bool,
     /// Their turns so far (their voice has ended this many times).
     pub their_turns: u64,
+    /// The reply is to pass on what the owner answered.
+    pub owes_answer: bool,
 }
 
 /// What becomes of a held reply no function call came for.
@@ -118,6 +138,9 @@ pub enum Rest {
     No,
     /// Of the dropped reply: not heard, not handled.
     Dropped,
+    /// The end of a turn that was to call a function and did not: nothing of
+    /// it was heard, and nothing more comes of it.
+    NoCall,
     /// The dropped reply was cut off, or the end of one that had begun to go
     /// out: the session clears up after the turn.
     CutOff,
@@ -126,6 +149,11 @@ pub enum Rest {
 /// A reply being dropped: its audio is still coming, or only its end is.
 #[derive(Clone, Copy)]
 enum Dropping {
+    /// All of it, however long, unless it calls a function.
+    NoCall,
+    /// All of it, however long: the owner is asked instead, and the note about that
+    /// comes when the question has reached them.
+    Instead,
     Coming(Instant),
     Ending(Instant),
 }
@@ -152,17 +180,13 @@ pub struct OfferHold {
     task: Vec<i128>,
     /// The AI has said what it calls for: nothing before that is an offer.
     stated: bool,
-    /// They have not answered that yet, and no function was called.
-    first_due: bool,
+    /// The AI has named a time nobody gave it: what they say to that is an offer.
+    own_time: bool,
     ai_turns: u32,
     /// Their words no reply has begun to answer.
     words: String,
-    /// Every number so far, and those said as an amount of money.
-    known: Vec<i128>,
+    /// Their amounts of money so far, and those no offer handed over has followed yet.
     money: Vec<i128>,
-    /// Their numbers, and their amounts of money, no offer handed over has
-    /// followed yet.
-    open: Vec<i128>,
     open_money: Vec<i128>,
     /// Their turns when the last reply ended or a function was called.
     their_turns: u64,
@@ -177,34 +201,79 @@ pub struct OfferHold {
     owed: bool,
     again: u8,
     dropping: Option<Dropping>,
+    /// The next turn is to call a function, and is heard only from there: since
+    /// when, and their turns then.
+    wanted: Option<(Instant, u64)>,
     /// The reply being dropped had begun to go out.
     dropping_seen: bool,
     /// `words` is only the tail of a fragment that named an extra charge and
     /// no amount yet, kept for the next fragment. A later turn does not inherit it.
     kept_tail: bool,
-    /// The times the task gives; none: not known, and no other is looked for.
+    /// The times the task gives, and every other that was looked at or handed over; none: not
+    /// known, and no other is looked for.
     times: Vec<chrono::NaiveDateTime>,
+    /// Of those the task's and the ones handed over: said back they are nothing new, whatever
+    /// the AI had asked.
+    settled: Vec<chrono::NaiveDateTime>,
+    /// Those they named with no question ("we open at nine"): not put forward, and not the
+    /// AI's own when it says one.
+    heard_times: Vec<chrono::NaiveDateTime>,
     /// The AI's words of the turn under way.
     ai_said: String,
-    /// Another time is theirs, or was handed over, or was looked at once.
+    /// Another time was looked at that cannot be told from the next one.
     other_time: bool,
+    /// A reply went out with no function call though the model had been told to make one:
+    /// whether money of theirs is still handed to nobody.
+    unheeded: Option<bool>,
+    /// The task itself is about calling off, money back or money ahead.
+    term_task: bool,
+    /// It is for a visit or a table ([`crate::errands::universal::UniversalBrief::visit`]).
+    visit: bool,
+    /// A reply was kept off the line then and nobody could be asked ([`Self::kept_back`]).
+    kept_back: Option<Instant>,
+    /// A condition of theirs without an amount ("half of it if you cancel"): looked at
+    /// once on a call; handed to nobody yet.
+    term_seen: bool,
+    open_term: bool,
+    /// The day at the place called ([`Self::on_day`]); None: the day here.
+    today: Option<chrono::NaiveDate>,
 }
 
 impl OfferHold {
     /// `task`: what the call may say of the errand; None: nothing is held.
     pub fn new(task: Option<&str>) -> Self {
         let numbers = task.map(numbers_in).unwrap_or_default();
-        OfferHold { on: task.is_some(), known: numbers.clone(), task: numbers, ..Default::default() }
+        OfferHold { on: task.is_some(), task: numbers, term_task: task.is_some_and(names_term), ..Default::default() }
     }
 
     /// The times the task gives.
     pub fn at_times(mut self, times: Vec<chrono::NaiveDateTime>) -> Self {
+        self.settled.clone_from(&times);
         self.times = times;
+        self
+    }
+
+    /// The day it is at the place called: "tomorrow" in what is said on the call counts from
+    /// it, and not from the day here.
+    pub fn on_day(mut self, today: Option<chrono::NaiveDate>) -> Self {
+        self.today = today;
+        self
+    }
+
+    fn day_there(&self) -> chrono::NaiveDate {
+        self.today.unwrap_or_else(|| chrono::Local::now().date_naive())
+    }
+
+    /// The task is for a visit or a table.
+    pub fn for_visit(mut self, visit: bool) -> Self {
+        self.visit = visit;
         self
     }
 
     /// Words of theirs.
     pub fn their_words(&mut self, said: &str, now: Now, at: Instant) -> Heard {
+        // What the model says next answers these.
+        self.wanted = None;
         if !self.on {
             return Heard::Nothing;
         }
@@ -213,8 +282,12 @@ impl OfferHold {
         match self.held.as_ref().map(|h| h.unsure) {
             // Words that come while a reply waits for them are what it answers.
             Some(true) => {
-                let priced = self.take_words(now.approved) | std::mem::take(&mut self.first_due);
+                let mut priced = self.take_words(now.approved);
                 self.their_turns = now.their_turns;
+                if priced && now.owes_answer {
+                    self.unheeded = Some(self.owes_price());
+                    priced = false;
+                }
                 if let Some(h) = self.held.as_mut() {
                     (h.unsure, h.priced) = (false, priced);
                     // The wait for a call begins now.
@@ -234,6 +307,10 @@ impl OfferHold {
                 if !priced || self.again >= AGAIN_MAX {
                     return Heard::Nothing;
                 }
+                if now.owes_answer {
+                    self.unheeded = Some(self.owes_price());
+                    return Heard::Nothing;
+                }
                 self.ask_again(at);
                 (self.dropping, self.dropping_seen) = (Some(Dropping::Coming(at)), true);
                 Heard::Cut
@@ -244,39 +321,42 @@ impl OfferHold {
 
     /// Words the AI was heard to say.
     pub fn ai_words(&mut self, said: &str, opened: bool) {
-        if !self.times.is_empty() && !self.other_time {
+        if !self.times.is_empty() {
             said.clone_into(&mut self.ai_said);
         }
         if self.on && !self.stated {
             self.stated = if self.task.is_empty() { opened } else { numbers_in(said).iter().any(|n| self.task.contains(n)) };
-            self.first_due = self.stated;
         }
     }
 
-    /// Their words are being answered: whether they name a price the program
-    /// was not handed. `approved`: the owner said yes to an offer, and only
-    /// money is one.
+    /// Their words are being answered: whether they name what the owner has to say yes to
+    /// and the program was not handed. `approved`: the owner said yes to an offer.
     fn take_words(&mut self, approved: bool) -> bool {
         // Composed, so a letter sent with separate marks reads as the same word.
         let words: String = std::mem::take(&mut self.words).nfc().collect();
         self.kept_tail = false;
-        self.other_time |= !self.times.is_empty() && crate::booking::names_beyond(&words, &self.times);
+        let beyond = names_other_time(&words, &self.times, self.today);
+        let offered = self.stated && beyond && puts_forward(&words, &self.times, self.today) && (!self.other_time || self.new_times(&words).next().is_some());
+        // "Booked for tomorrow at three" is the task's own, whatever the AI had asked.
+        let as_settled = || self.settled.iter().any(|t| crate::booking::names_time(&words, *t)) && !names_other_time(&words, &self.settled, self.today);
+        let time = (std::mem::take(&mut self.own_time) && !as_settled()) || offered;
+        if offered {
+            self.look_at_times(&words);
+        } else if beyond {
+            let named: Vec<_> = self.new_times(&words).collect();
+            self.heard_times.extend(named);
+        }
         let numbers = numbers_in(&words);
-        let amounts: Vec<i128> = money_mentions(&words).iter().flat_map(|m| numbers_in(m)).collect();
+        // Their number goes on in the next fragment ("五百" / "二十塊"): no amount yet.
+        let unfinished = money_mentions(&words).is_empty() && !numbers_in(&words.trim_end().chars().rev().take(1).collect::<String>()).is_empty();
+        let amounts = if unfinished { Vec::new() } else { amounts_named(&words, &self.task) };
         let added = names_add_charge(&words);
         let money = amounts.iter().any(|a| !self.money.contains(a) || self.open_money.contains(a))
             // Money with its number written out ("fifty dollars more").
-            || (numbers.iter().all(|n| *n == MILLI) && names_new_price(&words, &self.known))
+            || (numbers.iter().all(|n| *n == MILLI) && amount_in_words(&words))
             // After a yes, the same amount with an extra charge is a new price,
             // unless they say that charge is already in it.
             || (approved && added && !amounts.is_empty() && !says_all_included(&words));
-        let number = names_new_price(&words, &self.known) || numbers.iter().any(|n| self.open.contains(n));
-        for n in numbers {
-            if n != MILLI && !self.known.contains(&n) {
-                self.open.push(n);
-            }
-            self.known.push(n);
-        }
         for &a in &amounts {
             if !self.money.contains(&a) {
                 self.open_money.push(a);
@@ -284,30 +364,85 @@ impl OfferHold {
             }
         }
         // The amount may be in the next fragment. Keep the end of this one.
-        if added && amounts.is_empty() {
+        if (added || unfinished) && amounts.is_empty() {
             let keep: String = words.chars().rev().take(ADD_TAIL).collect::<Vec<_>>().into_iter().rev().collect();
             if !keep.trim().is_empty() {
                 self.words = keep;
                 self.kept_tail = true;
             }
         }
-        money || (number && !approved)
+        let term = self.stated && !self.term_task && !self.term_seen && names_condition(&words, self.visit);
+        if term {
+            (self.term_seen, self.open_term) = (true, true);
+        }
+        money || term || time
+    }
+
+    /// The times `words` name that were not looked at yet, on the days they name or else the
+    /// task's.
+    fn new_times<'a>(&'a self, words: &str) -> impl Iterator<Item = chrono::NaiveDateTime> + 'a {
+        let own = self.times.first().copied().unwrap_or_default();
+        let mut days = crate::appointments::said_day::days_of(words, self.day_there());
+        if days.is_empty() {
+            days.push(own.date());
+        }
+        let midnight = own.date().and_time(chrono::NaiveTime::MIN);
+        let mut hours: Vec<chrono::NaiveTime> = (0..288).map(|n| midnight + chrono::Duration::minutes(5 * n)).filter(|t| crate::booking::names_time(words, *t)).map(|t| t.time()).collect();
+        if hours.is_empty() {
+            hours.push(own.time());
+        }
+        days.into_iter().flat_map(move |d| hours.clone().into_iter().map(move |h| d.and_time(h))).filter(|t| !self.times.contains(t))
+    }
+
+    /// The times in `words` are looked at now: said again they are no new ones.
+    fn look_at_times(&mut self, words: &str) {
+        let named: Vec<_> = self.new_times(words).collect();
+        self.times.extend(named);
+        self.other_time |= crate::booking::names_beyond_on(words, &self.times, self.day_there());
+    }
+
+    /// The owner is asked `question`: the other times in it are no new ones after that.
+    pub fn times_asked(&mut self, question: &str) {
+        if names_other_time(question, &self.times, self.today) {
+            self.look_at_times(question);
+        }
+    }
+
+    /// The AI handed over an offer for `at`.
+    pub fn time_handed(&mut self, at: chrono::NaiveDateTime) {
+        if !self.times.is_empty() {
+            self.times.push(at);
+            self.settled.push(at);
+        }
+    }
+
+    /// The model was told to call a function before it says anything.
+    pub fn call_wanted(&mut self, their_turns: u64, at: Instant) {
+        self.wanted = Some((at, their_turns));
     }
 
     /// The model's turn begins with audio in `message`: true, it is held.
     pub fn first_audio(&mut self, message: &str, now: Now, at: Instant) -> bool {
+        if let Some((since, turns)) = self.wanted.take() {
+            if turns == now.their_turns && !now.no_reply_to_them && at.duration_since(since) < WANTED_MAX {
+                (self.dropping, self.dropping_seen) = (Some(Dropping::NoCall), false);
+                return true;
+            }
+        }
         if !self.on || self.looked || self.held.is_some() {
             return false;
         }
         self.looked = true;
+        self.kept_back = None;
         let heard = !self.words.trim().is_empty();
         let told = self.told.take().is_some();
         let owed = std::mem::take(&mut self.owed);
         let theirs = heard || now.their_turns > self.their_turns;
-        // Their first answer to what the AI calls for is where an offer comes
-        // ("seven is full, I put you down for half past, what name?" has no
-        // new number in it): held like a price, once.
-        let priced = owed | (heard && (self.take_words(now.approved) | (self.stated && std::mem::take(&mut self.first_due))));
+        let mut priced = owed | (heard && self.take_words(now.approved));
+        if priced && now.owes_answer && self.stated && !told {
+            self.unheeded = Some(self.owes_price());
+            priced = false;
+        }
         if heard {
             // Taken: a later reply to the same turn does not wait for them.
             self.their_turns = now.their_turns;
@@ -349,9 +484,8 @@ impl OfferHold {
         // asked for again rather than let go.
         if !(h.priced || h.unsure) || self.again >= AGAIN_MAX {
             if h.told {
-                // Asked again and no offer handed over: these numbers were none.
+                self.unheeded = Some(self.owes_price());
                 // An amount of money stays theirs to hand over when it is said again.
-                self.open.clear();
             }
             self.passed = true;
             return Late::Go(h.messages);
@@ -366,6 +500,51 @@ impl OfferHold {
         Late::Again
     }
 
+    /// Money or a condition of theirs is still handed to nobody.
+    pub fn owes_price(&self) -> bool {
+        !self.open_money.is_empty() || self.open_term
+    }
+
+    /// The words of the held reply so far and whether it is over, when it is what the model
+    /// said to being asked again and no words of theirs wait behind it. With when it began.
+    pub fn second(&self) -> Option<(String, bool, Instant)> {
+        let h = self.held.as_ref().filter(|h| h.told && !h.priced && !h.unsure)?;
+        let words = h.messages.iter().filter_map(|m| serde_json::from_str::<serde_json::Value>(m).ok()).filter_map(|v| super::output_transcription_text(&v).map(|s| s.to_string())).collect();
+        Some((words, h.over.is_some(), h.since))
+    }
+
+    /// The owner is asked by the program instead of what the held reply says: none of it is
+    /// heard, to its end.
+    pub fn asked_instead(&mut self, at: Instant) {
+        let Some(h) = self.held.take() else { return };
+        self.open_money.clear();
+        self.open_term = false;
+        (self.unheeded, self.told) = (None, None);
+        (self.looked, self.passed, self.dropping_seen) = (false, false, false);
+        self.dropping = match h.over {
+            None => Some(Dropping::Instead),
+            Some(false) => Some(Dropping::Ending(at)),
+            Some(true) => None,
+        };
+    }
+
+    /// The held reply is not heard and nobody can be asked: their price or condition stays
+    /// open, and is looked at again when they say it again.
+    pub fn kept_back(&mut self, at: Instant) {
+        let (money, term) = (std::mem::take(&mut self.open_money), self.open_term);
+        self.asked_instead(at);
+        self.open_money = money;
+        self.open_term = term;
+        self.term_seen &= !term;
+        self.kept_back = Some(at);
+    }
+
+    /// The turn just over went out though the model had been told to call a function first
+    /// and called none ([`Self::unheeded`]). Once.
+    pub fn take_unheeded(&mut self) -> Option<bool> {
+        self.unheeded.take()
+    }
+
     fn ask_again(&mut self, at: Instant) {
         self.again += 1;
         self.told = Some(at);
@@ -377,13 +556,22 @@ impl OfferHold {
     /// its answer is on the way: they said goodbye with their price, and the
     /// line is not closed on the quiet before that answer is heard.
     pub fn busy(&self, at: Instant) -> bool {
-        self.held.is_some() || self.told.is_some_and(|t| at.duration_since(t) < TOLD_MAX)
+        self.held.is_some() || self.told.into_iter().chain(self.kept_back).any(|t| at.duration_since(t) < TOLD_MAX)
     }
 
     /// A message of the server's while a reply is being dropped: with audio or
     /// the AI's words in it (`speech`), or one of the three ends of a turn.
     pub fn rest_of_dropped(&mut self, speech: bool, generation_complete: bool, turn_complete: bool, interrupted: bool, at: Instant) -> Rest {
         let (coming, since) = match self.dropping {
+            Some(Dropping::NoCall) if interrupted || generation_complete || turn_complete => {
+                self.dropping = (!turn_complete).then_some(Dropping::Ending(at));
+                return if interrupted { Rest::CutOff } else { Rest::NoCall };
+            }
+            Some(Dropping::Instead) if interrupted || generation_complete || turn_complete => {
+                self.dropping = (!turn_complete).then_some(Dropping::Ending(at));
+                return if interrupted { Rest::CutOff } else { Rest::Dropped };
+            }
+            Some(Dropping::NoCall | Dropping::Instead) => return if speech { Rest::Dropped } else { Rest::No },
             Some(Dropping::Coming(since)) => (true, since),
             Some(Dropping::Ending(since)) => (false, since),
             None => return Rest::No,
@@ -434,20 +622,20 @@ impl OfferHold {
             self.take_words(approved);
         }
         if offer {
-            self.other_time = true;
-            self.open.clear();
             self.open_money.clear();
+            self.open_term = false;
         } else {
-            self.open.retain(|n| !handed.contains(n));
             self.open_money.retain(|n| !handed.contains(n));
         }
-        self.first_due = false;
+        self.own_time = false;
+        self.unheeded = None;
         self.their_turns = their_turns;
         self.looked = false;
         self.passed = false;
         self.told = None;
-        self.dropping = None;
-        self.held.take().map_or(0, |h| h.messages.len())
+        self.wanted = None;
+        let unheard = matches!(self.dropping.take(), Some(Dropping::NoCall | Dropping::Instead));
+        self.held.take().map_or(usize::from(unheard), |h| h.messages.len())
     }
 
     /// The owner's decision has come: an asking the model has not answered is
@@ -455,6 +643,12 @@ impl OfferHold {
     pub fn owner_decided(&mut self) {
         self.told = None;
         self.owed = false;
+    }
+
+    /// The owner said yes to these amounts by name: said again they are no new price.
+    pub fn prices_agreed(&mut self, amounts: &[i128]) {
+        self.open_money.retain(|n| !amounts.contains(n));
+        self.money.extend(amounts);
     }
 
     /// The note that asks for the offer could not be sent: the price is still
@@ -478,6 +672,7 @@ impl OfferHold {
         self.passed = false;
         self.told = None;
         self.dropping = None;
+        self.wanted = None;
     }
 
     /// The model's turn is over (`heard`: some of it was), or they cut in: how
@@ -487,15 +682,19 @@ impl OfferHold {
             self.ai_turns += 1;
             // Its words were not read as numbers (written out, in another script).
             if !self.stated && self.ai_turns > 1 {
-                (self.stated, self.first_due) = (true, true);
+                self.stated = true;
             }
-            // "Closed that day." "Then the 2nd at two?": a time nobody gave it. What
-            // they say to that is an offer, like their first answer.
-            if self.stated && !self.other_time && crate::booking::names_beyond(&self.ai_said, &self.times) {
-                (self.first_due, self.other_time) = (true, true);
+            // "Closed that day." "Then the 2nd at two?": a time nobody gave it. What they say to
+            // that is an offer. A year, a date of birth or "for three days" it tells them is none.
+            let known = [&self.times[..], &self.heard_times].concat();
+            if self.stated && !self.other_time && questions(&self.ai_said).into_iter().any(|s| names_other_time(&s, &known, self.today)) {
+                self.own_time = true;
+                let said = std::mem::take(&mut self.ai_said);
+                self.look_at_times(&said);
             }
         }
         self.ai_said.clear();
+        self.wanted = None;
         self.looked = false;
         self.passed = false;
         if self.kept_tail {
@@ -509,10 +708,124 @@ impl OfferHold {
     }
 }
 
+fn asks(words: &str) -> bool {
+    words.contains(['?', '？', '؟']) || crate::end_call::ends_on_question(words)
+}
+
+/// The sentences of `said` that ask something, "Saturday, the 2. Januar" in one piece.
+fn questions(said: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in crate::errands::sentences(said) {
+        match out.last_mut().filter(|l| l.trim_end().strip_suffix('.').is_some_and(|l| l.ends_with(char::is_numeric))) {
+            Some(last) => last.push_str(s),
+            None => out.push(s.to_string()),
+        }
+    }
+    out.retain(|s| asks(s));
+    out
+}
+
+/// `words` ask about a time that is none of `known`: "half past eight?", or "only half past
+/// eight is left. Shall I put you down?", or say that one is free. When
+/// they open is none.
+fn puts_forward(words: &str, known: &[chrono::NaiveDateTime], today: Option<chrono::NaiveDate>) -> bool {
+    let all = crate::errands::sentences(words);
+    if words.split([',', '，', '、', '،', ';', '；', '.', '。']).any(|c| crate::errands::says_free(c) && names_other_time(c, known, today)) {
+        return true;
+    }
+    all.iter().enumerate().any(|(i, s)| all[i..].iter().take(2).any(|s| asks(s)) && names_other_time(s, known, today))
+}
+
+/// `words` name a day or an hour that is none of `known`; none known, or a phone number: no.
+pub(super) fn names_other_time(words: &str, known: &[chrono::NaiveDateTime], today: Option<chrono::NaiveDate>) -> bool {
+    // The Vietnamese for "name" is read as ten, "this year" as this day, and a car's year is none.
+    let words = words.to_lowercase().replace("tên", " ").replace("今年", " ");
+    let of_a_year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()) && !known.iter().any(|t| t.format("%Y").to_string() == w);
+    let words = &words.split_inclusive(|c: char| !c.is_ascii_digit()).map(|w| if of_a_year(w.trim_end_matches(|c: char| !c.is_ascii_digit())) { " " } else { w }).collect::<String>();
+    let digits = words.split(|c: char| !(c.is_numeric() || c == ':')).filter(|w| !w.contains(':')).map(|w| w.chars().count()).sum::<usize>();
+    !known.is_empty() && digits < 8 && crate::booking::names_beyond_on(words, known, today.unwrap_or_else(|| chrono::Local::now().date_naive()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::errands::universal::names_new_price;
 
+    /// "Tomorrow" in what is said on a call counts from the day at the place called, not from
+    /// the day here: at fixed days, with the two a day apart either way, over the year and
+    /// over the month.
+    #[test]
+    fn another_time_is_told_by_the_day_at_the_place_called() {
+        let at = |y: i32, m: u32, d: u32| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let mut wrong = Vec::new();
+        for (name, words, known, there, other) in [
+            ("their tomorrow, over the year", "Tomorrow at three is fine.", at(2031, 1, 1), at(2030, 12, 31), false),
+            ("the day here is one on", "Tomorrow at three is fine.", at(2031, 1, 1), at(2031, 1, 1), true),
+            ("their tomorrow, over the month", "明天下午三點可以。", at(2031, 2, 1), at(2031, 1, 31), false),
+            ("the place is a day ahead", "明天下午三點可以。", at(2031, 2, 2), at(2031, 2, 1), false),
+            ("the place is a day ahead, counted from here", "明天下午三點可以。", at(2031, 2, 2), at(2031, 1, 31), true),
+            ("just before midnight there", "Mañana a las tres está bien.", at(2031, 3, 1), at(2031, 2, 28), false),
+        ] {
+            let known = [known.and_hms_opt(15, 0, 0).unwrap()];
+            if names_other_time(words, &known, Some(there)) != other {
+                wrong.push(name);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Their turns on the 72 calls to a clinic, a garage or a restaurant of one run (simulated,
+    /// the names and numbers made up), in order: `T` they, `A` what the AI asked, opened
+    /// with or said with a number in it, `Q` what the owner was asked. On twelve of them a reply had been dropped with no
+    /// price, no condition and no other time in their words; two lost their booking by it.
+    #[test]
+    fn on_whole_calls_only_a_price_a_condition_or_another_time_holds_a_reply() {
+        use chrono::Datelike;
+        let t0 = Instant::now();
+        let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+        let new_year = chrono::NaiveDate::from_ymd_opt(tomorrow.year() + i32::from(tomorrow.ordinal() > 1), 1, 1).unwrap();
+        let friday = (0..7).map(|n| tomorrow + chrono::Duration::days(n)).find(|d| d.weekday() == chrono::Weekday::Fri).unwrap();
+        let calls = include_str!("offer_hold_calls.txt").replace("2027", &new_year.year().to_string());
+        let mut held: Vec<String> = Vec::new();
+        for call in calls.split("# ").skip(1) {
+            let mut lines = call.lines();
+            let (name, task) = lines.next().unwrap().split_once(" | ").unwrap();
+            let hour = if name.starts_with("restaurant") { 19 } else { 15 };
+            let mut h = OfferHold::new(Some(task)).for_visit(true).at_times([tomorrow, new_year, friday].map(|d| d.and_hms_opt(hour, 0, 0).unwrap()).to_vec());
+            let mut turns = 1;
+            for line in lines {
+                let (who, said) = line.split_at(2);
+                match who {
+                    "A " => {
+                        h.first_audio("a", turn(turns), t0);
+                        h.release();
+                        h.ai_words(said, true);
+                        h.turn_over(true, turns);
+                    }
+                    "Q " => {
+                        h.function_called(turns, false, &numbers_in(said), false);
+                        h.times_asked(said);
+                    }
+                    _ => {
+                        turns += 1;
+                        h.their_words(said, turn(turns), t0);
+                        if h.first_audio("a", turn(turns), t0) {
+                            held.push(format!("{name}: {said}"));
+                        }
+                        h.release();
+                        h.turn_over(true, turns);
+                    }
+                }
+            }
+        }
+        // A deposit, and another hour or day asked about.
+        let right = ["restaurant-en", "restaurant-fr", "restaurant-th", "restaurant-zh-CN", "other_time-hi", "other_time-it", "other_time-tr", "other_time-zh-TW", "closed-bg", "closed-fa", "closed-nb", "closed-pt", "closed-ro"];
+        let wrong: Vec<&String> = held.iter().filter(|h| !right.iter().any(|r| h.starts_with(r))).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        for name in ["restaurant-en", "restaurant-fr", "restaurant-th", "restaurant-zh-CN", "other_time-hi", "other_time-it", "other_time-zh-TW", "closed-bg"] {
+            assert!(held.iter().any(|h| h.starts_with(name)), "{name}: {held:#?}");
+        }
+    }
     const TASK: &str = "幫我訂 2 盒綜合餅乾禮盒，明天下午 3 點自取。";
 
     fn stated_for(task: &str, says: &str) -> OfferHold {
@@ -540,6 +853,75 @@ mod tests {
         assert_eq!(h.their_words(said, Now::default(), Instant::now()), Heard::Nothing, "{said}");
     }
 
+    /// Told to ask the owner, the model speaks first or instead: none of it is
+    /// heard, however long, and a function call opens the line again. Their next
+    /// words, or a turn long after, are answered as ever; so on a call that holds nothing.
+    #[test]
+    fn a_turn_asked_for_a_function_call_is_heard_only_with_one() {
+        for on in [Some(TASK), None] {
+            let t0 = Instant::now();
+            let new = || {
+                let mut h = OfferHold::new(on);
+                h.call_wanted(3, t0);
+                h
+            };
+            let mut h = new();
+            assert!(h.first_audio("a", turn(3), t0));
+            let late = t0 + DROP_MAX * 6;
+            assert_eq!(h.rest_of_dropped(true, false, false, false, late), Rest::Dropped, "to its end");
+            assert_eq!(h.rest_of_dropped(false, true, false, false, late), Rest::NoCall);
+            assert_eq!(h.rest_of_dropped(false, false, true, false, late), Rest::Dropped);
+            assert_eq!(h.rest_of_dropped(true, false, false, false, late), Rest::No, "the next reply");
+            let mut h = new();
+            assert!(h.first_audio("a", turn(3), t0));
+            assert_eq!(h.function_called(3, false, &[], false), 1, "told nothing was heard");
+            assert_eq!(h.rest_of_dropped(true, false, false, false, t0), Rest::No);
+            let mut h = new();
+            assert_eq!(h.function_called(3, false, &[], false), 0, "called first: nothing was said");
+            assert!(!h.first_audio("a", Now { no_reply_to_them: true, ..turn(3) }, t0));
+            let mut h = new();
+            h.their_words("Hello?", turn(3), t0);
+            assert!(!h.first_audio("a", Now { no_reply_to_them: true, ..turn(4) }, t0), "an answer to them");
+            let mut h = new();
+            assert!(h.first_audio("a", turn(3), t0));
+            assert_eq!(h.rest_of_dropped(false, false, false, true, t0), Rest::CutOff, "they cut in");
+        }
+    }
+
+    /// A rule about cancelling that costs nothing is no condition of a visit; one with money,
+    /// a part of the price or no way out is. A deposit nobody wants is none on any call.
+    #[test]
+    fn a_rule_about_cancelling_is_no_condition_of_a_visit() {
+        for (said, visit, other) in [
+            ("幫您約好了，要取消請提前一天打來喔。", false, true), ("不能來的話請先取消喔。", false, true), ("Please cancel a day in advance.", false, true), ("If you cannot come, please cancel by phone.", false, true), ("キャンセルの際は前日までにご連絡ください。", false, true), ("취소하시려면 하루 전에 연락 주세요.", false, true),
+            ("Si necesita cancelar, avise un día antes.", false, true), ("Pour annuler, prévenez la veille.", false, true), ("Zum Stornieren bitte vorher anrufen.", false, true), ("Muốn hủy thì báo trước một ngày nhé.", false, true), ("หากต้องการยกเลิกกรุณาแจ้งล่วงหน้า", false, true),
+            ("取消要扣一半。", true, true), ("取消恕不退費。", true, true), ("約好之後不能取消喔。", true, true), ("Cancellations are charged in full.", true, true), ("It cannot be cancelled.", true, true), ("キャンセル料は半額です。", true, true), ("Bei Stornierung 50 % des Preises.", true, true), ("Una cancelación cuesta la mitad.", true, true), ("要取消要提前一天，可以嗎？", true, true),
+            ("不用訂金。", false, false), ("No deposit needed.", false, false), ("We don't ask for a deposit.", false, false), ("Sie brauchen keine Anzahlung.", false, false), ("No hace falta depósito.", false, false), ("デポジットは不要です。", false, false), ("Không cần đặt cọc.", false, false),
+            ("要先付訂金。", true, true), ("No deposit, no booking.", true, true), ("訂金恕不退還。", true, true), ("Without a deposit we cannot hold it.", true, true), ("We need a deposit.", true, true),
+        ] {
+            assert_eq!((names_condition(said, true), names_condition(said, false)), (visit, other), "{said}");
+        }
+    }
+
+    /// Nobody could be asked about a price: it is looked at again when they say it again, and
+    /// the line stays open for what the AI says instead.
+    #[test]
+    fn a_price_nobody_could_be_asked_about_stays_open() {
+        let t0 = Instant::now();
+        let mut h = stated();
+        for turns in [2, 3] {
+            hear(&mut h, "總共900塊，我登記囉？");
+            assert!(h.first_audio("好。", turn(turns), t0), "{turns}");
+            assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
+            assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
+            assert!(h.first_audio("好的，沒問題", turn(turns), t0) && h.second().is_some());
+            h.kept_back(t0);
+            assert!(h.busy(t0) && h.owes_price() && !h.holding());
+            assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
+            assert!(!h.first_audio("還沒決定", turn(turns), t0), "what it says instead goes out");
+            h.turn_over(true, turns);
+        }
+    }
     /// The model hands an offer over.
     fn offer(h: &mut OfferHold, their_turns: u64) -> usize {
         h.function_called(their_turns, true, &[], false)
@@ -595,17 +977,10 @@ mod tests {
         hear(&mut h, "900塊，我登記囉？");
         assert!(h.first_audio("好", turn(4), t0), "an amount of money nobody handed over is asked for when they say it again");
         offer(&mut h, 4);
-        // A bare number asked about once and not handed over was no offer: not asked again.
+        // A bare number is no offer.
         let mut h = stated();
         hear(&mut h, "我們的分機是3100");
-        assert!(h.first_audio("好", turn(2), t0));
-        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
-        assert_eq!(h.rest_of_dropped(false, false, true, false, t0), Rest::Dropped);
-        assert!(h.first_audio("好的，謝謝", turn(2), t0));
-        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["好的，謝謝".to_string()]));
-        h.turn_over(true, 2);
-        hear(&mut h, "分機3100喔");
-        assert!(!h.first_audio("x", turn(3), t0));
+        assert!(!h.first_audio("好", turn(2), t0));
         // The function call after the note: nothing of the first reply is left.
         let mut h = stated();
         hear(&mut h, "總共900塊");
@@ -730,33 +1105,158 @@ mod tests {
         assert!(!h.first_audio("還沒決定", turn(3), t0), "the owner is being asked about 900");
     }
 
-    /// Their first answer to what the AI calls for is held like a price, with
-    /// or without a number in it; after it a reply to words without a price
-    /// goes out as it comes.
+    /// What they said on real calls before a reply that was dropped for a price there was
+    /// none of: a phone number asked for or read back, an hour, a name, "it is booked". As
+    /// the first answer and later, the reply goes out as it comes.
     #[test]
-    fn the_first_answer_is_held_and_words_without_a_price_after_it_are_not() {
+    fn words_with_no_price_and_no_condition_hold_nothing() {
+        let t0 = Instant::now();
+        for said in [
+            "Queda reservada la habitación doble para Juan Pérez con tarifa flexible para mañana a las 10 de la noche. Adiós.",
+            "Mi scusi, ma la linea va e viene. Può ripetere, per favore? Ho capito bene due notti per il signor Rossi?",
+            "Przepraszam, chyba się przesłuchałam. Czy może pan powtórzyć dokładny adres dostawy?",
+            "Det går bra. Jag väntar här så länge.",
+            "Хоёр хүний өрөө нэгдүгээр сарын хоёрноос эхлэн захиалах нь ээ. Та хэдэн хоног байрлах вэ?",
+            "我幫您確認一下電話。是0912354678。這樣正確嗎？",
+            "0901234の5678です。お間違いないでしょうか?",
+            "Certo. Então o número é 11912345687. Confere?",
+            "Un attimo solo. Ricapitolo. Il numero è il 320 1234765. È corretto?",
+            "Just to confirm, that's 202-555-0132, right?",
+            "Baik, saya semak semula. Nombor anda 0123456789, betul?",
+            "Дякую. Тепер, будь ласка, назвіть номерний знак автомобіля.",
+            "내일 오후 3시로 예약 도와드릴게요. 혹시 환자분과 어떤 관계이신지 알 수 있을까요?",
+            "Dạ vâng. Để đặt lịch cho ông Nguyễn Văn An. Xin cho tôi biết số điện thoại liên lạc của bệnh nhân ạ.",
+            "ได้ค่ะ ขอทราบชื่อและเบอร์โทรศัพท์ของคุณสมชายไว้ด้วยนะคะ",
+            "تمام. يعني الحجز باسم محمد حامد، صحيح؟",
+            "אלן, אפשר לקבל את מספר הטלפון של דני כדי שנוכל להמשיך?",
+            "Korjasin numeron. Eli Matti Laineelle on varattu ensimmäinen käynti kurkkukivun vuoksi. Numero on 040 123 4567. Hei hei.",
+            "Dobre. Štyria ľudia s malým psom vnútri, meno Kováč, číslo 0901 234 567 je vybavené. Dovidenia.",
+            "Suurepärane. Panin Helgi Tammele aja homme kell 8:50. Kõik on korras ja ootame teid. Head aega!",
+            "好，那確定好再打來了。五個便當五百",
+            "訂單編號是5566，取貨時報電話就可以。", "Your order number is 5566.", "Unsere Durchwahl ist 3100.",
+        ] {
+            let mut h = stated();
+            for turns in [2, 3] {
+                hear(&mut h, said);
+                assert!(!h.first_audio("x", turn(turns), t0), "{turns} {said}");
+                h.turn_over(true, turns);
+            }
+        }
+        // With money or a condition in the same words it is held.
+        for said in [
+            "好，那我幫她登記明天早上十點的門診。請她記得帶護照來付800元自費看診。再見。", "Vienvietīgs numurs maksā 55 eiro par nakti. Un vai drīkstētu lūgt arī jūsu tālruņa numuru?", "Kiek ilgio plaukus dažysime? Nes kaina būtų 70 eurų.", "Perfetto. Per la singola e il garage siamo a 82 euro in tutto. Mi lascerebbe un recapito telefonico?", "包廂低消五千元。你們電話幾號？", "前日のキャンセルは半額料金が発生いたします。お名前とお電話番号を伺えますか?", "Das macht zusammen 160.",
+            "Wspaniale, za łączną kwotę 160 złotych zostanie dostarczonych w sobotę.", "ລາຄາ 80,000 ກີບ ເດີ້", "Нийт 45,000 төгрөг болно.", "დიახ, 1.500 ლარი ღირს.",
+        ] {
+            let mut h = stated();
+            hear(&mut h, said);
+            assert!(h.first_audio("x", turn(2), t0), "{said}");
+        }
+    }
+
+    /// delivery-zh-TW-01: "five hundred" and, a second later, "and twenty dollars". Nothing is
+    /// handed over on the half of it.
+    #[test]
+    fn a_price_not_said_to_its_end_waits_for_the_rest() {
         let t0 = Instant::now();
         let mut h = stated();
-        hear(&mut h, "好，沒問題，我已經幫您登記好了，請問貴姓？");
-        assert!(h.first_audio("我們王先生", turn(2), t0));
-        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Again);
-        assert_eq!(h.rest_of_dropped(false, false, true, false, t0 + PRICE_WAIT), Rest::Dropped);
-        assert!(h.first_audio("還沒決定", turn(2), t0));
-        assert_eq!(h.late(t0 + PRICE_WAIT), Late::Go(vec!["還沒決定".to_string()]));
-        h.turn_over(true, 2);
-        for (n, said) in ["請問貴姓？", "要現在下單嗎？", "好，我幫您登記了喔。", "對，沒錯。"].into_iter().enumerate() {
-            hear(&mut h, said);
-            assert!(!h.first_audio("x", turn(3 + n as u64), t0), "{said}");
-            h.turn_over(true, 3 + n as u64);
-        }
-        // A function call as the first answer comes: nothing of it is held.
+        hear(&mut h, "五個便當五百");
+        assert!(!h.first_audio("好的，", turn(2), t0), "no price yet");
+        assert_eq!(h.their_words("20塊。", turn(2), t0), Heard::Cut, "now there is one");
         let mut h = stated();
-        hear(&mut h, "請問要什麼口味？");
-        h.function_called(2, false, &[], false);
-        assert!(!h.first_audio("x", turn(2), t0));
-        h.turn_over(true, 2);
-        hear(&mut h, "好，我幫您登記了喔。");
-        assert!(!h.first_audio("x", turn(3), t0));
+        hear(&mut h, "總共五百");
+        hear(&mut h, "二十塊。");
+        assert!(h.first_audio("好的，", turn(2), t0));
+    }
+
+    /// delivery-en-01: the owner had said "card at the door", the AI broke off as it passed
+    /// that on, and its next try was dropped because the shop had named the total with its
+    /// question. What the owner answered goes out; the price is for the program to ask about.
+    #[test]
+    fn a_reply_that_passes_on_the_owners_answer_is_not_dropped() {
+        let t0 = Instant::now();
+        let owed = |n: u64| Now { owes_answer: true, ..turn(n) };
+        for said in ["Just tell me cash or card so I can ring up your $51 total.", "Efectivo o tarjeta, son 45 euros.", "現金かカードか、合計4500円です。", "Наличные или карта? С вас 900 рублей.", "Tiền mặt hay thẻ, tổng 450.000 đồng."] {
+            let mut h = stated();
+            hear(&mut h, said);
+            assert!(!h.first_audio("Card at the door", owed(2), t0), "{said}");
+            assert_eq!(h.take_unheeded(), Some(true), "{said}: with nobody yet");
+            assert!(h.owes_price(), "{said}");
+            // It comes in while that is being said.
+            let mut h = stated();
+            hear(&mut h, "OK.");
+            assert!(!h.first_audio("Card", owed(2), t0));
+            assert_eq!(h.their_words(said, owed(2), t0), Heard::Nothing, "{said}");
+            assert_eq!(h.take_unheeded(), Some(true), "{said}");
+            // Nothing of the owner's to pass on: held as ever.
+            let mut h = stated();
+            hear(&mut h, said);
+            assert!(h.first_audio("Card at the door", turn(2), t0), "{said}");
+        }
+    }
+
+    /// Another hour than the task's, asked about: held, once. Said and not asked, or the
+    /// task's own, it is not.
+    #[test]
+    fn a_question_about_another_time_is_held_once() {
+        let t0 = Instant::now();
+        let at = vec![chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(20, 0, 0).unwrap()];
+        for (said, holds) in [
+            ("Only 20:30 is left, shall I put you down for that?", true), ("只剩晚上八點半，可以嗎？", true), ("20時30分ならございますが、いかがですか？", true), ("Solo tengo a las 20:30, ¿le va bien?", true), ("Есть только 20:30, вам подходит?", true),
+            ("We open from 9:00 in the morning.", false), ("20:00 is fine. What name is it?", false), ("晚上八點沒問題，請問貴姓？", false),
+        ] {
+            let mut h = OfferHold::new(Some("Book a table for 2027-01-01 at 20:00.")).at_times(at.clone());
+            h.first_audio("a", turn(1), t0);
+            h.ai_words("Friday, January 1, 2027 at 20:00.", true);
+            h.turn_over(true, 1);
+            hear(&mut h, said);
+            assert_eq!(h.first_audio("yes", turn(2), t0), holds, "{said}");
+            h.release();
+            h.turn_over(true, 2);
+            hear(&mut h, said);
+            assert!(!h.first_audio("yes", turn(3), t0), "{said}: once");
+        }
+    }
+
+    /// Every other time they put forward is held, once each, whatever was held before it; when
+    /// they open is no time put forward.
+    #[test]
+    fn each_new_time_they_offer_is_held_once() {
+        let t0 = Instant::now();
+        let at = vec![chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(20, 0, 0).unwrap()];
+        let mut wrong = Vec::new();
+        for lines in [
+            vec![("只剩八點半，可以嗎？", true), ("那九點呢？", true), ("那就九點，可以嗎？", false)],
+            vec![("我們九點開門喔。", false), ("八點沒了，八點半可以嗎？", true), ("那九點呢？", true)],
+            // Told, not asked.
+            vec![("八點滿了，九點有位。", true), ("好，幫您登記九點。", false)],
+            vec![("20時は満席ですが、21時でしたら空いております。", true)],
+            vec![("Um 20 Uhr ist alles voll, um 21 Uhr wäre frei.", true)],
+            vec![("Saturday the 2nd still has to be confirmed.", false), ("We open at 9:00.", false)],
+            vec![("Only 20:30 is left, is that all right?", true), ("And 21:00?", true), ("So 21:00, all right?", false)],
+            vec![("Abrimos a las 9:00.", false), ("A las 20:00 no queda nada, ¿a las 20:30 le va bien?", true), ("¿Y a las 21:00?", true)],
+            vec![("20時30分ならございますが、いかがですか？", true), ("21:00はいかがですか？", true), ("20:30でよろしいですか？", false)],
+            vec![("Nur 20:30 Uhr ist frei, passt das?", true), ("Oder 21:15 Uhr?", true)],
+            vec![("Есть только 20:30, вам подходит?", true), ("А в 21:00?", true)],
+            vec![("Mình tên gì ạ?", false), ("請問今年幾歲了？", false), ("Ist der Wagen von 2018?", false), ("¿Qué peso tiene?", false)],
+            vec![("Chỉ còn 20:30, được không ạ?", true), ("Thế 21:00 thì sao ạ?", true)],
+            vec![("星期五滿了，星期六晚上八點可以嗎？", true), ("那星期天晚上八點呢？", true), ("那就星期天晚上八點，可以嗎？", false)],
+        ] {
+            let mut h = OfferHold::new(Some("Book a table for 2027-01-01 at 20:00.")).at_times(at.clone());
+            h.first_audio("a", turn(1), t0);
+            h.ai_words("Friday, January 1, 2027 at 20:00.", true);
+            h.turn_over(true, 1);
+            for (n, (said, holds)) in lines.into_iter().enumerate() {
+                let turns = 2 + n as u64;
+                hear(&mut h, said);
+                if h.first_audio("yes", turn(turns), t0) != holds {
+                    wrong.push(format!("{said}: want {holds}"));
+                }
+                h.release();
+                h.ai_words("OK.", true);
+                h.turn_over(true, turns);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// The owner said yes to one offer: a new amount of money after it is not
@@ -788,7 +1288,7 @@ mod tests {
         }
         // Before their yes, a bare number may be the price.
         let mut h = stated();
-        hear(&mut h, "總共九百");
+        hear(&mut h, "總共九百。");
         assert!(h.first_audio("好", turn(2), t0));
     }
 
@@ -966,8 +1466,7 @@ mod tests {
         let t0 = Instant::now();
         let mut h = stated_for("幫我訂位：明天晚上 7 點，20 位，名字王先生。", "想詢問明天晚上7點，20位，可以訂位嗎？");
         hear(&mut h, "可以，20位沒問題。");
-        assert!(h.first_audio("x", turn(2), t0), "their first answer");
-        offer(&mut h, 2);
+        assert!(!h.first_audio("x", turn(2), t0), "people");
         h.turn_over(true, 2);
         hear(&mut h, "7點，20位，對吧？");
         assert!(!h.first_audio("對", agreed(3), t0), "the task's own numbers");
@@ -994,8 +1493,9 @@ mod tests {
             h.ai_words("Friday, January 1, 2027 at 14:00.", true);
             h.turn_over(true, 1);
             hear(&mut h, closed);
-            assert!(h.first_audio("I see", turn(2), t0), "their first answer");
-            h.release();
+            if h.first_audio("I see", turn(2), t0) {
+                h.release();
+            }
             h.ai_words(own, true);
             h.turn_over(true, 2);
             hear(&mut h, yes);
@@ -1027,7 +1527,7 @@ mod tests {
         let t0 = Instant::now();
         let mut h = stated();
         for n in 0..=AGAIN_MAX {
-            hear(&mut h, &format!("我們的分機是{}", 3100 + u32::from(n)));
+            hear(&mut h, &format!("這樣是{}元", 3100 + u32::from(n)));
             assert!(h.first_audio("x", turn(2 + u64::from(n)), t0));
             assert!(h.keep("end", Some(true)));
             let late = h.late(t0 + PRICE_WAIT);

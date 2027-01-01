@@ -570,7 +570,7 @@ impl Tongue {
     }
 }
 
-const CLAUSE_ENDS: [char; 19] = [',', '،', '、', '，', '፣', '፤', '၊', '՝', '—', '–', '(', ')', '"', '«', '»', '“', '”', '؛', '|'];
+pub(super) const CLAUSE_ENDS: [char; 19] = [',', '،', '、', '，', '፣', '፤', '၊', '՝', '—', '–', '(', ')', '"', '«', '»', '“', '”', '؛', '|'];
 
 /// The sentences of `text`, each with whether a question mark says that it asks.
 fn split_sentences(text: &str) -> Vec<(&str, bool)> {
@@ -1050,6 +1050,15 @@ pub(super) fn asks_off(talk: &[Line], at: NaiveDateTime, lang: Option<Lang>) -> 
 /// of the others and in none a no, a "what?" or thanks: Polish "tak" is a Malay "not", and
 /// Danish for thank you.
 pub(super) fn is_yes(text: &str, lang: Option<Lang>) -> bool {
+    says_yes(text, lang, false)
+}
+
+/// [`is_yes`], or a word for "fine" there ("może być"): an answer to an offer, not to a time.
+pub(super) fn is_fine(text: &str, lang: Option<Lang>) -> bool {
+    says_yes(text, lang, true)
+}
+
+fn says_yes(text: &str, lang: Option<Lang>, fine: bool) -> bool {
     if took_leave(text) || text.split_whitespace().count() > 3 {
         return false;
     }
@@ -1061,7 +1070,8 @@ pub(super) fn is_yes(text: &str, lang: Option<Lang>) -> bool {
         let own = !toks.is_empty() && toks.iter().all(|k| of_a_yes(k)) && !said.iter().any(|s| s.asks);
         let has = |kind: Kind| toks.iter().any(|k| k.is(kind));
         let against = has(Kind::No) || has(Kind::Ask) || has(Kind::Hold) || (has(Kind::Bye) && !has(Kind::Yes));
-        (own && (against || has(Kind::Yes))).then_some(!against)
+        let yes = has(Kind::Yes) || (fine && has(Kind::Ok));
+        (own && (against || yes)).then_some(!against)
     };
     let list = || TONGUES.iter().filter(|t| Some(t.script) == script);
     if let Some(t) = lang.and_then(|l| list().find(|t| t.code == l.code())) {
@@ -1070,6 +1080,29 @@ pub(super) fn is_yes(text: &str, lang: Option<Lang>) -> bool {
     let found: Vec<bool> = list().filter_map(|t| read(&t)).collect();
     !found.is_empty() && found.iter().all(|yes| *yes)
 }
+
+/// `text`, all they say, is a word for no in the language given, or in one of the others and
+/// in none a yes.
+pub(super) fn is_no(text: &str, lang: Option<Lang>) -> bool {
+    if text.split_whitespace().count() > 3 {
+        return false;
+    }
+    let script = text.chars().find_map(script_of);
+    let read = |t: &Tongue| -> Option<bool> {
+        let said = t.sentences(text);
+        let toks = all(&said);
+        let own = !toks.is_empty() && toks.iter().all(|k| k.own) && !said.iter().any(|s| s.asks);
+        let has = |kind: Kind| toks.iter().any(|k| k.is(kind));
+        (own && (has(Kind::No) || has(Kind::Yes))).then(|| has(Kind::No))
+    };
+    let list = || TONGUES.iter().filter(|t| Some(t.script) == script);
+    if let Some(t) = lang.and_then(|l| list().find(|t| t.code == l.code())) {
+        return read(t) == Some(true);
+    }
+    let found: Vec<bool> = list().filter_map(read).collect();
+    !found.is_empty() && found.iter().all(|no| *no)
+}
+
 /// The AI said last that it is cancelled, or (`moved`) at its new time.
 pub(super) fn told_done(talk: &[Line], moved: bool, lang: Option<Lang>) -> bool {
     let list = tongues_of(&text_of(talk), lang);
@@ -1106,14 +1139,109 @@ pub(super) fn day_without_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>
     })
 }
 
+/// What the owner names in an answer that begins with a yes.
+#[derive(Debug, Default)]
+pub(super) struct Named {
+    pub(super) moves: bool,
+    /// Monday is 0.
+    pub(super) days: Vec<u32>,
+    /// In words, from two on.
+    pub(super) nums: Vec<u32>,
+}
+
+/// What `text` names in each of the languages of its letters: those it is a yes in, else all
+/// of them. In Latin letters only Vietnamese and `lang`: a short word there is another one in
+/// the next language.
+pub(super) fn named(text: &str, lang: Option<Lang>) -> Vec<Named> {
+    let script = text.chars().find_map(script_of);
+    let vietnamese = text.to_lowercase().chars().any(|c| matches!(c, 'đ' | 'ơ' | 'ư' | '\u{1EA0}'..='\u{1EF9}'));
+    let of_it = |t: &&Tongue| Some(t.script) == script && (t.script != Script::Latin || (t.vietnamese() && vietnamese) || lang.is_some_and(|l| l.code() == t.code));
+    let list: Vec<(bool, Named)> = TONGUES
+        .iter()
+        .filter(of_it)
+        .map(|t| {
+            let said = t.sentences(text);
+            let toks = all(&said);
+            let answers = |k: &Tok| k.is(Kind::Yes) || k.is(Kind::Ok) || k.is(Kind::Idiom);
+            let plain = |k: &&&Tok| !answers(k) && !k.is(Kind::Light) && !k.is(Kind::No);
+            let named = Named {
+                moves: !said.iter().any(|s| s.has(Kind::No)) && toks.iter().filter(plain).any(|k| k.is(Kind::Move)),
+                days: toks.iter().flat_map(|k| &k.kinds).filter_map(|k| if let Kind::Day(d) = k { Some(*d) } else { None }).collect(),
+                nums: toks.iter().filter(plain).filter(|k| k.number.is_none()).filter_map(|k| k.value()).filter(|n| *n > 1).collect(),
+            };
+            (toks.first().is_some_and(|k| answers(k)), named)
+        })
+        .collect();
+    let yes = list.iter().any(|(yes, _)| *yes);
+    list.into_iter().filter(|(own, _)| *own || !yes).map(|(_, named)| named).collect()
+}
+
 /// `text` asks, in one of these languages.
 pub(super) fn asks(text: &str) -> bool {
     tongues_of(text, None).iter().any(|t| t.asks(text))
 }
 
+/// A day or an hour in `text` is not that of `at`.
+pub(super) fn names_beyond(text: &str, at: NaiveDateTime) -> bool {
+    tongues_of(text, None).iter().any(|t| t.times(&t.sentences(text)).beyond(&[at]))
+}
+
 /// The hour of `at` is in `text`.
 pub(super) fn names_hour(text: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
     tongues_of(text, lang).iter().any(|t| t.times(&t.sentences(text)).hour(at))
+}
+
+/// `text` is the hour of `at` and nothing against it, in one of them: each of its words is known there.
+pub(super) fn takes_hour(text: &str, at: NaiveDateTime) -> bool {
+    let script = text.chars().find_map(script_of);
+    let against = |k: &&Tok| k.kinds.iter().any(|k| matches!(k, Kind::No | Kind::Unsure | Kind::Hold | Kind::Open | Kind::Maybe | Kind::Wonders | Kind::Cancel | Kind::Move | Kind::Ask | Kind::Off | Kind::Moved));
+    TONGUES.iter().filter(|t| Some(t.script) == script).any(|t| {
+        let said = t.sentences(text);
+        let (toks, times) = (all(&said), t.times(&said));
+        !said.iter().any(|s| s.asks) && toks.iter().all(|k| k.known()) && toks.iter().any(|k| k.own) && !toks.iter().any(against) && times.hour(at) && !times.beyond(&[at])
+    })
+}
+
+/// See [`super::hour_on_call`].
+pub(super) fn hour_on_call(talk: &str, lines: &[&str], at: NaiveDateTime) -> Option<bool> {
+    let list = tongues_of(talk, None);
+    let read_out = |k: &Tok| k.value().is_some_and(|n| n < 10);
+    let is_hour = |n: u32| n == at.hour() || n == h12(at);
+    if list.is_empty() {
+        // Too few of its words to tell which language it is: "saat yeddidə" is an hour all the same.
+        let script = talk.chars().find_map(script_of);
+        let beside = |t: &Tongue, line: &str| {
+            let said = t.sentences(line);
+            let toks = all(&said);
+            toks.windows(2).any(|w| (w[0].is(Kind::Clock) && w[1].value().is_some_and(is_hour)) || (w[1].is(Kind::Clock) && w[0].value().is_some_and(is_hour)))
+        };
+        let named = TONGUES.iter().filter(|t| Some(t.script) == script && !t.shift).any(|t| lines.iter().any(|l| beside(t, l)));
+        return named.then_some(true);
+    }
+    // An ending is written onto the hour in these: "दहाची" is ten's.
+    let joined = |t: &Tongue| matches!(t.script, Script::Devanagari | Script::Bengali | Script::Gurmukhi | Script::Gujarati | Script::Odia | Script::Tamil | Script::Telugu | Script::Kannada | Script::Malayalam | Script::Sinhala | Script::Georgian) || matches!(t.code, "az" | "tr" | "hu" | "fi" | "et" | "kk" | "ky" | "mn");
+    let with_ending = |t: &Tongue, k: &Tok| {
+        let of_hour = |e: &Entry| matches!(e.kind, Kind::Num(n) if is_hour(n)) && e.tokens.len() == 1 && e.tokens[0].chars().count() > 1 && k.text.starts_with(e.tokens[0].as_str());
+        joined(t) && k.value().is_none() && t.entries.values().flatten().any(of_hour)
+    };
+    Some({
+        list.iter().any(|t| {
+            lines.iter().any(|line| {
+                let said = t.sentences(line);
+                let toks = all(&said);
+                let mut kept: Vec<&Tok> = Vec::new();
+                let mut i = 0;
+                while i < toks.len() {
+                    let run = toks[i..].iter().take_while(|k| read_out(k)).count();
+                    if run < 5 {
+                        kept.extend(&toks[i..i + run.max(1)]);
+                    }
+                    i += run.max(1);
+                }
+                kept.iter().any(|k| with_ending(t, k)) || Times::of(t, &kept).hour(at)
+            })
+        })
+    })
 }
 
 /// What they said to a question, for [`super::at_once`].

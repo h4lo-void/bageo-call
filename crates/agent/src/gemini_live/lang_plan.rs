@@ -81,6 +81,8 @@ pub struct CallLangPlan {
     /// The call's other base languages ([`call_lang_plan_for`]): the SIM's main
     /// and second languages and the number's country's. Not compared between plans.
     pub base_langs: Vec<crate::locale::Lang>,
+    /// What people speak where the other side is (the number's country, else the SIM's).
+    pub there_langs: Vec<crate::locale::Lang>,
     /// A Hong Kong SIM and a number shown with "+852": its carrier plays its
     /// warning ([`carrier_warns`]), so the prompt keeps the note on it.
     pub hk_alert: bool,
@@ -149,6 +151,24 @@ const SHARED_COUNTRIES: &[(&str, &[&str])] = &[
 
 fn speaks_setting(country: &str, lang: crate::locale::Lang) -> bool {
     SHARED_COUNTRIES.iter().any(|(c, langs)| *c == country && langs.contains(&lang.code()))
+}
+
+/// Languages without a setting that people of a country hold their calls in beside its first one.
+const OWN_TONGUES: &[(&str, &[&str])] = &[
+    ("in", &["hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or", "ur"]),
+    ("lk", &["si", "ta"]),
+    ("pk", &["ur", "pa", "sd", "ps"]),
+    ("es", &["ca", "gl", "eu"]),
+    ("il", &["he", "ar"]),
+    ("za", &["af"]),
+    ("ke", &["sw"]),
+    ("ph", &["fil", "ceb"]),
+];
+
+/// The setting `lang` has no setting of its own ([`crate::locale::Lang::Ext`]) and is one people
+/// of `country` speak at home: an errand of an owner there opens in it.
+pub(crate) fn own_tongue(country: &str, lang: crate::locale::Lang) -> bool {
+    matches!(lang, crate::locale::Lang::Ext(_)) && (speaks_setting(country, lang) || OWN_TONGUES.iter().any(|(c, langs)| *c == country && langs.contains(&lang.code())))
 }
 
 /// A call's languages, from the caller ID, the country of the SIM that took the
@@ -264,6 +284,50 @@ fn spoken_in(country: &str) -> Vec<crate::locale::Lang> {
     }
     add(Lang::ZhTw);
     add(Lang::ZhCn);
+    out
+}
+
+/// Countries where people pick up in one of several languages, whatever the packs
+/// have for them: what a call there may hear, and what the AI may say.
+const MANY_LANGUAGES: &[(&str, &[&str])] = &[
+    ("za", &["en", "af"]),
+    ("na", &["en", "af"]),
+    ("in", &["en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or", "ur"]),
+    ("pk", &["ur", "en", "pa", "sd", "ps"]),
+    ("lk", &["si", "ta", "en"]),
+    ("np", &["ne", "hi", "en"]),
+    ("ph", &["fil", "en", "ceb"]),
+    ("sg", &["en", "zh-TW", "ms", "ta"]),
+    ("my", &["ms", "en", "zh-TW", "ta"]),
+    ("bn", &["ms", "en", "zh-TW"]),
+    ("hk", &["zh-TW", "en"]),
+    ("mo", &["zh-TW", "en", "pt"]),
+    ("ke", &["sw", "en"]),
+    ("tz", &["sw", "en"]),
+    ("ug", &["en", "sw"]),
+    ("ma", &["ar", "fr"]),
+    ("dz", &["ar", "fr"]),
+    ("tn", &["ar", "fr"]),
+    ("lb", &["ar", "fr", "en"]),
+    ("ae", &["ar", "en", "hi", "ur"]),
+    ("il", &["he", "ar", "en", "ru"]),
+    ("ch", &["de", "fr", "it"]),
+    ("be", &["nl", "fr", "de"]),
+    ("lu", &["fr", "de", "pt"]),
+    ("es", &["es", "ca", "gl", "eu"]),
+    ("ca", &["en", "fr"]),
+    ("fi", &["fi", "sv"]),
+];
+
+/// What people speak in `country`: [`spoken_in`] and [`MANY_LANGUAGES`].
+fn there_langs(country: &str) -> Vec<crate::locale::Lang> {
+    let mut out = spoken_in(country);
+    let more = MANY_LANGUAGES.iter().filter(|(c, _)| *c == country).flat_map(|(_, l)| l.iter());
+    for l in more.filter_map(|c| crate::locale::Lang::parse_any(c)) {
+        if !out.contains(&l) && (l.is_core() || crate::locales_store::stage(l) >= crate::locales_store::Stage::Call) {
+            out.push(l);
+        }
+    }
     out
 }
 
@@ -472,6 +536,7 @@ pub(crate) fn plan_for_number(
         prompt_lang,
         sim_lang,
         base_langs,
+        there_langs: number.map(|n| n.country).or(sim).map(there_langs).unwrap_or_default(),
         hk_alert: sim == Some("hk") && shown_with_plus_852(caller_id),
         caller_other_stt,
         sim_country: sim.map(str::to_string),
@@ -666,6 +731,7 @@ pub(super) fn call_language_for(
                 .chain(caller_other),
             local.is_some() && local_lang.is_none(),
         )
+        .spoken_there(plan.there_langs.iter().copied())
         .following_others(follows)
 }
 

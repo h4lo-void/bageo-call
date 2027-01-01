@@ -1,23 +1,23 @@
-# Bageo v2.7.6
+# Bageo v2.7.7
 
 <!-- SPDX-FileCopyrightText: h4lo-void <https://github.com/h4lo-void/bageo-call> -->
 
 ## English
 
-- AI errands ask you before agreeing to anything. The AI no longer accepts a price or places an order on its own; it accepts only the offer you say yes to during the call.
-- An errand asks for exactly what you wrote, such as "2 boxes", a size or pickup, and the result keeps what you agreed to apart from what the other side added.
-- If the AI model cannot be reached to read your conditions, Bageo does not dial, and tells you.
-- Better at telling scams from everyday calls, in many languages: mentioning an ATM or a code is not enough, while polite requests for your code are caught more often.
-- The AI does not hang up while the caller still has something to say.
-- A call cut off by a restart or a crash is closed the next time Bageo starts, with its recording and what was said so far.
+- The AI can check your calendar and book during the call: a calendar on the computer shared by all linked phones, or the phone's own calendar in the standalone phone app. Off by default; a free time is only held until you accept, unless you choose otherwise.
+- A new Bookings tab. On the computer it shows month, week, day or list; drag a booking to change its time, and add your own events so the AI keeps those times free.
+- Callers can cancel or change a booking by phone, if you allow it. Anyone who has not made up their mind is left for you to decide.
+- The AI follows the caller's language sooner, says times the local way, and checks the number a caller leaves. For this, the caller's number is now sent to Gemini on ordinary calls too; you can turn this off in Settings.
+- AI errands are simpler. The AI agrees only to what you wrote, second choices included, and never to a deposit or an extra charge. It no longer asks you during the call; if it can't be done, the result says why.
+- The standalone phone app can answer common questions from what you wrote, such as hours and prices, has a shop mode, and can now forward received texts to your notification channels, verification codes included. This is off by default in the standalone app; on linked phones, receiving texts stays on by default.
 
 ## 繁體中文
 
-- AI 代打在答應之前會先問你。AI 不再自己答應價錢或下單，你在通話中同意哪一個，它才答應哪一個。
-- 代打會照你寫的內容去問，例如「2 盒」、尺寸、自取；結果會把你同意的和對方後來加的分開寫。
-- 連不到 AI 模型、讀不到你寫的條件時，不會撥號，並會告訴你。
-- 更分得出詐騙和一般電話，多種語言都有改進：只提到 ATM 或驗證碼不會馬上被當成詐騙，客氣地跟你要驗證碼則更容易擋下來。
-- 對方還有話要說，AI 不會掛斷。
-- 被重新開機或當機打斷的通話，下次開啟 Bageo 時會收尾，救回錄音和已經講的內容。
+- AI 可以在通話中查空檔、約時間：電腦連動版用電腦上的月曆，所有手機共用；手機獨立版查手機行事曆。預設關閉，有空的時段先保留、等你同意才算，也可以改成直接答應。
+- 新的「預約」分頁。電腦上可以看月、週、日或清單，拖動就能改時間，也能加自己的行程，AI 會避開。
+- 你允許的話，對方可以打來取消或改時間。還沒決定的，一律留給你決定。
+- 更快跟著對方的語言，時間照當地的說法，也會核對對方留的電話。為了核對，一般來電的號碼現在也會送到 Gemini，可以在設定裡關掉。
+- AI 代打變簡單了：AI 只答應你寫的，寫了的備案也算，訂金和加錢一律不答應。通話中不再問你，沒辦成會寫原因。
+- 手機獨立版可以照你寫好的營業時間、價格等回答常見問題，有店家模式，現在也能把收到的簡訊（含驗證碼）轉發到通知管道。獨立版預設關閉；電腦連動版原本就有，接收簡訊維持預設開啟。
 
-[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.6/CHANGELOG.md)
+[Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.7/CHANGELOG.md)

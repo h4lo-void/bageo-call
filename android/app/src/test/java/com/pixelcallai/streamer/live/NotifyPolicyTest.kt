@@ -737,6 +737,58 @@ class NotifyPolicyTest {
     }
 
     @Test
+    fun the_question_channel_is_not_made_at_start_and_every_other_one_is() {
+        assertEquals(NotifyEvent.entries - NotifyEvent.AI_QUESTION, NotifyRules.readyAtStart())
+        assertEquals(listOf(NotifyEvent.AI_QUESTION), NotifyEvent.entries.filter { NotifyRules.madeOnDemand(it) })
+    }
+
+    @Test
+    fun a_question_channel_from_an_older_version_goes_once_and_no_other_channel_changes() {
+        val kv = MemoryNotifyKv()
+        for (e in NotifyEvent.entries) NotifyRules.resolve(kv, e, event(kv, e), false, false)
+        NotifyRules.setLegacyLeft(kv, listOf("bageo_owner_calls"))
+        kv.put("n.ai_question.drift_ok", "x")
+        assertTrue(NotifySettingsStore.set(kv, "ai_question", "style", "tray"))
+        val old = kv.get("n.ai_question.ch_id")!!
+        val others = kv.map.filterKeys { !it.startsWith("n.ai_question.") }
+        val deleted = mutableListOf<String>()
+        fun retire(active: Set<String>?, works: Boolean = true) = NotifyRules.retireOnDemand(kv, active) {
+            deleted += it
+            works
+        }
+        // A notice is still up, or the system does not say: nothing is deleted.
+        retire(setOf(old))
+        retire(null)
+        assertTrue(deleted.isEmpty())
+        assertEquals(old, kv.get("n.ai_question.ch_id"))
+        // The system refused: tried again later.
+        retire(emptySet(), works = false)
+        assertEquals(old, kv.get("n.ai_question.ch_id"))
+        retire(setOf("bageo_owner_calls"))
+        assertEquals(listOf(old, old), deleted)
+        assertNull(kv.get("n.ai_question.ch_id"))
+        assertNull(kv.get("n.ai_question.drift_ok"))
+        assertEquals(others, kv.map.filterKeys { !it.startsWith("n.ai_question.") })
+        assertEquals("tray", event(kv, NotifyEvent.AI_QUESTION).style)
+
+        // A real question still gets its channel, under a new id, and keeps it from then on.
+        val made = NotifyRules.resolve(kv, NotifyEvent.AI_QUESTION, event(kv, NotifyEvent.AI_QUESTION), false, false)
+        assertTrue(made.create)
+        assertNotEquals(old, made.id)
+        assertTrue(made.deleteIds.isEmpty())
+        retire(emptySet())
+        assertEquals(2, deleted.size)
+        assertEquals(made.id, kv.get("n.ai_question.ch_id"))
+    }
+
+    @Test
+    fun a_new_install_has_no_question_channel_to_delete() {
+        val kv = MemoryNotifyKv()
+        NotifyRules.retireOnDemand(kv, emptySet()) { throw AssertionError("nothing to delete: $it") }
+        assertNull(kv.get("n.ai_question.ch_id"))
+        assertTrue(NotifyRules.resolve(kv, NotifyEvent.AI_QUESTION, event(kv, NotifyEvent.AI_QUESTION), false, false).create)
+    }
+    @Test
     fun owner_ring_channels_stay_silent_so_only_owner_ring_plays_sound_and_vibration() {
         for (e in listOf(NotifyEvent.IMPORTANT_CALL, NotifyEvent.URGENT)) {
             assertTrue(NotifyRules.usesAppRing(e))

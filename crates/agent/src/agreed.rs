@@ -24,6 +24,7 @@ use crate::urgency::{fold_compact, fold_spaced};
 
 mod about;
 pub mod at_once;
+mod deed;
 mod shape;
 mod tongues;
 
@@ -837,6 +838,117 @@ pub fn agrees(turns: &[&str], at: NaiveDateTime, others: &[NaiveDateTime], only:
         }
     }
     false
+}
+
+/// What the owner typed to one offer put to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OfferReply {
+    Yes,
+    No,
+    /// Neither: a detail, something to ask or to try, a doubt.
+    Neither,
+}
+
+/// Whether `text` says yes or no to an offer. Only what begins with a yes is one, for
+/// "two days, he is 32" is an answer to something else; "yes, but" and "yes?" are none. A
+/// no has to be all they say first: "no onions, please" turns no order down.
+/// `at`: the time of the offer, when it has one.
+pub fn reply_to_offer(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> OfferReply {
+    reply_in_parts(text, at, lang).0
+}
+
+/// The answer `text` to an offer begins with no yes and no no, asks nothing, refuses nothing
+/// and puts nothing off: its parts, for a yes that comes after a detail.
+pub fn undecided_parts(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> Vec<&str> {
+    let (reply, parts) = reply_in_parts(text, at, lang);
+    let on_condition = |p: &&str| SUITS_IF.iter().any(|w| fold_spaced(p).contains(&fold_spaced(w))) || SUITS_IF_GLUED.iter().any(|w| fold_compact(p).contains(&fold_compact(w)));
+    if reply == OfferReply::Neither && !parts.iter().any(|p| on_condition(p) && !agreed_alone(p, at, lang)) { parts } else { Vec::new() }
+}
+
+/// `part` of an answer is a yes and nothing that is not known goes with it.
+pub fn agreed_alone(part: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> bool {
+    static KNOWN: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| words(&[YES, YES_FIRST, YES_SHORT, YES_WITH_NO, YES_WITHOUT_TIME, YES_LIGHT, LIGHT, LEAD, &["pour", "with", "over", "para", "com", "con", "für", "avec", "per"]]));
+    if tongues::is_fine(part, lang) || (lang.is_none() && tongues::is_fine(part, None)) || deed::done(part) == Some(true) {
+        return true;
+    }
+    let clauses: Vec<Clause> = sentences(part, at.unwrap_or_default(), lang).into_iter().flat_map(|s| s.clauses).collect();
+    let known = |c: &Clause| c.pieces.is_some() || c.spaced.split_whitespace().all(|w| KNOWN.contains(w));
+    !clauses.is_empty() && clauses.iter().all(|c| c.says_yes() && !c.says_no() && known(c))
+}
+
+fn reply_in_parts(text: &str, at: Option<NaiveDateTime>, lang: Option<Lang>) -> (OfferReply, Vec<&str>) {
+    let at = at.unwrap_or_default();
+    let text = text.trim();
+    if let Some(yes) = deed::sign(text) {
+        return (if yes { OfferReply::Yes } else { OfferReply::No }, Vec::new());
+    }
+    let said = sentences(text, at, lang);
+    if !said.iter().any(|s| s.asks) && deed::done(text) == Some(false) {
+        return (OfferReply::No, Vec::new());
+    }
+    if said.iter().any(|s| s.asks) || puts_off(&stated(text)) || about::undecided(text, at, lang) || tongues::asks(text) {
+        return (OfferReply::Neither, Vec::new());
+    }
+    let ends = |c: char| tongues::CLAUSE_ENDS.contains(&c) || matches!(c, '.' | '!' | '。' | '！' | '।' | '۔' | '…' | '\n' | ';' | '；' | '/' | '+');
+    let parts: Vec<&str> = text.split(ends).map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
+    let Some(first) = parts.first() else { return (OfferReply::Neither, Vec::new()) };
+    let known = |read: fn(&str, Option<Lang>) -> bool, p: &str| read(p, lang) || (lang.is_some() && read(p, None));
+    let short = |p: &str| {
+        let letters = p.chars().filter(|c| c.is_alphabetic()).count();
+        let spaced = p.split_whitespace().count();
+        spaced <= 2 && (letters <= 3 || !p.chars().any(|c| matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x9FFF)))
+    };
+    let no = |p: &str| known(tongues::is_no, p) || (short(p) && refuses(&[p], at, &[], lang));
+    let deed = deed::done(first);
+    if no(first) || deed == Some(false) {
+        return (OfferReply::No, Vec::new());
+    }
+    let but = &WORDS.but;
+    let turned = said.iter().flat_map(|s| &s.clauses).any(|c| c.is_but() || but.is_in(&c.spaced, "") || (c.pieces.is_some() && but.glued.iter().any(|b| c.compact.contains(b.as_str()))));
+    let yes = deed == Some(true) || known(tongues::is_yes, first) || tongues::is_fine(first, lang) || agrees(&[*first], at, &[], true, lang);
+    let as_it_is = |p: &str| !but_no_change(p).chars().any(char::is_alphanumeric);
+    let last_no = parts[1..].iter().rposition(|p| no(p) && !as_it_is(p)).map(|i| i + 1);
+    match (yes, last_no) {
+        _ if turned => (OfferReply::Neither, Vec::new()),
+        (true, None) => (OfferReply::Yes, parts),
+        (true, Some(_)) => (OfferReply::Neither, Vec::new()),
+        // "No allergies, no high chair, and the deposit is fine": what comes after the last no.
+        (false, last_no) => (OfferReply::Neither, parts[last_no.map_or(0, |i| i + 1)..].to_vec()),
+    }
+}
+
+/// `text` in small letters without the words that want nothing changed ("no changes",
+/// 「不用改」): they take no yes back.
+pub fn but_no_change(text: &str) -> String {
+    deed::but_no_change(text)
+}
+
+/// What `text`, the owner's answer to an offer, names in the languages [`tongues`] has: that
+/// it is to be moved, the weekdays (Monday is 0), and the numbers in words. One for each
+/// language it may be in.
+pub fn named_beside_a_yes(text: &str, lang: Option<Lang>) -> Vec<(bool, Vec<u32>, Vec<u32>)> {
+    tongues::named(text, lang).into_iter().map(|n| (n.moves, n.days, n.nums)).collect()
+}
+
+/// `text` names the hour of `at`, in one of the languages [`tongues`] has.
+pub fn names_hour_there(text: &str, at: NaiveDateTime) -> bool {
+    tongues::names_hour(text, at, None)
+}
+
+/// `part` of an answer says the hour of `at` back, alone or with a yes.
+pub fn takes_hour(part: &str, at: NaiveDateTime, lang: Option<Lang>) -> bool {
+    (crate::booking::names_time(part, at) && agrees(&[part], at, &[], true, lang)) || tongues::takes_hour(part, at)
+}
+
+/// One of `lines` names the hour of `at`, in the language of the whole `talk`; a telephone
+/// number read out names none. None: it is in none of the languages [`tongues`] has.
+pub fn hour_on_call(talk: &str, lines: &[&str], at: NaiveDateTime) -> Option<bool> {
+    tongues::hour_on_call(talk, lines, at)
+}
+
+/// `text` names a day or an hour that is not that of `at`, in one of those.
+pub fn names_beyond_there(text: &str, at: NaiveDateTime) -> bool {
+    tongues::names_beyond(text, at)
 }
 
 /// The last they said of `at` in `turns` is that they do not want it.

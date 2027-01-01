@@ -140,6 +140,13 @@ async fn a_booking_outlives_a_stop_after_the_hang_up() {
                 let notes = noted(&state, &record.id).await.unwrap_or_else(|| panic!("{name}: no notes after the start"));
                 assert_eq!(standing(&w).await, want, "{name}");
                 assert!(notes.summary.contains("對方：Alex"), "{name}: the summary is written after all: {}", notes.summary);
+                // The notices go out one after the other, and a slow machine is not done yet.
+                for _ in 0..100 {
+                    if told(&w).await.iter().filter(|n| **n > 0).count() >= n {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
                 assert_eq!(told(&w).await, vec![1; n], "{name}");
                 let on_phone = if mode == "direct" { n } else { 0 };
                 assert_eq!((events(&w), w.cal.lock().unwrap().asked("book")), (on_phone, on_phone), "{name}");

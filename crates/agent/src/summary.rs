@@ -1611,6 +1611,27 @@ fn build_summary_input_in(
     s
 }
 
+/// `input` ([`build_summary_input`], also with more added to it) without the number the
+/// call came from among its facts (setting `gemini_caller_number` off). It still says that
+/// there was one, so the summary does not call it hidden; a hidden one stays as it is.
+pub fn without_number(input: &str, caller_id: &str) -> String {
+    let cid = caller_id.trim();
+    if !cid.chars().any(char::is_numeric) {
+        return input.to_string();
+    }
+    let mut out = input.to_string();
+    for (facts, line, instead) in [
+        ("【通話資訊】\n", format!("號碼：{cid}\n"), "號碼：有顯示，這裡不提供\n"),
+        ("[Call facts]\n", format!("Number: {cid}\n"), "Number: shown to the owner, not given here\n"),
+    ] {
+        let old = format!("{facts}{line}");
+        if let Some(at) = out.rfind(&old) {
+            out.replace_range(at..at + old.len(), &format!("{facts}{instead}"));
+        }
+    }
+    out
+}
+
 /// `input` ([`build_summary_input`]) with what the owner typed to the AI
 /// during the call ("Tell the AI", in order), in a section of its own before
 /// the call facts: the owner's words, never the caller's. No notes: `input`
@@ -2719,6 +2740,31 @@ mod tests {
 
     fn result(fact: BookingFact, when: &str) -> crate::appointments::BookingResult {
         crate::appointments::BookingResult { fact, when: when.into(), ..Default::default() }
+    }
+
+    /// Setting `gemini_caller_number` off: the facts say that a number showed and give no
+    /// digit of it; what was said on the call stays, and a hidden number stays hidden.
+    #[test]
+    fn a_number_the_owner_keeps_is_not_in_the_summary_input() {
+        for lang in [Lang::ZhTw, Lang::ZhCn, Lang::En, Lang::Ja, Lang::Es] {
+            let input = |cid: &str| {
+                let base = build_summary_input_in(lang, cid, 30_000, "the caller hung up", "對方：打 0299990000 給我\n接聽：好", "", "");
+                add_caller_details_in(lang, &add_owner_notes_in(lang, &base, &["ask for a time"]), Some(&["name: Lee".to_string()]))
+            };
+            for cid in ["+12025550143", "0912-345-678"] {
+                let sent = input(cid);
+                assert!(sent.contains(cid), "{sent}");
+                let kept = without_number(&sent, cid);
+                assert!(!crate::said_number::gives_away(&kept, cid), "{kept}");
+                assert_eq!(kept.lines().count(), sent.lines().count(), "{kept}");
+                assert!(kept.contains("0299990000") && kept.contains("ask for a time") && kept.contains("name: Lee"), "{kept}");
+                assert!(!kept.contains("hidden") && !kept.contains("未顯示"), "{kept}");
+                assert_eq!(without_number(&kept, cid), kept);
+            }
+            for cid in ["", "private"] {
+                assert_eq!(without_number(&input(cid), cid), input(cid));
+            }
+        }
     }
 
     /// Which bookings the caller has goes with whatever the model wrote.

@@ -174,10 +174,21 @@ async fn the_call_tools_follow_the_setting() {
 }
 
 #[tokio::test]
+async fn a_simple_errand_has_no_question_to_answer() {
+    let _simple = crate::errands::simple::testing::on();
+    let rig = Rig::new();
+    let c = rig.controller();
+    rig.set(json!({"mcp_actions": "direct"}));
+    let names = tool_names(&c).await;
+    assert!(names.contains(&"decide_task".to_string()));
+    assert!(!names.contains(&"answer_ai_question".to_string()));
+}
+
+#[tokio::test]
 async fn a_call_request_is_checked_and_counted() {
     let rig = Rig::new();
     let c = rig.controller();
-    rig.set(json!({"mcp_calls": "confirm", "mcp_errands_per_hour": 2}));
+    rig.set(json!({"mcp_calls": "confirm", "mcp_errands_per_hour": 2, "home_country": "tw"}));
     let call = |target: &str| json!({"name": "request_call", "arguments": {"target": target, "task": "訂今天下午四點半兩份雞排"}});
     // Emergency numbers never get that far; no phone is said at once.
     let r = ask(&c, "tools/call", call("110")).await;

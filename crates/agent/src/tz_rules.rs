@@ -127,6 +127,15 @@ pub(crate) fn prefix_rule(e164: &str) -> Option<Option<ZoneRule>> {
             None => None,
         });
     }
+    // +52 1 and ten digits: a Mexican mobile as it was dialled from abroad until 2019. Its
+    // area code comes after that 1.
+    let without_one;
+    let digits = if digits.len() == 13 && digits.starts_with("521") {
+        without_one = format!("52{}", &digits[3..]);
+        without_one.as_str()
+    } else {
+        digits
+    };
     // Only selected geographic ranges. An unlisted area or a mobile number
     // cannot be placed by the country's largest city. Length includes the code.
     let in_area = |areas: &str| areas.split_ascii_whitespace().any(|p| digits.starts_with(p));
@@ -153,8 +162,35 @@ const AREA_ZONES: &[(std::ops::RangeInclusive<usize>, &str, ZoneRule)] = &[
     (10..=10, "644 646 647 649", ZoneRule { name: "Pacific/Auckland", rule: "NZST-12NZDT,M9.5.0,M4.1.0/3" }),
     (11..=13, "6221 6231", ZoneRule { name: "Asia/Jakarta", rule: "WIB-7" }),
     (11..=12, "62361", ZoneRule { name: "Asia/Makassar", rule: "WITA-8" }),
-    (12..=12, "5255 5233 5281", ZoneRule { name: "America/Mexico_City", rule: "CST6" }),
-    (12..=12, "5511 5521 5561", ZoneRule { name: "America/Sao_Paulo", rule: "<-03>3" }),
+    // Mexico: the area code (two digits for Guadalajara, Mexico City and Monterrey, else
+    // three) is a town's, for a mobile as for a land line. Central time has kept no summer
+    // time since 2022 and takes in Chihuahua but for its border; Quintana Roo, the Pacific
+    // states, Sonora and Baja California keep clocks of their own. Left out, and so not
+    // placed: a code with a town of a municipality that keeps the clock across the border
+    // (656, 626, 636, 867, 868, 899 and others) or of Bahía de Banderas (322, 327, 329), and
+    // one that lies in two states of different clocks (615, 653, 983, 997).
+    (12..=12, "52220 52221 52222 52223 52224 52225 52226 52227 52228 52229 52231 52232 52233 52235 52236 52237 52238 52241 52243 52244 52245 52246 52247 52248 52249 52271 52272 52273 52274 52275 52276 52278 52279 52281 52282 52283 52284 52285 52287 52288 52294 52296 52297 52312 52313 52314 52315 52316 52317 52321 52326 52328 5233 52341 52342 52343 52344 52345 52346 52347 52348 52349 52351 52352 52353 52354 52355 52356 52357 52358 52359 52371 52372 52373 52374 52375 52376 52377 52378 52381 52382 52383 52384 52385 52386 52387 52388 52391 52392 52393 52394 52395 52411 52412 52413 52414 52415 52417 52418 52419 52421 52422 52423 52424 52425 52426 52427 52428 52429 52431 52432 52433 52434 52435 52436 52437 52438 52440 52441 52442 52443 52444 52445 52446 52447 52448 52449 52451 52452 52453 52454 52455 52456 52457 52458 52459 52461 52462 52463 52464 52465 52466 52467 52468 52469 52471 52472 52473 52474 52475 52476 52477 52478 52479 52481 52482 52483 52485 52486 52487 52488 52489 52492 52493 52494 52495 52496 52498 52499 5255 5256 52588 52591 52592 52593 52594 52595 52596 52597 52599 52614 52618 52621 52625 52627 52628 52629 52635 52639 52648 52649 52652 52671 52674 52675 52676 52677 52711 52712 52713 52714 52715 52716 52717 52718 52719 52721 52722 52723 52724 52725 52726 52727 52728 52729 52731 52732 52733 52734 52735 52736 52737 52738 52739 52741 52742 52743 52744 52745 52746 52747 52748 52749 52751 52753 52754 52755 52756 52757 52758 52759 52761 52762 52763 52764 52765 52766 52767 52768 52769 52771 52772 52773 52774 52775 52776 52777 52778 52779 52781 52782 52783 52784 52785 52786 52789 52791 52797 5281 52821 52823 52824 52825 52826 52828 52829 52831 52832 52833 52834 52835 52836 52841 52842 52844 52845 52846 52861 52864 52866 52872 52892 52913 52914 52916 52917 52918 52919 52921 52922 52923 52924 52932 52933 52934 52936 52937 52938 52951 52953 52954 52958 52961 52962 52963 52964 52965 52966 52967 52968 52969 52971 52972 52981 52982 52985 52986 52988 52991 52992 52993 52994 52995 52996 52999", ZoneRule { name: "America/Mexico_City", rule: "CST6" }),
+    (12..=12, "52984 52987 52998", ZoneRule { name: "America/Cancun", rule: "EST5" }),
+    (12..=12, "52311 52319 52323 52324 52325 52389 52612 52613 52624 52667 52668 52669 52672 52673 52687 52694 52695 52696 52697 52698", ZoneRule { name: "America/Mazatlan", rule: "MST7" }),
+    (12..=12, "52622 52623 52631 52632 52633 52634 52637 52638 52641 52642 52643 52644 52645 52647 52651 52662", ZoneRule { name: "America/Hermosillo", rule: "MST7" }),
+    (12..=12, "52616 52646 52658 52661 52663 52664 52665 52686", ZoneRule { name: "America/Tijuana", rule: "PST8PDT,M3.2.0,M11.1.0" }),
+    // Brazil: the area code is the state's, for a mobile (nine digits after it) as for a
+    // land line (eight), and no state has kept a summer time since 2019. 97, the inland of
+    // Amazonas, keeps two clocks and is left out.
+    (12..=13, "5511 5512 5513 5514 5515 5516 5517 5518 5519 5521 5522 5524 5527 5528 5531 5532 5533 5534 5535 5537 5538 5541 5542 5543 5544 5545 5546 5547 5548 5549 5551 5553 5554 5555 5561 5562 5564", ZoneRule { name: "America/Sao_Paulo", rule: "<-03>3" }),
+    (12..=13, "5563", ZoneRule { name: "America/Araguaina", rule: "<-03>3" }),
+    (12..=13, "5571 5573 5574 5575 5577", ZoneRule { name: "America/Bahia", rule: "<-03>3" }),
+    (12..=13, "5579 5582", ZoneRule { name: "America/Maceio", rule: "<-03>3" }),
+    (12..=13, "5581 5587", ZoneRule { name: "America/Recife", rule: "<-03>3" }),
+    (12..=13, "5583 5584 5585 5586 5588 5589 5598 5599", ZoneRule { name: "America/Fortaleza", rule: "<-03>3" }),
+    (12..=13, "5591 5594 5596", ZoneRule { name: "America/Belem", rule: "<-03>3" }),
+    (12..=13, "5593", ZoneRule { name: "America/Santarem", rule: "<-03>3" }),
+    (12..=13, "5565 5566", ZoneRule { name: "America/Cuiaba", rule: "<-04>4" }),
+    (12..=13, "5567", ZoneRule { name: "America/Campo_Grande", rule: "<-04>4" }),
+    (12..=13, "5569", ZoneRule { name: "America/Porto_Velho", rule: "<-04>4" }),
+    (12..=13, "5592", ZoneRule { name: "America/Manaus", rule: "<-04>4" }),
+    (12..=13, "5595", ZoneRule { name: "America/Boa_Vista", rule: "<-04>4" }),
+    (12..=13, "5568", ZoneRule { name: "America/Rio_Branco", rule: "<-05>5" }),
     (11..=11, "5932 5933 5934 5936 5937", ZoneRule { name: "America/Guayaquil", rule: "<-05>5" }),
     (11..=11, "97611 97621", ZoneRule { name: "Asia/Ulaanbaatar", rule: "<+08>-8" }),
 ];
@@ -206,6 +242,33 @@ mod tests {
         }
         assert_eq!(rule_by_zone("Asia/Taipei").map(|r| r.rule), single_rule("tw").map(|r| r.rule));
         assert!(rule_by_zone("Mars/Olympus_Mons").is_none());
+    }
+
+    /// A Mexican number is placed by its area code, with the 1 of an old mobile number or
+    /// without; a code on the border, one in two states of different clocks and one that is
+    /// no area code at all are not placed.
+    #[test]
+    fn tz_rule_mexico_is_placed_by_its_area_code() {
+        let zone = |number: &str| prefix_rule(number).flatten().map(|z| (z.name, z.rule));
+        for (number, name, rule) in [
+            ("+525512345678", "America/Mexico_City", "CST6"),
+            ("+523312345678", "America/Mexico_City", "CST6"),
+            ("+528112345678", "America/Mexico_City", "CST6"),
+            ("+529511234567", "America/Mexico_City", "CST6"),
+            ("+526141234567", "America/Mexico_City", "CST6"),
+            ("+529991234567", "America/Mexico_City", "CST6"),
+            ("+529981234567", "America/Cancun", "EST5"),
+            ("+526691234567", "America/Mazatlan", "MST7"),
+            ("+526621234567", "America/Hermosillo", "MST7"),
+            ("+526641234567", "America/Tijuana", "PST8PDT,M3.2.0,M11.1.0"),
+        ] {
+            assert_eq!(zone(number), Some((name, rule)), "{number}");
+            assert_eq!(zone(&number.replacen("+52", "+521", 1)), Some((name, rule)), "{number} with the 1 of a mobile");
+        }
+        for number in ["+526561234567", "+528991234567", "+523221234567", "+529831234567", "+529521234567", "+5219521234567", "+52195212345", "+5255123456"] {
+            assert_eq!(zone(number), None, "{number}");
+        }
+        assert_eq!(zone("+12125550100").map(|z| z.0), Some("America/New_York"));
     }
 }
 

@@ -62,6 +62,9 @@ pub struct OutboundAudioGate {
     asks_pending: HashSet<String>,
     closing: Closing,
     recording_silent: bool,
+    /// What the AI says now it says to a voice menu or a message playing again
+    /// ([`super::recording`]): off the line until new words come.
+    to_recording: bool,
     /// The next audio opens a new model turn.
     boundary: bool,
     /// Audio of the current turn was refused: the rest of it is stale.
@@ -139,6 +142,16 @@ impl OutboundAudioGate {
         true
     }
 
+    /// Someone picked up after the recording: what the model says from its next
+    /// turn on may go out again.
+    pub fn on_person_after_recording(&mut self) {
+        self.recording_silent = false;
+    }
+
+    pub fn set_to_recording(&mut self, on: bool) {
+        self.to_recording = on;
+    }
+
     pub fn recording_silent(&self) -> bool {
         self.recording_silent
     }
@@ -201,7 +214,7 @@ impl OutboundAudioGate {
 
     /// Why audio would be refused now, without starting a turn.
     pub fn state(&self) -> GateState {
-        if self.recording_silent {
+        if self.recording_silent || self.to_recording {
             GateState::RecordingSilent
         } else if self.closing == Closing::Closed {
             GateState::Closed

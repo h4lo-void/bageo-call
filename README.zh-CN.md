@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml"><img src="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.6"><img src="https://img.shields.io/badge/release-v2.7.6-brightgreen.svg" alt="Release v2.7.6"></a>
+  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.7"><img src="https://img.shields.io/badge/release-v2.7.7-brightgreen.svg" alt="Release v2.7.7"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg" alt="许可：AGPL-3.0-only"></a>
   <a href="COMMERCIAL_LICENSE.md"><img src="https://img.shields.io/badge/商业授权-双重授权-gold.svg" alt="提供商业授权"></a>
 </p>
@@ -19,7 +19,7 @@ Bageo 用你自己的手机号接电话，也可以替你打电话。自己部�
 
 - **接电话。** 响一下再接，用你选的接听身份说话。对方说再见才挂。
 - **拦住推销和诈骗。** “陪他聊、拖时间”开着时，AI 会一直问、不透露信息、不答应任何事。
-- **AI 代打。** 写清楚要办的事，它替你打。拿不准会在画面上问你，不会自己答应。
+- **AI 代打。** 写清楚要办的事，能接受的备选也写上，比如“七点，没位子的话八点也行”。它只答应你写的，订金和加钱都不答应，通话中不会问你。没办成，结果会写明原因。
 - **按对方的语言回。** 只使用语音模型官方支持的语言。有几种、粤语怎么选，见[功能总览](docs/zh-CN/FEATURES.md#九种语言双卡逐字稿附翻译)。
 
 每一项怎么设：[功能总览](docs/zh-CN/FEATURES.md)。

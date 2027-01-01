@@ -2324,6 +2324,12 @@ async fn bootstrap_runtime() -> Result<(AppState, CallsState, Arc<control::Contr
             Box::pin(async move { notify::notify_errand_question(&http, &eff, &question, sent).await })
         }));
     }
+    {
+        let (remote, settings_store, base) = (remote.clone(), settings_store.clone(), calls_state.settings.clone());
+        errand_store.set_owner_reach(Arc::new(move || {
+            remote.takes_questions() || notify::notify_configured(&settings_store.snapshot().effective(&base))
+        }));
+    }
     // Telegram: every bot that serves a chat is long-polled
     // (control::telegram). The to-do card buttons of the environment's bot
     // come here and are handled as before. No spam-blocklist dependency.
@@ -5689,6 +5695,7 @@ async fn handle_ws(socket: WebSocket, base_state: AppState, mut link: PhoneLink)
                                     c.push_event("owner_takeover");
                                 }
                                 live_feed::took_over(&serial);
+                                errands::consent::took_over(&serial);
                                 info!("owner_takeover serial={serial} — stopped AI without hangup");
                                 let _ = send_json(
                                     &sink,
@@ -7975,15 +7982,38 @@ async fn spawn_gemini_session_tasks(
     // reported dialing for it (`outbound_ready` with its task and number) —
     // never an incoming call or a ring prewarm (which starts elsewhere).
     // A to-do's phone call-back (a voicemail answered by phone) the same way.
-    let callback = match appointments::callback_for_call(&serial, &caller_id).await {
+    // Its script is handed out once; a session started again on the same call
+    // (the first one never got through) follows the one that call has.
+    let on_record = active_call.lock().await.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+    let again = appointments::callback_again(&serial, &on_record);
+    if let Some(cb) = &again {
+        info!("call-back session started again on its call serial={serial} task_id={} errand={}", cb.task_id, cb.errand);
+    }
+    let callback = match again {
         Some(cb) => Some(cb),
-        None => match voicemail_script_caller(state.control.as_ref(), &serial, &caller_id).await {
-            Some(cid) => {
-                fulfill::voicemail_callback_for_call(state.control.as_ref(), &serial, &cid).await
-            }
-            None => None,
+        None => match appointments::callback_for_call(&serial, &caller_id).await {
+            Some(cb) => Some(cb),
+            None => match voicemail_script_caller(state.control.as_ref(), &serial, &caller_id).await {
+                Some(cid) => {
+                    fulfill::voicemail_callback_for_call(state.control.as_ref(), &serial, &cid).await
+                }
+                None => None,
+            },
         },
     };
+    // A call we placed whose script is not to be had is hung up: the answering
+    // prompt would tell the person we called that the owner cannot come to the phone.
+    if callback.is_none() && appointments::is_our_own_call(&serial, &caller_id, &on_record) {
+        warn!("our own call without its script serial={serial} — hang up, it is not answered as a call coming in");
+        cancel.store(true, Ordering::Relaxed);
+        connect_failed.store(true, Ordering::Relaxed);
+        push_call_events(&active_call, &media_call_guard, &[appointments::AI_CALLBACK_EVENT.to_string()]).await;
+        match fail_vm.as_ref() {
+            Some((phase, _)) => persona_ai_unavailable_hangup(&sink, &state, &serial, phase, &active_call, &media_call_guard).await,
+            None => send_hangup_with_retries(&sink, &serial, "persona_ai_unavailable", 3, Some(&media_call_guard)).await,
+        }
+        return;
+    }
     let mut errand = None;
     let persona = persona || callback.is_some();
     if let Some(cb) = &callback {
@@ -8024,6 +8054,7 @@ async fn spawn_gemini_session_tasks(
         }
         // This call's summary ends this call-back (by the call's own record).
         appointments::note_call_task(&record_id, &cb.task_id);
+        appointments::keep_call_script(&record_id, cb);
     }
     // Started at pickup: the media hello has reported the SIM (when the app does).
     // An appointment's call-back speaks the language its script is in (the call
@@ -8080,8 +8111,9 @@ async fn spawn_gemini_session_tasks(
         book.on_record(&c.id);
     }
     // Kept for one fresh-socket retry if this session never delivers audio
-    // (not for a call-back: nobody may have answered, and a retry would greet).
-    let retry_cfg = (fresh_retry_left && callback.is_none()).then_some(cfg);
+    // (not for a call-back: nobody may have answered). An errand's call only
+    // when its session broke: one that ended without a word had nobody to talk to.
+    let retry_cfg = (fresh_retry_left && callback.as_ref().is_none_or(|c| c.errand)).then_some(cfg);
     run_gemini_session_to_end(
         core,
         sink,
@@ -8291,6 +8323,7 @@ fn start_gemini_session_core(
         let serial_for_ctx = serial.to_string();
         let caller_slot_for_ctx = caller_slot.clone();
         let urgent_slot = urgent_reason.clone();
+        let number_withheld = !rt.gemini_caller_number;
         gemini_live::StallCfg {
             engaged: stall_engaged.clone(),
             force_start: force_stall,
@@ -8319,6 +8352,7 @@ fn start_gemini_session_core(
                     owner_safe: facts.owner_safe,
                     flagged_before: facts.flagged_before,
                     owner_flagged: facts.owner_flagged,
+                    number_withheld,
                 }
             }))),
             urgent_transfer: urgent_target.is_some().then(|| {
@@ -9721,6 +9755,7 @@ fn spawn_voicemail_task(state: &AppState, call: &ActiveCall) {
             &llm_model,
             &abs,
             &caller_id,
+            rt.gemini_caller_number,
             &rt.spam_keywords,
         )
         .await
@@ -9982,6 +10017,11 @@ fn caller_words(live_transcript: &Arc<std::sync::Mutex<String>>) -> String {
     let raw = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
     let merged = gemini_live::merge_dialogue_fragments(raw.trim());
     merged.lines().filter_map(|l| l.strip_prefix("對方：")).collect::<Vec<_>>().join("\n")
+}
+
+/// The other side's lines of the merged `dialogue`.
+pub(crate) fn callee_lines(dialogue: &str) -> String {
+    dialogue.lines().filter(|l| l.starts_with("對方：")).collect::<Vec<_>>().join("\n")
 }
 
 /// The call's transcript as it is now.
@@ -10283,7 +10323,9 @@ fn ai_talk_tg_summary_with(
         // Caller-side Whisper first (Live STT can be empty / assistant-only, and the summary then misses the matter).
         let raw = live_transcript.lock().map(|g| g.clone()).unwrap_or_default();
         let live = if ai_silent {
-            String::new()
+            // What an errand's call heard is kept all the same: a voice menu says the opening
+            // hours to an AI that never speaks.
+            if errand_call { locale::fix_names(&callee_lines(&gemini_live::merge_dialogue_fragments(raw.trim()))) } else { String::new() }
         } else {
             // One line per speaker run, STT placeholders (<no speech detected>) dropped.
             // Names the transcription keeps getting wrong are put right once
@@ -10293,6 +10335,7 @@ fn ai_talk_tg_summary_with(
         // Where each of those lines starts in the recording (the console follows it).
         let starts = match live.lines().count() {
             0 => Vec::new(),
+            _ if ai_silent => Vec::new(),
             lines if parts.is_empty() => said.line_starts(raw.trim(), lines),
             lines => line_starts_of(&parts, lines),
         };
@@ -10404,7 +10447,8 @@ fn ai_talk_tg_summary_with(
             } else {
                 // The note is for the model only: the page shows `end_hint` itself.
                 let facts = if scam_defence { end_hint.clone() } else { summary::not_checked_hint(&end_hint) };
-                summary::build_summary_input(&caller, duration_ms, &facts, &live, &whisper, &remote_tx)
+                let input = summary::build_summary_input(&caller, duration_ms, &facts, &live, &whisper, &remote_tx);
+                if rt.gemini_caller_number { input } else { summary::without_number(&input, &caller) }
             };
             let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
             let input = summary::add_booking_results(&input, &booking_results);
@@ -10686,17 +10730,19 @@ fn ai_talk_tg_summary_with(
             Some(Some(masked)) => (masked, true),
             _ => (String::new(), false),
         };
+        // An address given for an errand's call alone is in no record of it.
+        let kept = |text: &str| if errand_call { errands::for_record(&errand_store, callback_task.as_deref(), text) } else { text.to_string() };
         let notes = calls::CallNotes {
-            summary: body.clone(),
-            dialogue,
+            summary: kept(&body),
+            dialogue: kept(&dialogue),
             model_dialogue,
             model_checked,
             // Added below when the translation arrives (the notes do not wait for it).
             dialogue_translations: Vec::new(),
-            dialogue_unheard: unheard,
+            dialogue_unheard: unheard.iter().map(|t| kept(t)).collect(),
             dialogue_starts_ms: starts,
-            owner_notes,
-            recording_text: remote_tx.clone(),
+            owner_notes: owner_notes.into_iter().map(|n| live_feed::OwnerNote { text: kept(&n.text), ..n }).collect(),
+            recording_text: kept(&remote_tx),
             end_hint: end_hint.clone(),
             source: note_source.to_string(),
             summary_retry_at: quota_back.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
@@ -11771,6 +11817,45 @@ mod late_summary_notice_tests {
         }
     }
 
+    /// Setting `gemini_caller_number`: on, the summary service reads the number the call
+    /// came from; off, no digit of it, also when the switch went off only before a later try.
+    #[tokio::test]
+    async fn the_summary_service_reads_the_number_only_while_the_owner_lets_it() {
+        use crate::appointments::calendar_calls::{world, PHONE};
+        use summary_retry::Redo as _;
+        const SAID: &str = "接聽：喂，你好\n對方：我是黑貓，包裹明天到，掰掰";
+        for on in [true, false] {
+            let w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(WRITTEN.to_string()), Some(WRITTEN.to_string())]).await;
+            let (state, root) = state_with(&w, &url);
+            state.settings_store.apply_patch(&json!({ "gemini_caller_number": on, "calendar_suggest": false })).unwrap();
+            let call = state.calls.start(PHONE, "0912000001", 16_000, "active").await.unwrap();
+            let mut record = state.calls.finalize(call, "ended").await;
+            record.tts_bytes = 1;
+            ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(SAID.to_string())), None, call_snap::for_this_call());
+            for _ in 0..200 {
+                if state.calls.load_notes(&record.id).await.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let sent = |n: usize| asked.lock().unwrap()[n]["messages"].to_string();
+            assert_eq!(said_number::gives_away(&sent(0), "0912000001"), on, "{}", sent(0));
+            assert!(sent(0).contains("包裹明天到"), "{}", sent(0));
+            state.settings_store.apply_patch(&json!({ "gemini_caller_number": false })).unwrap();
+            let p = summary_retry::Pending {
+                call_id: record.id.clone(), caller: "0912000001".into(), serial: PHONE.into(),
+                input: summary::build_summary_input("0912000001", record.duration_ms, "", SAID, "", ""), trusted: false,
+                stand_in: String::new(), notify: false, callback: false, scam: false, sim_country: None,
+                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
+            };
+            let redo = SummaryRedo { state: state.clone() };
+            assert!(matches!(redo.summarize(&p).await, summary_retry::Attempt::Done(_)));
+            assert!(!said_number::gives_away(&sent(1), "0912000001") && sent(1).contains("包裹明天到"), "{}", sent(1));
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     /// The other number a caller left goes to the summary and to the owner's
     /// page, and never becomes the one the task is answered on.
     #[tokio::test]
@@ -11938,11 +12023,14 @@ impl summary_retry::Redo for SummaryRedo {
     }
 
     async fn summarize(&self, p: &summary_retry::Pending) -> summary_retry::Attempt {
-        let eff = self.state.settings_store.snapshot().effective(&self.state.settings);
+        let rt = self.state.settings_store.snapshot();
+        let eff = rt.effective(&self.state.settings);
         if summary::summary_endpoint(&eff).is_none() {
             return summary_retry::Attempt::Failed;
         }
-        let s = summary::summarize_full(&self.state.http, &eff, &p.caller, &p.input, p.trusted, true).await;
+        // Turned off since the call: what was kept for the next try still has the number.
+        let input = if rt.gemini_caller_number { p.input.clone() } else { summary::without_number(&p.input, &p.caller) };
+        let s = summary::summarize_full(&self.state.http, &eff, &p.caller, &input, p.trusted, true).await;
         match (s.answered, s.quota_back) {
             (true, _) => summary_retry::Attempt::Done(summary::with_wish(&s.text, s.wish.as_ref())),
             (false, Some(at)) => summary_retry::Attempt::Quota(at),
@@ -18159,6 +18247,40 @@ mod session_system_matrix {
         assert_eq!(kept.system, APPT_SCRIPT);
     }
 
+    /// Setting `gemini_caller_number` off: no digit of the other side's number is in any
+    /// session's instruction, in every kind of call, whatever the script quotes. On, the
+    /// number is there as before; an errand's brief is never touched.
+    #[test]
+    fn a_number_the_owner_keeps_is_in_no_session() {
+        const NUMBER: &str = "+12025550143";
+        for assistant in [false, true] {
+            for code in ["zh-TW", "zh-CN", "en", "ja", "de", "ar"] {
+                let mut rt = settings(assistant);
+                rt.language = code.into();
+                let quoted = "SCRIPT «Lee, (202) 555-0143, called about 2026-11-14»";
+                for on in [true, false] {
+                    rt.gemini_caller_number = on;
+                    for (stall, errand, callback) in [(false, false, false), (true, false, false), (false, false, true), (false, true, false)] {
+                        let cell = format!("{code}|assistant={assistant}|on={on}|stall={stall}|errand={errand}|callback={callback}");
+                        let system = super::session_system(&rt, SERIAL, stall, true, errand, callback, quoted, None, NUMBER, None).system;
+                        if stall {
+                            assert!(!crate::said_number::gives_away(&system, NUMBER), "{cell}");
+                            continue;
+                        }
+                        assert_eq!(crate::said_number::gives_away(&system, NUMBER), on || errand, "{cell}: {system}");
+                        assert!(system.contains("called about 2026-11-14"), "{cell}");
+                        if on && !errand && !callback {
+                            assert!(system.contains(NUMBER), "{cell}");
+                        }
+                        if errand {
+                            assert_eq!(system, quoted, "{cell}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// A call-back to a force-stall number keeps the call-back script: no stall
     /// section and no contact section. Four cells: appointment / voicemail
     /// call-back × self / assistant.
@@ -18981,6 +19103,197 @@ mod call_flow_b_tests {
         assert!(!claim_live_ai(&phase));
         *phase.lock().unwrap() = IvrPhase::Goodbye;
         assert!(!claim_live_ai(&phase));
+    }
+
+    /// message-en-02, voicemail-sv-01, refund-az-01, ask-de-01, ask-zh-TW-06: the
+    /// first connection of an errand's call fails before its setup, for whatever
+    /// reason. The next one is the same call: the same script and tools, and
+    /// nothing asks it to speak while the phone rings.
+    #[tokio::test]
+    async fn an_errand_keeps_its_script_when_the_first_connection_fails() {
+        use gemini_live::replay_tests::{Line, LiveServer};
+        for (cc, line, script) in [
+            ("gb", Line::Quota, "ERRAND Tell Emma that Sarah landed safely."),
+            ("se", Line::Closed, "ERRAND Fråga sotaren vilken tid han kommer."),
+            ("az", Line::Dropped, "ERRAND Sifariş 5521 üçün pulu geri istə."),
+            ("de", Line::Broken, "ERRAND Frag, was ein Schlüssel kostet."),
+            ("tw", Line::Quota, "ERRAND 問明天幾點開門。"),
+        ] {
+            let server = LiveServer::start(&[line, Line::Up]).await;
+            let (state, root, serial, slot) = errand_call(cc, script).await;
+            let (sink, _phone) = test_socket::phone_socket().await;
+            let mut c = Connects::new(&state);
+            c.at_answer(&sink, &state, &serial, &slot, cc).await;
+            assert!(until(|| c.failed.load(Ordering::Relaxed)).await, "{cc}: {line:?} fails");
+            c.enter(&sink, &state, &serial, &slot);
+            assert!(until(|| server.setup(1).is_some()).await, "{cc}: tried again");
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let (first, second) = (server.setup(0).expect("setup"), server.setup(1).expect("setup"));
+            for at in ["/setup/systemInstruction", "/setup/tools", "/setup/model", "/setup/generationConfig", "/setup/inputAudioTranscription"] {
+                assert_eq!(first.pointer(at), second.pointer(at), "{cc}: {at}");
+            }
+            assert!(second["setup"]["systemInstruction"].to_string().contains(script), "{cc}");
+            assert!(!second.to_string().contains("end_call"), "{cc}: not an answered call");
+            assert_eq!(server.asked_to_speak(1), 0, "{cc}: nobody has picked up");
+            c.stop();
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    /// The same when the failure comes while the pickup still waits for the setup.
+    #[tokio::test]
+    async fn an_errand_that_fails_during_the_pickup_wait_keeps_its_script() {
+        use gemini_live::replay_tests::{Line, LiveServer};
+        let server = LiveServer::start(&[Line::Quota, Line::Up]).await;
+        let script = "ERRAND Demande si la chambre est libre.";
+        let (state, root, serial, slot) = errand_call("fr", script).await;
+        let (sink, _phone) = test_socket::phone_socket().await;
+        let mut c = Connects::new(&state);
+        c.at_answer(&sink, &state, &serial, &slot, "fr").await;
+        c.enter(&sink, &state, &serial, &slot);
+        assert!(until(|| server.setup(1).is_some()).await, "tried again");
+        assert!(server.setup(1).unwrap()["setup"]["systemInstruction"].to_string().contains(script));
+        c.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// It cannot get on at all: hung up without a word, never as the assistant
+    /// that answers the phone, and the errand did not reach anybody.
+    #[tokio::test]
+    async fn an_errand_that_cannot_connect_is_hung_up() {
+        use gemini_live::replay_tests::{Line, LiveServer};
+        let server = LiveServer::start(&[Line::Quota, Line::Quota, Line::Quota]).await;
+        let script = "ERRAND Tell Emma that Sarah landed safely.";
+        let (state, root, serial, slot) = errand_call("ie", script).await;
+        let (sink, mut phone) = test_socket::phone_socket().await;
+        let mut c = Connects::new(&state);
+        c.at_answer(&sink, &state, &serial, &slot, "ie").await;
+        assert!(until(|| c.failed.load(Ordering::Relaxed)).await);
+        c.enter(&sink, &state, &serial, &slot);
+        assert_eq!(hangup_reason(&mut phone, Duration::from_secs(15)).await.as_deref(), Some("persona_ai_unavailable"));
+        for i in 0..server.connections() as usize {
+            assert!(server.setup(i).unwrap()["setup"]["systemInstruction"].to_string().contains(script), "connection {i}");
+        }
+        let events = slot.lock().await.as_ref().map(|c| c.has_event("persona_ai_fail_hangup")).unwrap_or(false);
+        assert!(events);
+        c.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Our own call whose script is gone is hung up; a call coming in is answered as before.
+    #[tokio::test]
+    async fn our_own_call_without_a_script_is_hung_up_and_a_call_coming_in_is_answered() {
+        use gemini_live::replay_tests::{Line, LiveServer};
+        for ours in [true, false] {
+            let server = LiveServer::start(&[Line::Up]).await;
+            let (state, root) = agent("no-script");
+            live_key(&state);
+            let serial = serial("no-script");
+            let slot = opened_call(&state, &serial, "+442079460123").await;
+            if ours {
+                let id = slot.lock().await.as_ref().unwrap().id.clone();
+                appointments::note_call_task(&id, "gone");
+            }
+            let (sink, mut phone) = test_socket::phone_socket().await;
+            let mut c = Connects::new(&state);
+            c.guard = current_guard().await;
+            c.enter(&sink, &state, &serial, &slot);
+            if ours {
+                assert_eq!(hangup_reason(&mut phone, Duration::from_secs(10)).await.as_deref(), Some("persona_ai_unavailable"));
+                assert_eq!(server.connections(), 0);
+            } else {
+                assert!(until(|| server.setup(0).is_some()).await, "answered");
+            }
+            c.stop();
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    fn live_key(state: &AppState) {
+        state.settings_store.apply_patch(&json!({"gemini_api_key": "test-key-not-real", "gemini_live_enabled": true})).unwrap();
+    }
+
+    async fn until(mut ok: impl FnMut() -> bool) -> bool {
+        let end = tokio::time::Instant::now() + Duration::from_secs(20);
+        while tokio::time::Instant::now() < end {
+            if ok() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        ok()
+    }
+
+    /// An errand's call to `cc` that the phone has just dialed, on its record.
+    async fn errand_call(cc: &str, script: &str) -> (AppState, std::path::PathBuf, String, ActiveCallSlot) {
+        let (state, root) = agent("errand-retry");
+        live_key(&state);
+        let serial = serial("errand-retry");
+        call_sim_countries().lock().unwrap().insert(canonical_device_serial(&serial), cc.to_string());
+        let number = phone_region::routing_example(cc);
+        let id = format!("e-{}", uuid::Uuid::new_v4().simple());
+        state.errands.replay_dialing(&id, &number);
+        appointments::test_errand_ready(&id, &number, &serial, script);
+        let slot = opened_call(&state, &serial, &number).await;
+        (state, root, serial, slot)
+    }
+
+    /// What the media loop keeps of a call's AI connection.
+    struct Connects {
+        rt: Arc<RuntimeSettings>,
+        phase: Arc<std::sync::Mutex<IvrPhase>>,
+        busy: Arc<Mutex<()>>,
+        started: bool,
+        hold: Option<Arc<AtomicBool>>,
+        transcript: Arc<std::sync::Mutex<String>>,
+        up: Arc<std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
+        open: Arc<AtomicBool>,
+        opened_at: GeminiAudioOpenedAt,
+        ready: Arc<AtomicBool>,
+        failed: Arc<AtomicBool>,
+        prewarmed: bool,
+        guard: MediaCallGuard,
+    }
+
+    impl Connects {
+        fn new(state: &AppState) -> Self {
+            Connects {
+                rt: state.settings_store.snapshot(),
+                phase: Arc::new(std::sync::Mutex::new(IvrPhase::WaitDtmf)),
+                busy: Default::default(),
+                started: false,
+                hold: None,
+                transcript: Default::default(),
+                up: Default::default(),
+                open: Default::default(),
+                opened_at: Default::default(),
+                ready: Default::default(),
+                failed: Default::default(),
+                prewarmed: false,
+                guard: MediaCallGuard::inactive(),
+            }
+        }
+
+        async fn at_answer(&mut self, sink: &WsSink, state: &AppState, serial: &str, slot: &ActiveCallSlot, cc: &str) {
+            self.guard = current_guard().await;
+            start_gemini_connect_at_answer(
+                sink, state, serial, &self.phase, &self.busy, &mut self.hold, slot, &self.rt, &self.transcript, &self.up, 16_000,
+                &self.open, &self.opened_at, &self.ready, &self.failed, &mut self.prewarmed, &self.guard, &phone_region::routing_example(cc),
+            );
+        }
+
+        fn enter(&mut self, sink: &WsSink, state: &AppState, serial: &str, slot: &ActiveCallSlot) {
+            enter_gemini_or_voicemail(
+                sink, state, serial, &self.phase, &self.busy, &mut self.started, &mut self.hold, slot, &self.rt, &self.transcript, &self.up,
+                16_000, false, &self.open, &self.opened_at, &self.ready, &self.failed, &mut self.prewarmed, &self.guard,
+            );
+        }
+
+        fn stop(&self) {
+            if let Some(c) = &self.hold {
+                c.store(true, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Starting the AI segment keeps the number the hello reported.

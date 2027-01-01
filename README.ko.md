@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml"><img src="https://github.com/h4lo-void/bageo-call/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.6"><img src="https://img.shields.io/badge/release-v2.7.6-brightgreen.svg" alt="릴리스 v2.7.6"></a>
+  <a href="https://github.com/h4lo-void/bageo-call/releases/tag/v2.7.7"><img src="https://img.shields.io/badge/release-v2.7.7-brightgreen.svg" alt="릴리스 v2.7.7"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg" alt="라이선스: AGPL-3.0-only"></a>
   <a href="COMMERCIAL_LICENSE.md"><img src="https://img.shields.io/badge/commercial-dual%20license-gold.svg" alt="상용 라이선스 제공"></a>
 </p>
@@ -19,7 +19,7 @@ Bageo는 내 번호로 온 전화를 받고, 대신 걸어 주기도 합니다. 
 
 - **전화를 받습니다.** 한 번 울린 다음 받고, 고른 응답 방식으로 말합니다. 상대가 작별 인사를 해야 끊습니다.
 - **영업과 사기를 막습니다.** 「통화 길게 끌기」가 켜져 있으면 AI는 계속 묻고, 정보를 주지 않고, 아무것도 승낙하지 않습니다.
-- **대신 걸어 줍니다.** 부탁할 일을 적어 두면 대신 겁니다. 확신이 없으면 화면에서 묻고, 혼자 승낙하지 않습니다.
+- **대신 걸어 줍니다.** 부탁할 일을 ‘7시, 자리가 없으면 8시도 가능’처럼 대안까지 적어 두면 대신 겁니다. 적어 둔 내용만 수락하고, 예약금이나 추가 요금에는 동의하지 않으며, 통화 중에 묻지 않습니다. 안 되면 결과에 이유가 표시됩니다.
 - **상대의 언어로 답합니다.** 음성 모델이 공식적으로 지원하는 언어만 씁니다. 몇 가지인지, 광둥어는 어떻게 고르는지는 [기능 안내](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation)를 보세요.
 
 항목마다 어떻게 켜는지는 [기능 안내](docs/en/FEATURES.md)에 있습니다.

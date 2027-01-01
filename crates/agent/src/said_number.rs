@@ -87,6 +87,10 @@ const DIGITS: &[&str] = &[
     "பூஜ்ஜியம்,பூஜ்யம்,சைபர்|ஒன்று,ஒன்னு|இரண்டு,ரெண்டு|மூன்று,மூணு|நான்கு,நாலு|ஐந்து,அஞ்சு|ஆறு|ஏழு|எட்டு|ஒன்பது",
     "సున్నా|ఒకటి|రెండు|మూడు|నాలుగు|ఐదు|ఆరు|ఏడు|ఎనిమిది|తొమ్మిది",
     "බිංදුව,බින්දුව|එක|දෙක|තුන|හතර|පහ|හය|හත|අට|නවය,නමය",
+    "പൂജ്യം,സീറോ|ഒന്ന്|രണ്ട്|മൂന്ന്|നാല്|അഞ്ച്|ആറ്|ഏഴ്|എട്ട്|ഒൻപത്,ഒമ്പത്,ഒന്‍പത്",
+    "ಸೊನ್ನೆ,ಶೂನ್ಯ|ಒಂದು|ಎರಡು|ಮೂರು|ನಾಲ್ಕು|ಐದು|ಆರು|ಏಳು|ಎಂಟು|ಒಂಬತ್ತು",
+    "શૂન્ય,ઝીરો|એક|બે|ત્રણ|ચાર|પાંચ,પાઁચ|છ|સાત|આઠ|નવ",
+    "ਸਿਫ਼ਰ,ਸਿਫਰ,ਜ਼ੀਰੋ,ਜ਼ੀਰੋ|ਇੱਕ,ਇਕ|ਦੋ|ਤਿੰਨ|ਚਾਰ|ਪੰਜ|ਛੇ|ਸੱਤ|ਅੱਠ|ਨੌਂ,ਨੌ",
     "~ศูนย์|หนึ่ง|สอง,โท|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า",
     "~ສູນ|ໜຶ່ງ,ຫນຶ່ງ,ນຶ່ງ|ສອງ|ສາມ|ສີ່|ຫ້າ|ຫົກ|ເຈັດ|ແປດ|ເກົ້າ",
     "~សូន្យ|មួយ|ពីរ|បី|បួន|ប្រាំ|ប្រាំមួយ|ប្រាំពីរ|ប្រាំបី|ប្រាំបួន",
@@ -236,6 +240,91 @@ fn runs_and_open(text: &[char], words: &Words) -> (Vec<Vec<String>>, usize) {
     (out, open)
 }
 
+/// A number read out digit by digit in the words of any language here ("ਅੱਠ ਇੱਕ ਦੋ ਤਿੰਨ…",
+/// "nine one two three"), figures among them or not: the digits of each such run, in the
+/// language that reads the most of them, and whether most of what `text` says is that (five
+/// words or more that are each one digit, and more than every other word of it). Whose number
+/// it is, or whether it is right, is not asked. A run counts only word by word: a word that
+/// is a digit only in part ("이상" in Korean, whose "이" is two) ends it, and so a sentence
+/// that has such syllables among its words is none. Figures alone are not looked at here.
+pub fn spelled_out(text: &str) -> (Vec<String>, bool) {
+    let folded = fold(text);
+    let tokens: Vec<&[char]> = folded.split(|c| is_gap(*c) || is_mark(*c)).filter(|t| !t.is_empty()).collect();
+    let mut best: (Vec<String>, bool) = (Vec::new(), false);
+    let mut most = 0;
+    for words in WORDS.iter() {
+        // Some: the token is digits and nothing else; true: said in words.
+        let digits = |t: &[char]| -> Option<(String, bool)> {
+            if let Some(typed) = t.iter().map(|c| crate::extract::typed_digit(*c)).collect::<Option<String>>() {
+                return Some((typed, false));
+            }
+            if !words.unspaced {
+                return words.digits.get(t).map(|d| (d.to_string(), true));
+            }
+            let (mut out, mut i) = (String::new(), 0);
+            while i < t.len() {
+                let len = (1..=words.longest.min(t.len() - i)).rev().find(|n| words.digits.contains_key(&t[i..i + n]))?;
+                out.push(words.digits[&t[i..i + len]]);
+                i += len;
+            }
+            Some((out, true))
+        };
+        let (mut runs, mut run, mut worded, mut said) = (Vec::new(), String::new(), false, 0);
+        for t in &tokens {
+            match digits(t) {
+                Some((d, in_words)) => {
+                    run.push_str(&d);
+                    worded |= in_words;
+                    said += usize::from(in_words);
+                }
+                None if !run.is_empty() && BETWEEN.contains(&t.iter().collect::<String>().as_str()) => {}
+                None => {
+                    if worded {
+                        runs.push(run.clone());
+                    }
+                    run.clear();
+                    worded = false;
+                }
+            }
+        }
+        if worded {
+            runs.push(run);
+        }
+        // Thai, Lao, Khmer and Burmese write a sentence without a space in it, and their
+        // words for the digits are no part of other words: a long row of them inside one.
+        let inside = words.unspaced && words.digits.keys().next().and_then(|k| k.first()).is_some_and(|c| matches!(*c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}'));
+        if inside {
+            let (mut i, mut row) = (0, String::new());
+            while i < folded.len() {
+                let len = (1..=words.longest.min(folded.len() - i)).rev().find(|n| words.digits.contains_key(&folded[i..i + n]));
+                match len {
+                    Some(n) => {
+                        row.push(words.digits[&folded[i..i + n]]);
+                        i += n;
+                    }
+                    None if is_gap(folded[i]) || is_mark(folded[i]) => i += 1,
+                    None => {
+                        if row.len() >= MIN_DIGITS + 1 {
+                            runs.push(row.clone());
+                        }
+                        row.clear();
+                        i += 1;
+                    }
+                }
+            }
+            if row.len() >= MIN_DIGITS + 1 {
+                runs.push(row);
+            }
+        }
+        let all: usize = runs.iter().map(String::len).sum();
+        if all > most {
+            most = all;
+            best = (runs, !words.unspaced && said >= 5 && said * 2 > tokens.len());
+        }
+    }
+    best
+}
+
 /// How many digits are wrong, missing, too many or the wrong way round.
 fn apart(a: &str, b: &str) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -257,6 +346,69 @@ fn apart(a: &str, b: &str) -> usize {
         }
     }
     rows[a.len()][b.len()]
+}
+
+/// The digits of a number that are the same however it is written: no country code, no
+/// trunk 0.
+const CORE_DIGITS: usize = 8;
+/// A shorter run of digits is no phone number of its own.
+const RUN_MIN: usize = 6;
+
+/// `text` without the number `caller_id` where it is written in digits of any script, with
+/// or without its country code and however it is grouped (setting `gemini_caller_number`
+/// off: the owner may have put it in a contact's name or note).
+pub fn without_caller(text: &str, caller_id: &str) -> String {
+    let typed = crate::extract::typed_digit;
+    let number: String = caller_id.chars().filter_map(typed).collect();
+    let number = number.trim_start_matches('0');
+    if number.len() < RUN_MIN || caller_id.chars().any(char::is_alphabetic) {
+        return text.to_string();
+    }
+    let core = &number[number.len().saturating_sub(CORE_DIGITS)..];
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if typed(chars[i]).is_none() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        // The run: digits with at most two marks or spaces between them.
+        let (mut end, mut digits) = (i, String::new());
+        let mut at = i;
+        while at < chars.len() && at <= end + 2 {
+            match typed(chars[at]) {
+                Some(d) => {
+                    digits.push(d);
+                    end = at + 1;
+                }
+                None if chars[at].is_alphanumeric() || chars[at] == '\n' => break,
+                None => {}
+            }
+            at += 1;
+        }
+        let run = digits.trim_start_matches('0');
+        if run.contains(core) || (run.len() >= RUN_MIN && number.ends_with(run)) {
+            while out.ends_with(['+', '＋', '(', '（']) {
+                out.pop();
+            }
+            out.push('…');
+        } else {
+            out.extend(&chars[i..end]);
+        }
+        i = end;
+    }
+    out
+}
+
+/// Whether the last four digits of `number` are in `text`, however they are grouped: what
+/// no text for Gemini may have with setting `gemini_caller_number` off.
+#[cfg(test)]
+pub(crate) fn gives_away(text: &str, number: &str) -> bool {
+    let end: String = number.chars().filter(char::is_ascii_digit).collect();
+    let close: String = text.chars().filter(|c| !is_gap(*c) && !matches!(c, ' ' | '-' | '.' | '(' | ')')).collect();
+    close.contains(&end[end.len() - 4..])
 }
 
 /// The caller's number the ways it is said: at home, and from abroad.
@@ -344,6 +496,29 @@ impl Own {
         slip(number_in(reply, self)?)
     }
 
+    /// `said` has as many digits as this number has in one of the ways it is said: none of
+    /// it is missing, nor was it read as something else.
+    pub fn as_long_as(&self, said: &str) -> bool {
+        self.ways.iter().any(|way| way.len() == said.len())
+    }
+
+    /// `text` has this very number in it, whole.
+    pub fn reads_right(&self, text: &str) -> bool {
+        matches!(number_in(text, self), Some(Number::Theirs { off: 0, .. }))
+    }
+
+    /// `heard`, a reply that was cut off, ends in the middle of this number: its first
+    /// digits are the last thing in it, and it was not in there whole before.
+    pub fn broken_off(&self, heard: &str) -> bool {
+        let text = fold(heard);
+        !self.reads_right(heard)
+            && WORDS.iter().any(|words| {
+                let (runs, open) = runs_and_open(&text, words);
+                let said = runs.last().filter(|_| open >= 3).map(|r| r.concat()).unwrap_or_default();
+                !said.is_empty() && self.ways.iter().any(|way| said.len() < way.len() && apart(&said, &way[..said.len()]) <= usize::from(said.len() > 4))
+            })
+    }
+
     /// The AI has read this very number out to them.
     fn was_read(&self, talk: &[(bool, String)]) -> bool {
         talk.iter().any(|(caller, text)| !caller && matches!(number_in(text, self), Some(Number::Theirs { off: 0, .. })))
@@ -419,6 +594,23 @@ fn slip(n: Number) -> Option<Slip> {
 pub fn misheard(talk: &[(bool, String)], own: &Own) -> Option<Slip> {
     let at = talk.iter().rposition(|(caller, _)| *caller)?;
     slip(number_in(&talk[at].1, own)?).filter(|_| !own.was_read(&talk[..at]))
+}
+
+/// On a call the AI makes the number is the one it gives out: their last word on it has a
+/// digit or two wrong, and the AI has not read the right one to them since.
+pub fn taken_down_wrong(talk: &[(bool, String)], own: &Own) -> Option<Slip> {
+    let from = talk.iter().rposition(|(theirs, text)| !theirs && own.reads_right(text)).map_or(0, |i| i + 1);
+    talk[from..].iter().rev().filter(|(theirs, _)| *theirs).find_map(|(_, text)| number_in(text, own)).and_then(slip)
+}
+
+/// The same once the call is over: the last time either side said this number whole it had a
+/// digit or two wrong.
+pub fn left_wrong(talk: &[(bool, String)], own: &Own) -> Option<Slip> {
+    let said = |text: &str| match number_in(text, own) {
+        Some(Number::Theirs { off, said, digits }) if off <= MAX_OFF => Some(Number::Theirs { off, said, digits }),
+        _ => None,
+    };
+    talk.iter().rev().find_map(|(_, text)| said(text)).and_then(slip)
 }
 
 /// What the AI is to be told of the number the caller left, now that it has answered
@@ -683,6 +875,35 @@ impl Own {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_callers_number_is_taken_out_however_it_is_written() {
+        for (caller, text) in [
+            ("+886912345678", "Lee 0912-345-678, office"),
+            ("0912345678", "王先生（+886 912 345 678）"),
+            ("+886912345678", "0912345678"),
+            ("+12025550143", "Ana (202) 555-0143 trabajo"),
+            ("+12025550143", "Анна, +1 202 555 0143"),
+            ("+12025550143", "سامي ٢٠٢٥٥٥٠١٤٣"),
+            ("+12025550143", "สมชาย ๒๐๒-๕๕๕-๐๑๔๓"),
+            ("+12025550143", "राम २०२५५५०१४३"),
+            ("+12025550143", "call 5550143 after six"),
+        ] {
+            let left = without_caller(text, caller);
+            assert!(left.contains('…') && !left.chars().any(char::is_numeric), "{caller} {text}: {left}");
+        }
+        assert_eq!(without_caller("Lee 0912-345-678, office 0223456789.\nRoom 12", "+886912345678"), "Lee …, office 0223456789.\nRoom 12");
+        // Another number, a date, a hidden caller, a short number: untouched, letter for letter.
+        for (caller, text) in [
+            ("+12025550143", "Ben 415 555 0199, since 2026-11-14 (10:30)"),
+            ("+12025550143", "👩‍👩‍👧 ครอบครัว 12 คน, नमस्ते"),
+            ("", "Lee 0912345678"),
+            ("unknown (from abroad)", "Lee 0912345678"),
+            ("110", "call 110 in an emergency"),
+        ] {
+            assert_eq!(without_caller(text, caller), text, "{caller}");
+        }
+    }
 
     /// The last whole number, and the caller's words after it.
     #[test]

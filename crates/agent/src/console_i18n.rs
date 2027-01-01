@@ -138,7 +138,10 @@ fn boot_json(code: &str) -> String {
             strings.insert(c.to_string(), s);
         }
     }
-    let v = json!({ "lang": code, "langs": codes(), "strings": Value::Object(strings) });
+    let v = json!({
+        "lang": code, "langs": codes(), "strings": Value::Object(strings),
+        "simpleErrands": crate::errands::simple::on(),
+    });
     // Inside a script block: no "</script" or "<!--" can come out of it.
     v.to_string().replace('<', "\\u003c")
 }
@@ -507,6 +510,15 @@ mod tests {
     }
 
     #[test]
+    fn simple_errands_reach_both_consoles() {
+        let _simple = crate::errands::simple::testing::on();
+        for template in [TEMPLATE, MOBILE_TEMPLATE] {
+            assert!(template.contains("BOOT.simpleErrands"));
+            assert!(render(template, "en").contains(r#""simpleErrands":true"#));
+        }
+    }
+
+    #[test]
     fn the_page_carries_english_and_the_language_in_use() {
         use std::io::Read;
         for code in codes() {
@@ -516,6 +528,7 @@ mod tests {
             let json = &after[after.find('>').unwrap() + 1..after.find("</script>").unwrap()];
             let boot: Value = serde_json::from_str(json).unwrap();
             assert_eq!(boot["lang"], code);
+            assert_eq!(boot["simpleErrands"], crate::errands::simple::on());
             assert_eq!(boot["langs"].as_array().unwrap().len(), FILES.len());
             let have: BTreeSet<_> = boot["strings"].as_object().unwrap().keys().cloned().collect();
             let want: BTreeSet<_> = ["en", code].iter().map(|s| s.to_string()).collect();

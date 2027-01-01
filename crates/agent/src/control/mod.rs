@@ -291,6 +291,12 @@ pub fn error_outcome(code: &str) -> Outcome {
     }
 }
 
+/// An answer to a question that was not taken. With the call over, the line of a closed
+/// question ("the AI has gone on with the call") would not be true.
+fn answer_refused(code: &str, on_call: bool) -> Outcome {
+    error_outcome(if code == "question_closed" && !on_call { "not_on_call" } else { code })
+}
+
 /// The model's reading of the owner's `text`. Its time to call stands; only
 /// when it gave none is one read from the text itself, and only a plain one
 /// ([crate::errand_plan::call_time_in]: a full date and time before the words
@@ -809,6 +815,8 @@ impl Controller {
                 let mut body = body;
                 let note = crate::preflight::redact_for_model(text);
                 body["answers"] = json!({ "note": note });
+                // As written, for the errand's own call: an address the reply gives.
+                body[errands::CARD_REPLY] = json!(text);
                 // A scheduled call never goes ahead on a reply: its card comes
                 // again with the answer in it, for the owner's yes.
                 if body.get("scheduled_at").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()) {
@@ -828,6 +836,7 @@ impl Controller {
                     let mut body = body;
                     let note = crate::preflight::redact_for_model(text);
                     body["answers"] = json!({ "note": note });
+                    body[errands::CARD_REPLY] = json!(text);
                     return Some(self.card_again(chat, confirm::ANY_SENDER, body, &note, w));
                 }
             }
@@ -865,7 +874,11 @@ impl Controller {
             let mut parts = rest.splitn(3, ':');
             let (errand, qid) = (parts.next()?, parts.next()?);
             let i: usize = parts.next()?.parse().ok()?;
-            let open = self.open_question(chat).filter(|q| q.errand == errand && q.id == qid);
+            let open = self.open_question(chat).filter(|q| q.errand == errand && q.id == qid).or_else(|| {
+                // The other side left before the answer: it still counts for the result.
+                let options = errands::late_question(&self.state.errands, errand, qid)?;
+                Some(OpenQuestion { errand: errand.to_string(), id: qid.to_string(), options, until: Instant::now() + QUESTION_GRACE })
+            });
             // By its place: the label the chat got may have a private value masked.
             let o = match open.as_ref().and_then(|q| errands::question_option(&self.state.errands, &q.errand, &q.id, i).or_else(|| q.options.get(i).cloned())) {
                 Some(text) => self.answer_with(chat, open, &text),
@@ -1315,19 +1328,24 @@ impl Controller {
                 Err(o) => return o,
             },
         };
+        // An older question's button leaves the one asked since open in the chat.
+        let close = |m: &mut Memory| {
+            if m.question.as_ref().is_some_and(|q| q.errand == errand && Some(&q.id) == qid.as_ref()) {
+                m.question = None;
+            }
+        };
         match errands::say(&self.state.errands, &errand, text, qid.as_deref()) {
             Ok(()) => {
-                if qid.is_some() {
-                    self.mem(chat, |m| m.question = None);
-                }
+                self.mem(chat, close);
                 info!(errand = errand.as_str(), "errand answered from a chat");
                 Outcome::Answered
             }
             Err(code) => {
                 if code == "question_closed" {
-                    self.mem(chat, |m| m.question = None);
+                    self.mem(chat, close);
                 }
-                error_outcome(code)
+                let on_call = self.state.errands.list().iter().any(|e| e.id == errand && e.status == errands::ON_CALL);
+                answer_refused(code, on_call)
             }
         }
     }
@@ -1723,6 +1741,7 @@ impl Controller {
             return error_outcome(code);
         }
         body["task"] = json!(task);
+        body[errands::FROM_OUTSIDE] = json!(true);
         let (planned, planned_told) = if when.is_empty() {
             (String::new(), String::new())
         } else {
@@ -1886,6 +1905,11 @@ impl Controller {
     pub fn question_hook(self: &Arc<Self>) -> errands::QuestionHook {
         let me = Arc::downgrade(self);
         Arc::new(move |q: &errands::OwnerQuestion| me.upgrade().is_some_and(|c| c.push_question(q)))
+    }
+
+    /// A question sent now would go out to at least one chat ([Self::push_question]).
+    pub fn takes_questions(&self) -> bool {
+        self.pushes.receiver_count() > 0 && !self.reached_chats(&self.settings()).is_empty()
     }
 
     /// True when the question went out to at least one chat.
@@ -2073,6 +2097,56 @@ mod p1_11_tests {
         let res = ask.await.unwrap();
         assert_eq!(res["answer"].as_str(), Some("yes"), "{res}");
         assert!(errands::open_question_id(&rig.state.errands, &created.id).is_none());
+    }
+
+    /// The other side sounded as if they were leaving, went on, and the AI asked something
+    /// new: words typed in the chat answer the new question, and the old one's button is
+    /// still taken without closing the new one in the chat.
+    #[tokio::test]
+    async fn a_chat_answers_the_question_errands_ask_now_and_the_older_one_by_its_button() {
+        let rig = LocalRig::new();
+        let c = Controller::new(rig.state.clone());
+        let mut pushes = c.subscribe();
+        let store = &rig.state.errands;
+        store.set_question_hook(c.question_hook());
+        store.insert(serde_json::from_value(json!({"id": "chat-late", "number": "0223459207", "task": "x", "status": errands::ON_CALL, "attempts": 1})).unwrap());
+        let hooks = store.attach_call("chat-late", "rec-chat-late");
+        let _says = hooks.take_says();
+        let ask = |text: &'static str| {
+            let hooks = hooks.clone();
+            tokio::spawn(async move { hooks.ask_within(&json!({"question": text, "options": ["A", "B"]}), Duration::from_secs(20)).await })
+        };
+        let chat_key = access::chat_key(ENV_TELEGRAM, "42");
+        let rt = c.settings();
+        let w = for_lang(crate::locale::notify_lang());
+        let press = |data: &str| Inbound { body: Body::Button(data.into()), ..reply_msg("") };
+        for old_first in [true, false] {
+            let old = ask("包廂還是大廳？");
+            let first = pushes.recv().await.unwrap().out.buttons[1].data.clone();
+            assert!(hooks.close_question());
+            old.await.unwrap();
+            let new = ask("要不要蛋糕？");
+            let second = pushes.recv().await.unwrap().out.buttons[0].data.clone();
+            if old_first {
+                assert!(c.on_button(&rt, &chat_key, &press(&first), &first, w).await.is_some());
+                assert!(hooks.take_late_answer().is_some_and(|n| n.contains("包廂還是大廳")), "the call hears the older answer");
+                assert!(c.on_button(&rt, &chat_key, &press(&second), &second, w).await.is_some());
+                assert_eq!(new.await.unwrap()["answer"], "A", "the new question's own button still counts");
+            } else {
+                let out = c.perform(&rt, &chat_key, Action::Answer { text: "要".into() }).await;
+                assert!(matches!(out, Outcome::Answered), "{out:?}");
+                assert_eq!(new.await.unwrap()["answer"], "要");
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_too_late_says_whether_the_call_goes_on() {
+        let w = super::words::words(crate::locale::Lang::ZhTw);
+        let said = |code: &str, on_call: bool| super::words::render(&answer_refused(code, on_call), w);
+        assert_eq!(said("question_closed", true), w.closed);
+        assert_eq!(said("question_closed", false), w.e_not_on_call);
+        assert_eq!(said("empty_text", false), said("empty_text", true));
     }
 
     /// A reply typed when no AI call is on the line and nothing was asked:

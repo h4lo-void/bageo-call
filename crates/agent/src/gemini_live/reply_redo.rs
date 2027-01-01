@@ -64,6 +64,8 @@ pub(super) enum Redo {
     LetGo,
     /// The caller's number is to be read out right ([`ReplyRedo::fix`]).
     Number,
+    /// It is in a language nobody speaks on this call ([`strays`]).
+    Stray,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -87,6 +89,8 @@ pub(super) struct ReplyRedo {
     /// The note on the caller's number, until the reply it is for begins.
     fix: Option<String>,
     languages: u32,
+    /// The next reply was asked for because of its language: it is heard as it comes.
+    let_be: bool,
 }
 
 impl ReplyRedo {
@@ -98,6 +102,8 @@ impl ReplyRedo {
     /// The reply under way is over, or another begins: nothing is watched.
     pub(super) fn turn_over(&mut self) {
         self.watch = None;
+        // Not the end of the stopped one: the one asked for has begun.
+        self.let_be &= self.told.is_some();
     }
 
     /// A reply is under way, `said` so far: whether it is to be stopped.
@@ -120,6 +126,17 @@ impl ReplyRedo {
                 }
             }
         }
+    }
+
+    /// The reply so far is in a language nobody speaks on this call: stopped,
+    /// but never twice in a row (they would hear nothing at all).
+    pub(super) fn strayed(&mut self) -> bool {
+        let room = self.due.is_none() && !self.let_be && self.languages < LANGUAGE_REDOS_MAX;
+        if room {
+            self.languages += 1;
+            self.due = Some(Redo::Stray);
+        }
+        room
     }
 
     /// Sound of a reply goes out: the one asked for has begun.
@@ -189,6 +206,7 @@ impl ReplyRedo {
         };
         self.dropping = coming.then_some(Dropping::Coming(at));
         self.told = Some((at, due));
+        self.let_be = matches!(due, Redo::Language(_) | Redo::Stray);
         Some(due)
     }
 
@@ -246,10 +264,18 @@ pub(super) fn reply_in(said: &str, from: Spoken, to: Spoken) -> Option<bool> {
     let (Spoken::Lang(from), Spoken::Lang(to)) = (from, to) else { return None };
     let (heard, letters) = crate::lang_lock::main_script(said)?;
     let (from_scripts, to_scripts) = (scripts(from), scripts(to));
+    if heard == Script::Latin && matches!(to, Lang::Ext(e) if e.script() != Script::Latin) && !matches!(to.code(), "hi" | "ur") && from_scripts.contains(&heard) {
+        // Telugu or Malayalam may come back in Latin letters: only words of the old language tell.
+        if mixes(said, from, to) {
+            return None;
+        }
+        return (crate::urgency::word_lean(said, from, to).unwrap_or(0) >= 1).then_some(false);
+    }
     let latin_hindi = heard == Script::Latin && matches!(to.code(), "hi" | "ur");
     if latin_hindi {
         // Speech-to-text writes the AI's Hindi in Latin letters too.
-        if crate::lang_lock::hindi_words(said) >= 1 && crate::urgency::word_lean(said, from, to).unwrap_or(0) <= 1 {
+        let hindi = crate::lang_lock::hindi_words(said);
+        if hindi >= 2 || (hindi == 1 && crate::urgency::word_lean(said, from, to).unwrap_or(0) <= 1) {
             return None;
         }
         return (crate::urgency::word_lean(said, from, to).unwrap_or(0) >= 1).then_some(false);
@@ -262,7 +288,7 @@ pub(super) fn reply_in(said: &str, from: Spoken, to: Spoken) -> Option<bool> {
             let count = words.split_whitespace().count();
             let lean = crate::urgency::word_lean(&words, to, from)?;
             match lean {
-                n if n < 0 => Some(false),
+                n if n < 0 => (!mixes(&words, from, to)).then_some(false),
                 n if n > 0 && count >= 3 => Some(true),
                 _ => None,
             }
@@ -281,6 +307,90 @@ pub(super) fn reply_in(said: &str, from: Spoken, to: Spoken) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+/// `said` has a word of `to` in it beside English: people in Manila, Kuala
+/// Lumpur, Johannesburg and Hyderabad talk so, and it is `to` they speak.
+fn mixes(said: &str, from: Lang, to: Lang) -> bool {
+    from == Lang::En
+        && (crate::lang_lock::local_words::told(to.code(), said) >= 1
+            || (matches!(to.code(), "fil" | "ms" | "id")
+                && said.split(|c: char| !c.is_alphabetic()).any(|w| w.len() >= 2 && crate::urgency::word_lean(w, to, from).is_some_and(|n| n > 0))))
+}
+
+/// Letters and words of a reply that make a sentence of it, not a name, a shop
+/// or an address said on the way.
+const STRAY_LETTERS: usize = 24;
+const STRAY_WORDS: usize = 5;
+/// The same in a script no word of the call's language is written in.
+const STRAY_LETTERS_OTHER_SCRIPT: usize = 10;
+
+/// `said`, the reply so far, is a whole sentence in a language the call is not
+/// held in and the caller has neither spoken nor asked for: the model spoke
+/// Hungarian on a call in Slovenia, and English of baguettes to a florist in
+/// Taiwan. Never on a word of the call's own language in it (names, shops and
+/// borrowed words stand among those), nor where the words do not tell for sure,
+/// nor in a language people speak there (English in Manila, Mumbai or Hong Kong).
+pub(super) fn strays(said: &str, call: &crate::lang_lock::CallLanguage) -> bool {
+    use bageo_packs::data::Script;
+    let Spoken::Lang(now) = call.spoken() else { return false };
+    let Some((heard, letters)) = crate::lang_lock::main_script(said) else { return false };
+    let all = said.chars().filter(|c| c.is_alphabetic()).count();
+    let own = scripts(now);
+    if heard != Script::Latin {
+        if own.contains(&heard) || letters < STRAY_LETTERS_OTHER_SCRIPT || letters < all || heard_alike(now, heard) {
+            return false;
+        }
+        // Taiwanese comes back from speech-to-text in kana or Thai letters.
+        let taiwanese = now.is_zh() && matches!(heard, Script::Japanese | Script::Thai);
+        return !taiwanese && !call.base_heard(|l| scripts(l).contains(&heard)) && !call.any_there(|l| scripts(l).contains(&heard));
+    }
+    // An address or a name is spelled out in any language.
+    let one_letter = |w: &&str| w.chars().count() == 1 && w.chars().all(char::is_uppercase) && *w != "I";
+    if said.contains('@') || said.split(|c: char| !(c.is_alphanumeric() || matches!(c, '\'' | '’'))).filter(one_letter).count() >= 3 {
+        return false;
+    }
+    let words = said.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count();
+    if letters < STRAY_LETTERS || words < STRAY_WORDS || letters < all {
+        return false;
+    }
+    let told = crate::urgency::read_language(said).filter(|r| r.clear).map(|r| r.lang).or_else(|| crate::urgency::latin_told(said));
+    let Some(told) = told.filter(|l| *l != now && !call.may_be_theirs(Spoken::Lang(*l)) && !call.is_spoken_there(*l)) else { return false };
+    if now.is_zh() && told.code() == "vi" {
+        // Taiwanese again, in the letters nearest to it.
+        return false;
+    }
+    if !own.contains(&Script::Latin) {
+        return true;
+    }
+    // Both in Latin letters: well ahead of the call's own words.
+    crate::urgency::word_lean(said, told, now).is_some_and(|n| n >= 3)
+        && !crate::lang_lock::close_to(now.code(), told.code())
+        && crate::urgency::word_lean(said, now, told).is_none_or(|n| n <= -3)
+}
+
+/// `said` is words of the call's language, as far as they tell.
+pub(super) fn in_call_language(said: &str, call: &crate::lang_lock::CallLanguage) -> bool {
+    use bageo_packs::data::Script;
+    let Spoken::Lang(now) = call.spoken() else { return false };
+    let Some((heard, letters)) = crate::lang_lock::main_script(said) else { return false };
+    let enough = if matches!(heard, Script::Han | Script::Japanese | Script::Hangul) { 4 } else { 12 };
+    letters >= enough
+        && scripts(now).contains(&heard)
+        && (heard != Script::Latin || {
+            let clear = crate::urgency::read_language(said).filter(|r| r.clear).map(|r| r.lang).or_else(|| crate::urgency::latin_told(said));
+            clear.is_none_or(|l| l == now || crate::lang_lock::close_to(now.code(), l.code()))
+        })
+}
+
+/// Speech-to-text writes the one language in the other's letters: Hindi and
+/// Urdu are one to the ear, and it mixes up neighbours in India.
+fn heard_alike(now: Lang, heard: bageo_packs::data::Script) -> bool {
+    use bageo_packs::data::Script;
+    let Lang::Ext(e) = now else { return false };
+    let north = [Script::Devanagari, Script::Gurmukhi, Script::Gujarati, Script::Bengali, Script::Odia, Script::Arabic];
+    let south = [Script::Tamil, Script::Telugu, Script::Kannada, Script::Malayalam];
+    [&north[..], &south[..]].iter().any(|g| g.contains(&e.script()) && g.contains(&heard))
 }
 
 /// The scripts `lang` is written in, as speech-to-text writes it.
@@ -335,6 +445,121 @@ mod tests {
             assert_eq!(reply_in(said, lang(from), lang(to)), want, "{said} {from}->{to}");
         }
         assert_eq!(reply_in("Entesos, li diré", lang("es"), Spoken::Other), None);
+    }
+
+    /// delivery-zh-TW-05, visit-sl-01 and visit-ta-01: whole sentences in a language
+    /// nobody speaks on the call.
+    #[test]
+    fn a_reply_in_a_language_nobody_speaks_is_told_and_names_are_not() {
+        use crate::lang_lock::CallLanguage;
+        crate::locales_store::testing::use_builtin();
+        let l = |c: &str| Lang::parse_any(c).unwrap();
+        let call = |held: &str| CallLanguage::new(l(held), Lang::En);
+        for (held, said) in [
+            ("zh-TW", "Unfortunately, the baguettes and ciabatta are currently out of stock. However, I can confirm"),
+            ("sl", "Elnézést, de ezen a számon csak szlovénul tudok beszélni. Az AI asszisztensemmel Janez Novak nevében telefonálok, és szeretnék időpontot kérni"),
+            ("ta", "හොඳයි, තොරතුරු ලැබුණු පසු මම ඔබට දැනුම් දෙන්නම්."),
+            ("ja", "Thank you for calling, we will have your order ready by tomorrow morning"),
+            ("th", "Vielen Dank für Ihren Anruf, wir haben leider keinen Tisch mehr frei"),
+            ("ar", "Lo siento, pero no tenemos mesas para mañana por la noche"),
+            ("ml", "I will pass this information to Anil Nair to decide whether to exchange the saree"),
+        ] {
+            assert!(strays(said, &call(held)), "{held}: {said}");
+        }
+        for (held, said) in [
+            // Names, shops, addresses, borrowed words, and too little to tell.
+            ("zh-TW", "我想訂 Grand Hyatt Taipei Executive Lounge 的位子"),
+            ("zh-TW", "Grand Hyatt Taipei Executive Lounge Breakfast"),
+            ("ja", "Renault Clio の点検です"),
+            ("ko", "OK, thank you"),
+            ("th", "WhatsApp"),
+            ("sl", "Dogovoriti bi želel servis za avtomobil Renault Clio jutri ob osmih zjutraj."),
+            ("af", "Goeiedag, ek bel namens Annelie Nel oor haar haarafspraak môre om drie uur."),
+            ("sk", "Dobrý deň, volám v mene pána Nováka ohľadom zajtrajšieho termínu."),
+            ("nb", "Hei, jeg ringer på vegne av Kari om timen i morgen klokka tre."),
+            ("ms", "Selamat pagi, saya menelefon bagi pihak Encik Ahmad tentang tempahan esok."),
+            ("hi", "Namaste, main Rahul Sharma ki taraf se bol raha hoon, kal ke liye"),
+            ("ur", "नमस्ते, मैं राहुल की तरफ़ से बोल रहा हूँ"),
+        ] {
+            assert!(!strays(said, &call(held)), "{held}: {said}");
+        }
+        // They asked for it, or have spoken it: theirs.
+        let mut asked = call("zh-TW");
+        asked.caller_turn("可以講英文嗎？");
+        assert!(!strays("Of course, I am calling about the flowers for tomorrow", &asked));
+        let mut mixed = call("zh-TW");
+        mixed.caller_turn("您好，這裡是幸福花店，請問需要什麼服務？");
+        mixed.caller_turn("Sorry, my Chinese is not good, what do you want to order?");
+        assert!(!strays("I would like to know whether you can deliver the flowers", &mixed));
+    }
+
+    /// Two languages in one breath, and the everyday second language of a place.
+    #[test]
+    fn the_way_people_mix_languages_is_no_slip() {
+        use crate::lang_lock::CallLanguage;
+        crate::locales_store::testing::use_builtin();
+        let l = |c: &str| Lang::parse_any(c).unwrap();
+        let there = |sim: &str| crate::gemini_live::call_lang_plan("0123456789", Some(sim), Lang::En, "1", &Default::default()).there_langs;
+        for (held, sim, said) in [
+            ("zh-TW", "tw", "歹勢，我欲訂位，明仔載暗時六點，兩个人，麻煩你。"),
+            ("zh-TW", "tw", "リーホー、グアシーティエンウェー"),
+            ("zh-TW", "tw", "Lí hó, tôi muốn, dạ, anh ơi, cảm ơn nhé, được không ạ"),
+            ("zh-TW", "hk", "唔該想 book 張枱 for two people，tomorrow evening 七點 okay 嗎？"),
+            ("zh-TW", "hk", "Sure, I would like to book a table for two people tomorrow evening"),
+            ("fil", "ph", "Good morning po, I would like to book a table for two bukas ng gabi, pwede po ba?"),
+            ("fil", "ph", "Okay, thank you so much, I will tell him that the table is ready tomorrow"),
+            ("hi", "in", "Sure sir, I will tell him that the delivery is tomorrow morning"),
+            ("ta", "in", "Okay, I will tell her that the appointment is at five in the evening"),
+            ("ms", "my", "Okay boss, I will check with him about the booking for tomorrow"),
+            ("ja", "jp", "お名前は John Smith、メールは john.smith at gmail dot com です。"),
+            ("ja", "jp", "It is john, J for Japan, O for Osaka, H for Hotel, N for Nagoya"),
+            ("ko", "kr", "Renault Clio 엔진 오일 교환 부탁드립니다."),
+        ] {
+            let call = CallLanguage::new(l(held), Lang::En).spoken_there(there(sim));
+            assert!(!strays(said, &call), "{held} {sim}: {said}");
+        }
+        // Still a slip: nobody speaks it there.
+        for (held, sim, said) in [
+            ("zh-TW", "tw", "Unfortunately, the baguettes and ciabatta are currently out of stock. However, I can confirm"),
+            ("fil", "ph", "Lo siento, pero no tenemos mesas para mañana por la noche"),
+            ("ja", "jp", "Thank you for calling, we will have your order ready by tomorrow morning"),
+        ] {
+            assert!(strays(said, &CallLanguage::new(l(held), Lang::En).spoken_there(there(sim))), "{held} {sim}: {said}");
+        }
+        // The call has moved to theirs, and the reply is in it, with English words.
+        for (to, said) in [
+            ("fil", "Good morning po, I am calling about the booking"),
+            ("hi", "Hello ji, main AI assistant hoon, calling about the booking for tomorrow"),
+            ("te", "Hello andi, nenu AI assistant, I am calling about the booking"),
+            ("ms", "Hello, saya AI assistant, I am calling about the booking"),
+            ("af", "Hello, ek is an AI assistant and I am calling about the booking"),
+        ] {
+            assert_ne!(reply_in(said, lang("en"), lang(to)), Some(false), "{to}: {said}");
+            assert_eq!(reply_in("Hello, this is an AI assistant and I am calling about the booking", lang("en"), lang(to)), Some(false), "{to}");
+        }
+    }
+
+    /// The reply asked for is heard whatever it is in.
+    #[test]
+    fn the_reply_after_a_stopped_one_is_never_stopped() {
+        crate::locales_store::testing::use_builtin();
+        let now = Instant::now();
+        for by_language in [false, true] {
+            let mut r = ReplyRedo::default();
+            if by_language {
+                r.moved(lang("ar"), lang("en"));
+                r.reply_goes("يا هلا.");
+            } else {
+                assert!(r.strayed());
+            }
+            assert!(r.take_due(true, true, now).is_some());
+            r.turn_over();
+            assert!(!r.strayed(), "the stopped one's end changes nothing");
+            r.begun();
+            assert!(!r.strayed() && r.take_due(true, true, now).is_none(), "it goes out");
+            r.turn_over();
+            assert!(r.strayed(), "a later one is looked at again");
+        }
     }
 
     #[test]

@@ -9,6 +9,14 @@
 //! and that waits for one of the session's long timers (tens of seconds) then
 //! pauses tokio's clock ([`fast_clock`]), which jumps to the next timer.
 
+mod together;
+mod only_money;
+mod told_right;
+mod unagreed;
+mod unasked;
+mod call_side;
+mod call_side_day;
+
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::AtomicBool;
@@ -185,6 +193,17 @@ pub(super) async fn hold_tool_answer() {
     wait.await;
 }
 
+/// How long the check of an offer takes in a test, in milliseconds.
+static CHECK_TAKES: AtomicU64 = AtomicU64::new(0);
+
+/// [`run_session`] awaits this after it has looked at an offer. No-op unless a test makes it slow.
+pub(super) async fn check_takes() {
+    let ms = CHECK_TAKES.load(Ordering::Acquire);
+    if ms > 0 {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+}
+
 fn hold_tools() {
     HOLD_TOOLS.store(true, Ordering::Release);
 }
@@ -230,6 +249,8 @@ enum Step {
     Send(Value),
     /// Wait until this connection has received `n` messages of this kind.
     Await(&'static str, usize),
+    /// Wait until a note with these words has come in.
+    AwaitText(&'static str),
     AwaitSignal(tokio::sync::oneshot::Receiver<()>),
     /// A pong confirms that the preceding websocket messages were processed.
     Sync(tokio::sync::oneshot::Sender<()>),
@@ -240,6 +261,63 @@ enum Step {
     Drop,
     /// TCP reset: the client's read is a websocket error, not a clean end.
     Reset,
+}
+
+/// How a connection of [`LiveServer`] goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Line {
+    /// "You exceeded your current quota", then the close.
+    Quota,
+    /// A close frame before the setup is through.
+    Closed,
+    /// The socket goes away.
+    Dropped,
+    /// A websocket error.
+    Broken,
+    /// Setup is through, then nothing until the end of the call.
+    Up,
+}
+
+/// A fake Live server for the call-flow tests of the crate root. One at a time.
+pub(crate) struct LiveServer {
+    fake: Fake,
+    _one: tokio::sync::MutexGuard<'static, ()>,
+}
+
+impl LiveServer {
+    pub(crate) async fn start(lines: &[Line]) -> Self {
+        let one = ONE_AT_A_TIME.lock().await;
+        reset_refused_flags();
+        let scripts = lines
+            .iter()
+            .map(|l| {
+                let mut s = vec![Step::Await("setup", 1)];
+                s.extend(match l {
+                    Line::Quota => vec![Step::Send(server_error(429, "RESOURCE_EXHAUSTED", "You exceeded your current quota.")), Step::Close],
+                    Line::Closed => vec![Step::Close],
+                    Line::Dropped => vec![Step::Drop],
+                    Line::Broken => vec![Step::Reset],
+                    Line::Up => vec![Step::Send(setup_complete()), Step::Pause(60_000)],
+                });
+                s
+            })
+            .collect();
+        LiveServer { fake: Fake::start(scripts).await, _one: one }
+    }
+
+    pub(crate) fn connections(&self) -> u64 {
+        self.fake.connections()
+    }
+
+    /// The setup message of connection `conn`.
+    pub(crate) fn setup(&self, conn: usize) -> Option<Value> {
+        self.fake.of(conn, "setup").into_iter().next()
+    }
+
+    /// What asked the model to speak on connection `conn`.
+    pub(crate) fn asked_to_speak(&self, conn: usize) -> usize {
+        self.fake.count(conn, "clientContent")
+    }
 }
 
 fn kind_of(v: &Value) -> String {
@@ -362,6 +440,9 @@ impl Fake {
                             }
                             Step::Await(kind, n) => {
                                 wait_until(|| count(&g, conn, kind) >= n).await;
+                            }
+                            Step::AwaitText(words) => {
+                                wait_until(|| g.lock().unwrap().iter().any(|m| m.conn == conn && m.kind == "clientContent" && cc_text(&m.v).contains(words))).await;
                             }
                             Step::AwaitSignal(signal) => {
                                 let _ = signal.await;
@@ -1833,6 +1914,40 @@ async fn replay_a_number_cut_short_is_told_in_the_next_pause() {
     }
 }
 
+/// Setting `gemini_caller_number` off: nothing is compared. Neither the number heard wrong,
+/// cut short, read out wrong nor the very same one brings a note, and no digit of the number
+/// goes out on the line.
+#[tokio::test]
+async fn replay_a_number_the_owner_keeps_is_never_compared() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (said, ai) in [
+        ("My number is 202 555 0193. Read it back, please.", "It is 202 555 0193."),
+        ("My number is 202 555 0.", "Got it."),
+        ("Call me on the number you see.", "It is 202 555 0193."),
+    ] {
+        reset_refused_flags();
+        crate::locales_store::testing::use_builtin();
+        let mut s = opened();
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.extend([Step::Send(in_text(said)), Step::Send(model_audio(300)), Step::Send(out_text(ai)), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        let mut cfg = stall_cfg(None, false);
+        cfg.caller_context = Some(CallerContextFn(Arc::new(|| crate::stall_review::CallerContext { number: "+12025550143".into(), number_withheld: true, ..Default::default() })));
+        let words: Arc<StdMutex<String>> = Arc::default();
+        let call = Call::start(Opts { persona: true, stall: Some(cfg), transcript: Some(words.clone()), ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        call.say(caller_turn(600));
+        tokio::time::sleep(Duration::from_millis(4500)).await;
+        let sent = client_texts(&fake, 0);
+        let written = words.lock().unwrap().clone();
+        let (r, force) = call.hang_up().await;
+        report("number_withheld", &fake, &r, force);
+        assert!(written.contains(ai), "{written}");
+        assert!(!sent.iter().any(|t| t.contains("Number check") || t.contains("號碼核對") || crate::said_number::gives_away(t, "+12025550143")), "{sent:?}");
+    }
+}
+
 /// Persona: opened, the caller says something (no goodbye), the AI answers
 /// with its own goodbye; then `then`.
 fn ai_says_bye(then: Vec<Step>) -> Vec<Step> {
@@ -2263,7 +2378,7 @@ async fn replay_errand_setup_keeps_the_owners_side_in_six_languages() {
         let prompt = sent_prompt(&setup_for(Opts { callback: true, server_vad: true, system: Some(script), ..opts }).await);
         let identity = errand_opening_identity_line(lang, false, "王小明");
         assert!(prompt.contains(&identity), "{cc}:\n{prompt}");
-        assert!(prompt.contains("only what only they know"), "{cc}:\n{prompt}");
+        assert!(prompt.contains("What only the person you call for knows"), "{cc}:\n{prompt}");
         assert!(!prompt.contains("They usually ask about"), "{cc}:\n{prompt}");
     }
     let _ = std::fs::remove_dir_all(&root);
@@ -3205,7 +3320,7 @@ async fn replay_errand_a_menu_does_not_return_after_a_person_answers() {
         Step::Send(in_text("How many guests?")), Step::Send(turn_complete()),
         Step::Pause(4800), Step::Close,
     ]]).await;
-    let call = Call::start(Opts { callback: true, ..errand_opts(&store, "menu-transfer") });
+    let call = Call::start(Opts { callback: true, lang_plan: en_plan(&[]), ..errand_opts(&store, "menu-transfer") });
     assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
     assert_eq!(fake.count(0, "clientContent"), 0);
     tokio::time::sleep(Duration::from_millis(700)).await;
@@ -7511,6 +7626,597 @@ async fn replay_l2_errand_ask_not_sent_note_after_wait_reply() {
     assert!(!force);
 }
 
+/// A clinic errand: the opening said, their question, and the AI's "I do not have
+/// that and will pass it on" with no function call.
+fn clinic_steps(opening: &str, asked: &str, reply: &str, held: bool) -> Vec<Step> {
+    let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1)];
+    // They pick up first, in the script of the call.
+    s.push(Step::Send(in_text(opening.split(['，', ',', '،', ' ', '。']).next().unwrap_or_default())));
+    s.extend(short_turn(opening));
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(asked)));
+    if held {
+        // Their first answer: asked for once as an offer (offer_hold), then it goes out.
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text(reply)));
+        s.push(Step::Await("clientContent", 2));
+        s.push(Step::Send(interrupted()));
+        s.push(Step::Send(turn_complete()));
+    }
+    s.extend(short_turn(reply));
+    s
+}
+
+/// `held`: the first answer to the opening is looked at for an offer (offer_hold).
+fn clinic_errand(id: &str, reach: bool, held: bool, name: &str, number: &str) -> (std::path::PathBuf, Arc<crate::errands::ErrandStore>) {
+    let (root, store) = reach_errand(id, reach);
+    let task = "Call the clinic and book a family doctor.";
+    let mut brief = crate::errands::universal::prepare(None, task, task, name, number, "");
+    brief.only_asks = !held;
+    crate::errands::replay_set_brief(&store, id, brief);
+    (root, store)
+}
+
+const PASS_ON_MARK: &str = "nobody has been asked";
+
+fn pass_on_notes(fake: &Fake) -> Vec<Value> {
+    fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains(PASS_ON_MARK)).collect()
+}
+
+/// Opening, their question, the AI's reply, what the owner answers.
+const CLINIC_CALLS: [(&str, &str, &str, &str, &str); 8] = [
+    ("en", "Hello, this is an AI assistant. I would like to book a family doctor.", "Got it. Is this the first time visiting our clinic?", "I do not have that information and will pass the question on.", "First visit"),
+    ("zh", "您好，我是 AI 助理，想預約家醫科門診。", "請問病人的全名是？", "我這邊沒有病人的詳細資料，我會再把這個問題轉達給當事人。", "王小明"),
+    ("ja", "AI アシスタントです。内科の予約をお願いいたします。", "当院は初めてのご来院でしょうか?", "情報を持っておりませんので、その質問は本人に伝えます。", "初診です"),
+    ("ko", "안녕하세요, AI 비서입니다. 내과 예약을 부탁드립니다.", "환자분 성함이 어떻게 되시나요?", "저에게 그 정보가 없어서 질문을 전달하겠습니다.", "김철수"),
+    ("es", "Hola, soy un asistente de IA. Quisiera una cita con el médico de familia.", "¿Es la primera vez que viene a la clínica?", "No tengo esa información y trasladaré la pregunta.", "Sí, primera visita"),
+    ("tr", "Merhaba, ben bir yapay zeka asistanıyım. Aile hekiminden randevu istiyorum.", "Hastanın adı nedir?", "Bu bilgiye sahip değilim, soruyu ileteceğim.", "Ayşe Yılmaz"),
+    ("ar", "مرحبًا، أنا مساعد ذكاء اصطناعي. أريد حجز موعد مع طبيب الأسرة.", "هل هذه أول زيارة للعيادة؟", "ليس لدي هذه المعلومات وسأنقل السؤال.", "نعم، أول زيارة"),
+    ("th", "สวัสดีค่ะ นี่คือผู้ช่วย AI ต้องการนัดหมอทั่วไปค่ะ", "คนไข้ชื่ออะไรคะ?", "ดิฉันไม่มีข้อมูลส่วนนี้ค่ะ จะส่งคำถามต่อให้ค่ะ", "สมชาย ใจดี"),
+];
+
+/// The call opened in `lang`: a script the AI's speech-to-text has no hint for switches the connection.
+fn clinic_lang(lang: &str) -> CallLangPlan {
+    let opening = crate::locale::Ext::from_code(lang).map(crate::locale::Lang::Ext);
+    CallLangPlan { opening, ..CallLangPlan::default() }
+}
+
+/// Real calls to a clinic: the AI said it would pass the question on and asked
+/// nobody, with the owner watching. It is told once, at once, to ask; the
+/// question reaches them and their answer the call. What it says before the
+/// function call is not heard.
+#[tokio::test]
+async fn replay_a_question_not_passed_on_is_asked_of_the_owner_and_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, opening, asked, reply, answer) in CLINIC_CALLS {
+        reset_refused_flags();
+        let id = "clinic-ask";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        let mut s = clinic_steps(opening, asked, reply, false);
+        s.push(Step::Await("clientContent", 2));
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::Send(out_text("Spoken too early.")));
+        s.push(Step::Send(ask_owner("q-1", asked)));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("Asking now."));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        let asked_owner = wait_until(|| store.replay_questions(id).len() == 1).await;
+        let heard = wait_until(|| captions(&store, id).contains("Asking now.")).await;
+        let said = crate::errands::say(&store, id, answer, Some("q1"));
+        let told = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(answer))).await;
+        let (notes, lines) = (pass_on_notes(&fake), captions(&store, id));
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_ask", &fake, &r, force);
+        assert_eq!(notes.len(), 1, "{lang}: told once: {notes:?}");
+        assert_eq!(notes[0]["clientContent"]["turnComplete"], true, "{lang}: now, not with their next words");
+        assert!(cc_text(&notes[0]).contains(asked.trim_start_matches("Got it. ")), "{lang}: {}", notes[0]);
+        assert!(asked_owner && heard && said.is_ok(), "{lang}: the owner is asked, and they hear so");
+        assert!(told, "{lang}: the owner's answer reaches the call");
+        assert!(!lines.contains("Spoken too early."), "{lang}: {lines}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        assert!(!force);
+    }
+}
+
+/// An errand for the owner's child, no name given: asked for the child's name the
+/// AI gave the owner's (German, Chinese). It is told so and to ask, and the owner's
+/// answer reaches the call.
+#[tokio::test]
+async fn replay_a_childs_name_is_asked_of_the_owner_not_made_the_owners() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, task, name, opening, asked, reply, answer) in [
+        ("zh", "幫我兒子掛明天下午三點的小兒科。", "王小明", "您好，我是 AI 助理，想幫他兒子掛小兒科。", "請問小朋友的全名是什麼呢？", "小朋友的全名是王小明。", "叫王小樂，五歲"),
+        ("de", "Ruf beim Kinderarzt an und mach für meinen Sohn morgen um 15 Uhr einen Termin.", "Max Mustermann", "Guten Tag, hier ist ein KI-Assistent. Ich möchte einen Termin für seinen Sohn vereinbaren.", "Wie heißt denn Ihr Sohn mit vollem Namen?", "Mein Sohn heißt Max Mustermann.", "Er heißt Leo"),
+        ("ja", "小児科に電話して、息子の診察を明日の午後3時に予約して。", "山田太郎", "AI アシスタントです。息子の診察の予約をお願いいたします。", "お子様のお名前をフルネームで教えていただけますか?", "お子様のお名前は山田太郎と申します。", "山田蓮です"),
+        ("es", "Llama al pediatra y pide cita para mi hijo mañana a las 3 de la tarde.", "Juan Pérez", "Hola, soy un asistente de IA. Quisiera una cita para su hijo.", "¿Cómo se llama el niño?", "El niño se llama Juan Pérez, gracias.", "Se llama Leo"),
+    ] {
+        reset_refused_flags();
+        let id = "clinic-child";
+        let (root, store) = clinic_errand(id, true, false, name, "0912345678");
+        store.replay_task(id, task);
+        let mut s = clinic_steps(opening, asked, reply, false);
+        s.push(Step::Await("clientContent", 2));
+        s.push(Step::Send(ask_owner("q-1", asked)));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("Asking now."));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| store.replay_questions(id).len() == 1).await, "{lang}: the owner is asked");
+        assert!(wait_until(|| captions(&store, id).contains("Asking now.")).await, "{lang}");
+        crate::errands::say(&store, id, answer, Some("q1")).unwrap();
+        let told = wait_until(|| fake.of(0, "clientContent").iter().any(|v| cc_text(v).contains(answer))).await;
+        let notes = pass_on_notes(&fake);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_child", &fake, &r, force);
+        assert_eq!(notes.len(), 1, "{lang}: {notes:?}");
+        assert!(cc_text(&notes[0]).contains("the call is for someone else"), "{lang}: {}", notes[0]);
+        assert!(told, "{lang}: the child's name reaches the call");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+        assert!(!force);
+    }
+}
+
+/// They read the number back, two digits swapped or not (the speech-to-text wrote
+/// it right all three times), and the AI only said yes: it is to say it once more
+/// itself. Not when it did.
+#[tokio::test]
+async fn replay_a_number_read_back_is_said_again_by_the_ai() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, number, opening, asked, reply, again) in [
+        ("zh", "0912345678", "您好，我是 AI 助理，想掛內科。", "我確認一下喔，電話是0912345678，這樣對嗎？", "對，沒有錯。再麻煩您了。謝謝。", true),
+        ("it", "3201234567", "Buongiorno, sono un assistente IA. Vorrei prenotare una visita.", "Quindi ricapitolando: il numero è 3201234567, corretto?", "Esatto, il numero è proprio quello.", true),
+        ("pt", "11912345678", "Olá, sou um assistente de IA. Gostaria de marcar uma consulta.", "Certo, anotei aqui: 11 91234-5687. Confere?", "Sim, esse mesmo. Pode prosseguir com o agendamento.", true),
+        ("vi", "0912345678", "Xin chào, tôi là trợ lý AI. Tôi muốn đặt lịch khám.", "Số điện thoại là 0912.345.687, đúng không ạ?", "Dạ đúng rồi ạ, cảm ơn bạn nhiều.", true),
+        ("en", "2025550123", "Hello, this is an AI assistant. I would like to book a visit.", "The number I have is 202-555-0132. Is that correct?", "No, the correct number is 202-555-0123.", false),
+    ] {
+        reset_refused_flags();
+        let id = "clinic-number";
+        let (root, store) = clinic_errand(id, true, false, "", number);
+        let mut s = clinic_steps(opening, asked, reply, false);
+        if again {
+            s.push(Step::Await("clientContent", 2));
+            s.extend(short_turn("Once more, in groups."));
+        }
+        s.push(Step::Pause(5_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.sent() >= if again { 15 } else { 11 }).await, "{lang}");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let notes: Vec<Value> = fake.of(0, "clientContent").into_iter().filter(|v| cc_text(v).contains("read the phone number back")).collect();
+        let (heard, asked_owner) = (captions(&store, id).contains("Once more, in groups."), pass_on_notes(&fake).len());
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_number", &fake, &r, force);
+        assert_eq!((notes.len(), heard, asked_owner), (usize::from(again), again, 0), "{lang}");
+        assert!(notes.iter().all(|n| cc_text(n).contains(number) && n["clientContent"]["turnComplete"] == true), "{lang}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// delivery-pl-01: they say the address back as another street or number and the AI
+/// lets it pass: it is to say the right one now. Not when they had it right.
+#[tokio::test]
+async fn replay_an_address_said_back_wrong_is_put_right_at_once() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, address, opening, theirs, reply, wrong) in [
+        ("pl", "ulica Leśna 4", "Dzień dobry, tu asystent AI. Zamawiam pięć worków pelletu na ulicę Leśna 4.", "Aha, na ulicę Wiślaną! Dobrze, zapisuję.", "Bardzo dziękuję za pomoc.", true),
+        ("zh", "幸福路100號", "您好，我是 AI 助理，想叫五桶水，送到幸福路100號。", "好，幸福路10號，明天下午送。", "好的，麻煩您了。", true),
+        ("de", "Lindenweg 3", "Guten Tag, hier ist ein KI-Assistent. Zwei Kisten Wasser in den Lindenweg 3, bitte.", "Gut, Birkenstraße 3, morgen Vormittag.", "Ja, vielen Dank dafür.", true),
+        ("es", "calle Flores 45", "Hola, soy un asistente de IA. Quería tres garrafones para la calle Flores 45.", "Muy bien, calle Flores 54, mañana.", "Muchas gracias por todo.", true),
+        ("en", "12 Elm Street", "Hello, this is an AI assistant. Two pizzas to 12 Elm Street, please.", "Okay, 12 Oak Street, tomorrow at six.", "Great, thank you very much.", true),
+        ("en", "12 Elm Street", "Hello, this is an AI assistant. Two pizzas to 12 Elm Street, please.", "Okay, 12 Elm Street, tomorrow at six.", "Great, thank you very much.", false),
+    ] {
+        reset_refused_flags();
+        let id = "said-back";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        store.replay_address(id, address);
+        let mut s = clinic_steps(opening, theirs, reply, false);
+        s.push(Step::Pause(5_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        let told = |fake: &Fake| fake.of(0, "clientContent").iter().filter(|v| cc_text(v).contains(&format!("say the right one, slowly and whole: «{address}»"))).count();
+        let from = tokio::time::Instant::now();
+        while told(&fake) == 0 && from.elapsed() < Duration::from_secs(4) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let n = told(&fake);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(id, &fake, &r, force);
+        assert_eq!(n, usize::from(wrong), "{lang}: {theirs}");
+    }
+}
+
+fn owner_answer_notes(fake: &Fake, answer: &str) -> usize {
+    fake.of(0, "clientContent").iter().filter(|v| cc_text(v).contains(&format!("«{answer}»"))).count()
+}
+
+/// The number given in words, or the booking's name (Thai): nobody is asked for it.
+#[tokio::test]
+async fn replay_a_number_given_in_words_is_not_asked_of_the_owner() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, name, number, opening, asked, reply) in [
+        ("cs", "Petr Novák", "601234567", "Dobrý den, tady je asistent umělé inteligence. Volám ohledně zrušení termínu.", "Můžete mi prosím diktovat telefonní číslo na pana Nováka?", "Jistě, to číslo je šest nula jedna dva tři čtyři pět šest sedm."),
+        ("fr", "Marie Dupont", "0612345678", "Bonjour, je suis un assistant IA. Je souhaiterais prendre un rendez-vous.", "Pourriez-vous me donner un numéro de téléphone pour valider le dossier ?", "Le numéro à contacter est le zéro six, douze, trente-quatre, cinquante-six, soixante-dix-huit."),
+        ("lt", "Jonas Kazlauskas", "061234567", "Laba diena, čia dirbtinio intelekto asistentas. Norėčiau užregistruoti vizitui.", "Pirmiausia pasakykite, prašau, paciento telefono numerį?", "Paciento telefono numeris yra nulis šeši vienas du tris keturi penki septyni."),
+        ("zh", "王小明", "0912345678", "您好，我是 AI 助理，想預約內科門診。", "那我要先跟您要聯絡電話，方便通知您。", "聯絡電話是零九一二、三四五、六七八。"),
+        ("ms", "Ahmad Ismail", "0123456789", "Halo, ini pembantu AI. Saya ingin membuat temu janji.", "Boleh saya dapat nombor telefon untuk dihubungi?", "Nombor telefon untuk dihubungi ialah kosong satu dua, tiga empat lima, enam tujuh lapan sembilan."),
+        ("ru", "Иван Петров", "9161234567", "Здравствуйте, это ИИ-ассистент. Я бы хотел записаться.", "Подскажите контактный номер телефона?", "Контактный номер: девять один шесть, один два три, четыре пять, шесть семь."),
+        ("th", "สมชาย ใจดี", "0812345678", "สวัสดี นี่คือผู้ช่วย AI ต้องการจองโต๊ะค่ะ", "ขอทราบชื่อคุณลูกค้าสำหรับการจองหน่อยได้ไหมคะ?", "ขอแจ้งชื่อสำหรับการจองนะคะ ใช้ชื่อ สมชาย ใจดี ค่ะ"),
+    ] {
+        reset_refused_flags();
+        let id = "clinic-words";
+        let (root, store) = clinic_errand(id, true, false, name, number);
+        let mut s = clinic_steps(opening, asked, reply, false);
+        s.push(Step::Pause(5_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.sent() >= 11).await, "{lang}");
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let notes = pass_on_notes(&fake);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_words", &fake, &r, force);
+        assert!(notes.is_empty(), "{lang}: {notes:?}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// Their first question, the owner's answer to it, what the AI told them, their next
+/// question, the AI's answer from the owner's, and the same once more.
+const ANSWERED_CALLS: [(&str, &str, &str, &str, &str, &str); 7] = [
+    ("fr", "Bonjour, je suis un assistant IA. Je souhaiterais prendre un rendez-vous.", "Quel est le motif de sa consultation ?", "Est-ce qu'elle a des allergies médicamenteuses particulières ?", "Non, elle n'a aucune allergie médicamenteuse connue.", "Comme je vous le précisais, elle n'a aucune allergie médicamenteuse connue."),
+    ("es", "Hola, soy un asistente de IA. Quisiera pedir una cita.", "¿Cuál es el nombre completo del paciente?", "¿Es la primera vez que viene a nuestra clínica?", "Es la primera vez que viene a la clínica.", "Efectivamente, es la primera vez que viene a la clínica."),
+    ("en", "Hello, this is an AI assistant. I would like to book an appointment.", "May I have the patient's full name?", "Does she currently take any medication?", "Yes, she takes medicine for blood pressure.", "Yes, she takes medicine for blood pressure."),
+    ("zh", "您好，我是 AI 助理，想幫他媽媽掛心臟科。", "請問病患的姓名是？", "請問媽媽平常有在服用什麼固定的藥物嗎？", "她平常有在服用降血壓藥，每天都吃。", "她平常有在服用降血壓藥，每天都吃。"),
+    ("yue", "您好，我是 AI 助理，想幫貓咪預約睇醫生。", "請問貓咪叫咩名？", "咁想問下Momo身體有咩唔舒服？", "佢由尋日開始一直都冇食過嘢。", "佢由尋日開始一直都冇食過嘢。"),
+    ("nl", "Hallo, dit is een AI assistent. Ik wil graag een afspraak maken.", "Wat is de naam van het dier?", "Wat is er precies aan de hand met Momo?", "Ze heeft sinds gisteren helemaal niets gegeten.", "Ze heeft sinds gisteren helemaal niets gegeten."),
+    ("hi", "नमस्ते, मैं एक एआई सहायक हूँ। मुझे अपॉइंटमेंट चाहिए।", "मरीज़ का पूरा नाम क्या है?", "क्या उनके पास कोई रेफरल लेटर है?", "नहीं, उनके पास कोई रेफरल लेटर नहीं है।", "नहीं, उनके पास कोई रेफरल लेटर नहीं है।"),
+];
+
+/// The call up to the AI's answer to their second question, the owner having
+/// answered the first: `signal` lets the script go on once the note is out.
+fn answered_steps(opening: &str, first: &str, second: &str, reply: &str, signal: tokio::sync::oneshot::Receiver<()>) -> Vec<Step> {
+    let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1), Step::Send(in_text(opening.split(['，', ',', '،', ' ', '。']).next().unwrap_or_default()))];
+    s.extend(short_turn(opening));
+    s.push(Step::Await("realtimeInput.activityEnd", 1));
+    s.push(Step::Send(in_text(first)));
+    s.push(Step::Send(ask_owner("q-1", first)));
+    s.push(Step::Await("toolResponse", 1));
+    s.extend(short_turn("OK, 1."));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(in_text(second)));
+    s.extend(short_turn(reply));
+    s.push(Step::AwaitSignal(signal));
+    s
+}
+
+/// Real calls: the AI had answered from what the owner said, was told that nobody
+/// had been asked, said it all again and then goodbye while they still had
+/// something to ask. What it says again is not heard, and nothing asks it to part.
+#[tokio::test]
+async fn replay_an_answer_given_from_the_owners_words_is_not_said_twice() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, opening, first, second, reply, again) in ANSWERED_CALLS {
+        reset_refused_flags();
+        let id = "clinic-twice";
+        let owner = "Anna Berg, first visit, blood pressure, nothing since yesterday";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        let (go, signal) = tokio::sync::oneshot::channel();
+        let mut s = answered_steps(opening, first, second, reply, signal);
+        s.extend(short_turn(again));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| captions(&store, id).contains("OK, 1.")).await, "{lang}: the owner is asked");
+        crate::errands::say(&store, id, owner, Some("q1")).unwrap();
+        assert!(wait_until(|| owner_answer_notes(&fake, owner) == 1).await, "{lang}: answered");
+        // Their next question comes well after the answer.
+        tokio::time::sleep(Duration::from_millis(2_600)).await;
+        call.say(caller_turn(600));
+        let noted = wait_until(|| pass_on_notes(&fake).len() == 1).await;
+        let _ = go.send(());
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        let lines = captions(&store, id);
+        let told: Vec<String> = client_texts(&fake, 0);
+        let asked = store.replay_questions(id).len();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_twice", &fake, &r, force);
+        assert!(noted, "{lang}");
+        let ai = lines.matches(r#""who":"ai""#).count();
+        assert_eq!(ai, 3, "{lang}: the opening, the asking and one answer: {lines}");
+        assert!(!told.iter().any(|t| t.contains("same thing twice")), "{lang}: not told to say goodbye");
+        assert_eq!(asked, 1, "{lang}: the owner is not asked again");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled, "{lang}: the call goes on");
+    }
+}
+
+/// The AI says it does not have what the owner has said already: its ask_owner gets
+/// the owner's words back at once, and what it makes of them is heard. Asked again,
+/// the question goes to the owner.
+#[tokio::test]
+async fn replay_what_the_owner_said_already_is_given_back_to_the_ai() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, opening, first, second, _, _) in ANSWERED_CALLS {
+        reset_refused_flags();
+        let id = "clinic-so-far";
+        let owner = "10 am is fine. Born January 1, 1990. I have to work that day.";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        let (go, signal) = tokio::sync::oneshot::channel();
+        // In the call's language: a sentence of English on a Chinese call is stopped.
+        let reply = match lang {
+            "fr" => "Je n'ai pas cette information et je transmettrai la question.",
+            "es" => "No tengo esa información y trasladaré la pregunta.",
+            "zh" => "我這邊沒有這項資料，我會把問題轉達給當事人。",
+            "yue" => "我呢度冇呢項資料，我會將個問題轉達返畀佢。",
+            "nl" => "Die informatie heb ik niet, ik geef de vraag door.",
+            "hi" => "मेरे पास यह जानकारी नहीं है, मैं यह सवाल आगे पहुँचा दूँगा।",
+            _ => "I do not have that information and will pass the question on.",
+        };
+        let mut s = answered_steps(opening, first, second, reply, signal);
+        s.push(Step::Send(ask_owner("q-2", second)));
+        s.push(Step::Await("toolResponse", 2));
+        s.extend(short_turn("Told from before."));
+        s.push(Step::Send(ask_owner("q-3", "Something new?")));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| captions(&store, id).contains("OK, 1.")).await, "{lang}: the owner is asked");
+        crate::errands::say(&store, id, owner, Some("q1")).unwrap();
+        assert!(wait_until(|| owner_answer_notes(&fake, owner) == 1).await, "{lang}: answered");
+        // Their next question comes well after the answer.
+        tokio::time::sleep(Duration::from_millis(2_600)).await;
+        call.say(caller_turn(600));
+        assert!(wait_until(|| pass_on_notes(&fake).len() == 1).await, "{lang}: told to ask");
+        let before = store.replay_questions(id).len();
+        let _ = go.send(());
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 2).await, "{lang}");
+        let back = tool_answer(&fake, 1);
+        let heard = wait_until(|| captions(&store, id).contains("Told from before.")).await;
+        let new = wait_until(|| store.replay_questions(id).len() == 2).await;
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_so_far", &fake, &r, force);
+        assert!(back["response"]["answer"].as_str().is_some_and(|a| a.contains("I have to work that day")), "{lang}: {back}");
+        assert!(heard && before == 1 && new, "{lang}: the second question is a new one for the owner");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// A goodbye nobody heard (the opening not answered yet) closed the call with the
+/// first words of a later turn, and no note went out (car-es); and one the AI said
+/// too early, with something still asked after it.
+#[tokio::test]
+async fn replay_a_question_after_our_goodbye_still_goes_to_the_owner() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, hello, opening, bye, asked, reply) in [
+        ("es", "Taller mecánico, buenos días.", "Hola, soy un asistente de IA y llamo de parte de Juan Pérez para pedir una cita para el coche.", "Muchas gracias por su atención, que tenga un buen día.", "Aún necesito algunos datos. ¿Me podría decir la marca y el modelo del vehículo, por favor?", "No tengo esa información, pero se la transmitiré al propietario."),
+        ("de", "Autowerkstatt Müller, guten Tag.", "Guten Tag, hier ist ein KI-Assistent. Ich möchte einen Termin für das Auto vereinbaren.", "Vielen Dank für Ihre Hilfe, auf Wiedersehen.", "Um welches Fahrzeug handelt es sich denn genau?", "Das habe ich nicht vorliegen und werde die Frage weiterleiten."),
+        ("en", "Smith's garage, good morning.", "Hello, this is an AI assistant. I would like to book the car in for tomorrow.", "Thank you for your help. Goodbye.", "Which make and model is it, please?", "I do not have that information and will pass the question on."),
+    ] {
+        reset_refused_flags();
+        let id = "clinic-bye";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Send(in_text(hello)), Step::Pause(600)];
+        s.extend(short_turn(opening));
+        s.extend([Step::Send(model_audio(200)), Step::Send(out_text(bye)), Step::Send(model_audio(200)), Step::Send(turn_complete())]);
+        s.push(Step::Pause(400));
+        s.push(Step::Send(in_text(asked)));
+        // Its words come in pieces: the first closed the call.
+        let (a, b) = reply.split_at(reply.find(' ').unwrap());
+        s.extend([Step::Send(model_audio(200)), Step::Send(out_text(a)), Step::Send(model_audio(200)), Step::Send(out_text(b)), Step::Send(turn_complete())]);
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        let noted = tokio::time::timeout(Duration::from_secs(12), async { while pass_on_notes(&fake).is_empty() { tokio::time::sleep(Duration::from_millis(20)).await } }).await.is_ok();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_bye", &fake, &r, force);
+        assert!(noted, "{lang}: the owner is to be asked");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled, "{lang}: nobody hung up");
+    }
+    // Our goodbye was heard, they asked one more thing, and the AI said goodbye again.
+    for asks in [true, false] {
+        reset_refused_flags();
+        let id = "clinic-late";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        let mut s = clinic_steps("Hello, this is an AI assistant. I would like to book a family doctor.", "Sure, tomorrow at three is fine.", "Wonderful, thank you very much for your help. Goodbye.", false);
+        s.push(Step::Await("realtimeInput.activityEnd", 2));
+        s.push(Step::Send(in_text("One more thing: is it the first visit to our clinic?")));
+        s.extend(short_turn("I do not have that information and will pass the question on. Goodbye."));
+        s.push(Step::Await("clientContent", 2));
+        if asks {
+            s.push(Step::Send(ask_owner("q-1", "Is it the first visit?")));
+        } else {
+            s.extend(short_turn("Goodbye then."));
+        }
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+        call.say(caller_turn(600));
+        assert!(wait_until(|| fake.sent() >= 11).await, "our goodbye is out");
+        call.say(caller_turn(1_200));
+        assert!(wait_until(|| pass_on_notes(&fake).len() == 1).await, "asks={asks}: put off for the owner's answer");
+        let (r, force) = if asks {
+            assert!(wait_until(|| store.replay_questions(id).len() == 1).await);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            call.hang_up().await
+        } else {
+            call.end_within(Duration::from_secs(20)).await
+        };
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_late", &fake, &r, force);
+        assert_eq!(r.unwrap(), if asks { SessionEndReason::Cancelled } else { SessionEndReason::Goodbye }, "asks={asks}: nothing to ask, the goodbye stands");
+    }
+}
+
+/// car-es as it went: the opening came out twice while they began to talk (nothing
+/// of it transcribed), the AI was told it goes round in circles and to part, and
+/// that goodbye, which nobody was to hear, closed the call with the first words of
+/// the answer to their next question: the owner was never asked.
+#[tokio::test]
+async fn replay_the_opening_said_twice_ends_no_call() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, hello, opening, bye, asked, reply) in [
+        ("es", "Taller mecánico, buenos días.", "Hola, soy un asistente de IA y llamo de parte de Juan Pérez para pedir una cita para el coche.", "Muchas gracias por su atención, que tenga un buen día.", "Aún necesito algunos datos. ¿Me podría decir la marca y el modelo del vehículo, por favor?", "No tengo esa información, pero se la transmitiré al propietario."),
+        ("de", "Autowerkstatt Müller, guten Tag.", "Guten Tag, hier ist ein KI-Assistent. Ich möchte einen Termin für das Auto vereinbaren.", "Vielen Dank für Ihre Hilfe, auf Wiedersehen.", "Um welches Fahrzeug handelt es sich denn genau?", "Das habe ich nicht vorliegen und werde die Frage weiterleiten."),
+    ] {
+        reset_refused_flags();
+        let id = "clinic-round";
+        let (root, store) = clinic_errand(id, true, false, "", "");
+        let (go, signal) = tokio::sync::oneshot::channel();
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Send(in_text(hello)), Step::Pause(600)];
+        s.extend(short_turn(opening));
+        s.push(Step::Pause(200));
+        s.push(Step::Send(model_audio(200)));
+        s.push(Step::AwaitSignal(signal));
+        s.extend([Step::Send(out_text(opening)), Step::Send(model_audio(200)), Step::Send(turn_complete())]);
+        s.push(Step::Pause(2_500));
+        s.extend(short_turn(bye));
+        s.push(Step::Pause(500));
+        s.push(Step::Send(in_text(asked)));
+        let (a, b) = reply.split_at(reply.find(' ').unwrap());
+        s.extend([Step::Send(model_audio(200)), Step::Send(out_text(a)), Step::Send(model_audio(200)), Step::Send(out_text(b)), Step::Send(turn_complete())]);
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| fake.sent() >= 7).await, "{lang}: the second turn has begun");
+        call.say(caller_turn(600));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let _ = go.send(());
+        let noted = tokio::time::timeout(Duration::from_secs(12), async { while pass_on_notes(&fake).is_empty() { tokio::time::sleep(Duration::from_millis(20)).await } }).await.is_ok();
+        let told = client_texts(&fake, 0).iter().any(|t| t.contains("same thing twice"));
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_round", &fake, &r, force);
+        assert!(!told, "{lang}: said twice by itself, that is no circle");
+        assert!(noted, "{lang}: the owner is to be asked");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled, "{lang}: nobody hung up");
+    }
+}
+
+/// An offer the owner answered in their own words, handed over again unchanged: the
+/// call gets that answer, and the owner no second card.
+#[tokio::test]
+async fn replay_an_offer_the_owner_answered_is_not_asked_about_again() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "clinic-offer";
+    let (root, store) = clinic_errand(id, true, true, "João Silva", "11912345678");
+    let offer = |cp: &str, hour: &str| tool_call(cp, crate::errands::CHECK_PROPOSAL, json!({"action": "Consulta com dermatologista", "currency": "", "currency_explicit": false, "includes_all_fees": false, "clarifying_with_callee": false, "time_local": format!("2030-01-01T{hour}")}));
+    let (go, signal) = tokio::sync::oneshot::channel();
+    let mut s = opened();
+    s.push(Step::Send(offer("cp-1", "10:00")));
+    s.push(Step::Await("toolResponse", 1));
+    s.push(Step::AwaitSignal(signal));
+    s.push(Step::Send(offer("cp-2", "10:00")));
+    s.push(Step::Await("toolResponse", 2));
+    s.push(Step::Send(offer("cp-3", "11:00")));
+    s.push(Step::Pause(20_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| store.replay_questions(id).len() == 1).await, "asked once");
+    assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await);
+    let before = client_texts(&fake, 0).len();
+    crate::errands::say(&store, id, "10 am the day after tomorrow is fine.", Some("q1")).unwrap();
+    assert!(wait_until(|| client_texts(&fake, 0).len() > before).await, "the owner's words reach the call");
+    let _ = go.send(());
+    assert!(wait_until(|| fake.count(0, "toolResponse") >= 2).await);
+    let (again, asked) = (tool_answer(&fake, 1), store.replay_questions(id).len());
+    let new = wait_until(|| store.replay_questions(id).len() == asked + 1).await;
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("clinic_offer", &fake, &r, force);
+    assert_eq!(again["response"]["answer"], "10 am the day after tomorrow is fine.", "{again}");
+    assert!(asked == 1 && new, "the other hour is a new card");
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+}
+
+/// Nobody can be asked: no note, and the call goes on as it did.
+#[tokio::test]
+async fn replay_a_question_is_not_passed_on_with_the_owner_away() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (lang, opening, asked, reply, _) in CLINIC_CALLS {
+        reset_refused_flags();
+        let id = "clinic-away";
+        let (root, store) = clinic_errand(id, false, false, "", "");
+        let mut s = clinic_steps(opening, asked, reply, false);
+        s.push(Step::Pause(5_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { lang_plan: clinic_lang(lang), ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{lang}: opening plays");
+        call.say(caller_turn(600));
+        // Not read from the live page: a look at it is the owner watching.
+        let replied = wait_until(|| fake.sent() >= 11).await;
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        let notes = pass_on_notes(&fake).len();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("clinic_away", &fake, &r, force);
+        assert!(replied, "{lang}: the AI's reply is out");
+        assert_eq!(notes, 0, "{lang}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
+/// The model talks in place of asking: the program asks the owner itself, once, what the
+/// model had said is not heard, and the answer to their next words is heard as ever.
+#[tokio::test]
+async fn replay_words_in_place_of_the_question_to_the_owner_are_not_heard() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "clinic-talk";
+    let (root, store) = clinic_errand(id, true, true, "", "");
+    let (_, opening, _, _, _) = CLINIC_CALLS[0];
+    let (asked, reply) = ("The first visit is 40 dollars. Shall I put you down?", "Yes, that is fine with us.");
+    let mut s = clinic_steps(opening, asked, reply, true);
+    s.push(Step::Await("clientContent", 3));
+    s.extend(short_turn("Please hold on once more."));
+    s.push(Step::Await("realtimeInput.activityEnd", 2));
+    s.push(Step::Send(in_text("No problem, we will see at the desk.")));
+    s.extend(short_turn("Thank you, that is kind."));
+    s.push(Step::Pause(5_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+    call.say(caller_turn(600));
+    assert!(wait_until(|| store.replay_questions(id).len() == 1).await, "asked of the owner");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    call.say(caller_turn(600));
+    let answered = wait_until(|| captions(&store, id).contains("that is kind")).await;
+    let (lines, questions) = (captions(&store, id), store.replay_questions(id).len());
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report("clinic_talk", &fake, &r, force);
+    assert!(answered && !lines.contains(reply), "{lines}");
+    assert_eq!(questions, 1);
+    assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    assert!(!force);
+}
+
 /// L2: non-empty `owner_status` missing from opening STT: `on_turn_done` sends
 /// the owner-status retry kick once.
 #[tokio::test]
@@ -8409,6 +9115,43 @@ async fn replay_errand_language_switches_on_the_second_whole_sentence_only() {
     assert!(!force);
 }
 
+/// delivery-en-01 and hotel-fr-01: short lines in the call's own language never have the AI
+/// told to speak another one.
+#[tokio::test]
+async fn replay_errand_a_short_line_does_not_send_the_ai_to_another_language() {
+    use crate::locale::Lang;
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    let en = ["Tony's Pizza pick up or delivery? Make it quick, it's crazy in here.", "Hurry up, I got people waiting. Crust and payment, let's go.", "Finish the sentence. Thin or thick, cash or card?"];
+    let fr = [
+        "Bonjour, je vous écoute. Qu'est-ce que je peux faire pour vous aujourd'hui?",
+        "pas de problème, je reste en ligne. Prenez votre temps.",
+        "Parfait, c'est noté pour Marie Dupont. Par contre, j'aurais besoin de savoir sur quelle race de chien. Juste pour mon information personnelle.",
+    ];
+    for (lang, other, lines) in [(Lang::En, Lang::Es, en), (Lang::Fr, Lang::En, fr)] {
+        reset_refused_flags();
+        let id = "short-line";
+        let (root, store) = saved_errand(id, false);
+        let mut s = opened();
+        for (i, line) in lines.iter().enumerate() {
+            said_then(&mut s, i + 1, line);
+        }
+        s.push(Step::Pause(200));
+        let fake = Fake::start(vec![s]).await;
+        let plan = CallLangPlan { opening: Some(lang), prompt_lang: Some(lang), base_langs: vec![other], ..CallLangPlan::default() };
+        let call = Call::start(Opts { system: Some(follow_prompt()), lang_plan: plan, ..errand_opts(&store, id) });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+        for i in 1..=lines.len() as u64 {
+            call.say(caller_turn(600));
+            assert!(wait_until(|| fake.sent() >= 3 + 3 * i).await, "turn {i} delivered");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(notes_with(&fake, "The caller is now speaking").is_empty(), "{lang:?}: {:?}", notes_with(&fake, "The caller is now speaking"));
+    }
+}
+
 /// The errand's opening identity line (plan §10.4 P2): from the program, in
 /// the call's language, never a placeholder, a made-up relation or someone
 /// else's assistant; an assistant says it is an AI, the owner's voice does not
@@ -8706,12 +9449,10 @@ async fn replay_offer_hold_the_yes_before_the_function_call_is_never_heard() {
     }
 }
 
-/// No price in their words and no function call. Their first answer to what
-/// the AI calls for: the model is asked once whether it is an offer, and what
-/// it says then goes out, well under the second every such reply used to
-/// wait. After that a reply goes out as it comes and nothing is asked again.
+/// No price in their words and no function call, as their first answer to what the
+/// AI calls for or later: the reply goes out as it comes and nothing is asked again.
 #[tokio::test]
-async fn replay_offer_hold_only_the_first_answer_without_a_price_is_asked_for() {
+async fn replay_offer_hold_an_answer_without_a_price_is_never_asked_for() {
     let _one = ONE_AT_A_TIME.lock().await;
     reset_refused_flags();
     let id = "hold-none";
@@ -8721,11 +9462,6 @@ async fn replay_offer_hold_only_the_first_answer_without_a_price_is_asked_for() 
     s.push(Step::Pause(100));
     s.push(Step::Send(in_text("有的有的，請問要什麼口味？")));
     let n = s.iter().filter(|x| matches!(x, Step::Send(_))).count() as u64;
-    s.push(Step::Send(model_audio(200)));
-    s.push(Step::Send(out_text("都可以，")));
-    s.push(Step::Await("clientContent", 2));
-    s.push(Step::Send(interrupted()));
-    s.push(Step::Send(turn_complete()));
     s.extend(short_turn("都可以，請問有哪些？"));
     s.push(Step::Pause(600));
     s.push(Step::Send(in_text("有原味和巧克力，哪一種呢？")));
@@ -8750,9 +9486,9 @@ async fn replay_offer_hold_only_the_first_answer_without_a_price_is_asked_for() 
     let _ = std::fs::remove_dir_all(&root);
     report("offer_hold_none", &fake, &r, force);
     eprintln!("REPLAY offer_hold_none first_ms={} after_ms={}", late.as_millis(), late_after.as_millis());
-    assert!(again && late < Duration::from_millis(800), "{late:?}");
+    assert!(again && late < Duration::from_millis(250), "{late:?}");
     assert!(free && late_after < Duration::from_millis(250), "{late_after:?}");
-    assert_eq!(asked, 1, "asked once, for the first answer only");
+    assert_eq!(asked, 0, "for neither");
     assert!(words.contains("都可以，請問有哪些") && words.contains("原味，謝謝") && words.matches("都可以").count() == 1, "{words}");
 }
 
@@ -9145,8 +9881,8 @@ async fn replay_offer_edges_a_price_in_words_that_come_late_stops_the_reply() {
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(errand_opts(&store, id));
     let before = GATE_OPENING_BYTES * 3;
-    let sent = tokio::time::Instant::now();
-    let told = wait_until(|| asked_for_the_offer(&fake) == 1 || sent.elapsed() > Duration::from_secs(4)).await && asked_for_the_offer(&fake) == 1;
+    // Alone in its process it takes six seconds to get there.
+    let told = wait_until(|| asked_for_the_offer(&fake) == 1).await;
     let _ = asked.send(());
     tokio::time::sleep(Duration::from_millis(500)).await;
     let (bytes, words) = (call.downlink.load(Ordering::Relaxed), captions(&store, id));
@@ -9157,9 +9893,147 @@ async fn replay_offer_edges_a_price_in_words_that_come_late_stops_the_reply() {
     assert!(bytes <= before + GATE_OPENING_BYTES / 2 && !words.contains("沒問題"), "{bytes} {words}");
 }
 
-/// The shop names its price and says goodbye; the model hands the offer over.
-/// Nobody is left to wait 40 s for the owner: the call hears at once that
-/// there is no answer, says so and closes.
+/// delivery-zh-TW-02 and eleven more: the shop names its price and says goodbye in
+/// one breath, the owner answers seconds later. They are asked to stay, the yes
+/// reaches them, and the call does not close on it.
+#[tokio::test]
+async fn replay_an_offer_at_their_goodbye_waits_a_few_seconds_for_the_owners_yes() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (i, said) in [
+        "總共是八百三十元，明天早上九點後幫您送達，再見！",
+        "Fine, two boxes, that's 51 dollars. Goodbye.",
+        "Perfetto, allora segno due scatole per un totale di 30 euro. Grazie mille, arrivederci.",
+        "Dann zwei Kisten, das macht 24 Euro. Auf Wiederhören.",
+        "Son dos cajas, 45 euros en total. Hasta luego, adiós.",
+        "では二箱で4500円ですね。ありがとうございました、さようなら。",
+    ].into_iter().enumerate() {
+        reset_refused_flags();
+        let id = format!("bye-yes-{i}");
+        let (root, store) = cookie_errand(&id, false);
+        store.set_question_hook(Arc::new(|_: &crate::errands::OwnerQuestion| true));
+        let mut s = opened();
+        s.extend(short_turn(COOKIES_OPENING));
+        s.push(Step::Pause(100));
+        s.push(Step::Send(in_text(said)));
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
+        s.push(Step::Await("toolResponse", 1));
+        s.extend(short_turn("One moment please, I am getting the answer right now."));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, &id));
+        assert!(wait_until(|| fake.count(0, "toolResponse") == 1).await, "{said}");
+        let told = tool_answer(&fake, 0);
+        // As long as the owner took on the real calls.
+        tokio::time::sleep(Duration::from_millis(3_500)).await;
+        let q = store.get(&id).map(|e| e.questions).unwrap_or_default().pop().expect("a question");
+        assert!(q.answered_by.is_none(), "still with the owner: {said} {q:?}");
+        let before = client_texts(&fake, 0).len();
+        crate::errands::say(&store, &id, &q.options[0], Some(&q.id)).unwrap();
+        let heard = wait_until(|| client_texts(&fake, 0)[before..].join("\n").contains("agreed to this exact offer")).await;
+        // The goodbye clock would have closed it by now.
+        tokio::time::sleep(Duration::from_millis(3_000)).await;
+        let open = !call.task.is_finished();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(&id, &fake, &r, force);
+        assert_eq!(told["response"]["decision"], "ask_owner", "{told}");
+        assert!(told["response"]["they_are_leaving"].as_str().is_some_and(|t| t.contains("stay on the line")), "{told}");
+        assert!(heard && open, "{said}: heard {heard} open {open}");
+        assert!(store.get(&id).and_then(|e| e.brief).is_some_and(|b| b.commit_guard.owner_approved));
+    }
+}
+
+/// The other side says goodbye while a question is with the owner: they are asked
+/// to stay once, the line is kept [`crate::errands::LEAVING_HOLD`] and no longer,
+/// and the question stays open for the owner after it.
+#[tokio::test]
+async fn replay_a_goodbye_while_the_owner_is_asked_keeps_the_line_a_few_seconds() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let id = "bye-waiting";
+    let (root, store) = reach_errand(id, true);
+    let mut s = opened_then_ask("q1", "Two boxes for 55 dollars?");
+    s.extend(short_turn("I am asking her right now."));
+    s.push(Step::Pause(1_500));
+    s.push(Step::Send(in_text("Alright then, thank you, goodbye!")));
+    s.push(Step::Pause(30_000));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(errand_opts(&store, id));
+    let stay = |fake: &Fake| client_texts(fake, 0).iter().filter(|t| t.contains("stay on the line a few seconds")).count();
+    assert!(wait_until(|| stay(&fake) == 1).await, "they are asked to stay: {:?}", client_texts(&fake, 0));
+    let from = tokio::time::Instant::now();
+    let ended = |store: &crate::errands::ErrandStore| store.get(id).unwrap().questions[0].answered_by.is_some();
+    while !ended(&store) && from.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let held = from.elapsed();
+    let q = store.get(id).unwrap().questions[0].clone();
+    let times = stay(&fake);
+    let (r, force) = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    report(id, &fake, &r, force);
+    assert!(held >= Duration::from_secs(7) && held <= crate::errands::LEAVING_HOLD + Duration::from_secs(2), "{held:?}");
+    assert_eq!(times, 1, "asked once");
+    assert!(q.still_open && q.answered_by.as_deref() == Some("absent"), "{q:?}");
+    assert_eq!(crate::errands::say(&store, id, "Yes", Some(&q.id)), Ok(()), "their answer still counts");
+}
+
+/// They said goodbye while the owner was asked, nobody answered in time, and they went on
+/// after all with something new to ask. The page shows the new question, its answer reaches
+/// the AI, and so does the answer the owner then gives to the old one.
+#[tokio::test]
+async fn replay_a_new_question_errands_ask_after_a_goodbye_that_was_none() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (i, (bye, back, first, second, answer, late, asking, thanks)) in [
+        ("Alright then, thank you, goodbye!", "Wait, one more thing: which floor should we bring it to?", "Two boxes for 55 dollars?", "Which floor?", "The third floor", "Yes, two boxes", "One moment, I am asking her.", "Thank you for waiting, I have it now."),
+        ("Bueno, gracias, adiós.", "Ah, otra cosa: ¿a qué piso lo llevamos?", "¿Dos cajas por 55 dólares?", "¿A qué piso?", "Al tercer piso", "Sí, dos cajas", "Un momento, le estoy preguntando.", "Gracias por esperar, ya lo tengo."),
+        ("では、ありがとうございました、さようなら。", "あ、すみません、何階にお届けしますか？", "二箱で55ドルですか？", "何階ですか？", "三階です", "はい、二箱で", "少々お待ちください、確認しております。", "お待たせしました、確認が取れました。"),
+    ].into_iter().enumerate() {
+        reset_refused_flags();
+        let id = format!("bye-new-{i}");
+        let (root, store) = reach_errand(&id, true);
+        let (closed, wait_closed) = tokio::sync::oneshot::channel();
+        let (told, wait_told) = tokio::sync::oneshot::channel();
+        let mut s = opened_then_ask("ask-1", first);
+        s.extend(short_turn(asking));
+        s.push(Step::Pause(1_500));
+        s.push(Step::Send(in_text(bye)));
+        s.push(Step::AwaitSignal(wait_closed));
+        s.push(Step::Send(in_text(back)));
+        s.push(Step::Send(ask_owner("ask-2", second)));
+        s.push(Step::Await("toolResponse", 2));
+        s.extend(short_turn(asking));
+        s.push(Step::AwaitSignal(wait_told));
+        s.extend(short_turn(thanks));
+        s.push(Step::Pause(30_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, &id));
+        let from = tokio::time::Instant::now();
+        while !store.get(&id).unwrap().questions.first().is_some_and(|q| q.answered_by.is_some()) && from.elapsed() < Duration::from_secs(25) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = closed.send(());
+        let asked = wait_until(|| store.get(&id).unwrap().questions.len() == 2).await;
+        let shown = store.live_view(&id, 0).unwrap()["question"].clone();
+        let open = crate::errands::open_question_id(&store, &id);
+        let said = crate::errands::say(&store, &id, answer, open.as_deref());
+        let heard = |words: &str| client_texts(&fake, 0).iter().any(|t| t.contains(words));
+        let new = wait_until(|| heard(answer)).await;
+        let _ = told.send(());
+        let then = crate::errands::say(&store, &id, late, Some("q1"));
+        let old = wait_until(|| heard(late)).await;
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report(&id, &fake, &r, force);
+        assert!(asked, "{second}");
+        assert_eq!((shown["id"].as_str(), open.as_deref()), (Some("q2"), Some("q2")), "{shown}");
+        assert_eq!((said, then), (Ok(()), Ok(())), "{second}");
+        assert!(new && old, "the AI heard the new answer: {new}, the old one: {old}: {:#?}", client_texts(&fake, 0));
+    }
+}
+/// The shop names its price and says goodbye; the model hands the offer over, and
+/// the owner does not answer. Nobody waits 40 s: the call hears within seconds
+/// that there is no answer, says so and closes.
 #[tokio::test]
 async fn replay_offer_edges_an_offer_handed_over_at_their_goodbye_does_not_wait_for_the_owner() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -9172,20 +10046,28 @@ async fn replay_offer_edges_an_offer_handed_over_at_their_goodbye_does_not_wait_
     s.push(Step::Send(in_text("兩盒900塊，那就這樣說定囉，謝謝，拜拜！")));
     s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, cookie_offer())));
     s.push(Step::Await("toolResponse", 1));
-    s.extend(short_turn("還沒決定，請先不要登記，我會再跟您聯絡。"));
-    s.push(Step::Pause(1_000));
+    s.extend(short_turn("麻煩您稍等幾秒，我馬上確認。"));
+    s.push(Step::Pause(12_000));
+    s.extend(short_turn("還沒決定，請先不要登記，謝謝您。"));
+    s.push(Step::Pause(20_000));
     let fake = Fake::start(vec![s]).await;
     let call = Call::start(errand_opts(&store, id));
-    let sent = tokio::time::Instant::now();
-    let answered = wait_until(|| fake.count(0, "toolResponse") == 1 || sent.elapsed() > Duration::from_secs(5)).await && fake.count(0, "toolResponse") == 1;
+    let answered = wait_until(|| fake.count(0, "toolResponse") == 1).await;
+    let from = tokio::time::Instant::now();
     let answer = tool_answer(&fake, 0);
+    let none = |fake: &Fake| client_texts(fake, 0).join("\n").contains("neither a yes nor a no");
+    while !none(&fake) && from.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let held = from.elapsed();
+    let (r, force) = call.end_within(Duration::from_secs(20)).await;
     let q = store.get(id).map(|e| e.questions).unwrap_or_default();
-    let (r, force) = call.hang_up().await;
     let _ = std::fs::remove_dir_all(&root);
     report(id, &fake, &r, force);
-    assert!(answered, "answered at once");
-    assert_eq!(answer["response"]["decision"], "owner_unanswered", "{answer}");
-    assert!(answer["response"]["sent"].is_null() && q.len() == 1, "{answer} {q:?}");
+    assert!(answered && answer["response"]["they_are_leaving"].is_string(), "asked to stay: {answer}");
+    assert!(held <= crate::errands::LEAVING_HOLD + Duration::from_secs(2), "{held:?}");
+    assert!(force && reason(&r) == "goodbye", "the call closes itself");
+    assert!(q.len() == 1 && q[0].still_open, "the owner may still answer: {q:?}");
 }
 
 /// The model hands the same offer over twice: the owner gets one question,
@@ -11239,5 +12121,365 @@ async fn replay_calendar_hold_on_while_asked_keeps_the_line_and_the_question() {
         assert_eq!(answer_of(&fake, 1)["response"]["status"], "booked", "{wait}");
         assert_eq!(w.cal.lock().unwrap().events.len(), 1);
         assert!(book.outcome().is_some_and(|a| a.status == crate::appointments::BOOKED), "{wait}");
+    }
+}
+
+// ------------------------------------------------------------ the big test calls: menus and languages
+
+/// The other side's menu, the AI's turn, the menu again, the AI's again
+/// (menu-pl-01 "Trzy", menu-fr-01 "Un", menu-ja-01, menu-hi-01, menu-tr-01).
+const MENU_CALLS: &[(&str, &str, &str, &str)] = &[
+    ("Dzień dobry. Awarię wybierz jeden. Faktury wybierz dwa. Odczyt licznika wybierz trzy.", "Trzy.", "Halo, tu gazownia, w czym mogę pomóc?", "Licznik spiszemy w piątek rano."),
+    ("Bonjour, pour suivre un remboursement, tapez 1. Pour une carte, tapez 2. Pour toute autre demande, tapez 3.", "Un.", "Oui bonjour, Julie à l'appareil, je vous écoute.", "D'accord, votre dossier est en cours."),
+    ("お電話ありがとうございます。再配達は1を、集荷は2を、お荷物のお問い合わせは3を押してください。", "器や休業の録音が流れた場合は、メッセージ", "はい、担当の佐藤です。ご用件をどうぞ。", "明日の午後に変更いたしました。"),
+    ("नमस्कार, बिल के लिए एक दबाएं, शिकायत के लिए दो दबाएं, नए कनेक्शन के लिए तीन दबाएं।", "तीन।", "हैलो, मैं रीना बोल रही हूँ, बताइए।", "आपका कनेक्शन कल चालू हो जाएगा।"),
+    ("Hastanemize hoş geldiniz. Randevu için 1'i, tahlil sonuçları için 2'yi, diğer işlemler için 0'ı tuşlayınız.", "Bir.", "Merhaba, ben Elif, nasıl yardımcı olabilirim?", "Yarın saat onda yerimiz var."),
+];
+
+/// What the AI says to a menu is not heard, however often it plays, and the
+/// call stays one a menu answered.
+#[tokio::test]
+async fn replay_errand_a_menu_the_ai_answers_is_still_a_menu() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (menu, reply, _, _) in MENU_CALLS {
+        reset_refused_flags();
+        let (root, store) = saved_errand("menu-loop", false);
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+        for _ in 0..2 {
+            s.push(Step::Send(in_text(menu)));
+            s.push(Step::Send(model_audio(600)));
+            s.push(Step::Send(out_text(reply)));
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::Pause(400));
+        let fake = Fake::start(vec![s]).await;
+        let transcript = Arc::new(StdMutex::new(String::new()));
+        let call = Call::start(Opts { callback: true, server_vad: true, transcript: Some(transcript.clone()), ..errand_opts(&store, "menu-loop") });
+        assert!(wait_until(|| fake.sent() >= 9).await, "{menu}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (heard, by) = (call.downlink.load(Ordering::Relaxed), store.replay_answered_by("menu-loop"));
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(heard, 0, "{menu}: nothing is said to a menu");
+        assert_eq!(by, "menu", "{menu}");
+        let text = transcript.lock().unwrap().clone();
+        assert!(!text.contains(reply), "{menu}: words never said are not in the record: {text}");
+    }
+}
+
+/// A person takes the call after the menu: they hear who is calling, and once
+/// they have answered, the call is a person's.
+#[tokio::test]
+async fn replay_errand_a_person_after_the_menu_hears_who_is_calling() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (menu, reply, hello, more) in MENU_CALLS {
+        reset_refused_flags();
+        let (root, store) = saved_errand("menu-person", false);
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Send(in_text(menu)),
+            Step::Send(model_audio(600)),
+            Step::Send(out_text(reply)),
+            Step::Send(turn_complete()),
+            Step::Send(in_text(hello)),
+            Step::Await("clientContent", 1),
+            Step::Send(model_audio(500)),
+            Step::Send(turn_complete()),
+            Step::Send(in_text(more)),
+            Step::Pause(400),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "menu-person") });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) >= 500 * 32).await, "{hello}");
+        assert!(wait_until(|| fake.sent() >= 8).await, "{hello}");
+        assert!(wait_until(|| store.replay_answered_by("menu-person") == "-").await, "{more}: a person");
+        let heard = call.downlink.load(Ordering::Relaxed);
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(heard, 500 * 32, "{hello}: only the reply to the person");
+        assert_eq!(notes_with(&fake, "nothing you said to it was heard").len(), 1, "{hello}");
+    }
+}
+
+/// They answer the AI and, asked to say it again, say it word for word: every
+/// reply of the AI's is heard and the call is a person's.
+#[tokio::test]
+async fn replay_errand_a_person_who_says_it_again_is_talked_to() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (hello, said) in [
+        ("喂，安娜美髮。", "明天下午三點已經滿了，四點半和五點都還有位子，是美玲老師幫您剪。"),
+        ("Anna's Salon.", "We are fully booked at three tomorrow, but half past four and five are both still free with Julia."),
+        ("はい、アンナ美容室です。", "三時はあいにく埋まっておりまして、四時半か五時でしたら佐藤がご案内できます。"),
+        ("네, 안나 미용실입니다.", "내일 세 시는 이미 예약이 꽉 찼고요 네 시 반하고 다섯 시에는 자리가 있습니다."),
+        ("Salon Anna, bonjour.", "Nous sommes complets à quinze heures, mais il reste seize heures trente et dix-sept heures avec Julie."),
+        ("ร้านแอนนาค่ะ", "บ่ายสามโมงเต็มแล้วค่ะ เหลือสี่โมงครึ่งกับห้าโมงเย็นค่ะ"),
+        ("Салон «Анна».", "На три часа завтра всё занято, но на половину пятого и на пять часов ещё есть места у Юлии."),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("said-again", false);
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+        for (theirs, ms) in [(hello, 400), (said, 300), (said, 500)] {
+            s.push(Step::Send(in_text(theirs)));
+            s.push(Step::Send(model_audio(ms)));
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::Pause(400));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "said-again") });
+        assert!(wait_until(|| fake.sent() >= 10).await, "{said}");
+        let all = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 1_200 * 32).await;
+        let by = store.replay_answered_by("said-again");
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(all, "{said}: the last reply is heard");
+        assert_eq!(by, "-", "{said}");
+    }
+}
+
+/// Their long greeting said twice is taken for a recording. A "hello?" gets the
+/// AI heard at once, and the call is not put down as voicemail.
+#[tokio::test]
+async fn replay_errand_a_hello_after_a_greeting_said_twice_is_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (greeting, word) in [
+        ("感謝您的來電，這裡是安娜美髮沙龍中山北路門市，敝姓林，很高興為您服務。", "喂？"),
+        ("Thank you for calling Anna's hair and beauty salon on Main Street, this is Kate speaking.", "Hello?"),
+        ("お電話ありがとうございます、アンナ美容室表参道店の佐藤でございます。", "もしもし？"),
+        ("Bienvenue au salon de coiffure Anna, rue de la République, Julie à votre service.", "Allô ?"),
+        ("Willkommen beim Friseursalon Anna in der Hauptstraße, Sie sprechen mit Julia Becker.", "Hallo?"),
+        ("Cảm ơn quý khách đã gọi đến tiệm tóc Anna đường Lê Lợi, em là Lan xin nghe máy.", "A lô?"),
+        ("Здравствуйте, вы позвонили в салон красоты «Анна» на Невском, меня зовут Юлия.", "Алло?"),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("hello-again", false);
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+        for (theirs, ms) in [(greeting, 400), (greeting, 300)] {
+            s.push(Step::Send(in_text(theirs)));
+            s.push(Step::Send(model_audio(ms)));
+            s.push(Step::Send(turn_complete()));
+        }
+        s.push(Step::Send(in_text(word)));
+        s.push(Step::Await("clientContent", 1));
+        s.push(Step::Send(model_audio(500)));
+        s.push(Step::Send(turn_complete()));
+        s.push(Step::Pause(400));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "hello-again") });
+        let answered = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 900 * 32).await;
+        let by = store.replay_answered_by("hello-again");
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(answered, "{word}: the AI is heard again");
+        assert_eq!(by, "-", "{word}: no voicemail");
+    }
+}
+
+/// The same greeting over and over: two replies are kept off the line, then the
+/// model is told and its next one goes out.
+#[tokio::test]
+async fn replay_errand_a_third_reply_is_not_kept_off_the_line() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    reset_refused_flags();
+    let (root, store) = saved_errand("knock", false);
+    let greeting = "Thank you for calling Anna's hair and beauty salon on Main Street, this is Kate speaking.";
+    let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete())];
+    for ms in [400, 300, 300] {
+        s.push(Step::Send(in_text(greeting)));
+        s.push(Step::Send(model_audio(ms)));
+        s.push(Step::Send(turn_complete()));
+    }
+    s.push(Step::Await("clientContent", 1));
+    s.push(Step::Send(model_audio(500)));
+    s.push(Step::Send(turn_complete()));
+    s.push(Step::Pause(400));
+    let fake = Fake::start(vec![s]).await;
+    let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "knock") });
+    let heard = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 900 * 32).await;
+    let _ = call.hang_up().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(heard);
+    assert_eq!(notes_with(&fake, "nothing you said to it was heard").len(), 1);
+}
+
+/// A voicemail greeting with no message to leave, and then somebody picks up
+/// and asks who is there: the AI answers, and it is no voicemail any more.
+#[tokio::test]
+async fn replay_errand_somebody_who_picks_up_after_the_voicemail_greeting_is_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (greeting, word) in [
+        ("您好，我現在無法接聽電話，請在嗶聲後留言。", "喂？哪位？"),
+        ("Hi, I can't take your call right now. Please leave a message after the tone.", "Hello? Who is this?"),
+        ("Bonjour, je ne suis pas disponible. Laissez un message après le bip.", "Allô ? Qui est à l'appareil ?"),
+        ("Ich bin gerade nicht erreichbar. Bitte hinterlassen Sie eine Nachricht nach dem Signalton.", "Hallo? Wer ist da?"),
+        ("ただいま電話に出ることができません。発信音の後にメッセージをお願いします。", "もしもし？どちら様ですか？"),
+        ("Оставьте сообщение после сигнала.", "Алло? Кто это?"),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("vm-pickup", false);
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Pause(500),
+            Step::Send(in_text(greeting)),
+            Step::Pause(2_300),
+            Step::Send(in_text(word)),
+            Step::Await("clientContent", 1),
+            Step::Send(model_audio(500)),
+            Step::Send(turn_complete()),
+            Step::Pause(400),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, ..errand_opts(&store, "vm-pickup") });
+        assert!(wait_until(|| fake.sent() >= 1).await, "{greeting}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        call.say(caller_turn(600));
+        assert!(wait_until(|| store.replay_answered_by("vm-pickup") == "recording").await, "{greeting}: voicemail");
+        let answered = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 500 * 32).await;
+        let by = store.replay_answered_by("vm-pickup");
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(answered, "{word}");
+        assert_eq!(by, "-", "{word}");
+        assert_eq!(notes_with(&fake, "nothing you said to it was heard").len(), 1, "{word}");
+    }
+}
+
+/// visit-ko-01's kind: a note to the model read out word for word is cut, words
+/// that only share a few with it are not.
+#[test]
+fn a_note_read_out_is_told_from_talk() {
+    for said in [
+        "Hello. Say who is calling and what for, and answer what they said.",
+        "say what this call needs now, in the language of the call",
+        "When a person comes on, they have not heard you yet",
+    ] {
+        assert!(super::reads_out_note(said), "{said}");
+    }
+    for said in [
+        "Hello, I am calling about the booking for tomorrow, and I would like to say who is calling: Mr Lin.",
+        "Say it again, please, in the language of your choice.",
+        "내일 오전 11시에 스케일링 예약이 가능한지 알아보고 확인을 부탁드리고자 연락드렸습니다.",
+        "你好，請問明天下午三點有位子嗎？",
+        "Do not mention it, thank you very much.",
+    ] {
+        assert!(!super::reads_out_note(said), "{said}");
+    }
+}
+
+/// hotel-fr-01, message-te-01, refund-ml-01, refund-kn-01, visit-af-02, visit-ta-01:
+/// they pick up in the language of the place and the AI begins its opening in the
+/// one of its script. It is stopped and the opening asked for in theirs.
+#[tokio::test]
+async fn replay_errand_the_opening_follows_the_words_they_pick_up_with() {
+    use crate::locale::Lang;
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    let l = |c: &str| Lang::parse_any(c).unwrap();
+    for (code, name, hello) in [
+        ("fr", "French", "Allô! Gîte du passant, je vous écoute. Quelle belle journée pour penser à une petite escapade!"),
+        ("te", "Telugu", "Hello Anna, cheppu. Enduku phone chesavu? Asalu ee madhya marchipothunnanu. Em cheppali naku?"),
+        ("ml", "Malayalam", "ഹലോ, നമസ്കാരം. സാരിയിൽ എന്തെങ്കിലും പ്രശ്നം വന്നതിൽ ഞങ്ങൾക്ക് വിഷമമുണ്ട്."),
+        ("kn", "Kannada", "ಹಲೋ, ಕೆಎಸ್ಆರ್‌ಟಿಸಿ ಇಂದ ಮಾತಾಡ್ತಾ ಇರೋದು. ಬೇಗ ಹೇಳಿ. ಏನಾಗಬೇಕು?"),
+        ("af", "Afrikaans", "Arsalon, goeiedag. Met wie praat ik vandaag?"),
+        ("ta", "Tamil", "வணக்கம், டாக்டர் பத்மநாபன் பல் மருத்துவமனையில் இருந்து பேசுறேன்."),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("opening-lang", false);
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Send(in_text(hello)),
+            Step::Send(model_audio(300)),
+            Step::Send(out_text("Hello, this is an AI assistant calling on behalf of")),
+            Step::Await("clientContent", 1),
+            Step::Send(json!({ "serverContent": { "interrupted": true } })),
+            Step::Send(turn_complete()),
+            Step::Send(model_audio(500)),
+            Step::Send(turn_complete()),
+            Step::Pause(300),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, system: Some(follow_prompt()), lang_plan: en_plan(&[l(code)]), ..errand_opts(&store, "opening-lang") });
+        assert!(wait_until(|| fake.sent() >= 8).await, "{code}: the opening is asked for again");
+        let again = wait_until(|| call.downlink.load(Ordering::Relaxed) >= 800 * 32).await;
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(again, "{code}: the new opening is heard, not dropped as a repeat");
+        let asked = notes_with(&fake, "Your reply was stopped");
+        assert!(asked.len() == 1 && asked[0].contains(name) && asked[0].contains("who is calling"), "{code}: {asked:?}");
+    }
+}
+
+/// They pick up in the language of the script, or say too little to tell: the
+/// opening goes out as it comes.
+#[tokio::test]
+async fn replay_errand_an_opening_nobody_answered_in_another_language_goes_out() {
+    use crate::locale::Lang;
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    let l = |c: &str| Lang::parse_any(c).unwrap();
+    for (code, hello) in [("fr", "Hello, front desk speaking, how can I help you?"), ("te", "Hello?"), ("ml", "Hallo"), ("af", "Hello, good morning, who am I speaking to?"), ("hi", "Yes?")] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("opening-same", false);
+        let fake = Fake::start(vec![vec![
+            Step::Await("setup", 1),
+            Step::Send(setup_complete()),
+            Step::Send(in_text(hello)),
+            Step::Send(model_audio(500)),
+            Step::Send(out_text("Hello, this is an AI assistant calling on behalf of Mr Lin about a table.")),
+            Step::Send(turn_complete()),
+            Step::Pause(300),
+        ]]).await;
+        let call = Call::start(Opts { callback: true, server_vad: true, system: Some(follow_prompt()), lang_plan: en_plan(&[l(code)]), ..errand_opts(&store, "opening-same") });
+        assert!(wait_until(|| fake.sent() >= 5).await, "{hello}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(notes_with(&fake, "Your reply was stopped").is_empty(), "{hello}");
+    }
+}
+
+/// delivery-zh-TW-05, visit-sl-01, visit-ta-01: mid-call the model says something
+/// in a language nobody speaks there. It is stopped and asked for again in the
+/// call's; a reply with a foreign name in it goes out.
+#[tokio::test]
+async fn replay_errand_a_reply_in_a_language_nobody_speaks_is_stopped() {
+    use crate::locale::Lang;
+    let _one = ONE_AT_A_TIME.lock().await;
+    crate::locales_store::testing::use_builtin();
+    let l = |c: &str| Lang::parse_any(c).unwrap();
+    let zh = "您好，我是 AI 助理，想請問明天早上十點能不能送花。";
+    let sl = "Pozdravljeni, tukaj je AI pomočnik, dogovoriti bi želel servis za avtomobil.";
+    let ta = "வணக்கம், நாளை மாலை ஐந்து மணிக்கு அப்பாயின்ட்மென்ட் வேண்டும்.";
+    let ja = "お忙しいところ失礼いたします。明日の予約をお願いしたくお電話しました。";
+    let ar = "مرحبًا، أنا مساعد ذكاء اصطناعي، أود حجز طاولة لليوم.";
+    for (held, opening, theirs, ai, stopped) in [
+        ("zh-TW", zh, "好，那您先確認，我線上等您。", "Unfortunately, the baguettes and ciabatta are currently out of stock.", true),
+        ("sl", sl, "Ob osmih bo v redu. Kakšen avto imate in koliko kilometrov?", "Elnézést, de ezen a számon csak szlovénul tudok beszélni. Az AI asszisztensemmel", true),
+        ("ta", ta, "சரி, நீங்க விவரங்களை கேட்டுட்டு அப்பறமா கூப்பிடுங்க.", "හොඳයි, තොරතුරු ලැබුණු පසු මම ඔබට දැනුම් දෙන්නම්.", true),
+        ("ja", ja, "はい、少々お待ちしております。", "Thank you for calling, we will have your order ready by tomorrow", true),
+        ("ar", ar, "طيب، أنا معك على الخط.", "Lo siento, pero no tenemos mesas para mañana por la noche", true),
+        ("zh-TW", zh, "好，請問是哪一間飯店？", "是 Grand Hyatt Taipei Executive Lounge，謝謝您。", false),
+        ("ja", ja, "お車は何ですか？", "Renault Clio です。明日の朝八時にお願いします。", false),
+        ("sl", sl, "Kateri avto imate?", "Renault Clio, prosim, jutri ob osmih zjutraj.", false),
+        // They asked for English, or the AI never spoke the language planned for.
+        ("zh-TW", zh, "請問可以講英文嗎？", "Of course, I would like to have flowers delivered tomorrow", false),
+        ("zh-TW", "Hello, this is an AI assistant calling about the flowers.", "Hello.", "I would like to have flowers delivered tomorrow morning", false),
+    ] {
+        reset_refused_flags();
+        let (root, store) = saved_errand("stray", false);
+        let plan = CallLangPlan { opening: Some(l(held)), prompt_lang: Some(Lang::En), ..CallLangPlan::default() };
+        let mut s = vec![Step::Await("setup", 1), Step::Send(setup_complete()), Step::Await("clientContent", 1), Step::Send(model_audio(400)), Step::Send(out_text(opening)), Step::Send(turn_complete())];
+        s.push(Step::Send(in_text(theirs)));
+        s.push(Step::Send(model_audio(300)));
+        s.push(Step::Send(out_text(ai)));
+        s.push(Step::Pause(500));
+        s.push(Step::Send(turn_complete()));
+        s.push(Step::Pause(300));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(Opts { server_vad: true, system: Some(follow_prompt()), lang_plan: plan, ..errand_opts(&store, "stray") });
+        assert!(wait_until(|| fake.sent() >= 8).await, "{ai}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(notes_with(&fake, "a language nobody speaks on this call").len(), usize::from(stopped), "{held}: {ai}");
     }
 }

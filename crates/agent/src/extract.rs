@@ -113,13 +113,15 @@ pub fn intent_system_prompt(lang: Lang) -> String {
 }
 
 /// What the intent model reads: the caller ID and the message, labelled in the
-/// prompt's language.
-fn intent_user_body(lang: Lang, caller_id: &str, transcript: &str) -> String {
+/// prompt's language. `send_number` false (setting `gemini_caller_number` off): the
+/// caller ID is left out.
+fn intent_user_body(lang: Lang, caller_id: &str, send_number: bool, transcript: &str) -> String {
     let label = match lang {
         Lang::ZhTw => "留言內容：",
         Lang::ZhCn => "留言内容：",
         _ => "Message:",
     };
+    let caller_id = if send_number { caller_id } else { "(not given)" };
     format!("caller_id: {caller_id}\n\n{label}\n{transcript}")
 }
 
@@ -148,10 +150,11 @@ pub async fn extract_intent(
     openrouter_model: &str,
     transcript: &str,
     caller_id: &str,
+    send_number: bool,
     spam_keywords: &[String],
 ) -> Result<ExtractedIntent> {
     let trimmed = transcript.trim();
-    let user_body = intent_user_body(locale::notify_lang(), caller_id, trimmed);
+    let user_body = intent_user_body(locale::notify_lang(), caller_id, send_number, trimmed);
     let raw_text = if !openrouter_key.trim().is_empty() {
         chat_openrouter_intent(http, settings, openrouter_key.trim(), openrouter_model.trim(), user_body).await?
     } else if let Some(endpoint) = crate::summary::summary_endpoint(settings) {
@@ -198,6 +201,7 @@ pub async fn process_voicemail_file(
     openrouter_model: &str,
     wav_path: &Path,
     caller_id: &str,
+    send_number: bool,
     spam_keywords: &[String],
 ) -> Result<(String, ExtractedIntent)> {
     let transcript = transcribe_voicemail_wav(http, settings, wav_path).await?;
@@ -214,6 +218,7 @@ pub async fn process_voicemail_file(
         openrouter_model,
         &transcript,
         caller_id,
+        send_number,
         spam_keywords,
     )
     .await?;
@@ -1227,8 +1232,13 @@ mod tests {
         assert!(cn.contains("简体中文摘要") && !cn.contains("繁體"), "{cn}");
         let de = intent_system_prompt(Lang::De);
         assert!(de.contains("written in German") && !de.contains('{'), "{de}");
-        assert!(intent_user_body(Lang::Ja, "0912", "x").contains("Message:\nx"));
-        assert!(intent_user_body(Lang::ZhTw, "0912", "x").contains("留言內容：\nx"));
+        assert!(intent_user_body(Lang::Ja, "0912", true, "x").contains("Message:\nx"));
+        assert!(intent_user_body(Lang::ZhTw, "0912", true, "x").contains("留言內容：\nx"));
+        assert!(intent_user_body(Lang::En, "0912345678", true, "x").starts_with("caller_id: 0912345678\n"));
+        for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn, Lang::Fr] {
+            let kept = intent_user_body(lang, "0912345678", false, "x");
+            assert!(kept.ends_with("\nx") && !kept.chars().any(char::is_numeric), "{kept}");
+        }
     }
 
     #[test]
