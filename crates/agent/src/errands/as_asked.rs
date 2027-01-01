@@ -888,7 +888,7 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
     let fee = v.get("commitments").and_then(Value::as_array).into_iter().flatten().any(|c| c.get("kind").and_then(Value::as_str) == Some("fee"));
     let differs = v["as_asked"]["differs"].as_str();
     // "No window seat, as the owner allowed": what they said they can do without.
-    let only_a_wish = differs.is_some_and(|d| !is_nothing(d)) && super::simple::of_a_wish(visit, differs.unwrap_or_default());
+    let only_a_wish = differs.is_some_and(|d| !is_nothing(d)) && (super::simple::of_a_wish(visit, differs.unwrap_or_default()) || super::simple::of_the_open_hour(b, visit, v, differs.unwrap_or_default()));
     hold((v["as_asked"]["same"] == true && differs.is_some_and(is_nothing)) || only_a_wish, "the model says that something differs")?;
     hold(cancels || b.commit_guard.refused.is_empty(), "the owner said no to an offer")?;
     hold(!since("waits_for_us"), "they wait for us")?;

@@ -2214,6 +2214,9 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
         let needs = as_asked::needs_of(brief, visit);
         let needs = if needs.is_empty() { "none".to_string() } else { needs.iter().map(|n| format!("\"{}\"", one_line(n, ITEM_MAX))).collect::<Vec<_>>().join(", ") };
         s.push_str(&format!("What the errand sets beside the day and the time: {needs}.\n"));
+        if let Some((from, to)) = super::simple::window(brief) {
+            s.push_str(&format!("The errand itself leaves the time open: any from {from} to {to} is as asked, a second choice of hour it names included. Put down for one of them, same stays true and differs empty.\n"));
+        }
         if !visit.wishes.is_empty() {
             let wishes: Vec<String> = visit.wishes.iter().map(|w| format!("\"{}\" (\"{}\")", one_line(&w.wish, ITEM_MAX), one_line(&w.otherwise, ITEM_MAX))).collect();
             s.push_str(&format!("What the owner would like and says they can do without: {}. Not having it is as asked: same stays true and differs empty.\n", wishes.join(", ")));
@@ -2704,6 +2707,9 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // model's entry, or the errand's own time where their words have it and the model's do not.
     let settled_at = confirmed.as_ref().filter(|_| accepted).and_then(|c| verdict::settled_event(&v, &lines, ctx, Some(c)));
     if let Some(event) = settled_at {
+        v["event"] = event;
+    }
+    if let Some(event) = confirmed.as_ref().filter(|_| accepted).and_then(|c| super::simple::open_entry(&v, &lines, ctx, c)) {
         v["event"] = event;
     }
     let v = v;

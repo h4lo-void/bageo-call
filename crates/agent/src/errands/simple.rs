@@ -252,14 +252,65 @@ pub(crate) async fn settle_wishes(base: &str, keys: &[String], masked: &str, vis
     }
 }
 
+/// The two ends of the time the errand itself leaves open, as HH:MM: a range of hours, or a
+/// first and a second choice.
+pub(super) fn window(b: &UniversalBrief) -> Option<(String, String)> {
+    b.limits.iter().filter(|_| on()).find_map(|l| match &l.kind {
+        super::universal::LimitRule::Time { local, window_end, .. } if !window_end.is_empty() && window_end != local => Some((local.clone(), window_end.clone())),
+        _ => None,
+    })
+}
+
+/// What differs, as the model that read the call has it, is only the hour `at` they put down,
+/// and the errand leaves that open: "it is the second choice, eight". The program looks at
+/// the day, the people and the money for itself.
+pub(super) fn of_the_open_hour(b: &UniversalBrief, visit: &Visit, v: &Value, differs: &str) -> bool {
+    let (Some((from, to)), Some(at)) = (window(b), v["event"]["start"].as_str().and_then(super::universal::parse_local)) else { return false };
+    let clock = |t: chrono::NaiveDateTime| t.format("%H:%M").to_string();
+    let open = |t: &str| (from.as_str()..=to.as_str()).contains(&t);
+    let named: Vec<String> = hours_named(differs, &visit.when).into_iter().map(clock).collect();
+    open(&clock(at)) && named.contains(&clock(at)) && named.iter().all(|t| open(t))
+}
+
+/// The entry of a visit that is put down by the line of theirs that settles it, where the
+/// model that read the call left it out: the one time the errand leaves open that their
+/// words name. ("At 7:30 tomorrow evening", for any time from seven to eight, was booked and
+/// not in the calendar.)
+pub(super) fn open_entry(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, confirmed: &(usize, String)) -> Option<Value> {
+    use chrono::Timelike;
+    let visit = ctx.brief.visit.as_ref().filter(|_| on() && v["event"]["start"].as_str().is_none())?;
+    let line = side_of(lines.get(confirmed.0 - 1)?).1;
+    let open = super::as_asked::times_open(ctx.brief, visit, &ctx.place);
+    let mut named = open.clone();
+    named.retain(|at| at.minute() % 15 == 0 && crate::booking::names_time(line, *at));
+    named.sort_unstable();
+    named.dedup();
+    // None of those: another hour of that day, which the model's own text has as well, is
+    // what they put down, and the program has to see that it is another.
+    let other = || {
+        let first = open.first().filter(|f| open.iter().all(|t| t.date() == f.date()))?;
+        let text = format!("{} {}", v["summary"].as_str().unwrap_or_default(), v["details"].as_str().unwrap_or_default());
+        let quarters = (0..96).filter_map(|n| first.date().and_hms_opt(n / 4, n % 4 * 15, 0));
+        quarters.filter(|at| crate::booking::names_time(line, *at) && crate::booking::names_time(&text, *at)).min_by_key(|at| (*at - *first).num_minutes().abs())
+    };
+    let at = match named[..] {
+        [at] => at,
+        [] => other()?,
+        _ => return None,
+    };
+    Some(json!({"line": confirmed.0, "quote": confirmed.1, "start": at.format("%Y-%m-%dT%H:%M").to_string(), "tz": "", "title": v["event"]["title"].as_str().unwrap_or_default()}))
+}
+
 /// The errand `task` as the small model gets it ([`judge`]): with what it can do without, as
 /// that was read before the dial. ("沒有其他也可以" has no stop after 沒有, and the ordinary
 /// table was taken for something the errand does not have.)
-pub(crate) fn errand_for_judge(task: &str, visit: Option<&Visit>) -> String {
+pub(crate) fn errand_for_judge(task: &str, b: &UniversalBrief) -> String {
+    let visit = b.visit.as_ref();
+    let range = window(b).map(|(from, to)| format!("; and that at any time from {from} to {to} by the clock of 24 hours, which the errand itself allows")).unwrap_or_default();
     let without: String = visit.into_iter().flat_map(|v| &v.wishes).map(|w| format!("; and the same without \"{}\", because the errand says \"{}\"", w.wish, w.otherwise)).collect();
     let needs: Vec<String> = visit.into_iter().flat_map(|v| &v.needs).map(|n| format!("\"{n}\"")).collect();
     let insists = if needs.is_empty() { String::new() } else { format!(" The errand insists on this, and nothing else in its place is what it asks for: {}.", needs.join(", ")) };
-    format!("{task}\nThe AI may go along with: just that{without}.{insists} It has the person's name and telephone number to give.")
+    format!("{task}\nThe AI may go along with: just that{range}{without}.{insists} It has the person's name and telephone number to give.")
 }
 
 /// The other side put nothing down: the model that read the call says so by their words, no

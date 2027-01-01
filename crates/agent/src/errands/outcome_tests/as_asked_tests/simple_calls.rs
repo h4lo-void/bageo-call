@@ -143,6 +143,32 @@ fn simple_what_was_never_put_down_is_not_to_be_called_off() {
     assert_eq!(rejudge::again(&unsaid).unwrap()["outcome"], "need_owner");
 }
 
+/// The fifth trial. A table at the errand's second hour was the owner's to decide, for the
+/// model called that hour a difference; one at 7:30, for any time from seven to eight, was
+/// done and not in the calendar. Another hour than those is still no success.
+#[test]
+fn simple_any_hour_the_errand_leaves_open_is_done_and_in_the_calendar() {
+    let _on = simple::testing::on();
+    let all = calls_of(include_str!("simple_calls_2.json"));
+    let of = |case: &str| all.iter().find(|c| c["case"] == case).unwrap_or_else(|| panic!("{case}")).clone();
+    for (case, entry, past) in [
+        ("table-ja-second-hour", "2027-01-02T20:00:00+09:00", [("明日夜8時に3名様で", "明日夜9時に3名様で"), ("T20:00", "T21:00"), ("第2希望の8時", "9時")]),
+        ("table-en-range", "2027-01-02T19:30:00-06:00", [("At 7:30 tomorrow evening", "At 9:30 tomorrow evening"), ("free at 7:30", "free at 9:30"), ("at 7:30 PM", "at 9:30 PM")]),
+    ] {
+        let call = of(case);
+        let r = rejudge::again(&call).unwrap();
+        assert!(r["outcome"] == "done" && r["event"].as_str() == Some(entry) && !leaves_open(r["summary"].as_str().unwrap()), "{case}: {r}");
+        let b: universal::UniversalBrief = serde_json::from_value(call["errand"]["brief"].clone()).unwrap();
+        assert!(simple::errand_for_judge(&b.task, &b).contains("at any time from 19:00 to 20:00"), "{case}");
+        let mut late = call.clone();
+        for key in ["dialogue", "reply"] {
+            late[key] = json!(past.iter().fold(late[key].as_str().unwrap().to_string(), |t, (a, b)| t.replace(a, b)));
+        }
+        let r = rejudge::again(&late).unwrap();
+        assert!(r["outcome"] != "done" && r["event"].is_null(), "{case}, another hour: {r}");
+    }
+}
+
 /// table-ko-allergy: the owner's number said back with a word between its two halves
 /// (010 1234에 5678로) is no number of theirs: done, with its entry. Another one still is.
 #[test]
@@ -167,11 +193,11 @@ fn simple_the_small_model_is_told_what_is_not_needed() {
     for l in SEVEN {
         let wishes = json!({"wishes": [{"wish": l.wish, "otherwise": l.otherwise}]});
         let b = errand_of(l, l.soft, &[], wishes.clone());
-        let told = simple::errand_for_judge(&b.outbound_context().task, b.visit.as_ref());
+        let told = simple::errand_for_judge(&b.outbound_context().task, &b);
         let (_, note) = told.split_once("\nThe AI may go along with").unwrap_or_else(|| panic!("{}: {told}", l.code));
         assert!(note.contains(l.wish) && note.contains(l.otherwise), "{}: {told}", l.code);
         let b = errand_of(l, l.hard, &[], json!({"needs": [l.wish]}));
-        assert!(simple::errand_for_judge(&b.task, b.visit.as_ref()).contains(&format!("just that. The errand insists on this, and nothing else in its place is what it asks for: \"{}\".", l.wish)), "{}", l.code);
+        assert!(simple::errand_for_judge(&b.task, &b).contains(&format!("just that. The errand insists on this, and nothing else in its place is what it asks for: \"{}\".", l.wish)), "{}", l.code);
         let task = format!("{} {}", l.task, l.soft);
         let mut visit = json!({"kind": "book", "when": l.when, "needs": []});
         visit["wishes"] = wishes["wishes"].clone();

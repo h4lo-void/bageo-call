@@ -8306,7 +8306,7 @@ pub async fn run_session(
     let mut voice_floor = errand.as_ref().filter(|_| crate::errands::consent::on() && !crate::errands::universal::ai_may_decide()).zip(errand_brief.as_ref().filter(|b| !b.only_asks)).map(|(e, b)| {
         crate::errands::consent::forget(serial);
         let mut known = voice_floor::Known::new(&b.outbound_context().task, e.times_open(), b.visit.is_some(), &b.public_facts.callback_number, e.own_number());
-        known.judged_by = crate::errands::simple::errand_for_judge(&known.task, b.visit.as_ref());
+        known.judged_by = crate::errands::simple::errand_for_judge(&known.task, b);
         known.own_voice = errand_as_owner;
         known.today = e.day_there();
         voice_floor::VoiceFloor::new(known)
