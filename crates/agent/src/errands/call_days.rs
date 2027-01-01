@@ -279,7 +279,7 @@ impl CallPlace {
                 // the day go with its date.
                 let at = time.get(1..6).and_then(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").ok()).map(|t| day.and_time(t));
                 let all: Vec<&str> = theirs.iter().chain(ours).copied().collect();
-                let said = at.zip(self.today()).filter(|_| offered == day).and_then(|(at, today)| day_with_hour(theirs, &all, at, today)).filter(|one| self.counted_elsewhere(day, *one));
+                let said = at.zip(self.today()).filter(|_| offered == day && super::consent::on()).and_then(|(at, today)| day_with_hour(theirs, &all, at, today)).filter(|one| self.counted_elsewhere(day, *one));
                 if let Some(one) = said {
                     for key in ["action", "notes", "conditions"] {
                         if let Some(text) = out.get(key).and_then(Value::as_str).map(str::to_string) {
@@ -362,7 +362,8 @@ impl CallPlace {
         // date is not that day: somebody having named the date for something else (the
         // appointment that is moved away from it) does not bear it out.
         let at = args.get("time_local").and_then(Value::as_str).and_then(|t| t.trim().get(11..16)).and_then(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").ok()).map(|t| day.and_time(t));
-        if at.and_then(|at| day_with_hour(theirs, &all, at, today)).is_some_and(|one| one != day && one + Duration::days(7) != day) {
+        let on = super::consent::on();
+        if on && at.and_then(|at| day_with_hour(theirs, &all, at, today)).is_some_and(|one| one != day && one + Duration::days(7) != day) {
             return true;
         }
         if named.iter().any(|n| *n == day || *n + Duration::days(7) == day) || all.iter().any(|l| number(l)) || next_week {
@@ -378,7 +379,7 @@ impl CallPlace {
             // side did say the hour of the offer: the day they said it for may be in a
             // language the lists do not have, and the date is the model's own count. The
             // owner is not shown it as if it were sure.
-            [] => !named.is_empty() || at.is_some_and(|at| theirs.iter().any(|t| universal::says_hour(t, at))),
+            [] => !named.is_empty() || (on && at.is_some_and(|at| theirs.iter().any(|t| universal::says_hour(t, at)))),
             _ => false,
         }
     }
@@ -638,6 +639,8 @@ mod tests {
     /// year and the month, and with the owner a day apart from the place.
     #[test]
     fn a_day_the_offer_counts_itself_is_counted_from_their_day() {
+        // The day they said with the hour counts with the voice floor on only (the "v27p" ones).
+        crate::errands::consent::ON_HERE.with(|on| on.set(true));
         let at = |y: i32, m: u32, d: u32, h: u32, min: u32| NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, min, 0).unwrap();
         let day = |y: i32, m: u32, d: u32| NaiveDate::from_ymd_opt(y, m, d).unwrap();
         let theirs = ["ਕੱਲ੍ਹ ਤਾਂ ਨਹੀਂ ਹੋਣਾ। ਪਰਸੋਂ", "ਪਰਸੋਂ ਸਿਰਫ਼ ਸ਼ਾਮ ਦੇ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ। ਦੱਸੋ, ਚਾਰ ਵਜੇ ਚੱਲੇਗਾ?"];
@@ -691,7 +694,13 @@ mod tests {
             let place = CallPlace { now: Some(now), sure: true, bases: vec![now.date(), utc], asked_on: Some(now.date()), ..Default::default() };
             let out = place.offer(&json!({"action": action, "time_local": written}), &V27P_THEIRS, &V27P_OURS);
             assert_eq!((out["action"].as_str(), out["time_local"].as_str()), (Some(want), Some(date)), "{action}");
+            // The switch off: as it was written.
+            crate::errands::consent::ON_HERE.with(|on| on.set(false));
+            let out = place.offer(&json!({"action": action, "time_local": written}), &V27P_THEIRS, &V27P_OURS);
+            assert_eq!((out["action"].as_str(), out["time_local"].as_str()), (Some(action), Some(written)), "off: {action}");
+            crate::errands::consent::ON_HERE.with(|on| on.set(true));
         }
+        crate::errands::consent::ON_HERE.with(|on| on.set(false));
     }
 
     /// visit-pa-01 (press-1 of v27p) up to the offer, as the program heard it (simulated,
@@ -704,6 +713,7 @@ mod tests {
     /// moment, twenty minutes past midnight on a Wednesday, the day before in UTC.
     #[test]
     fn an_offers_day_that_nobody_named_is_told_apart() {
+        crate::errands::consent::ON_HERE.with(|on| on.set(true));
         let day = |d: u32| NaiveDate::from_ymd_opt(2031, 1, d).unwrap();
         let place = CallPlace { now: day(1).and_hms_opt(0, 21, 0), sure: true, bases: vec![day(1), NaiveDate::from_ymd_opt(2030, 12, 31).unwrap()], asked_on: Some(day(1)), ..Default::default() };
         let mut wrong = Vec::new();
@@ -751,6 +761,12 @@ mod tests {
         assert_eq!(out["time_local"], "2031-01-02T15:00");
         let unsure = CallPlace { sure: false, ..place.clone() };
         assert!(!unsure.offer_day_differs(&json!({"action": "x", "time_local": "2031-01-02T16:00"}), &["We only have Friday at 4 pm."], &[], &[]), "no clock of theirs, nothing told");
+        // The switch off: a day named on the call for something else bears the date out, and
+        // one in a language the lists do not have is not doubted, as before.
+        crate::errands::consent::ON_HERE.with(|on| on.set(false));
+        assert!(!place.offer_day_differs(&json!({"action": "Reschedule to Thursday at 4 PM", "time_local": "2031-01-02T16:00"}), &V27P_THEIRS, &V27P_OURS, &[]));
+        assert!(!place.offer_day_differs(&json!({"action": "Appointment at 4 PM", "time_local": "2031-01-02T16:00"}), &["ከነገ ወዲያ 4:00 ሰዓት ብቻ ነው ክፍት ያለን።"], &[], &[]));
+        assert!(place.offer_day_differs(&json!({"action": "Appointment at 4 PM", "time_local": "2031-01-02T16:00"}), &["We only have Friday at 4 pm."], &[], &[]));
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
