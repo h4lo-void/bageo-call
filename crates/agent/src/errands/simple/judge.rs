@@ -183,7 +183,8 @@ impl Judge {
         }
         let from = std::time::Instant::now();
         let said = ask_model(&crate::preflight::model_base(), &self.keys, ask).await;
-        tracing::info!("simple errand: {:?} is {said:?} ms={}", ask.about, from.elapsed().as_millis());
+        let words = if ask.about == About::Theirs { &ask.theirs } else { &ask.reply };
+        tracing::info!("simple errand: {:?} is {said:?} ms={} words={}", ask.about, from.elapsed().as_millis(), crate::log_text::Said(words));
         said
     }
 }

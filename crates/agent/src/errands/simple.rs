@@ -201,6 +201,24 @@ pub(crate) async fn settle_wishes(base: &str, keys: &[String], masked: &str, vis
     }
 }
 
+/// The errand `task` as the small model gets it ([`judge`]): with what it can do without, as
+/// that was read before the dial. ("沒有其他也可以" has no stop after 沒有, and the ordinary
+/// table was taken for something the errand does not have.)
+pub(crate) fn errand_for_judge(task: &str, visit: Option<&Visit>) -> String {
+    let wishes: Vec<String> = visit.into_iter().flat_map(|v| &v.wishes).map(|w| format!("\"{}\" (its words for that: \"{}\")", w.wish, w.otherwise)).collect();
+    if wishes.is_empty() {
+        return task.to_string();
+    }
+    format!("{task}\nNot needed, as the errand itself says: {}. Without it, and with an ordinary one in its place, it is just what the errand asks for.", wishes.join(", "))
+}
+
+/// The other side put nothing down: the model that read the call says so by their words, no
+/// word of theirs settles it, and they never had the number. ("留咗名同電話先可以排", leave a
+/// name and a number first, was heard as a booking, and the owner was told to call it off.)
+pub(super) fn nothing_down(v: &Value, lines: &[&str], brief: &UniversalBrief) -> bool {
+    on() && v["accepted"] != true && evidence(lines, v.get("confirmed"), Side::Callee).is_none() && evidence(lines, v.get("not_placed"), Side::Callee).is_some() && number_given(lines, brief).is_none()
+}
+
 /// What the AI took on the call though the errand does not have it, as the model that read
 /// the call found it in the AI's own `lines`: in the owner's language, and the AI's words.
 pub(super) fn took_beyond(v: &Value, lines: &[&str]) -> Option<(String, String)> {

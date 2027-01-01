@@ -122,6 +122,53 @@ fn simple_the_second_trial_has_its_entries_and_tells_what_the_ai_took() {
     }
 }
 
+/// The third trial. "Leave a name and a number first" (留咗名同電話先可以排) was heard as a
+/// booking, with the number never given and no table: nobody is told to call it off. Where
+/// they had the number, or the model has no word of theirs that nothing is down, it is as it was.
+#[test]
+fn simple_what_was_never_put_down_is_not_to_be_called_off() {
+    let _on = simple::testing::on();
+    let all = calls_of(include_str!("simple_calls_2.json"));
+    let call = all.iter().find(|c| c["case"] == "rush-yue-01").unwrap();
+    let r = rejudge::again(call).unwrap();
+    let text = format!("{} {}", r["summary"].as_str().unwrap(), r["details"].as_str().unwrap());
+    assert!(r["outcome"] == "not_done" && r["event"].is_null() && !text.contains("打去取消") && text.contains("電話"), "{r}");
+    let mut given = call.clone();
+    given["dialogue"] = json!(given["dialogue"].as_str().unwrap().replace("我冇資料顯示有冇人敏感", "電話係91234567，我冇資料顯示有冇人敏感"));
+    assert_eq!(rejudge::again(&given).unwrap()["outcome"], "need_owner");
+    let mut unsaid = call.clone();
+    let mut reply: Value = serde_json::from_str(unsaid["reply"].as_str().unwrap()).unwrap();
+    reply["not_placed"] = Value::Null;
+    unsaid["reply"] = json!(reply.to_string());
+    assert_eq!(rejudge::again(&unsaid).unwrap()["outcome"], "need_owner");
+}
+
+/// table-zh-TW-soft-window: the small model got the errand's bare words and took the ordinary
+/// table for something else. It gets what was read of them, and only for a wish that is not
+/// needed; and the call hears such a wish where the model's wording of the errand left it out.
+#[test]
+fn simple_the_small_model_is_told_what_is_not_needed() {
+    let _on = simple::testing::on();
+    for l in SEVEN {
+        let wishes = json!({"wishes": [{"wish": l.wish, "otherwise": l.otherwise}]});
+        let b = errand_of(l, l.soft, &[], wishes.clone());
+        let told = simple::errand_for_judge(&b.outbound_context().task, b.visit.as_ref());
+        let (_, note) = told.split_once("\nNot needed").unwrap_or_else(|| panic!("{}: {told}", l.code));
+        assert!(note.contains(l.wish) && note.contains(l.otherwise), "{}: {told}", l.code);
+        let b = errand_of(l, l.hard, &[], json!({"needs": [l.wish]}));
+        assert_eq!(simple::errand_for_judge(&b.task, b.visit.as_ref()), b.task, "{}", l.code);
+        let task = format!("{} {}", l.task, l.soft);
+        let mut visit = json!({"kind": "book", "when": l.when, "needs": []});
+        visit["wishes"] = wishes["wishes"].clone();
+        let reply = json!({"limits": [], "actions": [], "leave": [], "hidden": [], "public_task": l.task, "only_asks": false, "message": "", "agreed": "", "visit": visit}).to_string();
+        let t = universal::parse_terms(&reply, &task, "tw").expect("it reads");
+        let mut b = universal::prepare(None, &task, &task, "Lin", "0912345678", "Lin");
+        universal::apply_terms(&mut b, &t, false, false);
+        let heard = b.outbound_context().task;
+        assert!(heard.contains(l.wish) && heard.contains(l.otherwise), "{}: {heard}", l.code);
+    }
+}
+
 /// A call that is over, with nothing of the owner's given: no "it may already be registered".
 /// Given the number, and nothing said against it after that, it may be.
 #[test]

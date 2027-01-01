@@ -2811,7 +2811,7 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         outcome = "done".into();
         reason.clear();
     }
-    let booked = super::they_booked::their_words(&lines);
+    let booked = super::they_booked::their_words(&lines).filter(|_| !super::simple::nothing_down(&v, &lines, ctx.brief));
     // Nobody named the hour of the entry. In words that cannot be read here it is not
     // known, unless it is the errand's own. One that only the AI said is theirs where
     // they answered it or say that it is put down.
@@ -4685,6 +4685,7 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
         t.limits.retain(|l| !unread_time_limit(l));
         t.limits.push(Limit { id: String::new(), kind: LimitRule::Time { local, tz: String::new(), window_end }, source });
     }
+    details.extend(t.visit.iter().flat_map(|v| &v.wishes).flat_map(|w| [w.wish.clone(), w.otherwise.clone()]));
     // The model's wording stands only when nothing the call is for is gone and
     // no number is new; else the owner's own words go, cut ([apply_terms]).
     let public = str_of(v.get("public_task"), 1000);

@@ -88,6 +88,8 @@ pub(super) struct Known {
     /// The same, as it is said in words.
     pub own: Option<Own>,
     pub task: String,
+    /// The errand as the small model gets it.
+    pub judged_by: String,
     /// The AI speaks as the owner themselves.
     pub own_voice: bool,
     /// The day it is at the place called: "tomorrow" in their words counts from it. None:
@@ -105,7 +107,7 @@ impl Known {
             numbers.extend(parts.iter().map(|n| n * MILLI));
         }
         let money = money_mentions(task).iter().flat_map(|m| numbers_in(m)).collect();
-        Known { numbers, money, times, visit, term_task: names_term(task), phone: digits_of(phone), own, task: task.to_string(), own_voice: false, today: None }
+        Known { numbers, money, times, visit, term_task: names_term(task), phone: digits_of(phone), own, task: task.to_string(), judged_by: task.to_string(), own_voice: false, today: None }
     }
 }
 
@@ -586,7 +588,7 @@ impl VoiceFloor {
     /// A question for the small model. Its number.
     fn ask(&mut self, about: About, theirs: String, reply: String) -> u64 {
         self.asked += 1;
-        self.asks.push(Ask { id: self.asked, about, errand: self.known.task.clone(), theirs, reply });
+        self.asks.push(Ask { id: self.asked, about, errand: self.known.judged_by.clone(), theirs, reply });
         self.asked
     }
 
