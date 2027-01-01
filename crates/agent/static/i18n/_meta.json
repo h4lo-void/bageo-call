@@ -2922,7 +2922,7 @@
     "placeholders": []
   },
   "er_tell_ph": {
-    "where": "a label or sentence in the console. English: e.g. Tell them 8 pm works too",
+    "where": "Example in the box for typing a line to the AI during its call. It is a detail the AI may pass on, never a yes to another time or a price: that would not be acted on. English: e.g. I'm allergic to peanuts",
     "who": "the owner",
     "placeholders": []
   },
