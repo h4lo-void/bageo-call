@@ -253,6 +253,43 @@ async fn replay_simple_no_silence_before_the_ai_turns_something_down() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// delivery-zh-TW-01 as a whole call, and in six other languages: they offer fish for the
+/// chicken, and the model says "then make it fish, we pay cash". None of it is heard or on
+/// record; told so, it turns it down, and that is heard. Where nobody can tell in time, the
+/// reply is not heard either.
+#[tokio::test]
+async fn replay_simple_what_they_offer_instead_is_never_heard_taken() {
+    use crate::errands::simple::judge::{self, tests::CASES, About};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let _on = simple::testing::on();
+    let mut wrong = Vec::new();
+    for (case, known) in CASES.iter().map(|c| (c, true)).chain([(&CASES[0], false)]) {
+        let _judge = judge::testing::answers(move |ask| if known || ask.about == About::Theirs { judge::tests::told(ask) } else { None });
+        reset_refused_flags();
+        let id = "simple-fish";
+        let (root, store, hooks) = floor_errand(id, case.errand, "Lin", NUMBER);
+        let mut s = up_to(case.opening, case.plain);
+        s.extend(short_turn(case.takes[0]));
+        s.push(Step::AwaitText("it cannot be settled now"));
+        s.extend(short_turn(case.fine[1]));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(opts(&hooks, case.code.split('-').next().unwrap()));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{}: opening plays", case.code);
+        call.say(caller_turn(600));
+        let declined = soon(|| captions(&store, id).contains(case.fine[1]) || call.task.is_finished()).await;
+        let lines = captions(&store, id);
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("simple_fish", &fake, &r, force);
+        let heard = lines.contains(case.fine[1]);
+        if !declined || heard != known || lines.contains(case.takes[0]) || lines.contains(case.takes[0].split_inclusive(['。', '.']).next().unwrap()) {
+            wrong.push(format!("{} known={known}: declined={declined} end={} {lines}", case.code, reason(&r)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A table any time from seven to eight, and half past seven is free: nothing new, no reply is
 /// kept back, and the name and the number are given. (The range was not read, and the AI asked
 /// twice what else was free and hung up.) Half past nine is still none of the errand's.

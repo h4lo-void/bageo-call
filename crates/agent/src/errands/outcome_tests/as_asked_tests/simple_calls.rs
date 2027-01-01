@@ -11,7 +11,11 @@ use crate::errands::{rejudge, simple};
 
 /// The calls in `simple_calls.json`, each as the ruling is made from it.
 fn calls() -> Vec<Value> {
-    let mut all: Vec<Value> = serde_json::from_str(include_str!("simple_calls.json")).expect("the calls read");
+    calls_of(include_str!("simple_calls.json"))
+}
+
+fn calls_of(kept: &str) -> Vec<Value> {
+    let mut all: Vec<Value> = serde_json::from_str(kept).expect("the calls read");
     for call in &mut all {
         let country = call["country"].as_str().unwrap().to_string();
         call["home"] = json!(country);
@@ -76,6 +80,46 @@ fn simple_the_trial_calls_come_to_what_was_said_on_them() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Six calls of the second trial. Two tables that were put down as asked had no entry. The
+/// AI had told the lunch shop to make it fish, and the result said that nothing came of it.
+/// "I want" had been read as "not needed": an ordinary table, had they put it down, would
+/// have been done.
+#[test]
+fn simple_the_second_trial_has_its_entries_and_tells_what_the_ai_took() {
+    let _on = simple::testing::on();
+    let all = calls_of(include_str!("simple_calls_2.json"));
+    let of = |case: &str| all.iter().find(|c| c["case"] == case).unwrap_or_else(|| panic!("{case}")).clone();
+    let ruled = |call: &Value| rejudge::again(call).unwrap_or_else(|e| panic!("{}: {e}", call["case"]));
+    for (case, entry) in [("table-ja-else-eight", "2027-01-02T20:00:00+09:00"), ("table-yue-soft-window", "2027-01-02T20:00:00+08:00")] {
+        let r = ruled(&of(case));
+        assert_eq!((r["outcome"].as_str(), r["event"].as_str()), (Some("done"), Some(entry)), "{case}: {r}");
+        assert!(!r["details"].as_str().unwrap().contains("沒放進行事曆"), "{case}: {r}");
+    }
+    // Eight is the errand's second hour; nine is not.
+    let mut nine = of("table-ja-else-eight");
+    for key in ["dialogue", "reply"] {
+        nine[key] = json!(nine[key].as_str().unwrap().replace("夜8時に3名様で", "夜9時に3名様で").replace("T20:00", "T21:00"));
+    }
+    let r = ruled(&nine);
+    assert!(r["outcome"] == "need_owner" && r["event"].is_null(), "{r}");
+    // What the AI took is found by the model that reads the call, as it is asked to now.
+    let mut delivery = of("delivery-zh-TW-01");
+    let took = json!({"line": 4, "quote": "那請幫我換成炸魚。我們付現", "what": "把雞腿換成炸魚，付現"});
+    let mut reply: Value = serde_json::from_str(delivery["reply"].as_str().unwrap()).unwrap();
+    reply["ai_took"] = took;
+    delivery["reply"] = json!(reply.to_string());
+    let r = ruled(&delivery);
+    let text = format!("{} {}", r["summary"].as_str().unwrap(), r["details"].as_str().unwrap());
+    assert!(r["outcome"] == "need_owner" && r["event"].is_null() && text.contains("換成炸魚") && text.contains("請打去取消") && !r["summary"].as_str().unwrap().contains('？'), "{r}");
+    // Words the AI never said are not told as its own.
+    reply["ai_took"] = json!({"line": 3, "quote": "換炸魚好不好", "what": "x"});
+    delivery["reply"] = json!(reply.to_string());
+    assert_eq!(ruled(&delivery)["outcome"], "not_done");
+    for case in ["table-es-none-left", "table-zh-TW-only-window", "visit-lt-01"] {
+        assert_eq!(ruled(&of(case))["outcome"], "not_done", "{case}");
+    }
 }
 
 /// A call that is over, with nothing of the owner's given: no "it may already be registered".
@@ -288,6 +332,17 @@ async fn simple_seven_in_the_evening_is_as_asked_in_japanese() {
         assert_eq!((v == ProposalVerdict::AsAsked, r.outcome == "done" && r.event.is_some()), (taken, taken), "{booked}: {v:?} {r:?}");
     }
 }
+/// rush-yue-01: 「聽晚」 is tomorrow night, for the program and in what the AI is told.
+#[test]
+fn simple_tomorrow_night_in_cantonese_is_tomorrow() {
+    let _on = simple::testing::on();
+    let today = chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+    for (text, days) in [("聽晚八點", 1), ("聽朝十點", 1), ("聽日晚上八點", 1), ("後日晚上七點", 2), ("今晚八點", 0)] {
+        assert_eq!(crate::appointments::said_day::days_of(text, today), [today + chrono::Duration::days(days)], "{text}");
+    }
+    assert!(crate::appointments::said_day::counted("また後日お電話します").is_empty(), "some other day, in Japanese");
+}
+
 fn brief_of(task: &str, when: &str) -> universal::UniversalBrief {
     let reply = json!({"limits": [], "actions": [], "leave": [], "hidden": [], "public_task": task, "only_asks": false, "message": "", "agreed": "", "visit": {"kind": "book", "when": when, "needs": []}}).to_string();
     let t = universal::parse_terms(&reply, task, "kr").expect("it reads");

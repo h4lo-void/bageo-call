@@ -94,6 +94,7 @@ pub(crate) fn names_part(text: &str) -> bool {
 /// `text` asks for one part of a day and no hour ("tomorrow morning"), and `time` is not in
 /// it. A part of the day beside no day may be about something else ("I work mornings").
 pub(crate) fn outside_part(text: &str, today: chrono::NaiveDate, time: NaiveTime) -> bool {
+    let text = &super::cantonese(text);
     let [(from, to)] = parts(text)[..] else { return false };
     let all = clauses(text);
     let of_a_day = |clause: &&str| {
@@ -112,6 +113,7 @@ pub(crate) fn outside_part(text: &str, today: chrono::NaiveDate, time: NaiveTime
 /// `text` names one part of the day, with an hour or without, and `time` is not in it:
 /// "three in the afternoon" is not three at night.
 pub(crate) fn not_in_part(text: &str, time: NaiveTime) -> bool {
+    let text = &super::cantonese(text);
     let [(from, to)] = parts(text)[..] else { return false };
     let at = time.hour() * 60 + time.minute();
     !((from * 60..=to * 60).contains(&at) || (to == 24 && at <= 2 * 60))

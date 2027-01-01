@@ -692,7 +692,7 @@ fn cantonese(text: &str) -> String {
     if !crate::errands::simple::on() || text.contains(kana) {
         return text.to_string();
     }
-    text.replace("聽晚", "聽日晚").replace("聽朝", "聽日朝").replace("後日", "後天")
+    text.replace("聽晚", "聽日晚上").replace("聽朝", "聽日早上").replace("後日", "後天")
 }
 
 /// Every day `text` names, `today` being the date: counted from it, by its weekday or by
