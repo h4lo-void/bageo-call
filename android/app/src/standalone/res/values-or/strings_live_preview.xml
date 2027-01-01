@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">ଏଆଇ ଉତ୍ତର ଦେଉଛି</string>
     <string name="lp_reject_failed">ପ୍ରତ୍ୟାଖ୍ୟାନ ହେଲା ନାହିଁ। ଏଆଇ ଉତ୍ତର ଦେବ।</string>
     <string name="lp_answer_failed">ଉଠାଯାଇ ପାରିଲା ନାହିଁ। ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।</string>
+    <string name="lp_sample_greeting">ହ୍ୟାଲୋ, ଲି ଏବେ ଫୋନ୍ ଉଠାଇ ପାରୁନାହାନ୍ତି। ମୁଁ ତାଙ୍କ ଏଆଇ ସହାୟକ। କିଛି କହିବାର ଅଛି କି?</string>
+    <string name="lp_sample_caller">ପିଜ୍ଜାଟା କବାଟ ପାଖରେ ରଖିଦେଇଛି।</string>
+    <string name="lp_sample_reply">ଧନ୍ୟବାଦ, ଲିଙ୍କୁ କହିଦେବି।</string>
+    <string name="lp_sample_topic">ପିଜ୍ଜା ଡେଲିଭରି</string>
 </resources>

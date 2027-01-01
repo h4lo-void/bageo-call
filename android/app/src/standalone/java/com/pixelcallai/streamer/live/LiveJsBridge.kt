@@ -287,8 +287,9 @@ class LiveJsBridge(
             popLow = diag.popLow,
             screenLocked = NotifyPolicy.screenOffOrLocked(appCtx),
         )
+        val startedAtMs = System.currentTimeMillis()
         val openIntent = when (pre.target) {
-            PreviewTarget.LIVE_PREVIEW -> CallPreviewActivity.previewIntent(appCtx, caller, callerName, text)
+            PreviewTarget.LIVE_PREVIEW -> CallPreviewActivity.previewIntent(appCtx, startedAtMs)
             PreviewTarget.OWNER_CALL -> Intent(appCtx, OwnerCallActivity::class.java).apply {
                 putExtra(OwnerCallActivity.EXTRA_PREVIEW_ONLY, true)
                 putExtra("mode", if (urgent) OwnerCallActivity.MODE_URGENT else OwnerCallActivity.MODE_INCOMING_WL)
@@ -308,10 +309,14 @@ class LiveJsBridge(
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val live = if (ev == NotifyEvent.AI_LIVE) CallPreviewActivity.sampleLiveState(appCtx, startedAtMs) else null
+        val previewText = live?.let {
+            LiveText.callerTitle(appCtx, it) + " · " + LiveText.verdictLine(it.verdict)
+        } ?: text
         val cardDrawn = pre.tryFloatCard && FloatEvents.post(
             appCtx,
             FloatEventCard(
-                ev, title, text, emptyList(), open,
+                ev, title, previewText, emptyList(), open,
                 allowOverBageo = true,
                 autoDismissMs = LocalNotices.PREVIEW_CARD_MS,
             ),
@@ -322,8 +327,8 @@ class LiveJsBridge(
             .setColor(if (urgent) CapsuleTint.URGENT.argb else BageoStatusIcon.accent(appCtx))
             .addExtras(BageoStatusIcon.extras())
             .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentText(previewText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(previewText))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(if (delivery.quietCopy) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(open)
@@ -331,9 +336,8 @@ class LiveJsBridge(
             .setTimeoutAfter(LocalNotices.PREVIEW_MS)
         NotifyPolicy.decorate(appCtx, b, ev, fullScreen = if (pre.launchFullScreen) open else null)
         if (delivery.quietCopy) b.setSilent(true).setFullScreenIntent(null, false)
-        val built = if (pre.requestPromotedChip) {
-            val sampleState = CallPreviewActivity.sampleLiveState(appCtx, caller, callerName, text)
-            LiveUpdateEnhancers.promotePreview(appCtx, b, sampleState)
+        val built = if (pre.requestPromotedChip && live != null) {
+            LiveUpdateEnhancers.promotePreview(appCtx, b, live)
         } else {
             b.build()
         }

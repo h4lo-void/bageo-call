@@ -33,4 +33,8 @@
     <string name="lp_evt_ai_live">KI am Telefon</string>
     <string name="lp_reject_failed">Ablehnen hat nicht geklappt. Die KI nimmt ab.</string>
     <string name="lp_answer_failed">Annehmen hat nicht geklappt. Bitte erneut versuchen.</string>
+    <string name="lp_sample_greeting">Hallo, hier ist Lees KI-Assistent. Lee kann gerade nicht rangehen. Was soll ich ausrichten?</string>
+    <string name="lp_sample_caller">Die Pizza steht vor der Tür.</string>
+    <string name="lp_sample_reply">Danke, ich sag Lee Bescheid.</string>
+    <string name="lp_sample_topic">Pizzalieferung</string>
 </resources>

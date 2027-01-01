@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI се јавља</string>
     <string name="lp_reject_failed">Одбијање није успело. AI ће се јавити.</string>
     <string name="lp_answer_failed">Јављање није успело. Покушајте поново.</string>
+    <string name="lp_sample_greeting">Хало, овде Лијев АИ асистент. Ли сад не може да се јави. Шта да пренесем?</string>
+    <string name="lp_sample_caller">Пица је испред врата.</string>
+    <string name="lp_sample_reply">Хвала, јавићу Лију.</string>
+    <string name="lp_sample_topic">Достава пице</string>
 </resources>

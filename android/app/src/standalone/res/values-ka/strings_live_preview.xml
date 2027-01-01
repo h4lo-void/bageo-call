@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI პასუხობს</string>
     <string name="lp_reject_failed">უარყოფა ვერ მოხერხდა. AI უპასუხებს.</string>
     <string name="lp_answer_failed">პასუხი ვერ მოხერხდა. სცადეთ ხელახლა.</string>
+    <string name="lp_sample_greeting">ალო, ლის AI ასისტენტი ვარ. ლი ახლა ვერ გპასუხობთ. რა გადავცე?</string>
+    <string name="lp_sample_caller">პიცა კართან დავტოვე.</string>
+    <string name="lp_sample_reply">მადლობა, ლის ვეტყვი.</string>
+    <string name="lp_sample_topic">პიცის მიტანა</string>
 </resources>

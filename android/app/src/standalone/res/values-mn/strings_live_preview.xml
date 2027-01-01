@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI хариулж байна</string>
     <string name="lp_reject_failed">Татгалзаж чадсангүй. AI хариулна.</string>
     <string name="lp_answer_failed">Хариулж чадсангүй. Дахин оролдоно уу.</string>
+    <string name="lp_sample_greeting">Байна уу, би Лигийн хиймэл оюунт туслах байна. Ли одоо завгүй байна. Юу гэж дамжуулах вэ?</string>
+    <string name="lp_sample_caller">Пиццаг үүдэнд үлдээлээ.</string>
+    <string name="lp_sample_reply">Баярлалаа, Лид хэлнэ ээ.</string>
+    <string name="lp_sample_topic">Пицца хүргэлт</string>
 </resources>

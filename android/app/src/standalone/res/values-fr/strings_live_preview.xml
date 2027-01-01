@@ -33,4 +33,8 @@
     <string name="lp_evt_ai_live">IA en ligne</string>
     <string name="lp_reject_failed">Refus impossible. L\'IA va répondre.</string>
     <string name="lp_answer_failed">Impossible de décrocher. Réessayez.</string>
+    <string name="lp_sample_greeting">Bonjour, c’est l’assistant IA de Lee. Lee ne peut pas répondre. Je lui dis quoi ?</string>
+    <string name="lp_sample_caller">J’ai laissé la pizza devant la porte.</string>
+    <string name="lp_sample_reply">Merci, je lui transmets.</string>
+    <string name="lp_sample_topic">Livraison de pizza</string>
 </resources>

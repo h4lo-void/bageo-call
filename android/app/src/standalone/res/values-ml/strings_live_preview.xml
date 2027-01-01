@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">എഐ മറുപടി നൽകുന്നു</string>
     <string name="lp_reject_failed">നിരസിക്കാനായില്ല. എഐ മറുപടി നൽകും.</string>
     <string name="lp_answer_failed">എടുക്കാനായില്ല. വീണ്ടും ശ്രമിക്കുക.</string>
+    <string name="lp_sample_greeting">ഹലോ, ലീക്ക് ഇപ്പോൾ ഫോൺ എടുക്കാൻ പറ്റില്ല. ഞാൻ ലീയുടെ എഐ അസിസ്റ്റന്റാണ്. എന്തെങ്കിലും പറയാനുണ്ടോ?</string>
+    <string name="lp_sample_caller">പിസ്സ വാതിൽക്കൽ വച്ചിട്ടുണ്ട്.</string>
+    <string name="lp_sample_reply">നന്ദി, ലീയോട് പറയാം.</string>
+    <string name="lp_sample_topic">പിസ്സ ഡെലിവറി</string>
 </resources>

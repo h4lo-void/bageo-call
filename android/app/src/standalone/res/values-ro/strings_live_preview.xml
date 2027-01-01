@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI răspunde</string>
     <string name="lp_reject_failed">Nu s-a putut respinge. AI va răspunde.</string>
     <string name="lp_answer_failed">Nu s-a putut răspunde. Încearcă din nou.</string>
+    <string name="lp_sample_greeting">Alo, sunt asistentul AI al lui Lee. Acum nu poate răspunde. Ce să-i transmit?</string>
+    <string name="lp_sample_caller">Am lăsat pizza la ușă.</string>
+    <string name="lp_sample_reply">Mulțumesc, îi spun.</string>
+    <string name="lp_sample_topic">Livrare de pizza</string>
 </resources>

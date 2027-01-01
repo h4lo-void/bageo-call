@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI જવાબ આપી રહ્યું છે</string>
     <string name="lp_reject_failed">નકારી શકાયું નહીં. AI જવાબ આપશે.</string>
     <string name="lp_answer_failed">કૉલ ઉપાડી શકાયો નહીં. ફરી પ્રયાસ કરો.</string>
+    <string name="lp_sample_greeting">હેલો, લી અત્યારે ફોન લઈ શકે એમ નથી. હું લીનો AI સહાયક છું. કોઈ સંદેશો છે?</string>
+    <string name="lp_sample_caller">પિઝા બારણા પાસે મૂકી દીધા છે.</string>
+    <string name="lp_sample_reply">આભાર, હું લીને કહી દઈશ.</string>
+    <string name="lp_sample_topic">પિઝાની ડિલિવરી</string>
 </resources>

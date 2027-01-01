@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI ဖြေနေသည်</string>
     <string name="lp_reject_failed">မပယ်ချနိုင်ပါ။ AI က ဖြေပါမည်။</string>
     <string name="lp_answer_failed">မကိုင်နိုင်ပါ။ ထပ်စမ်းကြည့်ပါ။</string>
+    <string name="lp_sample_greeting">ဟယ်လို၊ လီရဲ့ AI လက်ထောက်ပါ။ လီ အခု ဖုန်းမကိုင်နိုင်သေးလို့ ဘာများ မှာချင်ပါသလဲ။</string>
+    <string name="lp_sample_caller">ပီဇာကို တံခါးရှေ့မှာ ထားခဲ့ပါတယ်။</string>
+    <string name="lp_sample_reply">ကျေးဇူးပါ၊ လီ့ကို ပြောပေးပါမယ်။</string>
+    <string name="lp_sample_topic">ပီဇာပို့တာပါ</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI பதிலளிக்கிறது</string>
     <string name="lp_reject_failed">நிராகரிக்க முடியவில்லை. AI பதிலளிக்கும்.</string>
     <string name="lp_answer_failed">ஏற்க முடியவில்லை. மீண்டும் முயலவும்.</string>
+    <string name="lp_sample_greeting">ஹலோ, லீ இப்போ ஃபோன் எடுக்க முடியாது. நான் லீயோட AI உதவியாளர். ஏதாவது சொல்லணுமா?</string>
+    <string name="lp_sample_caller">பீட்சாவை வாசல்ல வச்சிருக்கேன்.</string>
+    <string name="lp_sample_reply">நன்றி, லீகிட்ட சொல்றேன்.</string>
+    <string name="lp_sample_topic">பீட்சா டெலிவரி</string>
 </resources>

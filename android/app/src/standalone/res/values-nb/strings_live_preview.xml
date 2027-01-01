@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI svarer</string>
     <string name="lp_reject_failed">Kunne ikke avvise. AI svarer.</string>
     <string name="lp_answer_failed">Kunne ikke svare. Prøv igjen.</string>
+    <string name="lp_sample_greeting">Hei, jeg er KI-assistenten til Lee. Lee kan ikke ta telefonen nå. Skal jeg gi en beskjed?</string>
+    <string name="lp_sample_caller">Jeg har satt pizzaen ved døra.</string>
+    <string name="lp_sample_reply">Takk, jeg gir Lee beskjed.</string>
+    <string name="lp_sample_topic">Pizzalevering</string>
 </resources>

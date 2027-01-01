@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI answering</string>
     <string name="lp_reject_failed">Couldn\'t decline. The AI will answer.</string>
     <string name="lp_answer_failed">Couldn\'t pick up. Try again.</string>
+    <string name="lp_sample_greeting">Hi, I’m Lee’s AI assistant. They can’t pick up. Can I take a message?</string>
+    <string name="lp_sample_caller">I left the pizza at the door.</string>
+    <string name="lp_sample_reply">Thanks, I’ll let Lee know.</string>
+    <string name="lp_sample_topic">Pizza delivery</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">Aİ cavab verir</string>
     <string name="lp_reject_failed">Rədd edilə bilmədi. Aİ cavab verəcək.</string>
     <string name="lp_answer_failed">Cavab verilə bilmədi. Yenidən cəhd edin.</string>
+    <string name="lp_sample_greeting">Salam, Li indi danışa bilmir. Mən Linin süni intellekt köməkçisiyəm. Nə çatdırım?</string>
+    <string name="lp_sample_caller">Pizzanı qapının ağzına qoydum.</string>
+    <string name="lp_sample_reply">Sağ olun, Liyə deyərəm.</string>
+    <string name="lp_sample_topic">Pizza çatdırılması</string>
 </resources>

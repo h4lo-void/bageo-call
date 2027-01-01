@@ -19,16 +19,16 @@ Bageo answers calls on your own number, and can place calls for you. Self-hosted
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/readme/en-quick-card.webp" width="200" alt="Call card opened from the status bar chip"><br>Peek from the status bar</td>
-    <td align="center"><img src="docs/images/readme/en-live-call.webp" width="200" alt="Live call screen with the transcript"><br>Watch the call live</td>
-    <td align="center"><img src="docs/images/readme/en-incoming-ring.webp" width="200" alt="Incoming call with Decline, Let AI answer and Answer buttons"><br>Decline, let AI answer, or answer</td>
-    <td align="center"><img src="docs/images/readme/en-notifications.webp" width="200" alt="Notifications settings page"><br>Pick how you are told</td>
+    <td align="center"><img src="docs/images/readme/en-quick-card.webp" width="200" alt="Call card showing the pizza driver’s message and the option to take over"><br>Peek from the status bar</td>
+    <td align="center"><img src="docs/images/readme/en-live-call.webp" width="200" alt="The driver says the pizza is at the door. The AI will let Lee know."><br>Follow the call live</td>
+    <td align="center"><img src="docs/images/readme/en-incoming-ring.webp" width="200" alt="Incoming call with a note from the driver’s last call"><br>Decline, let AI answer, or pick up</td>
+    <td align="center"><img src="docs/images/readme/en-notifications.webp" width="200" alt="Notification settings for calls, scam alerts and summaries"><br>Choose how to get notified</td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/images/readme/en-live-call-landscape.webp" width="800" alt="Live call screen in landscape"><br>
-  Live call, landscape
+  <img src="docs/images/readme/en-live-call-landscape.webp" width="800" alt="Call controls beside the live transcript of the pizza delivery call"><br>
+  Follow the call in landscape
 </p>
 
 ## What it does

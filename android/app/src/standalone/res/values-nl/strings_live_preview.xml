@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI neemt op</string>
     <string name="lp_reject_failed">Weigeren mislukt. De AI neemt op.</string>
     <string name="lp_answer_failed">Opnemen mislukt. Probeer het opnieuw.</string>
+    <string name="lp_sample_greeting">Hallo, ik ben de AI-assistent van Lee. Lee kan nu niet opnemen. Zal ik iets doorgeven?</string>
+    <string name="lp_sample_caller">Ik heb de pizza voor de deur gezet.</string>
+    <string name="lp_sample_reply">Bedankt, ik geef het door.</string>
+    <string name="lp_sample_topic">Pizzabezorging</string>
 </resources>

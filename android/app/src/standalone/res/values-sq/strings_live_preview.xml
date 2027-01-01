@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI po përgjigjet</string>
     <string name="lp_reject_failed">Nuk u refuzua. AI do të përgjigjet.</string>
     <string name="lp_answer_failed">Nuk u ngrit. Provo përsëri.</string>
+    <string name="lp_sample_greeting">Alo, jam asistenti me inteligjencë artificiale i Lit. Li s’mund të përgjigjet tani. Çfarë t’i them?</string>
+    <string name="lp_sample_caller">E lashë picën te dera.</string>
+    <string name="lp_sample_reply">Faleminderit, do t’i tregoj.</string>
+    <string name="lp_sample_topic">Dërgesë pice</string>
 </resources>

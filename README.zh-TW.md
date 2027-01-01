@@ -19,16 +19,16 @@ Bageo 用你自己的門號接電話，也可以替你打電話。自架、開�
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/readme/zh-TW-quick-card.webp" width="200" alt="從狀態列小膠囊點開的通話卡片"><br>從狀態列看一眼</td>
-    <td align="center"><img src="docs/images/readme/zh-TW-live-call.webp" width="200" alt="即時通話畫面與逐字稿"><br>即時看通話</td>
-    <td align="center"><img src="docs/images/readme/zh-TW-incoming-ring.webp" width="200" alt="來電畫面：拒接、給 AI 接、我接"><br>拒接、給 AI 接，或自己接</td>
-    <td align="center"><img src="docs/images/readme/zh-TW-notifications.webp" width="200" alt="通知設定頁"><br>選怎麼通知你</td>
+    <td align="center"><img src="docs/images/readme/zh-TW-quick-card.webp" width="200" alt="通話卡片顯示外送員的留言和「我來接」按鈕"><br>從狀態列看一眼</td>
+    <td align="center"><img src="docs/images/readme/zh-TW-live-call.webp" width="200" alt="外送員說披薩放門口了，AI 答應轉告小王"><br>即時看通話內容</td>
+    <td align="center"><img src="docs/images/readme/zh-TW-incoming-ring.webp" width="200" alt="來電畫面顯示外送員上次打來的通話摘要"><br>拒接、給 AI 接，或自己接</td>
+    <td align="center"><img src="docs/images/readme/zh-TW-notifications.webp" width="200" alt="通話、疑似詐騙和通話摘要的通知設定"><br>選怎麼通知你</td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/images/readme/zh-TW-live-call-landscape.webp" width="800" alt="橫向的即時通話畫面"><br>
-  即時通話，橫向
+  <img src="docs/images/readme/zh-TW-live-call-landscape.webp" width="800" alt="通話按鈕和披薩外送的即時逐字稿並排顯示"><br>
+  橫向看通話內容
 </p>
 
 ## 能做什麼

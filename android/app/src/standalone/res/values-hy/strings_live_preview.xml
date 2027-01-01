@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI-ն պատասխանում է</string>
     <string name="lp_reject_failed">Չհաջողվեց մերժել։ AI-ն կպատասխանի։</string>
     <string name="lp_answer_failed">Չհաջողվեց պատասխանել։ Նորից փորձեք։</string>
+    <string name="lp_sample_greeting">Ալո, ես Լիի ԱԲ օգնականն եմ։ Լին հիմա չի կարող պատասխանել։ Ի՞նչ փոխանցեմ։</string>
+    <string name="lp_sample_caller">Պիցցան դռան մոտ եմ թողել։</string>
+    <string name="lp_sample_reply">Շնորհակալություն, կասեմ Լիին։</string>
+    <string name="lp_sample_topic">Պիցցայի առաքում</string>
 </resources>

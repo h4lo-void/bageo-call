@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI जवाब दे रहा है</string>
     <string name="lp_reject_failed">अस्वीकार नहीं हो सकी। AI जवाब देगा।</string>
     <string name="lp_answer_failed">कॉल नहीं उठ सकी। फिर कोशिश करें।</string>
+    <string name="lp_sample_greeting">हैलो, ली अभी फ़ोन नहीं उठा सकते। मैं उनका एआई असिस्टेंट हूँ। कोई संदेश है?</string>
+    <string name="lp_sample_caller">पिज़्ज़ा दरवाज़े पर रख दिया है।</string>
+    <string name="lp_sample_reply">शुक्रिया, मैं ली को बता दूँगा।</string>
+    <string name="lp_sample_topic">पिज़्ज़ा डिलीवरी</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">ШІ адказвае</string>
     <string name="lp_reject_failed">Не ўдалося адхіліць. Адкажа ШІ.</string>
     <string name="lp_answer_failed">Не ўдалося адказаць. Паспрабуйце яшчэ раз.</string>
+    <string name="lp_sample_greeting">Алё, Лі зараз не можа адказаць. Я ШІ-памочнік Лі. Што перадаць?</string>
+    <string name="lp_sample_caller">Піца ўжо каля дзвярэй.</string>
+    <string name="lp_sample_reply">Дзякуй, перадам Лі.</string>
+    <string name="lp_sample_topic">Дастаўка піцы</string>
 </resources>

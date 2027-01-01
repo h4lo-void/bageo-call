@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI lagi mangsuli</string>
     <string name="lp_reject_failed">Ora bisa nolak. AI sing bakal mangsuli.</string>
     <string name="lp_answer_failed">Ora bisa mangsuli. Coba maneh.</string>
+    <string name="lp_sample_greeting">Halo, kula asisten AI-nipun Lee. Lee taksih repot. Wonten ingkang badhé dipunaturaken?</string>
+    <string name="lp_sample_caller">Pizzanipun sampun kula seleh ing ngajeng lawang.</string>
+    <string name="lp_sample_reply">Matur nuwun, mangké kula aturaken dhateng Lee.</string>
+    <string name="lp_sample_topic">Kiriman pizza</string>
 </resources>

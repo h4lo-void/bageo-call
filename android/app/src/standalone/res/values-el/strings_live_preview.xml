@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">Το AI απαντά</string>
     <string name="lp_reject_failed">Δεν ήταν δυνατή η απόρριψη. Θα απαντήσει το AI.</string>
     <string name="lp_answer_failed">Δεν ήταν δυνατή η απάντηση. Δοκιμάστε ξανά.</string>
+    <string name="lp_sample_greeting">Γεια σας, είμαι ο βοηθός AI του Λι. Δεν μπορεί να μιλήσει τώρα. Να του πω κάτι;</string>
+    <string name="lp_sample_caller">Άφησα την πίτσα στην πόρτα.</string>
+    <string name="lp_sample_reply">Ευχαριστώ, θα του το πω.</string>
+    <string name="lp_sample_topic">Παράδοση πίτσας</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI පිළිතුරු දෙයි</string>
     <string name="lp_reject_failed">ප්‍රතික්ෂේප කළ නොහැකි විය. AI පිළිතුරු දෙයි.</string>
     <string name="lp_answer_failed">ඇමතුම ගත නොහැකි විය. නැවත උත්සාහ කරන්න.</string>
+    <string name="lp_sample_greeting">හෙලෝ, ලීට දැන් ෆෝන් එක ගන්න බැහැ. මම ලීගේ AI සහායක. පණිවිඩයක් තියෙනවද?</string>
+    <string name="lp_sample_caller">පීසා එක දොර ළඟින් තිබ්බා.</string>
+    <string name="lp_sample_reply">ස්තුතියි, මම ලීට කියන්නම්.</string>
+    <string name="lp_sample_topic">පීසා ඩිලිවරි</string>
 </resources>

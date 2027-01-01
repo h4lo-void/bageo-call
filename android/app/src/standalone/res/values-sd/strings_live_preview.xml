@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI جواب ڏئي رهيو آهي</string>
     <string name="lp_reject_failed">رد نه ٿي سگهي. AI جواب ڏيندو.</string>
     <string name="lp_answer_failed">کڻي نه سگهيو. ٻيهر ڪوشش ڪريو.</string>
+    <string name="lp_sample_greeting">هيلو، مان لي جو اي آءِ مددگار آهيان. لي هن وقت مصروف آهي. ڪو پيغام آهي؟</string>
+    <string name="lp_sample_caller">پيزا دروازي وٽ رکي ڇڏيو اٿم.</string>
+    <string name="lp_sample_reply">مهرباني، لي کي ٻڌائيندس.</string>
+    <string name="lp_sample_topic">پيزا جي ڊليوري</string>
 </resources>
