@@ -173,7 +173,15 @@ pub(crate) enum Event {
 #[derive(Default)]
 pub(crate) struct Consent {
     events: Vec<Event>,
+    /// The cards with the other side's own words, by the question each went out as, and how
+    /// much was on record when it did: what they have named or offered since is not on it.
+    cards: Vec<(String, usize)>,
 }
+
+/// What the model is told when the owner pressed the yes, or the no, of a card that showed
+/// them the other side's own words.
+pub(crate) const THEIRS_YES: &str = "The person you call for was shown what the other side said, in their own words, and said yes to it: you may accept just that now, once, and tell them so; nobody is being asked any more. Nothing else is agreed: when they add to it or change it, hand that to check_proposal before you answer it.";
+pub(crate) const THEIRS_NO: &str = "The person you call for was shown what the other side said, in their own words, and said no to it: decline it politely and accept nothing in its place.";
 
 impl Consent {
     /// Everything in order, for whoever writes the result.
@@ -315,22 +323,44 @@ impl Consent {
         }
     }
 
-    /// The owner answered a question that another one had taken the place of on the call
-    /// before they did. `theirs`: it was the other side's own words, put to them by the
-    /// program, with a yes (`pressed`) and a no. Where nothing has been named, offered or
-    /// answered since that card went out, what it showed is what is still open, and the answer
-    /// is one to it ([`Self::theirs_answered`]). Else the owner has spoken, and it is a yes to
-    /// nothing: the question that took its place has its own answer to come.
-    pub(crate) fn replaced_answered(&mut self, theirs: bool, pressed: Option<bool>, words: &str) {
+    /// The program's card with the other side's own words goes out as the question `qid`:
+    /// what is on record from here on came after it.
+    pub(crate) fn card_sent(&mut self, qid: &str) {
+        self.cards.push((qid.to_string(), self.events.len()));
+    }
+
+    /// They have named and offered nothing since the card that went out as `qid` did.
+    pub(crate) fn nothing_since(&self, qid: &str) -> bool {
+        let sent = self.cards.iter().rfind(|(id, _)| id == qid).map(|(_, at)| (*at).min(self.events.len()));
+        sent.is_some_and(|at| !self.events[at..].iter().any(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. })))
+    }
+
+    /// The owner answered the question `qid`, which another one had taken the place of on
+    /// the call before they did. `theirs`: it was the other side's own words, put to them by
+    /// the program, with a yes (`pressed`) and a no. Where they have named or offered nothing
+    /// since that card went out, what it showed is what is still open, and the yes or the no
+    /// pressed on it is one to it ([`Self::theirs_answered`]), whatever the owner has answered
+    /// to other questions in between (cross-en-02: the model's own question took the card's
+    /// place a second later, the owner pressed the card's yes and answered the question, and
+    /// the yes was on record as words that agree to nothing: the AI was kept back to the
+    /// end). Their own words to it count so only where they have said nothing else since.
+    /// Else the owner has spoken, and it is a yes to nothing: the question that took its
+    /// place has its own answer to come. Some: the yes (true) or the no that counts.
+    pub(crate) fn replaced_answered(&mut self, qid: &str, theirs: bool, pressed: Option<bool>, words: &str) -> Option<bool> {
         if self.over() {
-            return;
+            return None;
         }
-        let shown = self.events.iter().rposition(|e| matches!(e, Event::Asked { theirs: true, .. }));
-        let same = theirs && shown.is_some_and(|i| !self.events[i..].iter().any(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. } | Event::Answer { .. } | Event::OwnerSaid { .. })));
-        if same {
+        let sent = self.cards.iter().rfind(|(id, _)| id == qid).map(|(_, at)| (*at).min(self.events.len()));
+        let from = sent.or_else(|| self.events.iter().rposition(|e| matches!(e, Event::Asked { theirs: true, .. })));
+        let since = from.map(|i| &self.events[i..]);
+        let news = since.is_some_and(|s| s.iter().any(|e| matches!(e, Event::Terms { .. } | Event::Offer { .. })));
+        let spoken = since.is_some_and(|s| s.iter().any(|e| matches!(e, Event::Answer { .. } | Event::OwnerSaid { .. })));
+        if theirs && since.is_some() && !news && (pressed.is_some() || !spoken) {
             self.theirs_answered(pressed, words);
+            pressed
         } else {
             self.events.push(Event::OwnerSaid { no: false, yes: Vec::new(), named: Vec::new(), kept: Vec::new() });
+            None
         }
     }
 
@@ -629,6 +659,21 @@ impl Consent {
         said.into_iter().flat_map(|(_, yes)| yes.iter().copied()).collect()
     }
 
+    /// For the card that puts the other side's own words to the owner: the amounts of
+    /// theirs named as money that have no yes (each with its readings), their other numbers
+    /// that have none, and the numbers the owner has said yes to.
+    pub(crate) fn for_card(&self) -> (Vec<Vec<i128>>, Vec<i128>, Vec<i128>) {
+        let (money, numbers) = match self.open_terms().map(|at| &self.events[at]) {
+            Some(Event::Terms { numbers, money, .. }) => (money.clone(), numbers.clone()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        let agreed = self.events.iter().flat_map(|e| match e {
+            Event::Answer { reply: Reply::Yes, yes, kept, .. } => yes.iter().chain(kept).copied().collect(),
+            _ => Vec::new(),
+        });
+        (money, numbers, agreed.collect())
+    }
+
     /// Every number a question that reached the owner showed them.
     pub(crate) fn shown(&self) -> Vec<i128> {
         self.events.iter().flat_map(|e| match e {
@@ -639,7 +684,7 @@ impl Consent {
 
     /// The same record, for whoever reads it after the call's own is gone.
     pub(crate) fn copy(&self) -> Consent {
-        Consent { events: self.events.clone() }
+        Consent { events: self.events.clone(), cards: self.cards.clone() }
     }
 }
 

@@ -391,3 +391,87 @@ fn words_within_the_card() {
     assert!(!within("Yes, 5 is fine.", &[16_000, 4_000], &[], &[], &[16_000, 4_000], false));
     assert!(!within("Yes, fine.", &[16_000, 4_000], &[], &[], &[16_000, 4_000], false));
 }
+
+/// cross-en-02 (v27p): the program's card with their words went out as q2, the model's own
+/// question took its place a second later, and the owner pressed the yes of q2 and answered
+/// the other. The answer to the other question is on record between the card and its yes,
+/// whichever came first: the yes pressed on the card counts all the same, and so does its
+/// no. What they have named or offered since the card went out is not on it.
+#[test]
+fn a_yes_pressed_on_a_card_that_gave_way_counts_whatever_else_was_answered() {
+    let card = || {
+        let mut c = Consent::default();
+        c.terms(2, vec![500_000], vec![vec![500_000]], false, false);
+        c.card_sent("q2");
+        c.delivered(vec![500_000, 10_000], true);
+        // The model's question in its place.
+        c.delivered(vec![10_000], false);
+        c
+    };
+    // The card's yes first, then the answer to the other question; and the other way round.
+    let mut c = card();
+    assert_eq!(c.replaced_answered("q2", true, Some(true), "Accept: 500"), Some(true));
+    c.owner_answered(None, None, "It started two days ago.");
+    assert_eq!((c.standing(), c.leave()), (Standing::Free, Leave::Yes));
+    let mut c = card();
+    c.owner_answered(None, None, "It started two days ago.");
+    assert_eq!(c.standing(), Standing::Open);
+    assert_eq!(c.replaced_answered("q2", true, Some(true), "Accept: 500"), Some(true));
+    assert_eq!((c.standing(), c.leave()), (Standing::Free, Leave::Yes));
+    // The no of the card counts as well, in either order.
+    for first in [true, false] {
+        let mut c = card();
+        if !first {
+            c.owner_answered(None, None, "It started two days ago.");
+        }
+        assert_eq!(c.replaced_answered("q2", true, Some(false), "Decline: 500"), Some(false));
+        if first {
+            c.owner_answered(None, None, "It started two days ago.");
+        }
+        assert!(c.standing() != Standing::Free && c.yes_amounts().is_empty(), "{first}");
+    }
+    // One thing changed each time, and it is a yes to nothing.
+    // They named something new after the card went out.
+    let mut c = card();
+    c.terms(3, vec![800_000], vec![vec![800_000]], false, false);
+    assert_eq!(c.replaced_answered("q2", true, Some(true), "Accept: 500"), None);
+    assert_eq!(c.standing(), Standing::Open);
+    // An offer was handed over after it.
+    let mut c = card();
+    c.offer(3, "1-1", vec![800_000], Verdict::AskOwner);
+    assert_eq!(c.replaced_answered("q2", true, Some(true), "Accept: 500"), None);
+    assert!(c.standing() != Standing::Free);
+    // The card was no card of their words, but a question of the model's own.
+    let mut c = card();
+    assert_eq!(c.replaced_answered("q2", false, None, "Yes"), None);
+    assert_eq!(c.standing(), Standing::Open);
+    // Their own words to the card, typed after they had answered something else: as before.
+    let mut c = card();
+    c.owner_answered(None, None, "It started two days ago.");
+    assert_eq!(c.replaced_answered("q2", true, None, "500 is fine"), None);
+    // A later card of their words, about something named since: the yes to the old one is none to it.
+    let mut c = card();
+    c.terms(3, vec![800_000], vec![vec![800_000]], false, false);
+    c.card_sent("q4");
+    c.delivered(vec![800_000], true);
+    assert_eq!(c.replaced_answered("q2", true, Some(true), "Accept: 500"), None);
+    assert!(c.standing() != Standing::Free);
+    assert_eq!(c.replaced_answered("q4", true, Some(true), "Accept: 800"), Some(true));
+    assert!(c.yes_amounts().contains(&800_000) && !c.yes_amounts().contains(&500_000));
+}
+
+/// What the card with their words leads with: the amounts with no yes, then their other
+/// numbers with none; what has a yes comes last.
+#[test]
+fn the_card_is_told_what_has_no_yes() {
+    let mut c = Consent::default();
+    c.terms(2, vec![2_500], vec![], false, false);
+    c.delivered(vec![2_500], true);
+    c.theirs_answered(Some(true), "");
+    c.terms(5, vec![70_000], vec![vec![70_000]], false, false);
+    assert_eq!(c.for_card(), (vec![vec![70_000]], vec![70_000], vec![2_500, 2_500]));
+    c.delivered(vec![70_000, 5_000], true);
+    c.theirs_answered(Some(true), "");
+    assert_eq!(c.standing(), Standing::Free);
+    assert!(c.for_card().0.is_empty());
+}
