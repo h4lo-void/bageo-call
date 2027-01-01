@@ -30,6 +30,7 @@ pub(crate) mod consent;
 mod offer_reply;
 pub(crate) mod private_facts;
 mod rejudge;
+pub(crate) mod simple;
 mod they_booked;
 mod verdict;
 pub(crate) mod told_right;
@@ -3576,7 +3577,8 @@ impl ErrandStore {
             line,
             says: Mutex::new(Some(rx)),
             asked: std::sync::atomic::AtomicU32::new(0),
-            no_answer: AtomicBool::new(false),
+            // The simple errand: as on a call whose owner cannot answer, from its start.
+            no_answer: AtomicBool::new(simple::on()),
             told_to_ask: Mutex::new(Vec::new()),
             read_back: AtomicBool::new(false),
             address_fixes: std::sync::atomic::AtomicU32::new(0),
@@ -4264,6 +4266,11 @@ impl CallHooks {
         if question.is_empty() {
             return Err(json!({"error": EN_ERRANDS_ASK_WITHIN.get()}));
         }
+        // The simple errand: no question leaves for the owner, whoever wrote it.
+        if simple::on() {
+            info!(errand = self.errand_id.as_str(), "errand question not sent: nobody is asked on this call");
+            return Err(simple::unasked(&question));
+        }
         let mut unclear = false;
         let options: Vec<String> = args
             .get("options")
@@ -4652,7 +4659,8 @@ impl CallHooks {
                     ask.currency = local.clone();
                 }
                 let q = universal::owner_question_at(b, ask, &p, locale::notify_lang(), asked_at.filter(|_| p.time_local.trim().is_empty()));
-                if !universal::card_shows_terms(&q, &p) {
+                // The simple errand sends no card: nothing has to fit on one.
+                if !simple::on() && !universal::card_shows_terms(&q, &p) {
                     verdict = universal::ProposalVerdict::TooLong;
                 }
             }
@@ -6490,7 +6498,8 @@ impl SameLine {
 pub fn owner_says_client_content(text: &str, lang: Lang) -> String {
     let owner = crate::prompts::owner_label(lang, &locale::active().owner);
     let text = one_line(&keep_source_within(text, SAY_MAX_CHARS), SAY_MAX_CHARS).replace(['«', '»'], "\"");
-    crate::prompts::client_turn(&EN_ERRANDS_OWNER_SAYS.fill(&[("owner", &owner), ("text", &text), ("call_language", &CALL_LANGUAGE)]))
+    let note = EN_ERRANDS_OWNER_SAYS.fill(&[("owner", &owner), ("text", &text), ("call_language", &CALL_LANGUAGE)]);
+    crate::prompts::client_turn(&if simple::on() { format!("{note} {}", simple::TYPED) } else { note })
 }
 
 // What voicemail says: it takes a message.
@@ -10350,7 +10359,8 @@ pub fn say(store: &ErrandStore, id: &str, text: &str, question_id: Option<&str>)
     drop(all);
     // The list lock is taken before the live lock elsewhere.
     store.update(id, |e| {
-        if e.owner_instructions.len() < 32 {
+        // The simple errand: the AI hears it, and it is on record as no yes to anything.
+        if e.owner_instructions.len() < 32 && !simple::on() {
             e.owner_instructions.push(kept);
         }
     });

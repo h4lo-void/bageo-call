@@ -625,6 +625,7 @@ impl VoiceFloor {
             Why::Number => " It named an amount, a time or another number that only the other side has said: said back, they take it for agreed.",
             Why::Takes => " It took, ordered or accepted something the person you call for has not said yes to.",
             Why::Long => " It was too long: one short sentence.",
+            Why::Again if crate::errands::simple::on() => " They have heard it twice already.",
             Why::Again => " They have heard twice already that the person has to be asked.",
             Why::Unheard | Why::Theirs => "",
         };
@@ -637,6 +638,9 @@ impl VoiceFloor {
         } else if kept > KEPT_MAX || self.closing {
             self.closing = true;
             format!("Say goodbye now in one or two short sentences in the language of this call: you have noted what they said, and the person you call for will get back to them. {NEVER}")
+        } else if crate::errands::simple::on() {
+            // The simple errand: nobody is asked, by the model or by the program.
+            format!("{} {NEVER}", crate::errands::simple::FLOOR)
         } else if c.owner_has_answered() {
             format!("The person you call for has not said yes to what they offered. Tell the other side only what the person answered, with the limits and wishes they gave, in the language of this call, and that the rest is not decided yet. Do not give the telephone number, and do not agree, order or book. When the other side then changes the offer or takes what the person said, hand that over with check_proposal before you answer it. {NEVER}")
         } else {

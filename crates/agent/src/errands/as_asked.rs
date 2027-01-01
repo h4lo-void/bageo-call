@@ -234,9 +234,14 @@ fn others_counted(b: &UniversalBrief, visit: &Visit, said: &[String], t: &str, k
 /// [`crate::booking::names_beyond`] of words said on the call: "tomorrow" in them counts from
 /// the day it is at the place called, which may not be the day here.
 fn beyond_there(place: &CallPlace, text: &str, at: NaiveDateTime) -> bool {
+    beyond_all(place, text, &[at])
+}
+
+/// The same, where more than one time is the errand's ([room]).
+fn beyond_all(place: &CallPlace, text: &str, ats: &[NaiveDateTime]) -> bool {
     match place.today_there() {
-        Some(today) => crate::booking::names_beyond_on(text, &[at], today),
-        None => crate::booking::names_beyond(text, &[at]),
+        Some(today) => crate::booking::names_beyond_on(text, ats, today),
+        None => crate::booking::names_beyond(text, ats),
     }
 }
 
@@ -305,6 +310,16 @@ pub(super) fn needs_of(b: &UniversalBrief, visit: &Visit) -> Vec<String> {
 fn bound(b: &UniversalBrief) -> bool {
     b.limits.iter().any(|l| matches!(&l.kind, LimitRule::Money { .. }) || matches!(&l.kind, LimitRule::Quantity { exact: None, .. }))
 }
+
+/// The simple errand: every day and hour of `at`'s day that is within the room the errand
+/// itself gives (a window, a second choice), `at` first. Else `at` alone.
+fn room(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime, reads: Reads) -> Vec<NaiveDateTime> {
+    let mut out = vec![at];
+    if super::simple::on() && hour_asked(b, visit, at, reads) == Hour::Within {
+        out.extend((0..48).filter_map(|n| at.date().and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|t| *t != at && hour_asked(b, visit, *t, reads) != Hour::Other));
+    }
+    out
+}
 fn time_of(local: &str) -> Option<NaiveTime> {
     let local = local.trim();
     parse_local(local).map(|t| t.time()).or_else(|| NaiveTime::parse_from_str(local, "%H:%M").ok())
@@ -358,6 +373,15 @@ fn hour_asked(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime, reads: Reads
         let t = at.time();
         Some((if from <= to { from <= t && t <= to } else { t >= from || t <= to }, from == to))
     };
+    // The simple errand: a window the owner gave is room the call has, wherever its words
+    // stand in the errand; the one time they would like best within it is no other limit.
+    if super::simple::on() {
+        let times = || b.limits.iter().filter_map(|l| if let LimitRule::Time { local, window_end, .. } = &l.kind { Some((local, window_end)) } else { None });
+        let inside = |local: &str, end: &str| within(local, end).is_some_and(|(is, _)| is);
+        if times().any(|(local, end)| !end.trim().is_empty() && inside(local, end)) && times().all(|(local, end)| inside(local, end) || super::universal::only_preferred(local, end, &b.limits)) {
+            return Hour::Within;
+        }
+    }
     // "Tomorrow, I have to leave by five." The other time of a move is the one it is now.
     if visit.kind != VisitKind::Move && b.limits.iter().filter(|l| !part_of(&l.source)).any(|l| matches!(&l.kind, LimitRule::Time { local, window_end, .. } if !within(local, window_end).is_some_and(|(is, _)| is))) {
         return Hour::Other;
@@ -533,6 +557,8 @@ fn time_fits(b: &UniversalBrief, visit: &Visit, h: &Heard<'_>, at: NaiveDateTime
     match hour_asked(b, visit, at, reads) {
         Hour::Same => true,
         Hour::Other => false,
+        // The simple errand: any time within what the errand gives is the errand's.
+        Hour::Within if super::simple::on() => true,
         Hour::Within => {
             let first = h.lines.iter().find(|(_, t)| names_it(t));
             let known = known_numbers(b, h.said, Some(at));
@@ -605,8 +631,16 @@ fn goes_to_look(text: &str, at: Option<NaiveDateTime>) -> bool {
 /// They have taken it back, or do not have it: "sorry, that one is gone". What they say no to
 /// before they come to the time ("no e-mail needed, tomorrow at three it is") is something else.
 fn takes_off(text: &str, at: Option<NaiveDateTime>) -> bool {
-    let from = at.and_then(|at| text.match_indices([',', '，', '。', '.', ';', '；', '!', '！', '،']).map(|(i, c)| i + c.len()).filter(|i| says_hour(&text[*i..], at) || names_hour_there(&text[*i..], at)).last()).unwrap_or(0);
-    sentences(text).iter().any(|s| they_booked::says(s) == Some(false)) || at.is_some_and(|at| refuses(&[&text[from..]], at, &[], None))
+    takes_off_since(text, at, false)
+}
+
+/// `second`: `at` is a second choice the errand itself gives (the simple errand): that the
+/// first is gone is how they come to it, and only what they say from `at` on counts.
+fn takes_off_since(text: &str, at: Option<NaiveDateTime>, second: bool) -> bool {
+    // Where it is a second choice, the comma of Japanese parts the two as well.
+    let marks = |c: char| matches!(c, ',' | '，' | '。' | '.' | ';' | '；' | '!' | '！' | '،') || (second && c == '、');
+    let from = at.and_then(|at| text.match_indices(marks).map(|(i, c)| i + c.len()).filter(|i| says_hour(&text[*i..], at) || names_hour_there(&text[*i..], at)).last()).unwrap_or(0);
+    sentences(if second { &text[from..] } else { text }).iter().any(|s| they_booked::says(s) == Some(false)) || at.is_some_and(|at| refuses(&[&text[from..]], at, &[], None))
 }
 
 /// The offer `p`, handed over on the call, is just what the errand asks for. A thing the
@@ -646,11 +680,12 @@ pub(super) fn offer_fits(b: &UniversalBrief, p: &Proposal, h: &Heard<'_>) -> boo
     let at = p.at().or_else(|| Some(day?.and_time(time_of(&p.time_local)?)));
     let fits = |at: NaiveDateTime| {
         let known = known_numbers(b, h.said, Some(at));
+        let room = room(b, visit, at, Reads::OnCall);
         !h.place.another_day(h.lines, at)
             && !theirs.iter().any(|t| others_counted(b, visit, h.said, t, &known))
             && !last.iter().any(|t| {
-                let other = visit.kind == VisitKind::Book && beyond_there(h.place, t, at);
-                other || numbers(t).iter().any(|n| !known.contains(n)) || goes_to_look(t, Some(at)) || (visit.kind != VisitKind::Cancel && takes_off(t, Some(at)))
+                let other = visit.kind == VisitKind::Book && beyond_all(h.place, t, &room);
+                other || numbers(t).iter().any(|n| !known.contains(n)) || goes_to_look(t, Some(at)) || (visit.kind != VisitKind::Cancel && takes_off_since(t, Some(at), room.len() > 1))
             })
             && time_fits(b, visit, h, at, Reads::OnCall)
     };
@@ -846,9 +881,10 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
             // A year or a number plate the owner gave is no day and no hour of theirs ("the
             // Yaris 2018, Friday at three" was another hour than three).
             let long = super::verdict::owners_long(ctx);
+            let ats = room(b, visit, at, Reads::Result);
             let beyond = |t: &str| {
                 let t = super::verdict::without_long(t, &long);
-                ctx.place.today_there().map_or_else(|| crate::booking::names_beyond(&t, &[at]), |today| crate::booking::names_beyond_on(&t, &[at], today))
+                ctx.place.today_there().map_or_else(|| crate::booking::names_beyond(&t, &ats), |today| crate::booking::names_beyond_on(&t, &ats, today))
             };
             let gone = since_then[1..].iter().any(|t| takes_off(t, Some(at)) || beyond(t)) || (visit.kind == VisitKind::Book && beyond(since_then[0]));
             let short: Vec<(bool, String)> = said.iter().map(|(theirs, t)| (*theirs, super::verdict::without_long(t, &long))).collect();

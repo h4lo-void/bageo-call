@@ -663,6 +663,9 @@ impl UniversalBrief {
             };
             s.push_str(&format!("{}. {}\n", i + 1, text));
         }
+        if super::simple::on() && !self.only_asks {
+            s.push_str(&format!("{}. {}\n", SIX_LINES.len() + 1, super::simple::LINE));
+        }
         s.push_str(&format!("\nWhat to get done: {}\n", o.task));
         if o.allowed_actions.is_empty() && self.visit.is_some() && !self.only_asks {
             s.push_str(if as_owner { "What you may agree to on your own: that, just as it stands, and nothing else.\n" } else { "What needs no yes of theirs: that, just as it stands. You decide nothing else for them.\n" });
@@ -1609,7 +1612,7 @@ pub(super) fn outside_part_asked(brief: &UniversalBrief, at: Option<chrono::Naiv
 
 /// One time the owner would like best, with a window around it among their
 /// other limits ("7, if not then 6:30 to 8"): the window is the limit.
-fn only_preferred(local: &str, window_end: &str, limits: &[Limit]) -> bool {
+pub(super) fn only_preferred(local: &str, window_end: &str, limits: &[Limit]) -> bool {
     window_end.trim().is_empty()
         && limits.iter().any(|l| match &l.kind {
             LimitRule::Time { local: from, window_end: to, .. } if !to.trim().is_empty() => time_within(local, from, to) == Some(true),
@@ -2206,6 +2209,9 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
     }
     if !brief.only_asks && brief.agreed_words.is_empty() {
         s.push_str(ESSENTIALS_RESULT);
+    }
+    if super::simple::on() && !brief.only_asks {
+        s.push_str(super::simple::RESULT);
     }
     if !brief.authority.never.is_empty() {
         let list: Vec<String> = brief.authority.never.iter().map(|a| one_line(a, ITEM_MAX)).collect();
@@ -3313,7 +3319,6 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     }
     .ruling();
     // "Keep it, or call to cancel?", as the line of what was taken without a yes ends.
-    let keep_or_cancel = |w: &OwnerWords| w.without_yes.rsplit("{what}").next().unwrap_or_default().trim_start_matches(['.', '。', ' ']).to_string();
     let in_marks = |w: &OwnerWords, words: &str| if spaced(w) { format!("“{}”", one_line(words, ITEM_MAX)) } else { format!("「{}」", one_line(words, ITEM_MAX)) };
     let their_words = || booked.clone().or_else(|| confirmed.as_ref().map(|(_, quote)| quote.clone())).unwrap_or_default();
     let plain_label = |key: &str| (ctx.label)(key).trim_end_matches([':', '：', ' ']).to_string();
@@ -3620,7 +3625,30 @@ fn taken_without_yes(lang: crate::locale::Lang, what: &str, price: Option<&str>)
         Some(price) if !what.contains(price) => format!("{what} ({price})"),
         _ => what.to_string(),
     };
-    owner_words(lang).without_yes.replace("{what}", &what)
+    let w = owner_words(lang);
+    if super::simple::on() {
+        let asks = w.without_yes.rsplit("{what}").next().unwrap_or_default();
+        let line = w.without_yes.strip_suffix(asks).unwrap_or(w.without_yes).replace("{what}", &what);
+        let gap: String = asks.chars().take_while(|c| matches!(c, '.' | '。' | ' ')).collect();
+        return format!("{line}{gap}{}", keep_or_cancel(w));
+    }
+    w.without_yes.replace("{what}", &what)
+}
+
+#[cfg(test)]
+pub(super) fn taken_without_yes_line(lang: crate::locale::Lang, what: &str) -> String {
+    taken_without_yes(lang, what, None)
+}
+
+/// How a line ends that tells the owner the other side has something down that they never
+/// said yes to: "Keep it, or call to cancel?". The simple errand asks them nothing: it
+/// says what to do when they do not want it (the last sentence of `refused_but_on`).
+fn keep_or_cancel(w: &OwnerWords) -> String {
+    if super::simple::on() {
+        let tail = w.refused_but_on.rsplit("{theirs}").next().unwrap_or_default();
+        return sentences(tail).last().map(|s| s.trim().to_string()).unwrap_or_default();
+    }
+    w.without_yes.rsplit("{what}").next().unwrap_or_default().trim_start_matches(['.', '。', ' ']).to_string()
 }
 
 /// The result's one line when the other side went past what the owner said
@@ -3679,7 +3707,7 @@ fn held_summary(lang: crate::locale::Lang, code: &str, summary: &str, details: &
         parts.push(sentences(details).iter().find(|s| says_placed(code, s)).map_or_else(|| format!("{open}{}{close}", one_line(words, ITEM_MAX)), |s| ended(s)));
     }
     parts.push(w.not_agreed_yet.to_string());
-    parts.push(w.without_yes.rsplit("{what}").next().unwrap_or_default().trim_start_matches(['.', '。', ' ']).to_string());
+    parts.push(keep_or_cancel(w));
     parts.retain(|p| !p.is_empty());
     parts.join(gap)
 }
@@ -4359,6 +4387,12 @@ Answer with one JSON object only: {\"limits\": [{\"kind\": \"money\", \"source\"
 
 /// The instructions of the read of the owner's terms.
 pub fn terms_system() -> &'static str {
+    // The simple errand: what the owner can do without is told from what has to be so.
+    static SIMPLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    const LAST: &str = "Answer with one JSON object only";
+    if super::simple::on() {
+        return SIMPLE.get_or_init(|| TERMS_SYSTEM.replacen(LAST, &format!("{}\n{LAST}", super::simple::TERMS), 1));
+    }
     TERMS_SYSTEM
 }
 

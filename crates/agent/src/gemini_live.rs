@@ -11776,6 +11776,11 @@ pub async fn run_session(
                                                         info!("Gemini Live check_proposal serial={serial} id={key} — the owner already has this offer");
                                                         Some(crate::errands::own_voice(errand_as_owner, crate::errands::universal::same_offer_live_json(with_owner == Some(true))))
                                                     }
+                                                    // The simple errand: no card for it, and no yes to come.
+                                                    Some((crate::errands::universal::ProposalVerdict::AskOwner(_), p)) if crate::errands::simple::on() => {
+                                                        info!("Gemini Live check_proposal serial={serial} id={key} proposal={} decision=not_agreed (nobody is asked on this call)", p.proposal_id);
+                                                        Some(crate::errands::own_voice(errand_as_owner, crate::errands::simple::not_agreed()))
+                                                    }
                                                     Some((crate::errands::universal::ProposalVerdict::AskOwner(ask), p)) => match e.proposal_question(&ask, &p) {
                                                         Some(q) => {
                                                             info!("Gemini Live check_proposal serial={serial} id={key} proposal={} decision=ask_owner", p.proposal_id);

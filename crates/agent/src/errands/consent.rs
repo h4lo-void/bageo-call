@@ -23,7 +23,8 @@ pub(crate) fn on() -> bool {
             return true;
         }
     }
-    ENABLED || *ENV.get_or_init(|| std::env::var("BAGEO_ERRAND_VOICE_FLOOR").is_ok_and(|v| v == "1"))
+    // The simple errand has it on: what nobody can say yes to does not go out.
+    ENABLED || super::simple::on() || *ENV.get_or_init(|| std::env::var("BAGEO_ERRAND_VOICE_FLOOR").is_ok_and(|v| v == "1"))
 }
 
 #[cfg(test)]
@@ -242,7 +243,8 @@ impl Consent {
     /// The owner typed `words` on the call. A plain no takes back a yes given before;
     /// an amount they say yes to by name, or a number of theirs they name, is theirs.
     pub(crate) fn owner_said(&mut self, words: &str) {
-        if !self.over() {
+        // The simple errand: what they type on the call is a yes to nothing.
+        if !self.over() && !super::simple::on() {
             self.events.push(Event::OwnerSaid { no: crate::agreed::says_no_outright(words), yes: super::unagreed::prices_agreed(words), named: super::universal::numbers_in(words), kept: super::offer_reply::numbers_kept(words) });
         }
     }
