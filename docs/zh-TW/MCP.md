@@ -14,7 +14,7 @@ Bageo 內建 [Model Context Protocol](https://modelcontextprotocol.io) 伺服器
    - `off`（預設）：只能查。
    - `confirm`：可以提出代打。你要在允許下指令的聊天室按「執行」才會撥（「取消」就不撥）。見 [聊天室指令](CHAT_COMMANDS.md)。
    - `direct`：立刻排進代打。只給你完全信任的代理。
-4. 用 `mcp_actions` 決定能不能做其他聊天室操作（同意或忽略待處理事項、回答 AI 在通話中問的問題、把手機切成 AI 接聽或一般手機、改白名單、黑名單或拖延名單）：
+4. 用 `mcp_actions` 決定能不能做其他聊天室操作（同意或忽略待處理事項、把手機切成 AI 接聽或一般手機、改白名單、黑名單或拖延名單）：
    - `off`（預設）：沒有這些工具。
    - `confirm`：可以提出。你要在允許下指令的聊天室按「執行」才會做。
    - `direct`：立刻做。只給你完全信任的代理。
@@ -52,15 +52,15 @@ Claude Code：`claude mcp add --transport http bageo http://192.168.1.20:8787/mc
 | `cancel_call` | 用 `id` 停止排隊中或進行中的代打 | `confirm` 或 `direct` |
 | `say_to_call` | 通話中交代 AI 一句話。`id` 可空，但只能有一通在線上 | 只有 `direct` |
 | `decide_task` | 用 `list_tasks` 的 `id` 同意（`approve` 為 true）或忽略（false）一件待處理事項 | `mcp_actions` 為 `confirm` 或 `direct` |
-| `answer_ai_question` | 把 `text` 當成你對 AI 在通話中所問問題的回答 | `mcp_actions` 為 `confirm` 或 `direct` |
+| `answer_ai_question` | 舊版用 `text` 回答，新代打不發問。 | `mcp_actions` 為 `confirm` 或 `direct` |
 | `set_phone_mode` | 把 `phone`（`get_status` 的名字或序號；只有一支手機時可空）切成 `ai` 或 `normal` | `mcp_actions` 為 `confirm` 或 `direct` |
 | `set_contact_list` | 把 `number` 放進 `kind`（`whitelist`、`blacklist`、`stall`），或移出（`unblock`）。`name` 是可選的名稱 | `mcp_actions` 為 `confirm` 或 `direct` |
 
-`request_call` 在 `confirm` 時先回要你按「執行」。按了之後用 `list_errands` 看。確認只等 2 分鐘。帶了 `at` 的，一律先等你按「執行」。AI 不會自己答應任何事，`direct` 也一樣：`task` 裡讓它自己決定時，回覆會寫明它會先問你。
+`request_call` 在 `confirm` 時先回要你按「執行」。按了之後用 `list_errands` 看。確認只等 2 分鐘。帶了 `at` 的，一律先等你按「執行」。即使用 `direct`，AI 只照交辦預訂，包含你寫明的備選。遇到訂金、加價或其他沒寫的變更，一律不答應，通話中不會問你。
 
 `decide_task`、`answer_ai_question`、`set_phone_mode`、`set_contact_list` 在 `mcp_actions` 為 `confirm` 時一樣：結果是 `kind=confirm`，你按「執行」之前什麼都不會改。`direct` 則立刻做。這四個合計每小時最多 30 次。送到聊天室的每次都算，不管你有沒有同意。
 
-時間日期寫清楚（「下午四點半」）。通話中 AI 會把時間、日期、金額、名字用問句複誦，等對方說對才算。
+請在 `task` 寫明日期、時間和能接受的備選。
 
 每個結果都有文字和 `structuredContent`。錯誤是 `isError: true`，代碼跟 [API](API.md) 同一套，例如 `no_phone`、`not_allowed`、`bad_day`、`grab_needs_time`、`bad_grab_min`。
 

@@ -240,7 +240,7 @@ Other common errors: `no_number`, `bad_number`, `no_phone`, `sim_unknown`, `line
 
 When the check cannot reach the model (the connection fails, the request times out, or the service returns an HTTP error, including 429 and 5xx, or a body that is not JSON), the response is `model_unreachable` (HTTP 503): no errand is created and nothing is dialed. Try again in a moment. A scheduled call or a redial that meets this fails with the same code, and the owner is told.
 
-The AI agrees to nothing on its own. `brief.allowed_actions` and `brief.authority.may` are dropped, and `brief.asks_first` is `true` when the request let the AI decide.
+The AI books only what you requested, including any alternatives you listed. It declines deposits, extra charges and other changes without asking you during the call. `brief.allowed_actions` and `brief.authority.may` are dropped, and `brief.asks_first` is `true` when the request let the AI decide. This flag does not trigger a question.
 
 | Method | Path | What it does |
 |---|---|---|
@@ -257,7 +257,7 @@ The AI agrees to nothing on its own. `brief.allowed_actions` and `brief.authorit
 
 Common `call_code` values: `dialing`, `queued`, `answered`, `no_answer`, `phone_busy` (the phone is busy; it waits at most 10 minutes), `number_busy` (an earlier call to the same number is still ahead; it waits at most 25 minutes), `wrong_sim`, `cancelled`, `redial_wait`, `scheduled`, `time_passed`.
 
-During the call the AI can ask you (`ask_owner`). The question shows in the console only while you have that errand's live view open (a read in the last 6 seconds). A chat that takes commands also receives it. On the phone app, a question notice the phone actually shows also counts, and tapping it opens that question. It waits only if one of those was reached, at most 40 seconds from then, and at most 5 times on one call. If none was reached, it counts as not asked, and the AI must not pick an answer itself. A call lasts at most 10 minutes, and starts wrapping up at 9 minutes 30 seconds. 70 seconds with nobody speaking counts as no answer. A voice menu can wait up to another 90 seconds.
+`ask_owner` only looks up available details. It sends no question and waits for no reply. The AI can pass on what you type. A message during the call does not authorize a change. A call lasts at most 10 minutes, and starts wrapping up at 9 minutes 30 seconds. 70 seconds with nobody speaking counts as no answer. A voice menu can wait up to another 90 seconds.
 
 ### Testing errands from a script
 
@@ -284,8 +284,8 @@ python3 tools/errand_test/errand_test.py --adb disable
 | `run` | Makes the errand, waits (`--timeout`, default 900 seconds) and prints the summary. When the time runs out it cancels the errand, unless `--keep`. |
 | `create` | Makes the errand and prints the answer. Same options as `run`: `--number`, `--task`, `--name`, `--phone`, `--sub-id`, `--identity`, `--at`, `--redial`, `--abroad-ok`. |
 | `list`, `show <id>` | All errands as JSON, or one as a summary. |
-| `live <id>` | The call's lines and any question waiting. Reading it counts as watching, so `ask_owner` questions come to you; `run` and `list` do not. |
-| `say <id> <text>` | Tells the AI something during the call. Add `--question <id>` to answer a question. |
+| `live <id>` | Read live captions. Reading counts as watching, unlike `run` or `list`. |
+| `say <id> <text>` | The AI can pass on what you type. A message during the call does not authorize a change. `--question <id>` is for older calls only. |
 | `cancel <id>` | Cancels the errand. |
 
 Exit codes: 0 the errand ended (read the summary for how), 1 Bageo refused (the code is printed), 2 the time ran out, 3 Bageo could not be reached.

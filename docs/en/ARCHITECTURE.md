@@ -103,9 +103,9 @@ AI errands and appointment call-backs use the same outgoing path. The same numbe
 2. **The number.** An errand does not call an emergency number, a short code, a premium-rate number, or a number written after an international prefix. A number abroad uses `+`. A call-back calls only the other person, and only a domestic number.
 3. **The phone and the SIM.** An errand picks a phone that is in AI-answering mode and has a SIM for that country. A phone that has never reported a SIM does not take errands. A call-back uses the phone and SIM that took the original call.
 4. **Waiting for a person.** Until the other person answers and speaks, Gemini receives only silence. The AI does not greet a ringback tone. 70 seconds with nobody speaking counts as no answer. A voice menu waits up to another 90 seconds.
-5. **The conversation.** A call-back says your reply once, then wraps up. An errand decides nothing on its own (`AI_MAY_DECIDE` in `errands/universal.rs` is off). It calls `ask_owner` or `check_proposal` to ask you, and accepts only the offer you say yes to. The question appears in the console only if you have the live view of this errand open (a read in the last 6 seconds). A chat that takes commands also receives it. On the phone app, a question notice the phone actually shows also counts, and tapping it opens that question. It waits, 40 seconds at most from then, only if one of those was reached. If none was, it counts as not asked, and the AI cannot pick an answer itself. Text you type (`say`) is translated into this call's language first, then handed to the AI as an instruction, and it puts it in its own words. If that fails, the words go out as you typed them. An errand is 10 minutes at most, and starts wrapping up at 9 minutes 30 seconds.
+5. **The conversation.** A call-back says your reply once, then wraps up. The AI books only what you requested, including any alternatives you listed. It declines deposits, extra charges and other changes without asking you during the call. `AI_MAY_DECIDE` in `errands/universal.rs` stays off. Neither `ask_owner` nor `check_proposal` sends a decision to the owner. Text sent via `say` goes straight to the AI and cannot authorize a change. An errand is 10 minutes at most, and starts wrapping up at 9 minutes 30 seconds.
 6. **The queue.** If the phone is busy, it waits up to another 10 minutes (`phone_busy`). If the same number already has a call ahead, it waits up to 25 minutes (`number_busy`). Errands that have not finished, including ones set for a time, are 50 at most.
-7. **After.** The errand's transcript and the task you gave it go to the summary model. If the AI agreed to something before you answered a question, the result is changed to one that needs your decision.
+7. **After.** The errand's transcript and the task you gave it go to the summary model. If the booking falls through, check the result for the reason and what the other party offered. Edit the task and call again.
 
 ## When the AI has tools
 
@@ -114,7 +114,7 @@ On an ordinary call, the model cannot go online in the middle. Only with open-ti
 Only two kinds of call get a tool:
 
 - **Appointments** (only when it is on; Stall Mode does not get it): `propose_appointment` notes the time the other person wants. Without a calendar check, nothing counts until you press Accept. With the phone calendar there are also `check_availability`, and `manage_booking` when the caller may change an earlier appointment; your setting decides whether it can book right away.
-- **AI errands:** `ask_owner` asks you. 5 times a call at most.
+- **AI errands:** `ask_owner` only looks up available details. It sends no question and waits for no reply.
 
 When to hang up, which numbers are not answered, which numbers may be dialed, and which SIM to use, are all decided by the program, not by the model.
 

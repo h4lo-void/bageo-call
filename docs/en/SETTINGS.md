@@ -94,7 +94,7 @@ Before using Don't answer: send to your phone, switch the phone to Normal phone,
 
 ## Errands
 
-What the AI goes by when it calls someone for you. In the phone app, this page also has the notices for its questions and results.
+What the AI goes by when calling for you. In the phone app, you can also set up errand result notifications here.
 
 | Setting | What it does |
 |---|---|
@@ -148,7 +148,7 @@ You are notified when a call comes in, and a summary is sent after it ends.
 | Send notifications | Off: no channel receives a message. |
 | Channels | Press Add channel, pick a service, fill in the details, and press Send test to confirm. How to fill in each service is in [Notifications](NOTIFICATIONS.md). |
 | Address in notifications | Links in notices use this address. When you open them from outside home, enter an address that can be reached from there. Empty = automatic. |
-| All phone notifications (standalone phone app) | On by default. Off: no other notification appears on the phone, AI questions included; important callers and urgent calls still ring, and your notification channels (such as Telegram) are unchanged. |
+| All phone notifications (standalone phone app) | On by default. Off: no other notification appears on the phone; important callers and urgent calls still ring, and your notification channels (such as Telegram) are unchanged. |
 
 On the phone-only app, *Do Not Disturb while AI answers* keeps the phone quiet while the AI answers. Turning it off during a call, or while a mode switch has not finished, still lets important callers and urgent calls ring, and Do Not Disturb turns off after the call or the switch ends. While it is on, an ordinary call the AI does not answer rings and vibrates, unless you had set silent, vibrate, or Do Not Disturb before AI answering. If none was saved, it rings. The phone then returns to the quiet state. Sales calls, blacklist numbers, and calls already judged a scam do not ring because of this.
 

@@ -2907,7 +2907,7 @@
     "placeholders": []
   },
   "er_task_h": {
-    "where": "a label or sentence in the console. English: The AI asks you here if it isn't sure.",
+    "where": "Hint below the errand task. Include acceptable fallback choices. English: List any alternatives you’d accept. The AI won’t agree to others.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8795,7 +8795,7 @@
     "placeholders": []
   },
   "m_nset_all_off": {
-    "where": "the short line under that switch while it is off; priority and urgent calls still ring, Telegram messages follow their own setting. Keep it as short as possible. English: Calls still ring and Telegram is unchanged. No other alerts, even AI questions.",
+    "where": "the short line under that switch while it is off; priority and urgent calls still ring, Telegram messages follow their own setting. Keep it as short as possible. English: Calls still ring and Telegram is unchanged. Other alerts are off.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9488,7 +9488,7 @@
     "placeholders": []
   },
   "er_brief_ask": {
-    "where": "Label of questions that still need the owner, one per line. English: Ask you",
+    "where": "Pre-call brief label for details left unresolved. English: Unresolved details",
     "who": "the owner",
     "placeholders": []
   },
@@ -9548,7 +9548,7 @@
     "placeholders": []
   },
   "er_brief_asks_first": {
-    "where": "One line on the dial-before card when the owner wrote that the AI may decide or order by itself: it asks them first all the same. The chat card and MCP say the same sentence. English: The AI asks you first and won't agree to anything on its own.",
+    "where": "Pre-call, chat and MCP cards. Only the written choices are acceptable. English: The AI agrees only to what you wrote. The result explains any refusals.",
     "who": "the owner",
     "placeholders": []
   },

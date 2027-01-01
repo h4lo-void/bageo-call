@@ -209,7 +209,9 @@ pub fn typed_yes_no(text: &str) -> Option<bool> {
 
 /// The command list for a platform's menu: (command, what it does).
 pub fn menu(w: &Words) -> Vec<(&'static str, &'static str)> {
-    COMMANDS.iter().zip(w.menu.iter()).map(|(c, (_, what))| (*c, *what)).collect()
+    COMMANDS.iter().zip(w.menu.iter())
+        .filter(|(c, _)| **c != "answer" || !crate::errands::simple::on())
+        .map(|(c, (_, what))| (*c, *what)).collect()
 }
 
 /// "/errand <number or contact> <what to get done>".
@@ -684,6 +686,14 @@ mod export_tests {
     use super::export_sentences;
 
     #[test]
+    fn simple_errand_menu_keeps_say_but_hides_answer() {
+        let _simple = crate::errands::simple::testing::on();
+        let items = super::menu(super::for_lang(crate::locale::Lang::En));
+        assert!(items.iter().any(|(cmd, _)| *cmd == "say"));
+        assert!(!items.iter().any(|(cmd, _)| *cmd == "answer"));
+    }
+
+    #[test]
     fn chat_errand_notice_matches_the_notification() {
         let exceeded = vec!["Please place the order".to_string()];
         let chat = super::errand_notice(crate::locale::Lang::En, "fallback", true, &exceeded, true);
@@ -802,7 +812,8 @@ mod pack_tests {
         assert_eq!(w.phones, words(Lang::En).phones, "a key the pack leaves out stays English");
         assert_eq!(w.e_nothing_to_answer, words(Lang::En).e_nothing_to_answer, "a translated command drops the sentence");
         assert!(no_marks(w.hint) && no_marks(usage));
-        assert_eq!(menu(w).into_iter().map(|(c, _)| c).collect::<Vec<_>>(), crate::control::command::COMMANDS.to_vec());
+        let expected: Vec<_> = crate::control::command::COMMANDS.into_iter().filter(|cmd| *cmd != "answer" || !crate::errands::simple::on()).collect();
+        assert_eq!(menu(w).into_iter().map(|(c, _)| c).collect::<Vec<_>>(), expected);
 
         let ar_mode = "تبديل وضع الرد";
         install(

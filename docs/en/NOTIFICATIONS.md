@@ -83,13 +83,7 @@ Time: Nov 14, 18:02
 
 ## Questions during an AI errand
 
-When an AI errand hits something only you can decide, it asks you first and waits at most 40 seconds. The question appears in these places. It is not sent to ordinary notification channels:
-
-- A chat with Take commands from this chat on (see [Chat commands](CHAT_COMMANDS.md)). If there are choices, each one is a button.
-- The console: the question box on the Errands page, and only while you have that errand open.
-- On the phone app, a notice on the phone, and only when the phone actually shows it. Tapping it opens that question. You then have 40 seconds. If notifications are off, it does not count. The computer-linked app has no such notice.
-
-Whichever side answers first counts. If there is no chat to send it to, you are not watching that errand, and the phone did not show the notice, the AI does not wait it out. It notes what is still undecided, wraps up, and tells you the result in an AI errand call notice.
+You get the result after the call. No questions go to the phone, console or [chat](CHAT_COMMANDS.md) during the call. If the booking falls through, check the result for the reason and what the other party offered. Edit the task and call again.
 
 ## Appointments
 

@@ -58,14 +58,14 @@ How it talks while stalling is in [Writing prompts](PROMPTS.md#sales-and-scam-ca
 
 Open *Errands*. Fill in *Who to call* and *What to take care of*, choose *Call as*, and press *Start the call*.
 
-- **Live captions.** During the call you can see what both sides are saying. You can also type a line for the AI at any time. What you type is translated into this call's language first. If that fails, it is said as you typed it.
+- **Live captions.** During the call you can see what both sides are saying. The AI can pass on what you type. A message during the call does not authorize a change.
 - **After the call.** The result can show *Original words*, *What the AI said*, *They asked, unanswered*, and *Next*. An older record is still there. Extra fields from the old way are not shown.
-- **You decide, not the AI.** It asks, passes things on and collects offers. When the other side names a price or an offer, it asks you, or says it will pass it on. It accepts an offer only after you say yes to that one during the call. If you write "you can decide", the card tells you it will still ask first. A price limit you write is never told to the other side.
-- **It asks you during the call.** If the other person brings up something you did not cover, a question appears, and it waits 40 seconds at most. You can tap an option or type. Words you type are translated into this call's language first. A choice you tap is not. If that fails, the words go out as you typed them. On the phone app, a notice the phone actually shows also counts, for 40 seconds from then, and tapping it opens that question. If you are not looking, the phone did not show it, or the time runs out with no answer, the AI does not pick an answer itself. It notes the options they offered, says it will check with you, and wraps up.
-- **Your decision needed.** When the result is *Your decision needed*, pick one or write your own, then have the AI call again.
+- **Write down alternatives.** Try “7 pm, or 8 pm if 7 is full” or “a window seat if possible”. The AI keeps your budget private.
+- The AI books only what you requested, including any alternatives you listed. It declines deposits, extra charges and other changes without asking you during the call.
+- If the booking falls through, check the result for the reason and what the other party offered. Edit the task and call again.
 - **The right number.** A number with no `+` is read in the country of the SIM this errand dials from. If that SIM is not known, it is your country. For a number abroad, start with `+`. A phone in normal-phone mode cannot be used for an errand.
 - **It does not dial at random.** Emergency numbers, short codes and high-rate numbers are not dialed.
-- **A look before it dials.** *Check before calling* shows *What to do* and *Ask you*. You can *Call with these details*, or *Skip and call*. Change the number or the task and the earlier check does not count.
+- **Before dialing.** Review *What to do* under *Check before calling*. Add any missing details or skip them. Changing the number or task starts a new check.
 - **Redial until answered.** With this on, a call that did not get through (no answer, busy, voicemail) is redialed after 3 seconds, and stops once someone answers. *Keep redialing for* is 30 minutes by default. You can set 1 to 120.
 - **A date and a time.** Under *When to call*, choose *At a set date and time*. It dials when that time comes, and you pick the number first. The time follows the time zone of the computer running Bageo.
 - **A limit on the call.** Each call is 10 minutes at most, and starts wrapping up at 9 minutes 30 seconds. The same number is called only once at a time.

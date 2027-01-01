@@ -431,7 +431,13 @@ pub fn tools(rt: &RuntimeSettings) -> Vec<Value> {
         } else {
             " It is queued at once."
         };
-        let asks = if crate::errands::universal::ai_may_decide() { "" } else { " The AI agrees to nothing on its own: it asks the owner about every offer, whatever the task says." };
+        let asks = if crate::errands::simple::on() {
+            " Include acceptable alternatives in the task. The AI accepts only those terms, never agrees to charges and does not consult the owner during the call."
+        } else if crate::errands::universal::ai_may_decide() {
+            ""
+        } else {
+            " The AI needs the owner's approval for offers."
+        };
         out.push(tool(
             "request_call",
             "Have the AI make a call",
@@ -489,7 +495,7 @@ pub fn tools(rt: &RuntimeSettings) -> Vec<Value> {
         out.push(tool(
             "answer_ai_question",
             "Answer the AI's question",
-            &format!("The owner's answer to a question the AI asked during an AI call (the same as answering in the chat).{how}{data}"),
+            &format!("Answer an open question from the AI. Simple errands do not send questions.{how}{data}"),
             json!({ "text": { "type": "string", "maxLength": 300, "description": "what the owner wants the AI told" } }),
             &["text"],
             false,

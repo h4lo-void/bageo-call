@@ -240,7 +240,7 @@ curl -s -H "Authorization: Bearer 你的密码" \
 
 检查时连不到模型（连接失败、超时、HTTP 错误含 429 与 5xx、或回应不是 JSON）回 `model_unreachable`（HTTP 503）：不建立代打、不拨号，请稍后再试。指定时间的代打或重拨遇到时，会以同一个代码失败并通知主人。
 
-AI 不会自己答应任何事。`brief.allowed_actions` 和 `brief.authority.may` 会被去掉；交办里让 AI 自己决定时，`brief.asks_first` 是 `true`。
+AI 只按要求预订，包括你写明的备选方案。遇到订金、加价或其他没写明的变更，一律不答应，通话中不会问你。`brief.allowed_actions` 和 `brief.authority.may` 会被去掉；交办里让 AI 自己决定时，`brief.asks_first` 是 `true`。这个字段不会触发提问。
 
 | 方法 | 路径 | 做什么 |
 |---|---|---|
@@ -258,7 +258,7 @@ AI 不会自己答应任何事。`brief.allowed_actions` 和 `brief.authority.ma
 `call_code` 常见值：`dialing`、`queued`、`answered`、`no_answer`、`phone_busy`（手机忙，最多等 10 分钟）、`number_busy`（同一个号码前面还有一通，最多等 25 分钟）、`wrong_sim`、`cancelled`、`redial_wait`、`scheduled`、`time_passed`。
 
 
-通话中 AI 可以问主人（`ask_owner`）。你开着这笔代打的即时画面（最近 6 秒内有读取），问题才出现在控制台；开了可下指令的聊天室，也会送到那里。手机独立版若真的贴出这题的通知，也算问到，点通知会开到那一题。有一边问到了才等，从问到起最多 40 秒，一通最多 5 次。都没有，就当作没问到，AI 不能自己挑答案。一通最长 10 分钟，9 分 30 秒开始收尾。70 秒没人出声算没接。语音菜单最多再等 90 秒。
+`ask_owner` 只查已有信息，不会发出问题或等你回答。通话中可以打字让 AI 转达，不能借此同意变更。一通最多 5 次。都没有，就当作没问到，AI 不能自己挑答案。一通最长 10 分钟，9 分 30 秒开始收尾。70 秒没人出声算没接。语音菜单最多再等 90 秒。
 
 ### 用脚本测试代打
 
@@ -285,8 +285,8 @@ python3 tools/errand_test/errand_test.py --adb disable
 | `run` | 建代打、等它结束（`--timeout`，默认 900 秒）、打印摘要。时间到了会取消这笔代打，加 `--keep` 就不取消。 |
 | `create` | 建代打并打印响应。选项和 `run` 一样：`--number`、`--task`、`--name`、`--phone`、`--sub-id`、`--identity`、`--at`、`--redial`、`--abroad-ok`。 |
 | `list`、`show <id>` | 全部代打的 JSON，或一笔的摘要。 |
-| `live <id>` | 通话内容和正在等的问题。读它算是在看，所以 `ask_owner` 的问题会送过来；`run` 和 `list` 不算。 |
-| `say <id> <文字>` | 通话中告诉 AI 一件事。加 `--question <id>` 就是回答那个问题。 |
+| `live <id>` | 读取实时字幕，算是在看这通代打，`run` 和 `list` 不算。 |
+| `say <id> <文字>` | 通话中可以打字让 AI 转达，不能借此同意变更。 `--question <id>` 仅供旧版提问使用。 |
 | `cancel <id>` | 取消这笔代打。 |
 
 退出码：0 代打结束了（结果看摘要）、1 Bageo 拒绝（会打印代码）、2 时间到了、3 连不上 Bageo。
