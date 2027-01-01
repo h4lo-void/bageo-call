@@ -244,6 +244,12 @@ pub(super) struct VoiceFloor {
     asked: u64,
     theirs_asked: Option<u64>,
     detail: bool,
+    /// What they said that the small model took for more than the errand has: from then on
+    /// each reply is looked at. It closes nothing by itself. ("The window is gone, would an
+    /// ordinary table do?" was taken for that, and the table the errand allows was lost.)
+    offers: Vec<String>,
+    /// Replies not heard for taking such a thing, since one was heard whole.
+    took: usize,
     /// What is done once the end of a stopped reply is through.
     then: Option<Take>,
     /// Questions about replies in a row that had no answer, and replies not heard for
@@ -254,7 +260,7 @@ pub(super) struct VoiceFloor {
 
 impl VoiceFloor {
     pub(super) fn new(known: Known) -> Self {
-        VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: None, at_end: false, handed: false, left: None, again: false, reasked: None, named: Vec::new(), waited: Vec::new(), theirs: String::new(), found: None, runs: 0, answering: String::new(), judge: crate::errands::simple::on(), asks: Vec::new(), asked: 0, theirs_asked: None, detail: false, then: None, unjudged: 0, invented: 0 }
+        VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: None, at_end: false, handed: false, left: None, again: false, reasked: None, named: Vec::new(), waited: Vec::new(), theirs: String::new(), found: None, runs: 0, answering: String::new(), judge: crate::errands::simple::on(), asks: Vec::new(), asked: 0, theirs_asked: None, detail: false, offers: Vec::new(), took: 0, then: None, unjudged: 0, invented: 0 }
     }
 
     /// A reply is under way and not heard yet, or was let go this moment: the line is quiet,
@@ -564,7 +570,7 @@ impl VoiceFloor {
         } else if self.stated && !self.answering.trim().is_empty() {
             self.waited.push(self.answering.clone());
         }
-        if self.judge && self.stated && (standing != Standing::Free || self.theirs_asked.is_some() || self.detail) {
+        if self.judge && self.stated && (standing != Standing::Free || self.theirs_asked.is_some() || self.detail || !self.offers.is_empty()) {
             let mut l = Look::default();
             l.add(m, over);
             self.turn = Turn::Look(l);
@@ -598,25 +604,20 @@ impl VoiceFloor {
     }
 
     /// Its answer to the question `id`; None: none in time.
-    pub(super) fn judged(&mut self, id: u64, says: Option<Says>, c: &mut Consent) {
+    pub(super) fn judged(&mut self, id: u64, says: Option<Says>) {
         if self.theirs_asked == Some(id) {
             self.theirs_asked = None;
             // Not known in time: what the AI says to it is looked at all the same.
             self.detail = matches!(says, None | Some(Says::Detail));
-            if says != Some(Says::Beyond) || c.standing() != Standing::Free {
-                return;
-            }
-            // Something the errand has not, which no list of words had found.
-            c.soft_terms(self.rounds);
-            self.handed = false;
-            match &mut self.turn {
-                Turn::Look(_) => self.waited.push(self.answering.clone()),
-                Turn::Flowing { muted, .. } if !*muted => {
-                    (*muted, self.flush) = (true, true);
-                    c.note(Event::Kept);
-                    self.then = Some(self.tell(c, Why::Theirs));
+            if says == Some(Says::Beyond) {
+                let said = if self.theirs.trim().is_empty() { &self.answering } else { &self.theirs };
+                // The same turn with more of it in.
+                if self.offers.last().is_some_and(|o| said.starts_with(o.as_str())) {
+                    self.offers.pop();
                 }
-                _ => {}
+                self.offers.push(said.clone());
+                let old = self.offers.len().saturating_sub(2);
+                self.offers.drain(..old);
             }
         } else if let Turn::Look(l) = &mut self.turn {
             if l.asked == Some(id) {
@@ -649,7 +650,8 @@ impl VoiceFloor {
         if c.standing() == Standing::Ended {
             return self.stop(l, Why::Unheard, true, c);
         }
-        if !open && !self.detail {
+        let offered = !self.offers.is_empty();
+        if !open && !self.detail && !offered {
             // Nothing beyond the errand in what it answers: it goes out as it comes.
             let messages = std::mem::take(&mut l.messages);
             if l.over {
@@ -667,8 +669,10 @@ impl VoiceFloor {
         }
         match l.answer.take() {
             Some(Some(Says::Takes)) => {
-                if !open {
-                    // There was something in their words after all.
+                // Only this reply: the next one is looked at for itself. One after the other
+                // takes it: now it is theirs to have a yes to, and the call winds up.
+                self.took += 1;
+                if !open && self.took > TAKES_MAX {
                     c.soft_terms(self.rounds);
                     self.waited.push(self.answering.clone());
                 }
@@ -678,9 +682,9 @@ impl VoiceFloor {
                 self.invented += 1;
                 return self.stop(l, Why::Invents, busy, c);
             }
-            Some(Some(Says::Unclear)) if open && l.over => return self.stop(l, Why::Unheard, busy, c),
+            Some(Some(Says::Unclear)) if (open || offered) && l.over => return self.stop(l, if open { Why::Unheard } else { Why::Takes }, busy, c),
             Some(Some(Says::Unclear)) if !l.over => {}
-            Some(None) if open => {
+            Some(None) if open || offered => {
                 self.unjudged += 1;
                 if self.unjudged >= 2 {
                     // Nobody can tell what it says: the line is not kept waiting.
@@ -688,7 +692,7 @@ impl VoiceFloor {
                     c.note(Event::Ended);
                     return Take::HangUp;
                 }
-                return self.stop(l, Why::Unheard, busy, c);
+                return self.stop(l, if open { Why::Unheard } else { Why::Takes }, busy, c);
             }
             Some(_) => {
                 (self.unjudged, l.fine) = (0, true);
@@ -710,7 +714,7 @@ impl VoiceFloor {
             if let Err(why) = if open { self.check(&l.words, l.audio, c) } else { Ok(()) } {
                 return self.stop(l, why, busy, c);
             }
-            let theirs = Some(()).filter(|_| open).and_then(|_| self.waited()).unwrap_or_else(|| self.answering.clone());
+            let theirs = Some(()).filter(|_| open).and_then(|_| self.waited()).unwrap_or_else(|| self.offered());
             (l.asked, l.upto) = (Some(self.ask(About::Reply, theirs, l.words.clone())), l.messages.len());
             l.asked_words.clone_from(&l.words);
             l.fine = false;
@@ -727,6 +731,13 @@ impl VoiceFloor {
         Take::Kept
     }
 
+    /// What they offered that may be more than the errand has, and their last words.
+    fn offered(&self) -> String {
+        let mut all: Vec<&str> = self.offers.iter().map(String::as_str).filter(|o| !self.answering.starts_with(*o)).collect();
+        all.push(&self.answering);
+        all.join(" ").trim().to_string()
+    }
+
     /// What of `l` was looked at goes out; the rest is looked at in its turn.
     fn let_go(&mut self, mut l: Look, open: bool, c: &mut Consent) -> Take {
         if open && !l.out {
@@ -737,7 +748,7 @@ impl VoiceFloor {
         let rest = if all { Vec::new() } else { l.messages.split_off(l.upto.min(l.messages.len())) };
         let messages = std::mem::replace(&mut l.messages, rest);
         if all {
-            self.detail = false;
+            (self.detail, self.took) = (false, 0);
             self.closed |= open && self.closing;
             if open {
                 self.known.numbers.extend(numbers_in(&l.words));
@@ -905,6 +916,9 @@ impl VoiceFloor {
         if why == Why::Invents && standing != Standing::Ended {
             return Take::Tell(crate::prompts::client_turn(&format!("[System note, not said by the other person] {}", crate::errands::simple::INVENTED)));
         }
+        if why == Why::Takes && standing == Standing::Free {
+            return Take::Tell(crate::prompts::client_turn(&format!("[System note, not said by the other person] {}", crate::errands::simple::TOOK)));
+        }
         if matches!(standing, Standing::Free | Standing::Ended) {
             return Take::Kept;
         }
@@ -947,6 +961,10 @@ impl VoiceFloor {
         Take::Tell(crate::prompts::client_turn(&format!("[System note, not said by the other person] {text}")))
     }
 }
+
+/// Replies in a row that take what the errand does not have, each told to the model, before
+/// the call is wound up.
+const TAKES_MAX: usize = 2;
 
 /// Letters ([weight]) of a reply after which it is looked at with no sentence over.
 const ENOUGH: usize = 60;
@@ -1077,7 +1095,10 @@ fn phone_runs(text: &str, owner: &str) -> (String, Vec<String>) {
     let chars: Vec<char> = text.chars().collect();
     let (mut out, mut runs, mut at) = (String::new(), Vec::new(), 0);
     for (from, to, digits) in runs_of(&chars) {
-        if owner.len() >= 7 && digits.len() >= 7 && near(owner, &digits) {
+        // A long number that begins as the owner's does is theirs put down wrong: the AI has
+        // to be able to put it right (the simple errand).
+        let wrong = || crate::errands::simple::on() && owner.len() >= 9 && digits.len() >= 9 && owner.get(..4) == digits.get(..4);
+        if owner.len() >= 7 && digits.len() >= 7 && (near(owner, &digits) || wrong()) {
             out.extend(&chars[at..from]);
             out.push(' ');
             runs.push(digits);

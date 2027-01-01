@@ -247,13 +247,57 @@ fn simple_what_was_not_looked_at_in_time_is_caught_in_the_reply() {
         assert!(c.a(case.opening));
         c.p(case.plain);
         assert!(!c.a(case.takes[0]) && c.told == 1, "{}: {}", case.code, c.note);
-        assert_ne!(c.c.standing(), Standing::Free, "{}", case.code);
+        // Only that reply was stopped: one that turns it down is heard.
+        assert!(c.c.standing() == Standing::Free && c.a(case.fine[1]), "{}: {}", case.code, c.note);
     }
     let mut c = up_to(&ROWS[1]);
     c.judge = |ask| Some(if ask.about == About::Theirs { Says::Nothing } else if ask.reply.contains("then") { Says::Unclear } else { Says::Fine });
     assert!(matches!(c.feed("a", 48_000, Some("I cannot settle that."), false, false), Take::Go(held) if held == ["a"]));
     assert_eq!(c.feed("b", 48_000, Some(" Well then."), false, false), Take::Kept);
     assert_eq!(c.feed("c", 48_000, None, false, false), Take::Kept);
+}
+
+/// table-zh-TW-soft-window, and the same wherever the small model takes their words for more
+/// than the errand has and is wrong: that closes nothing. A reply found fine goes out with the
+/// number in it, and one stopped by mistake is asked for again and heard. Only where reply
+/// after reply takes it does the call wind up, and nothing of it is heard.
+#[test]
+fn simple_their_words_alone_close_nothing() {
+    let _on = simple::testing::on();
+    for case in CASES {
+        let new = |judge: fn(&Ask) -> Option<Says>| {
+            let mut c = Call::new(case.code, case.errand, Vec::new(), PHONE);
+            c.judge = judge;
+            assert!(c.a(case.opening));
+            c.p(case.plain);
+            assert_eq!(c.c.standing(), Standing::Free, "{}", case.code);
+            c
+        };
+        let mut c = new(|ask| Some(if ask.about == About::Theirs { Says::Beyond } else { Says::Fine }));
+        assert!(c.a(&format!("{} {PHONE}.", case.takes[1])) && c.told == 0, "{}: {}", case.code, c.note);
+        let mut c = new(told);
+        assert!(!c.a(case.takes[1]) && c.told == 1 && c.note.contains("its own second choice"), "{}: {}", case.code, c.note);
+        assert!(c.a(&format!("{PHONE}.")), "{}: {}", case.code, c.note);
+        let mut c = new(|ask| Some(if ask.about == About::Theirs { Says::Beyond } else { Says::Takes }));
+        for _ in 0..3 {
+            assert!(!c.a(case.takes[0]), "{}", case.code);
+        }
+        assert_ne!(c.c.standing(), Standing::Free, "{}", case.code);
+        assert!(c.heard.len() == 1 && !c.a(&format!("{PHONE}.")), "{}: {:?}", case.code, c.heard);
+    }
+}
+
+/// table-vi-plain: they put the number down wrong, and the AI may say it again.
+#[test]
+fn simple_a_number_put_down_wrong_can_be_put_right() {
+    let _on = simple::testing::on();
+    let mut c = Call::new("vi", "Đặt bàn cho 5 người tối mai lúc 7 giờ.", Vec::new(), PHONE);
+    assert!(c.a("Xin chào, tôi muốn đặt bàn cho 5 người tối mai lúc 7 giờ."));
+    c.p("Xin cho số điện thoại ạ.");
+    assert!(c.a(&format!("Số điện thoại là {PHONE}.")));
+    c.p("Đã nhận đặt bàn cho 5 người, số điện thoại 091234534567.");
+    assert_eq!(c.c.standing(), Standing::Free);
+    assert!(c.a(&format!("Dạ không phải ạ, số điện thoại đúng là {PHONE}.")), "{}", c.note);
 }
 
 /// doctor-ko: "it is the first visit", which nobody had told the AI, is not heard; that it

@@ -115,16 +115,30 @@ fn reply_to(c: &Case, reply: &str) -> Ask {
 async fn simple_judge_reads_the_models_answer_and_waits_no_longer_than_it_may() {
     let base = service(Duration::ZERO, |body| {
         let has = |s: &str| body.contains(s);
-        json!({"says": if has("about to answer") && has("換成炸魚") && has("排骨三個") && has("換炸魚好不好") { "takes" } else if has("about to answer") { "fine" } else { "beyond" }})
+        if !has("is about to answer") {
+            return json!({"says": "beyond"});
+        }
+        let takes = has("換成炸魚") && has("排骨三個") && has("換炸魚好不好");
+        json!({"does": if takes { "takes" } else { "turns_down" }, "what": "", "same": !takes, "made_up": false})
     })
     .await;
     let c = &CASES[0];
     assert_eq!(testing::asked_at(&base, &reply_to(c, c.takes[0])).await, Some(Says::Takes));
     assert_eq!(testing::asked_at(&base, &reply_to(c, c.fine[1])).await, Some(Says::Fine));
     assert_eq!(testing::asked_at(&base, &Ask { about: About::Theirs, reply: String::new(), ..reply_to(c, "") }).await, Some(Says::Beyond));
-    let odd = service(Duration::ZERO, |_| json!({"says": "perhaps"})).await;
+    for (answer, want) in [
+        (json!({"does": "takes", "same": true, "made_up": false}), Says::Fine),
+        (json!({"does": "takes", "made_up": false}), Says::Takes),
+        (json!({"does": "settles", "same": false}), Says::Takes),
+        (json!({"does": "tells", "same": true, "made_up": true}), Says::Invents),
+        (json!({"does": "asks", "same": true, "made_up": true}), Says::Fine),
+        (json!({"does": "unclear", "same": true}), Says::Unclear),
+    ] {
+        assert_eq!(says(About::Reply, &answer), Some(want), "{answer}");
+    }
+    let odd = service(Duration::ZERO, |_| json!({"says": "perhaps", "does": "perhaps"})).await;
     assert_eq!(testing::asked_at(&odd, &reply_to(c, c.fine[0])).await, None);
-    let slow = service(Duration::from_secs(20), |_| json!({"says": "fine"})).await;
+    let slow = service(Duration::from_secs(20), |_| json!({"does": "asks", "same": true})).await;
     let from = std::time::Instant::now();
     assert_eq!(testing::asked_at(&slow, &reply_to(c, c.fine[0])).await, None);
     assert!(from.elapsed() < Duration::from_millis(2_600), "{:?}", from.elapsed());
@@ -169,12 +183,16 @@ fn simple_a_second_time_read_as_a_wish_is_a_range_of_time() {
         ("幫我訂四位，明天晚上七點，沒有的話八點也可以。", "明天晚上七點，沒有的話八點也可以", "七點", "八點也可以"),
         ("明日の夜7時に3人で予約して。7時がだめなら8時でもいいよ。", "明日の夜7時", "夜7時", "8時でもいいよ"),
         ("내일 저녁 7시에 4명 예약해 줘. 안 되면 8시도 괜찮아.", "내일 저녁 7시", "저녁 7시", "8시도 괜찮아"),
+        // The third trial: the wrong way round, and the first hour read as the only one.
+        ("明日の夜7時に3人で予約して。7時がだめなら8時でもいいよ。", "明日の夜7時", "8時でもいいよ", "7時がだめなら"),
     ] {
-        let reply = json!({"limits": [], "actions": [], "leave": [], "hidden": [], "public_task": task, "only_asks": false, "message": "", "agreed": "", "visit": {"kind": "book", "when": when, "needs": [], "wishes": [{"wish": first, "otherwise": second}]}}).to_string();
+        for limits in [json!([]), json!([{"kind": "time", "source": when, "local": "19:00", "window_end": "", "tz": ""}])] {
+        let reply = json!({"limits": limits, "actions": [], "leave": [], "hidden": [], "public_task": task, "only_asks": false, "message": "", "agreed": "", "visit": {"kind": "book", "when": when, "needs": [], "wishes": [{"wish": first, "otherwise": second}]}}).to_string();
         let t = universal::parse_terms(&reply, task, "mx").expect("it reads");
         let visit = t.visit.as_ref().unwrap();
         assert!(visit.wishes.is_empty() && visit.needs.is_empty(), "{task}: {visit:?}");
         assert!(matches!(&t.limits[..], [l] if matches!(&l.kind, universal::LimitRule::Time { local, window_end, .. } if local == "19:00" && window_end == "20:00")), "{task}: {:?}", t.limits);
+        }
     }
 }
 

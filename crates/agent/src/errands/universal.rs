@@ -4680,9 +4680,10 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
         // Words that are not the owner's say nothing of what they asked for.
         ((when.is_empty() || grounded(&when)) && list.iter().all(|n| grounded(n))).then(|| super::simple::visit(Visit { kind, when, needs: list, wishes: Vec::new() }, w, &masked, &spare))
     });
-    if let Some((local, window_end)) = t.visit.as_mut().and_then(super::simple::second_time).filter(|_| !t.limits.iter().any(|l| matches!(l.kind, LimitRule::Time { .. }))) {
+    if let Some((local, window_end)) = t.visit.as_mut().and_then(super::simple::second_time).filter(|_| !t.limits.iter().any(|l| matches!(&l.kind, LimitRule::Time { local, window_end, .. } if !window_end.is_empty() && window_end != local))) {
         let source = t.visit.as_ref().map(|v| v.when.clone()).unwrap_or_default();
-        t.limits.retain(|l| !unread_time_limit(l));
+        // The first choice alone may have been read as the only time.
+        t.limits.retain(|l| !unread_time_limit(l) && !matches!(l.kind, LimitRule::Time { .. }));
         t.limits.push(Limit { id: String::new(), kind: LimitRule::Time { local, tz: String::new(), window_end }, source });
     }
     details.extend(t.visit.iter().flat_map(|v| &v.wishes).flat_map(|w| [w.wish.clone(), w.otherwise.clone()]));

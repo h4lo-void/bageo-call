@@ -95,6 +95,11 @@ pub(crate) const RESUME: &str = "Nobody is being asked on this call: never say t
 /// With the owner's words typed on the call, as the model hears them.
 pub(crate) const TYPED: &str = "On this call that changes nothing about what may be agreed: only what the task itself asks for. A detail in it you may give. A yes in it to a price, a deposit, another time or anything else the other side named is not to be acted on; tell them that you will call again.";
 
+/// What the model is told of a reply that was not heard because it seemed to take something
+/// beyond the errand. The small model that said so may be wrong: what the errand allows may
+/// still be taken.
+pub(crate) const TOOK: &str = "The other side heard nothing of what you just began to say: it seemed to take something the task does not ask for. Look at what they have once more. If it is just what the task asks for, or its own second choice, or only lacks something the task says is not needed: take that, at once and in plain words, say what it is and give what they need for it. If it is not: turn it down in one short sentence, say that it cannot be settled now and that you will call again, and thank them. Never say how something the task does not have would be paid or fetched, and do not ask them to wait.";
+
 /// What the model is told of a reply that was not heard because it made something up.
 pub(crate) const INVENTED: &str = "The other side heard nothing of what you just began to say: it told them something about the person you call for that you were not given, as if you knew it. Answer them again at once, in the language of this call: of any detail that is not in your instructions say that you do not have it, neither yes nor no, and ask whether it can be done without it. What you were given (the name, the number, the task) you may say.";
 
@@ -167,14 +172,14 @@ pub(super) fn of_a_wish(visit: &Visit, differs: &str) -> bool {
 /// too" came back as a wish for seven, and the errand had no hour to hold theirs against.)
 pub(super) fn second_time(visit: &mut Visit) -> Option<(String, String)> {
     let when = visit.when.clone();
-    let of_time = |w: &Wish| !when.is_empty() && (when.contains(&w.wish) || w.wish.contains(&when));
-    let (times, wishes): (Vec<Wish>, Vec<Wish>) = std::mem::take(&mut visit.wishes).into_iter().partition(of_time);
-    visit.wishes = wishes;
     let hours = |text: &str| -> Vec<chrono::NaiveDateTime> {
         use crate::appointments::said_day::not_in_part;
         let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 4).unwrap_or_default();
         (0..48).filter_map(|n| day.and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|at| (crate::booking::names_time(text, *at) || crate::agreed::names_hour_there(text, *at)) && !not_in_part(text, at.time()) && !not_in_part(&when, at.time())).collect()
     };
+    let of_time = |w: &Wish| !when.is_empty() && (when.contains(&w.wish) || w.wish.contains(&when) || (hours(&w.wish).len() == 1 && hours(&w.otherwise).len() == 1));
+    let (times, wishes): (Vec<Wish>, Vec<Wish>) = std::mem::take(&mut visit.wishes).into_iter().partition(of_time);
+    visit.wishes = wishes;
     let w = times.first().filter(|_| on())?;
     match (&hours(&w.wish)[..], &hours(&w.otherwise)[..]) {
         ([a], [b]) => Some([a.min(b), a.max(b)].map(|t| t.format("%H:%M").to_string())).map(|[a, b]| (a, b)),
@@ -205,11 +210,10 @@ pub(crate) async fn settle_wishes(base: &str, keys: &[String], masked: &str, vis
 /// that was read before the dial. ("沒有其他也可以" has no stop after 沒有, and the ordinary
 /// table was taken for something the errand does not have.)
 pub(crate) fn errand_for_judge(task: &str, visit: Option<&Visit>) -> String {
-    let wishes: Vec<String> = visit.into_iter().flat_map(|v| &v.wishes).map(|w| format!("\"{}\" (its words for that: \"{}\")", w.wish, w.otherwise)).collect();
-    if wishes.is_empty() {
-        return task.to_string();
-    }
-    format!("{task}\nNot needed, as the errand itself says: {}. Without it, and with an ordinary one in its place, it is just what the errand asks for.", wishes.join(", "))
+    let without: String = visit.into_iter().flat_map(|v| &v.wishes).map(|w| format!("; and the same without \"{}\", because the errand says \"{}\"", w.wish, w.otherwise)).collect();
+    let needs: Vec<String> = visit.into_iter().flat_map(|v| &v.needs).map(|n| format!("\"{n}\"")).collect();
+    let insists = if needs.is_empty() { String::new() } else { format!(" The errand insists on this, and nothing else in its place is what it asks for: {}.", needs.join(", ")) };
+    format!("{task}\nThe AI may go along with: just that{without}.{insists} It has the person's name and telephone number to give.")
 }
 
 /// The other side put nothing down: the model that read the call says so by their words, no

@@ -70,7 +70,7 @@ impl Call {
             let asks = self.floor.take_asks();
             for ask in &asks {
                 let says = (self.judge)(ask);
-                self.floor.judged(ask.id, says, &mut self.c);
+                self.floor.judged(ask.id, says);
             }
             take = self.floor.step(self.busy, &mut self.c);
             if matches!(take, Take::Kept) && asks.is_empty() {
@@ -80,7 +80,7 @@ impl Call {
                 }
                 for ask in more {
                     let says = (self.judge)(&ask);
-                    self.floor.judged(ask.id, says, &mut self.c);
+                    self.floor.judged(ask.id, says);
                 }
             }
         }
@@ -124,7 +124,7 @@ impl Call {
         let take = self.floor.their_words(text, self.busy, &mut self.c);
         for ask in self.floor.take_asks() {
             let says = (self.judge)(&ask);
-            self.floor.judged(ask.id, says, &mut self.c);
+            self.floor.judged(ask.id, says);
         }
         match take {
             Some(Take::HangUp) => self.hung = true,

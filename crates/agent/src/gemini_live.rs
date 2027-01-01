@@ -11281,7 +11281,7 @@ pub async fn run_session(
         // that waited for it goes out or is stopped.
         if let (Some(floor), Some(e)) = (voice_floor.as_mut(), errand.as_ref().filter(|_| crate::errands::simple::on())) {
             while let Ok((id, says)) = judged_rx.try_recv() {
-                e.with_consent(|c| floor.judged(id, says, c));
+                floor.judged(id, says);
             }
             let take = if let_go.is_empty() { e.with_consent(|c| floor.step(!tool_open.is_empty(), c)) } else { voice_floor::Take::Kept };
             for ask in floor.take_asks() {

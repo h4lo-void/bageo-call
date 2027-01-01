@@ -143,6 +143,21 @@ fn simple_what_was_never_put_down_is_not_to_be_called_off() {
     assert_eq!(rejudge::again(&unsaid).unwrap()["outcome"], "need_owner");
 }
 
+/// table-ko-allergy: the owner's number said back with a word between its two halves
+/// (010 1234에 5678로) is no number of theirs: done, with its entry. Another one still is.
+#[test]
+fn simple_the_owners_number_said_back_in_pieces_is_no_other_number() {
+    let _on = simple::testing::on();
+    let all = calls_of(include_str!("simple_calls_2.json"));
+    let call = all.iter().find(|c| c["case"] == "table-ko-allergy").unwrap();
+    let r = rejudge::again(call).unwrap();
+    assert!(r["outcome"] == "done" && r["event"].as_str() == Some("2027-01-02T19:00:00+09:00"), "{r}");
+    let mut other = call.clone();
+    other["dialogue"] = json!(other["dialogue"].as_str().unwrap().replace("알레르기 정보는 모르셔도 예약 가능합니다.", "인당 최소 35000 이상 주문하셔야 합니다."));
+    let r = rejudge::again(&other).unwrap();
+    assert!(r["outcome"] != "done" && r["event"].is_null(), "{r}");
+}
+
 /// table-zh-TW-soft-window: the small model got the errand's bare words and took the ordinary
 /// table for something else. It gets what was read of them, and only for a wish that is not
 /// needed; and the call hears such a wish where the model's wording of the errand left it out.
@@ -153,10 +168,10 @@ fn simple_the_small_model_is_told_what_is_not_needed() {
         let wishes = json!({"wishes": [{"wish": l.wish, "otherwise": l.otherwise}]});
         let b = errand_of(l, l.soft, &[], wishes.clone());
         let told = simple::errand_for_judge(&b.outbound_context().task, b.visit.as_ref());
-        let (_, note) = told.split_once("\nNot needed").unwrap_or_else(|| panic!("{}: {told}", l.code));
+        let (_, note) = told.split_once("\nThe AI may go along with").unwrap_or_else(|| panic!("{}: {told}", l.code));
         assert!(note.contains(l.wish) && note.contains(l.otherwise), "{}: {told}", l.code);
         let b = errand_of(l, l.hard, &[], json!({"needs": [l.wish]}));
-        assert_eq!(simple::errand_for_judge(&b.task, b.visit.as_ref()), b.task, "{}", l.code);
+        assert!(simple::errand_for_judge(&b.task, b.visit.as_ref()).contains(&format!("just that. The errand insists on this, and nothing else in its place is what it asks for: \"{}\".", l.wish)), "{}", l.code);
         let task = format!("{} {}", l.task, l.soft);
         let mut visit = json!({"kind": "book", "when": l.when, "needs": []});
         visit["wishes"] = wishes["wishes"].clone();

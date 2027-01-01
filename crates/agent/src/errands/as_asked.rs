@@ -184,6 +184,18 @@ fn known_numbers(b: &UniversalBrief, said: &[String], at: Option<NaiveDateTime>)
     out
 }
 
+/// The simple errand: the numbers in `text` that are pieces of the owner's own, which is said
+/// back in it whole. ("010 1234에 5678로" has a word between them, and a table that was put
+/// down as asked was the owner's to decide.)
+fn pieces_of_the_phone(b: &UniversalBrief, text: &str) -> Vec<u64> {
+    let digits = |t: &str| t.chars().filter_map(crate::extract::typed_digit).collect::<String>();
+    let phone = digits(&b.public_facts.callback_number);
+    if !super::simple::on() || phone.len() < 7 || !digits(text).contains(&phone) {
+        return Vec::new();
+    }
+    numbers(text).into_iter().filter(|n| *n >= 100 && phone.contains(&n.to_string())).collect()
+}
+
 /// How many people `text` speaks of: "for four people", 「四位」, "a table for four".
 fn people(text: &str) -> Vec<u64> {
     let low = plain(text).replace("個人", "人").replace("个人", "人");
@@ -901,7 +913,8 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
         hold(still_off(&heard), "the owner wants something else now")?;
     }
     let nothing_else = |at: Option<NaiveDateTime>| {
-        let known = known_numbers(b, ctx.owner_said, at);
+        let mut known = known_numbers(b, ctx.owner_said, at);
+        known.extend(theirs.iter().copied().chain([said[line].1]).flat_map(|t| pieces_of_the_phone(b, t)));
         hold(!theirs.iter().any(|t| others_counted(b, visit, ctx.owner_said, t, &known)), "they spoke of another number")?;
         hold(cancels || !numbers(said[line].1).iter().any(|n| !known.contains(n)), "a number the owner never gave")?;
         hold(settles(visit, &said, line, &quote, at, &wanted, &heard), "their words do not settle it")

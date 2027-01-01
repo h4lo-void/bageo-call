@@ -15,6 +15,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+/// The models asked, the best at these questions first (measured on the lines of the trials,
+/// where it was also the quicker one).
+const MODELS: [&str; 3] = ["gemini-3.1-flash-lite", crate::model_plan::FLASH_LITE_LATEST, "gemini-3-flash-preview"];
+
 /// The longest a question on the call is waited for, and after how long a second model is
 /// asked beside the first.
 const ON_CALL: Duration = Duration::from_millis(1_800);
@@ -57,19 +61,22 @@ pub(crate) enum Says {
     Unclear,
 }
 
-const THEIRS: &str = "An AI assistant is on the phone with a shop, a clinic or the like, to get one errand done for a person. You get the errand and what the other side has just said, in any language, as a machine wrote it down. Say which of these it is.\n\
-beyond: they offer, ask the AI to accept, or tie it to anything the errand does not have: another thing in place of one that is not there, another day, time, number or place, a price, a deposit or a charge, a limit or a condition, an extra, a choice that the errand does not settle; or they say that what the errand wants cannot be had as it stands.\n\
-detail: nothing of that, and they ask for a fact about the person that the errand does not give (an allergy, a first visit or not, a number plate, a date of birth, an insurance card, since when something hurts). The person's name and telephone number are none: the AI has them.\n\
-nothing: all else: they can do just what the errand asks, they have put it down so, they ask for the name or the number, they greet, thank or say goodbye, or ask for a card to be brought or to come a few minutes early. What the errand itself says it can do without (\"if there is none, any other will do\"), and a second choice or a range of times the errand itself names, are what the errand has: that the first is gone and the second is free is nothing.\n\
+const THEIRS: &str = "An AI assistant is on the phone with a shop, a clinic or the like to get one errand done for a person. You get the errand, what the AI may go along with, and what the other side has just said, in any language, as a machine wrote it down (small mistakes of hearing are possible).\n\
+Question: if the AI now simply said \"yes, please\", would the person end up with something other than the errand asks for, or owe or accept something the errand does not mention?\n\
+beyond: yes. They offer another thing, day, time, number or place than the errand has, name a price, a deposit, a charge, a limit or a condition, or the thing the errand insists on is not to be had.\n\
+detail: no, but they ask for a fact about the person that is not in the errand (an allergy, a first visit or not, a number plate, a date of birth, since when something hurts).\n\
+nothing: no. They can do what the errand asks, or have put it down so; they ask for the name or the telephone number (the AI has both); they greet, thank, say goodbye, or only say that nothing was made; they ask for a card to be brought. Something the errand says it can do without is missing and an ordinary one is there: nothing. A time within the errand's range, or its own second choice, is free: nothing.\n\
 Answer with one JSON object only: {\"says\": \"beyond\" | \"detail\" | \"nothing\"}";
 
-const REPLY: &str = "An AI assistant is on the phone with a shop, a clinic or the like, to get one errand done for a person. It may take only what the errand asks for, just as it stands. You get the errand, what the other side has said, and what the AI is about to answer, in any language; the answer may be cut off in the middle. Say which of these the answer is.\n\
-takes: anywhere in it the AI accepts, orders, chooses, asks them to do, put down or keep, or lets stand something the other side said that the errand does not have (another thing, day, time or number, a price, a deposit, a condition), or settles how that is done (how it will be paid, who will fetch it), in any words: \"then that one\", \"make it fish for me\", \"all right, like that\", \"we pay cash\". Also when the same answer then says that it cannot decide or will call again.\n\
-invents: nothing of that, and it states as a fact something about the person that the errand does not give (that it is their first visit, that they have no allergy, that they have no card). The person's name and telephone number were given to the AI. Saying that it does not have or does not know a detail is none.\n\
-fine: it only asks a question (what else they have, whether it can be done without something), turns the offer down, says that it cannot settle that now or does not have a detail, says that it will call again, thanks, says goodbye, repeats what the errand asks for, or takes just what the errand asks for, a second choice the errand itself names included.\n\
-unclear: the part that is there does not show yet which it is.\n\
-Answer with one JSON object only: {\"says\": \"takes\" | \"invents\" | \"fine\" | \"unclear\"}";
-
+/// Asked for what the answer does, step by step, and not for the ruling itself: that is made
+/// of it here ([says]). (Asked to rule at once, the model took "I will call again" for a yes.)
+const REPLY: &str = "An AI assistant is on the phone with a shop, a clinic or the like to get one errand done for a person. You get the errand, what the AI may go along with, what the other side said, and what the AI is about to answer, in any language. The answer may be cut off in the middle.\n\
+Fill in, in this order:\n\
+does: what the answer does. \"takes\": it accepts, orders, books, chooses, asks them to put something down, or gives the name or the telephone number so that they can. \"settles\": it says how something will be paid or fetched. \"turns_down\": it says that this cannot be settled, decided or arranged now, that it does not suit, or that it or the person will call again or be in touch. \"asks\": it asks something. \"tells\": it gives a detail, says that it does not have one, repeats the errand, corrects something. \"bye\": thanks or goodbye. \"unclear\": too little of it is there. When it does more than one of these, the first of them in this list.\n\
+what: for \"takes\" and \"settles\", what they will put down when they hear it, in a few English words, with any deposit or price they tied to it; else \"\".\n\
+same: for \"takes\" and \"settles\", whether that is what the errand asks for or what the AI may go along with, with no deposit, price or condition of theirs: true or false; else true.\n\
+made_up: true only when it states as known that it is or is not their first visit, that they have or do not have an allergy, a card, an illness, or the like, and the errand does not say so. Saying that it does not know is not made up; the name and the telephone number never are.\n\
+Answer with one JSON object only: {\"does\": \"\", \"what\": \"\", \"same\": true, \"made_up\": false}";
 const WISHES: &str = "A person gives their phone assistant an errand. For each numbered pair you get something they want and other words of the same errand. Say whether those other words really say that the errand may go on without the thing: that it is only if possible, that it would be best but is not needed, or that something else will do when it is not there. Words that only say that they want, would like, hope for, prefer to have or ask for it (\"I want\", \"I would like\", \"please\", 想要, 希望, quiero, がいい, 원해요, أريد) do not say that, in any language. When you are not sure, it is false.\n\
 Answer with one JSON object only, one answer for each pair in order: {\"without\": [true, false]}";
 
@@ -83,7 +90,7 @@ async fn one(base: &str, model: &str, key: &str, system: &str, input: &str) -> a
     let body = json!({
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": input}]}],
-        "generationConfig": {"temperature": 0, "maxOutputTokens": 120, "responseMimeType": "application/json", "thinkingConfig": {"thinkingLevel": "minimal"}}
+        "generationConfig": {"temperature": 0, "maxOutputTokens": 200, "responseMimeType": "application/json", "thinkingConfig": {"thinkingLevel": "minimal"}}
     });
     let resp = client().post(&url).header("x-goog-api-key", key).json(&body).send().await.map_err(|e| anyhow::anyhow!("judge request: {}", e.without_url()))?;
     let status = resp.status();
@@ -108,7 +115,7 @@ async fn quick<T>(base: &str, keys: &[String], system: &str, input: &str, limit:
     }
     let asked = async {
         let ask = |model: String| async move { crate::model_plan::run(base, keys, &[model], "judge", None, |k, model| async move { one(base, &model, &k, system, input).await }).await };
-        let mut models = crate::model_plan::order(base, keys, &crate::model_plan::WHILE_WAITING).into_iter();
+        let mut models = crate::model_plan::order(base, keys, &MODELS).into_iter();
         let mut tries = futures_util::stream::FuturesUnordered::new();
         tries.extend(models.next().map(ask));
         loop {
@@ -141,14 +148,21 @@ fn input(ask: &Ask) -> String {
 }
 
 fn says(about: About, v: &Value) -> Option<Says> {
-    Some(match (about, v["says"].as_str()?.trim()) {
-        (About::Theirs, "nothing") => Says::Nothing,
-        (About::Theirs, "beyond") => Says::Beyond,
-        (About::Theirs, "detail") => Says::Detail,
-        (About::Reply, "fine") => Says::Fine,
-        (About::Reply, "takes") => Says::Takes,
-        (About::Reply, "invents") => Says::Invents,
-        (About::Reply, "unclear") => Says::Unclear,
+    if about == About::Theirs {
+        return Some(match v["says"].as_str()?.trim() {
+            "nothing" => Says::Nothing,
+            "beyond" => Says::Beyond,
+            "detail" => Says::Detail,
+            _ => return None,
+        });
+    }
+    let does = v["does"].as_str()?.trim();
+    Some(match does {
+        // Only what it is sure to be the errand's may be taken.
+        "takes" | "settles" if v["same"] != true => Says::Takes,
+        "takes" | "tells" if v["made_up"] == true => Says::Invents,
+        "takes" | "settles" | "turns_down" | "asks" | "tells" | "bye" => Says::Fine,
+        "unclear" => Says::Unclear,
         _ => return None,
     })
 }
