@@ -120,6 +120,8 @@ async fn t2_naming_the_price_or_the_time_of_the_card_is_agreed() {
     ] {
         for (list, want) in [(yes, true), (other, false)] {
             for answer in list {
+                // On the 4th and in April a bare "four" may be the date: asked about once more.
+                let want = want && !(answer == "в четыре" && [chrono::Datelike::day(&day()), chrono::Datelike::month(&day())].contains(&4));
                 let line = Line::new();
                 let (q, p) = line.card("Visit", price, at, "").await;
                 let told = line.hooks.proposal_answer(&q, &p, &json!({"answer": answer}));
