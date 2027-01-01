@@ -11778,7 +11778,7 @@ pub async fn run_session(
                                             if let Err(e) = send_text_before_deadline(
                                                 &mut sink,
                                                 answer.to_string(),
-                                                now + API_SEND_TIMEOUT,
+                                                tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini end_call toolResponse send",
                                             )
                                             .await
@@ -11819,6 +11819,8 @@ pub async fn run_session(
                                                     r.clone()
                                                 });
                                                 let checked = if with_owner.is_some() || said.is_some() { None } else { e.check_proposal(&call.args).await };
+                                                #[cfg(test)]
+                                                replay_tests::check_takes().await;
                                                 let answer_now = match checked {
                                                     _ if said.is_some() => {
                                                         info!("Gemini Live check_proposal serial={serial} id={key} — the owner has answered this offer");
@@ -11857,10 +11859,12 @@ pub async fn run_session(
                                                     model_turn_pending = true;
                                                     reply_clock.disarm();
                                                     let response = crate::errands::with_unheard(response, unheard_calls.remove(&key));
+                                                    // The time to send counts from here, not from before the check: on a
+                                                    // slow computer the answer was dropped, and the AI went silent.
                                                     if let Err(err) = send_text_before_deadline(
                                                         &mut sink,
                                                         crate::errands::check_proposal_answer(&call.id, response).to_string(),
-                                                        now + API_SEND_TIMEOUT,
+                                                        tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                         "gemini check_proposal toolResponse send",
                                                     )
                                                     .await
@@ -11884,7 +11888,7 @@ pub async fn run_session(
                                                 let _ = send_text_before_deadline(
                                                     &mut sink,
                                                     msg.to_string(),
-                                                    now + API_SEND_TIMEOUT,
+                                                    tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                     "gemini toolResponse send",
                                                 )
                                                 .await;
@@ -11919,7 +11923,7 @@ pub async fn run_session(
                                                 match send_text_before_deadline(
                                                     &mut sink,
                                                     msg.to_string(),
-                                                    now + API_SEND_TIMEOUT,
+                                                    tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                     "gemini toolResponse send",
                                                 )
                                                 .await
@@ -11952,7 +11956,7 @@ pub async fn run_session(
                                                     let _ = send_text_before_deadline(
                                                         &mut sink,
                                                         msg.to_string(),
-                                                        now + API_SEND_TIMEOUT,
+                                                        tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                         "gemini toolResponse send",
                                                     )
                                                     .await;
@@ -12047,7 +12051,7 @@ pub async fn run_session(
                                                 match send_text_before_deadline(
                                                     &mut sink,
                                                     msg.to_string(),
-                                                    now + API_SEND_TIMEOUT,
+                                                    tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                     "gemini toolResponse send",
                                                 )
                                                 .await
@@ -12108,7 +12112,7 @@ pub async fn run_session(
                                             let _ = send_text_before_deadline(
                                                 &mut sink,
                                                 msg.to_string(),
-                                                now + API_SEND_TIMEOUT,
+                                                tokio::time::Instant::now() + API_SEND_TIMEOUT,
                                                 "gemini toolResponse send",
                                             )
                                             .await;

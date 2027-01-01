@@ -193,6 +193,17 @@ pub(super) async fn hold_tool_answer() {
     wait.await;
 }
 
+/// How long the check of an offer takes in a test, in milliseconds.
+static CHECK_TAKES: AtomicU64 = AtomicU64::new(0);
+
+/// [`run_session`] awaits this after it has looked at an offer. No-op unless a test makes it slow.
+pub(super) async fn check_takes() {
+    let ms = CHECK_TAKES.load(Ordering::Acquire);
+    if ms > 0 {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+}
+
 fn hold_tools() {
     HOLD_TOOLS.store(true, Ordering::Release);
 }

@@ -236,6 +236,39 @@ async fn replay_bige_a_yes_to_something_else_is_put_to_them_and_brings_no_second
     }
 }
 
+/// A computer so slow that looking at an offer takes longer than sending the answer may: the
+/// AI still gets it, with a card for the owner and on the simple errand, which asks nobody.
+#[tokio::test]
+async fn replay_bige_an_offer_looked_at_slowly_is_still_answered() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for simple in [false, true] {
+        reset_refused_flags();
+        let _on = simple.then(crate::errands::simple::testing::on);
+        CHECK_TAKES.store(API_SEND_TIMEOUT.as_millis() as u64 + 300, Ordering::Release);
+        let id = "bige-slow";
+        let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
+        let mut s = opened();
+        s.push(Step::Send(tool_call("cp-1", crate::errands::CHECK_PROPOSAL, offer_of("Turno"))));
+        s.push(Step::Await("toolResponse", 1));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(errand_opts(&store, id));
+        let asked = simple || wait_until(|| store.replay_questions(id).len() == 1).await;
+        let t0 = tokio::time::Instant::now();
+        while fake.count(0, "toolResponse") == 0 && t0.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        CHECK_TAKES.store(0, Ordering::Release);
+        let (answered, cards) = (fake.count(0, "toolResponse"), store.replay_questions(id).len());
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("bige_slow", &fake, &r, force);
+        assert!(asked && answered == 1, "simple={simple}: the check is answered: {answered}");
+        assert_eq!(cards, usize::from(!simple), "simple={simple}");
+        assert_eq!(r.unwrap(), SessionEndReason::Cancelled);
+    }
+}
+
 /// A detail, the card once more, and the choice picked on that one: handed over again, the
 /// offer is not said to be without a yes.
 #[tokio::test]
