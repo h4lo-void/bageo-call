@@ -559,7 +559,7 @@ fn a_message_with_no_name_is_not_said_to_be_known() {
 // ---------------------------------------------------------------- done: one gate
 
 fn visit(kind: universal::VisitKind, when: &str, needs: &[&str]) -> Option<universal::Visit> {
-    Some(universal::Visit { kind, when: when.into(), needs: needs.iter().map(|s| s.to_string()).collect() })
+    Some(universal::Visit { kind, when: when.into(), needs: needs.iter().map(|s| s.to_string()).collect(), ..Default::default() })
 }
 
 use universal::VisitKind::{Book, Cancel};

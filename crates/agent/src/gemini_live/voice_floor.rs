@@ -33,6 +33,12 @@
 //! Only after several replies in a row were kept does the call wind up, and
 //! no wait ends by itself in letting a reply through.
 //!
+//! On a simple errand ([`crate::errands::simple`]) nobody is asked, and a reply is a question
+//! or a goodbye: it need not be short, and it is not kept to its end. What it has said so
+//! far is looked at as it comes: the reply goes out from its first sentence on, or is
+//! stopped at the word that may not go out. (The model's audio comes about as fast as it is
+//! spoken: kept to the end, ten seconds of a reply were ten seconds of silence.)
+//!
 //! Whether their words may carry a price, a condition or another time is told
 //! three ways, any one of which is enough: a number nobody on the call had
 //! said before (digits of any script, Chinese numbers), the word lists the
@@ -154,6 +160,8 @@ enum Turn {
     Flowing { words: String, muted: bool },
     /// Kept until it is over.
     Held { messages: Vec<String>, words: String, audio: u64 },
+    /// Looked at so far and going out (the simple errand). `stopped`: from some word on not.
+    Watched { words: String, audio: u64, stopped: bool },
     /// Not heard, to its end. `ended`: only the end of its turn is still to come.
     Dropping { ended: bool },
 }
@@ -202,6 +210,12 @@ pub(super) struct VoiceFloor {
 impl VoiceFloor {
     pub(super) fn new(known: Known) -> Self {
         VoiceFloor { known, turn: Turn::None, pass: 0, stated: false, rounds: 0, closing: false, closed: false, flush: false, ask: None, at_end: false, handed: false, left: None, again: false, reasked: None, named: Vec::new(), waited: Vec::new(), theirs: String::new(), found: None, runs: 0, answering: String::new() }
+    }
+
+    /// A reply is under way and not heard yet, or was let go this moment: the line is quiet,
+    /// and the model is not.
+    pub(super) fn holding(&self) -> bool {
+        matches!(self.turn, Turn::Held { .. }) || self.pass > 0
     }
 
     /// The goodbye the model was told to say has gone out.
@@ -442,10 +456,36 @@ impl VoiceFloor {
                 words.push_str(m.words.unwrap_or_default());
                 let audio = audio.saturating_add(m.audio);
                 if !over {
-                    self.turn = Turn::Held { messages, words, audio };
-                    return Take::Kept;
+                    return self.so_far(m, messages, words, audio, c);
                 }
                 self.settle(m, messages, &words, audio, c)
+            }
+            Turn::Watched { mut words, audio, stopped } => {
+                words.push_str(m.words.unwrap_or_default());
+                let audio = audio.saturating_add(m.audio);
+                if stopped {
+                    if !over {
+                        self.turn = Turn::Watched { words, audio, stopped };
+                        return Take::Kept;
+                    }
+                    return self.end_only(m);
+                }
+                if let Err(why) = self.check(&words, audio, c).or_else(|why| if m.cut { Ok(()) } else { Err(why) }) {
+                    // What has gone out of it was nothing they could take for a yes.
+                    self.flush = true;
+                    if over {
+                        return self.end_only(m);
+                    }
+                    c.note(Event::Kept);
+                    self.turn = Turn::Watched { words, audio, stopped: true };
+                    return if m.busy { Take::Kept } else { self.tell(c, why) };
+                }
+                if over {
+                    self.known.numbers.extend(numbers_in(&words));
+                } else {
+                    self.turn = Turn::Watched { words, audio, stopped };
+                }
+                Take::Pass
             }
             Turn::Dropping { .. } => Take::Kept,
         }
@@ -482,8 +522,43 @@ impl VoiceFloor {
         if over {
             return self.settle(m, vec![m.raw.to_string()], &words, m.audio, c);
         }
-        self.turn = Turn::Held { messages: vec![m.raw.to_string()], words, audio: m.audio };
+        self.so_far(m, vec![m.raw.to_string()], words, m.audio, c)
+    }
+
+    /// More of a reply that is looked at, and not its end. The simple errand: it goes out as
+    /// soon as what it has said is enough to tell that it may, and is stopped as soon as it
+    /// is plain that it may not. Any other is kept to its end.
+    fn so_far(&mut self, m: &Message<'_>, messages: Vec<String>, words: String, audio: u64, c: &mut Consent) -> Take {
+        // The goodbye that ends the call is kept whole: the call is closed by its end.
+        let early = crate::errands::simple::on() && !self.closing && matches!(c.standing(), Standing::Open | Standing::Refused) && !self.says_it_again(c);
+        let (whole, rest) = sentences_so_far(&words);
+        if early && (whole || rest >= ENOUGH) {
+            match self.check(&words, audio, c) {
+                Ok(()) => {
+                    c.note(Event::Said);
+                    self.pass = messages.len();
+                    self.turn = Turn::Watched { words, audio, stopped: false };
+                    return Take::Go(messages);
+                }
+                // Nothing that may still come makes up for these.
+                Err(why @ (Why::Booking | Why::Long | Why::Number)) => return self.stop(m, c, why),
+                Err(_) => {}
+            }
+        }
+        self.turn = Turn::Held { messages, words, audio };
         Take::Kept
+    }
+
+    /// None of the reply under way is heard, and the model is told so at once.
+    fn stop(&mut self, m: &Message<'_>, c: &mut Consent, why: Why) -> Take {
+        self.turn = Turn::Dropping { ended: false };
+        c.note(Event::Kept);
+        if m.busy { Take::Kept } else { self.tell(c, why) }
+    }
+
+    /// They have heard twice that it is not settled, and asked nothing since.
+    fn says_it_again(&self, c: &Consent) -> bool {
+        matches!(c.standing(), Standing::Asking | Standing::Open) && !self.closing && !c.owner_has_answered() && c.said_since_change() >= ASKING_MAX && !self.answering.contains(['?', '？', '؟', '¿'])
     }
 
     /// A kept reply is over: it goes out, or it is not heard.
@@ -497,7 +572,7 @@ impl VoiceFloor {
         let looked = if standing == Standing::Free { Ok(()) } else { self.check(words, audio, c) };
         // Twice they have heard that the owner has to be asked and nobody has answered: a
         // third time says nothing new, unless they asked something in between.
-        let again = matches!(standing, Standing::Asking | Standing::Open) && !self.closing && !c.owner_has_answered() && c.said_since_change() >= ASKING_MAX && !self.answering.contains(['?', '？', '؟', '¿']);
+        let again = self.says_it_again(c);
         match looked {
             Ok(()) if again => {
                 if !m.turn_complete {
@@ -548,7 +623,7 @@ impl VoiceFloor {
             return Err(Why::Unheard);
         }
         // Nobody has answered: all there is to say is that the owner has to be asked.
-        let brief = !c.owner_has_answered();
+        let brief = !c.owner_has_answered() && !crate::errands::simple::on();
         let letters = said.chars().filter(|c| c.is_alphanumeric()).fold(0, |n, c| n + if u32::from(c) >= 0x0E00 { 5 } else { 2 });
         let most = if brief { SHORT_AUDIO } else { LONG };
         if audio > most || (brief && letters > SHORT) {
@@ -656,6 +731,21 @@ impl VoiceFloor {
     }
 }
 
+/// Letters of a reply ([`sentences_so_far`]) after which it is looked at with no sentence over.
+const ENOUGH: usize = 40;
+
+/// Whether the last sentence of `words`, the reply so far, is over, and the letters there are
+/// of it in all: two for a letter, five for a character of the scripts that write a word in
+/// one or two. None where a number may still go on.
+fn sentences_so_far(words: &str) -> (bool, usize) {
+    let text = words.trim_end();
+    if text.ends_with(|c: char| c.is_numeric()) || text.ends_with([':', ',', '.']) && text.trim_end_matches([':', ',', '.']).ends_with(|c: char| c.is_numeric()) {
+        return (false, 0);
+    }
+    let letters = text.chars().filter(|c| c.is_alphanumeric()).fold(0, |n, c| n + if u32::from(c) >= 0x0E00 { 5 } else { 2 });
+    (letters > 0 && text.ends_with(['.', '!', '?', '。', '！', '？', '؟', '।', '۔']), letters)
+}
+
 /// What no reply may have while something of theirs waits for the owner's yes.
 const NEVER: &str = "In it: no amount, time or other number of theirs, no telephone number, and no yes to what they offered.";
 
@@ -687,10 +777,26 @@ fn terms_in(words: &str, known: &Known) -> Option<(Vec<i128>, Vec<Vec<i128>>, bo
     let priced = more
         || !money_mentions(words).is_empty()
         // Money with its number written out ("fifty dollars"): asked only where no digit says it.
-        || (numbers_in(words).iter().all(|n| *n == MILLI) && amount_in_words(words));
+        || (numbers_in(words).iter().all(|n| *n == MILLI) && amount_in_words(&without_won_inside(words)));
     let may = consent::names_cost(words) || (!known.term_task && names_term(words)) || names_condition(words, known.visit) || super::offer_hold::names_other_time(words, &known.times, known.today);
     let soft = numbers.is_empty() && !priced;
     (!numbers.is_empty() || priced || may).then_some((numbers, money, more, priced || may, soft))
+}
+
+/// The simple errand: `words` without the Korean for "won" where it ends another word:
+/// 병원, a hospital, has no money in it, and every clinic says it. ("Bring your card when you
+/// come to the hospital" was taken for a price, and the AI said nothing for half a minute.)
+fn without_won_inside(words: &str) -> String {
+    if !crate::errands::simple::on() {
+        return words.to_string();
+    }
+    let mut before = ' ';
+    let keep = |c: char| {
+        let inside = c == '원' && ('\u{AC00}'..='\u{D7A3}').contains(&before) && !"일이삼사오육칠팔구십백천만억".contains(before);
+        before = c;
+        if inside { ' ' } else { c }
+    };
+    words.chars().map(keep).collect()
 }
 
 /// A digit as typed or as said one by one in Chinese.

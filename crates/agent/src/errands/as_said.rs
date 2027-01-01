@@ -234,7 +234,9 @@ impl Said<'_> {
         let next = at + chrono::Duration::hours(1);
         let heard = |at: NaiveDateTime| hour_heard(self.lines, at, self.counts) != Heard::No;
         let own = |own: &str| says_hour(own, at) || crate::agreed::names_hour_there(own, at);
-        heard(at) || (t.minute() >= 30 && heard(next)) || self.own.is_some_and(own)
+        // "Seven in the evening", where they said nineteen (the simple errand).
+        let by_24 = || super::simple::on() && t.hour() < 12 && heard(at + chrono::Duration::hours(12));
+        heard(at) || by_24() || (t.minute() >= 30 && heard(next)) || self.own.is_some_and(own)
     }
 
     fn has_day(&self, d: NaiveDate) -> bool {
@@ -427,6 +429,13 @@ const PEOPLE: &[&str] = &[
 pub(super) fn counts_people(source: &str) -> bool {
     let low = source.to_lowercase();
     PEOPLE.iter().any(|w| low.contains(w))
+}
+
+/// `low` without its words for people.
+pub(super) fn without_people(low: &str) -> String {
+    let mut words: Vec<&str> = PEOPLE.to_vec();
+    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
+    words.into_iter().fold(low.to_string(), |t, w| t.replace(w, " "))
 }
 
 /// The grown-ups and the children `text` counts apart, and the words that do.

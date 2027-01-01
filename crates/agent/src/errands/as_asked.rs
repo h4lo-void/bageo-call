@@ -204,8 +204,10 @@ fn people(text: &str) -> Vec<u64> {
             };
             let whole = low[..i].ends_with(' ') || !w.chars().next().is_some_and(|c| c.is_alphabetic() && !unspaced(c));
             if whole || last.chars().all(is_number) {
-                // Only with its counter is the Korean four a number.
-                out.extend(number(&format!("{last}{w}")));
+                // Only with its counter is the Korean four a number. "Two people" is one with
+                // the space in it (the simple errand; the others read it as they did).
+                let gap = if super::simple::on() { " " } else { "" };
+                out.extend(number(&format!("{last}{gap}{w}")));
             }
         }
     }
@@ -299,7 +301,9 @@ pub(super) fn needs_of(b: &UniversalBrief, visit: &Visit) -> Vec<String> {
     for l in b.limits.iter().filter(|l| matches!(l.kind, LimitRule::Text { .. })) {
         let source = l.source.trim();
         let of_time = (!source.is_empty() && visit.when.contains(source)) || (unread_time_limit(l) && source.contains(visit.when.trim()) && !visit.when.trim().is_empty());
-        if !of_time && !out.iter().any(|n| n.contains(source) || source.contains(n.as_str())) {
+        // What they can do without is no condition, wherever the read of it was put.
+        let wished = visit.wishes.iter().any(|w| [&w.wish, &w.otherwise].iter().any(|s| !source.is_empty() && (s.contains(source) || source.contains(s.as_str()))));
+        if !of_time && !wished && !out.iter().any(|n| n.contains(source) || source.contains(n.as_str())) {
             out.push(if source.is_empty() { "?".into() } else { source.to_string() });
         }
     }
@@ -315,11 +319,33 @@ fn bound(b: &UniversalBrief) -> bool {
 /// itself gives (a window, a second choice), `at` first. Else `at` alone.
 fn room(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime, reads: Reads) -> Vec<NaiveDateTime> {
     let mut out = vec![at];
+    if super::simple::on() {
+        out.extend(with_the_party(b, visit, at));
+    }
     if super::simple::on() && hour_asked(b, visit, at, reads) == Hour::Within {
         out.extend((0..48).filter_map(|n| at.date().and_hms_opt(n / 2, n % 2 * 30, 0)).filter(|t| *t != at && hour_asked(b, visit, *t, reads) != Hour::Other));
     }
     out
 }
+
+/// The hour of `at` with as many minutes as the errand has people: "at seven, for three" is
+/// written down as "7시 3분" by what hears the call, one word for both in Korean, and nobody
+/// is booked for three minutes past. Never a minute people do meet at.
+fn with_the_party(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime) -> Vec<NaiveDateTime> {
+    let own = party(b).map_or_else(|| own_counts(b, visit, &[]), |n| vec![n]);
+    own.into_iter().filter(|n| *n < 60 && (*n == 5 || *n % 5 != 0)).filter_map(|n| at.with_minute(u32::try_from(n).ok()?)).filter(|t| *t != at && at.minute() == 0).collect()
+}
+
+/// The simple errand: every time the errand leaves room for, with what may be heard for one
+/// of them ([with_the_party]): said by the other side, they are nothing new.
+pub(super) fn times_open(b: &UniversalBrief, visit: &Visit, place: &CallPlace) -> Vec<NaiveDateTime> {
+    let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
+    let days = place.days_wanted(&visit.when, task);
+    let quarters = |d: NaiveDate| (0..96).filter_map(move |n| d.and_hms_opt(n / 4, n % 4 * 15, 0));
+    let open = days.into_iter().flat_map(quarters).filter(|at| hour_asked(b, visit, *at, Reads::OnCall) != Hour::Other);
+    open.flat_map(|at| std::iter::once(at).chain(with_the_party(b, visit, at))).collect()
+}
+
 fn time_of(local: &str) -> Option<NaiveTime> {
     let local = local.trim();
     parse_local(local).map(|t| t.time()).or_else(|| NaiveTime::parse_from_str(local, "%H:%M").ok())
@@ -421,7 +447,7 @@ fn hour_asked(b: &UniversalBrief, visit: &Visit, at: NaiveDateTime, reads: Reads
     let minute = if at.minute() == 0 { !half && numbers.iter().all(|n| *n == 0 || hours.contains(n)) } else { numbers.contains(&minutes) || (half && at.minute() == 30) || crate::booking::names_time(&visit.when, at) };
     let named = numbers.iter().any(|n| hours.contains(n)) || crate::booking::names_time(&visit.when, at) || names_hour_there(&visit.when, at);
     // "Three in the afternoon" is not three at night: the part of the day beside the hour.
-    let outside = said_day::outside_part(&visit.when, at.date(), at.time()) || (reads == Reads::Result && said_day::not_in_part(&visit.when, at.time()));
+    let outside = said_day::outside_part(&visit.when, at.date(), at.time()) || ((reads == Reads::Result || super::simple::on()) && said_day::not_in_part(&visit.when, at.time()));
     if named {
         return if minute && !outside { Hour::Same } else { Hour::Other };
     }
@@ -817,6 +843,11 @@ fn shown(v: &Value, lines: &[&str], theirs: &[&str], confirmed: &(usize, String)
         let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         plain(a) == plain(b)
     };
+    // The simple errand: in what they say as they put it down. "The seat by the window is
+    // gone" has the words too, and not every "not" is known here.
+    let settled = spoken(&lines[confirmed.0 - 1..]);
+    let settled: Vec<&str> = settled.iter().filter(|(theirs, _)| *theirs).map(|(_, t)| t.as_str()).collect();
+    let theirs = if super::simple::on() { &settled[..] } else { theirs };
     let in_words = theirs.iter().any(|t| sentences(t).iter().any(|s| !asks(s) && !negates(s) && has_words(&s.to_lowercase(), &need.to_lowercase())));
     in_words || v["as_asked"]["needs"].as_array().into_iter().flatten().filter(|n| n["need"].as_str().is_some_and(|s| like(s, need))).any(|n| evidence(lines, Some(n), Side::Callee).is_some() || (n["what_for"] == true && evidence(lines, Some(n), Side::Ai).is_some_and(|(at, _)| at < confirmed.0)))
 }
@@ -843,7 +874,10 @@ pub(super) fn done_as_asked(v: &Value, lines: &[&str], ctx: &VerifyCtx<'_>, conf
     let since = |key: &str| evidence(lines, v.get(key), Side::Callee).is_some_and(|(at, _)| at >= confirmed.0);
     let any = |key: &str, field: &str| v.get(key).and_then(Value::as_array).into_iter().flatten().any(|x| x.get(field).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()));
     let fee = v.get("commitments").and_then(Value::as_array).into_iter().flatten().any(|c| c.get("kind").and_then(Value::as_str) == Some("fee"));
-    hold(v["as_asked"]["same"] == true && v["as_asked"]["differs"].as_str().is_some_and(is_nothing), "the model says that something differs")?;
+    let differs = v["as_asked"]["differs"].as_str();
+    // "No window seat, as the owner allowed": what they said they can do without.
+    let only_a_wish = differs.is_some_and(|d| !is_nothing(d)) && (super::simple::of_a_wish(visit, differs.unwrap_or_default()) || super::simple::said_so(b, visit, v["as_asked"]["allowed"].as_str().unwrap_or_default()));
+    hold((v["as_asked"]["same"] == true && differs.is_some_and(is_nothing)) || only_a_wish, "the model says that something differs")?;
     hold(cancels || b.commit_guard.refused.is_empty(), "the owner said no to an offer")?;
     hold(!since("waits_for_us"), "they wait for us")?;
     hold(!since("refused") && !since("not_placed"), "they did not put it down")?;

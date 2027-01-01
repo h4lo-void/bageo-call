@@ -686,6 +686,11 @@ fn more_weekdays(text: &str) -> Vec<u32> {
 /// Every day `text` names, `today` being the date: counted from it, by its weekday or by
 /// its date (the next one there is).
 pub(crate) fn days_of(text: &str, today: NaiveDate) -> Vec<NaiveDate> {
+    // The day after tomorrow in Cantonese; "some other day" in Japanese, which is never
+    // written without kana. (Off with the simple errand, as it was.)
+    let kana = |c: char| ('\u{3040}'..='\u{30FF}').contains(&c);
+    let cantonese = crate::errands::simple::on() && text.contains("後日") && !text.contains(kana);
+    let text = &if cantonese { text.replace("後日", "後天") } else { text.to_string() };
     let mut out: Vec<NaiveDate> = counted(text).into_iter().map(|n| today + Duration::days(n)).collect();
     out.extend(dated(text, today));
     out.sort_unstable();

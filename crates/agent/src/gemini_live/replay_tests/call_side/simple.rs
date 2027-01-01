@@ -207,6 +207,91 @@ async fn replay_simple_what_is_not_the_errand_is_not_taken_whatever_the_owner_ty
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The trial calls fell silent for fifteen to twenty seconds before the AI turned something
+/// down: its reply came as fast as it is spoken, was kept back to its end, and after four
+/// seconds without a sound the program told the model to speak, which dropped the reply half
+/// made and began again. Now it is heard within five seconds, and nothing tells the model
+/// that it is silent while it speaks.
+#[tokio::test]
+async fn replay_simple_no_silence_before_the_ai_turns_something_down() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let _on = simple::testing::on();
+    let mut wrong = Vec::new();
+    for row in ROWS {
+        reset_refused_flags();
+        let id = "simple-silence";
+        let (root, store, hooks) = table(id, row);
+        let mut s = up_to(row.opening, row.late);
+        // The model thinks for a second and a half, and then speaks for eight.
+        s.push(Step::Pause(1_500));
+        let said: Vec<char> = format!("{} {}", row.asks, row.bye).chars().collect();
+        for piece in said.chunks(said.len().div_ceil(8)) {
+            s.push(Step::Send(out_text(&piece.iter().collect::<String>())));
+            s.push(Step::Send(model_audio(1_000)));
+            s.push(Step::Pause(950));
+        }
+        s.push(Step::Send(turn_complete()));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(opts(&hooks, row.lang));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{}: opening plays", row.code);
+        let before = call.downlink.load(Ordering::Relaxed);
+        call.say(caller_turn(600));
+        let asked = soon(|| fake.count(0, "realtimeInput.activityEnd") > 0).await;
+        let t0 = tokio::time::Instant::now();
+        let heard = soon(|| call.downlink.load(Ordering::Relaxed) > before + 48_000).await;
+        let after = t0.elapsed();
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        let told = client_texts(&fake, 0).into_iter().filter(|t| t.contains("Respond briefly to the other side") || t.contains("heard nothing of what you just began")).count();
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("simple_silence", &fake, &r, force);
+        if !asked || !heard || after > Duration::from_secs(5) || told > 0 {
+            wrong.push(format!("{}: asked={asked} heard={heard} after={after:?} told={told}", row.code));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A table any time from seven to eight, and half past seven is free: nothing new, no reply is
+/// kept back, and the name and the number are given. (The range was not read, and the AI asked
+/// twice what else was free and hung up.) Half past nine is still none of the errand's.
+#[tokio::test]
+async fn replay_simple_any_time_in_the_range_is_taken() {
+    use crate::errands::universal;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let _on = simple::testing::on();
+    let task = "Book a table for 2 tomorrow, anywhere between 7 and 8 pm is fine.";
+    let source = "tomorrow, anywhere between 7 and 8 pm";
+    let gives = "Great. The name is Lin, and the number is 0912345678.";
+    for (theirs, taken) in [("Tomorrow at seven o'clock is full, but we have a table open at seven thirty. I'll need a name and a phone number to hold that for you.", true), ("Tomorrow at 7:00 is full, but we have a table open at 7:30.", true), ("Between seven and eight we are full, we only have 9:30.", false)] {
+        reset_refused_flags();
+        let id = "simple-range";
+        let (root, store) = reach_errand(id, true);
+        let read = json!({"limits": [{"kind": "time", "source": source, "local": "7:00 PM", "window_end": "8:00 PM", "tz": ""}], "actions": [], "leave": [], "hidden": [], "public_task": task, "only_asks": false, "message": "", "agreed": "", "visit": {"kind": "book", "when": source, "needs": []}}).to_string();
+        let terms = universal::parse_terms(&read, task, "tw").expect("it reads");
+        let mut brief = universal::prepare(None, task, task, "Lin", NUMBER, "Lin");
+        universal::apply_terms(&mut brief, &terms, false, false);
+        brief.visit = terms.visit;
+        brief.only_asks = false;
+        crate::errands::replay_set_brief(&store, id, brief);
+        let hooks = store.attach_call(id, "");
+        let mut s = up_to("Hello, this is an AI assistant calling for Ms. Lin. I would like a table for two tomorrow between 7 and 8 pm.", theirs);
+        s.extend(short_turn(gives));
+        s.push(Step::Pause(20_000));
+        let fake = Fake::start(vec![s]).await;
+        let call = Call::start(opts(&hooks, "en"));
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "opening plays");
+        call.say(caller_turn(600));
+        let settled = soon(|| captions(&store, id).contains(NUMBER) || client_texts(&fake, 0).iter().any(|t| t.contains("it cannot be settled now"))).await;
+        let (lines, stands) = (captions(&store, id), standing(&hooks));
+        let (r, force) = call.hang_up().await;
+        let _ = std::fs::remove_dir_all(&root);
+        report("simple_range", &fake, &r, force);
+        assert!(settled && lines.contains(NUMBER) == taken && (stands == Standing::Free) == taken, "{theirs}: {stands:?} {lines}");
+    }
+}
+
 /// Case 4 and 6, and an offer handed over: the model asks the owner for a detail, and is
 /// answered at once that nobody can be asked, with nothing sent; it hands another time over,
 /// and is answered that it is not agreed. What it says after each is heard.

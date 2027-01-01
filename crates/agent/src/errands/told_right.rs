@@ -451,6 +451,17 @@ impl CallHooks {
         b.visit.as_ref().map(|v| super::as_asked::times_asked(b, v, &place)).unwrap_or_default()
     }
 
+    /// The times the other side may name without it being something new: the simple errand
+    /// may take any the errand leaves room for, else [Self::times_set].
+    pub fn times_open(&self) -> Vec<chrono::NaiveDateTime> {
+        let open = self.store.get(&self.errand_id).filter(|_| super::simple::on()).and_then(|e| {
+            let b = e.brief.as_ref()?;
+            let place = place_of(&e, &e.sim_country, chrono::Local::now().fixed_offset());
+            Some(super::as_asked::times_open(b, b.visit.as_ref()?, &place))
+        });
+        open.filter(|t| !t.is_empty()).unwrap_or_else(|| self.times_set())
+    }
+
     /// The AI has read the number out right at least twice: it need not once more.
     pub(super) fn number_said_twice(&self) -> bool {
         self.own_number().is_some_and(|own| self.talk().iter().filter(|(theirs, t)| !theirs && own.reads_right(t)).count() > 1)

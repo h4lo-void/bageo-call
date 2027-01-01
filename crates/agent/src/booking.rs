@@ -1645,7 +1645,9 @@ fn says_half_past(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
 /// The hour of `at` is said with a part of the day it is not in ("ten at night").
 fn says_other_part(spaced: &str, compact: &str, at: NaiveDateTime) -> bool {
     let h12 = if at.hour() % 12 == 0 { 12 } else { at.hour() as usize % 12 };
-    let fits = |parts: &[(Period, &[&str])], word: &str| parts.iter().any(|(p, list)| list.contains(&word) && p.fits(at.hour()));
+    // 「午後7時」 is seven in the evening: all of the day from noon on, as 오후 is above.
+    let from_noon = |word: &str| crate::errands::simple::on() && word == "午后" && at.hour() >= 12;
+    let fits = |parts: &[(Period, &[&str])], word: &str| from_noon(word) || parts.iter().any(|(p, list)| list.contains(&word) && p.fits(at.hour()));
     let glued = PARTS_GLUED.iter().flat_map(|(_, list)| list.iter()).filter(|w| w.chars().count() > 1 && !fits(PARTS_GLUED, **w));
     let hours: Vec<String> = hours_glued(at).into_iter().flat_map(|(n, ends)| ends.iter().map(move |e| format!("{n}{e}"))).collect();
     if glued.into_iter().any(|part| hours.iter().any(|h| compact.contains(&format!("{part}{h}")))) {

@@ -185,6 +185,17 @@ pub struct Visit {
     /// What else has to be so: a certain doctor, a seat by the window.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// What they would like and say themselves that they can do without (the simple errand).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wishes: Vec<Wish>,
+}
+
+/// Something the owner would like, and their words that it is not needed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wish {
+    pub wish: String,
+    pub otherwise: String,
 }
 
 /// What the call may give out (plan §10.5): anything else is "not told".
@@ -628,6 +639,8 @@ impl UniversalBrief {
     pub fn six_sentence_prompt_block_for(&self, identity_line: &str, as_owner: bool, stay_owner: bool) -> String {
         let o = self.outbound_context();
         let identity = one_line(identity_line, 300);
+        // The simple errand: lines of its own in place of those on asking and confirming.
+        let simple = super::simple::on() && !self.only_asks;
         let mut s = String::new();
         for (i, line) in SIX_LINES.iter().enumerate() {
             // In their own voice there is nobody to ask and nothing they cannot decide.
@@ -648,6 +661,8 @@ impl UniversalBrief {
                 } else {
                     format!("You are calling as the person themselves; if seriously asked whether you are an AI, say you are an AI. {OWN_SELF} {OWN_VOICE} Introduce yourself with this line: {identity}")
                 }
+            } else if let Some(own) = [(2, super::simple::LINE), (3, super::simple::FACTS), (5, super::simple::END)].into_iter().find(|(at, _)| simple && *at == i) {
+                own.1.to_string()
             } else if let Some(own) = own.filter(|_| as_owner) {
                 own.to_string()
             } else {
@@ -663,11 +678,10 @@ impl UniversalBrief {
             };
             s.push_str(&format!("{}. {}\n", i + 1, text));
         }
-        if super::simple::on() && !self.only_asks {
-            s.push_str(&format!("{}. {}\n", SIX_LINES.len() + 1, super::simple::LINE));
-        }
         s.push_str(&format!("\nWhat to get done: {}\n", o.task));
-        if o.allowed_actions.is_empty() && self.visit.is_some() && !self.only_asks {
+        if simple {
+            s.push_str(super::simple::MAY);
+        } else if o.allowed_actions.is_empty() && self.visit.is_some() && !self.only_asks {
             s.push_str(if as_owner { "What you may agree to on your own: that, just as it stands, and nothing else.\n" } else { "What needs no yes of theirs: that, just as it stands. You decide nothing else for them.\n" });
         } else if o.allowed_actions.is_empty() && as_owner {
             s.push_str("What you may agree to on your own: nothing. Only ask, and note what they say.\n");
@@ -883,6 +897,8 @@ pub fn read_together(texts: &[String]) -> Vec<String> {
 /// Raised when the read of a text ([TERMS_SYSTEM]) says something new of it: a brief saved
 /// before that is read again.
 const TERMS_READ_AS: &str = "2";
+/// The same of the read a simple errand asks for.
+const SIMPLE_READ_AS: &str = "3";
 
 /// A short mark of a text ([UniversalBrief::terms_read]); empty for no text.
 fn text_mark(text: &str) -> String {
@@ -891,7 +907,7 @@ fn text_mark(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
-    Sha256::digest(format!("{TERMS_READ_AS}\n{text}").as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(format!("{}\n{text}", if super::simple::on() { SIMPLE_READ_AS } else { TERMS_READ_AS }).as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 struct MoneyLimit {
@@ -2198,6 +2214,10 @@ pub fn result_input(brief: &UniversalBrief, dialogue: &str, owner_instructions: 
         let needs = as_asked::needs_of(brief, visit);
         let needs = if needs.is_empty() { "none".to_string() } else { needs.iter().map(|n| format!("\"{}\"", one_line(n, ITEM_MAX))).collect::<Vec<_>>().join(", ") };
         s.push_str(&format!("What the errand sets beside the day and the time: {needs}.\n"));
+        if !visit.wishes.is_empty() {
+            let wishes: Vec<String> = visit.wishes.iter().map(|w| format!("\"{}\" (\"{}\")", one_line(&w.wish, ITEM_MAX), one_line(&w.otherwise, ITEM_MAX))).collect();
+            s.push_str(&format!("What the owner would like and says they can do without: {}. Not having it is as asked: same stays true and differs empty.\n", wishes.join(", ")));
+        }
     } else if allowed.is_empty() {
         s.push_str("The owner let the AI decide nothing on its own: only ask and pass things on.\n");
         if !ai_may_decide() {
@@ -2443,7 +2463,7 @@ impl CheckedQuote {
 fn checked_quote(lines: &[&str], q: &Value, local: &str) -> Option<CheckedQuote> {
     let (line, words) = evidence(lines, Some(q), Side::Callee)?;
     let field = q.get("currency").and_then(Value::as_str).and_then(currency_of_field);
-    let currency = lines.get(line - 1).and_then(|l| currency_said(side_of(l).1, field, local));
+    let currency = lines.get(line - 1).and_then(|l| currency_said(side_of(l).1, field, local).or_else(|| super::simple::dollars(side_of(l).1, local)));
     let shown = currency.clone().or_else(|| iso_currency(local));
     let price = |k: &str| q.get(k).and_then(|v| minor_of(v, shown.as_deref().unwrap_or_default()));
     let p = Proposal {
@@ -2868,7 +2888,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     let unmet = confirmed.as_ref().filter(|_| !asked && !calls_off && record.covers()).map(|c| as_asked::needs_unmet(&v, &lines, ctx, c)).unwrap_or_default();
     let beside = !unmet.is_empty() || (differs && !record.said_yes());
     let not_as_asked = Some(no_refs(str_of(v["as_asked"].get("differs"), ITEM_MAX)).replace(['{', '}'], "")).filter(|d| !d.trim().is_empty() && !wrong_language(ctx.owner_lang, d)).or_else(|| Some(unmet.join(" / ")).filter(|u| !u.is_empty()));
-    let by_record = !agreed && !ai_may_decide() && record.covers() && !price_open && !(another && !record.said_yes()) && (!beside || not_as_asked.is_some());
+    // The simple errand: nobody has said yes to another time, other people or money, whatever
+    // the record makes of the words as they were heard on the call.
+    let not_it = super::simple::on() && visits && !beside && as_asked.is_err_and(super::simple::is_another);
+    let by_record = !agreed && !ai_may_decide() && record.covers() && !price_open && !not_it && !(another && !record.said_yes()) && (!beside || not_as_asked.is_some());
     let but_for = not_as_asked.filter(|_| by_record && beside);
     said_yes_to_it |= by_record && record.said_yes();
     agreed |= by_record;
@@ -3171,6 +3194,16 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     if booked_after_all {
         outcome = "need_owner".into();
         reason = "missing_evidence".into();
+    }
+
+    // The simple errand: nobody has anything to decide after the call. What they did not put
+    // down came to nothing, whatever they offered or still wanted to know; only where the
+    // number was given to them and they said nothing against it may they have it down.
+    if super::simple::on() && !ctx.brief.only_asks && outcome == "need_owner" && !accepted && !without_yes && booked.is_none() && left_with.is_none() && still_on.is_none() && !super::simple::may_hold(&v, &lines, ctx) {
+        outcome = "not_done".into();
+        if matches!(reason.as_str(), "owner_unanswered" | "missing_evidence" | "unverified_total") {
+            reason = if priced.is_some() && !over { "not_ordered".into() } else { String::new() };
+        }
     }
 
     if outcome != "done" && !ctx.brief.only_asks && !ai_may_decide() {
@@ -4391,7 +4424,7 @@ pub fn terms_system() -> &'static str {
     static SIMPLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     const LAST: &str = "Answer with one JSON object only";
     if super::simple::on() {
-        return SIMPLE.get_or_init(|| TERMS_SYSTEM.replacen(LAST, &format!("{}\n{LAST}", super::simple::TERMS), 1));
+        return SIMPLE.get_or_init(|| TERMS_SYSTEM.replacen(LAST, &format!("{}\n{LAST}", super::simple::TERMS), 1).replacen("\"needs\": [\"\"]}}", "\"needs\": [\"\"], \"wishes\": [{\"wish\": \"\", \"otherwise\": \"\"}]}}", 1));
     }
     TERMS_SYSTEM
 }
@@ -4529,7 +4562,13 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
         // what is to be done.
         said.into_iter().filter(|w| grounded(w) && fold(w) != fold(&masked) && !super::told_right::says_what_it_is_for(&masked, w)).take(LIST_MAX).collect()
     };
-    let hidden = words_of("hidden");
+    let mut hidden = words_of("hidden");
+    // The simple errand: words that let the AI do without something are what the call may
+    // take, and it has to hear them. Only an amount or how many at most is kept from it.
+    let mut spare: Vec<String> = Vec::new();
+    if super::simple::on() {
+        (spare, hidden) = hidden.into_iter().partition(|w| numbers_in(w).is_empty() && !names_money(w));
+    }
     // What the call is for, by the words that say it: how many exactly and
     // when, read by the program or not ("two boxes"); then the other conditions.
     let (mut exact, mut details): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
@@ -4577,6 +4616,12 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
     }
     unread_amounts(&mut t, &masked, &refused, &exact);
     t.leave_words = words_of("leave");
+    if super::simple::on() {
+        let (say, keep) = std::mem::take(&mut t.leave_words).into_iter().partition(|w| !names_money(w));
+        t.leave_words = keep;
+        spare.extend::<Vec<String>>(say);
+        details.extend(spare.iter().cloned());
+    }
     t.agreed_words = Some(str_of(v.get("agreed"), ITEM_MAX)).filter(|w| grounded(w)).unwrap_or_default();
     // Any wording in any language; the program's own list only where nothing was read.
     t.message_on_voicemail = grounded(&str_of(v.get("message"), ITEM_MAX)) && !refuses_voicemail(&masked);
@@ -4618,7 +4663,7 @@ pub fn parse_terms(reply: &str, masked: &str, country: &str) -> Option<Terms> {
         };
         let when = str_of(w.get("when"), ITEM_MAX);
         // Words that are not the owner's say nothing of what they asked for.
-        ((when.is_empty() || grounded(&when)) && list.iter().all(|n| grounded(n))).then_some(Visit { kind, when, needs: list })
+        ((when.is_empty() || grounded(&when)) && list.iter().all(|n| grounded(n))).then(|| super::simple::visit(Visit { kind, when, needs: list, wishes: Vec::new() }, w, &masked, &spare))
     });
     // The model's wording stands only when nothing the call is for is gone and
     // no number is new; else the owner's own words go, cut ([apply_terms]).
@@ -4745,8 +4790,7 @@ fn quantity_rule(item: &Value, source: &str) -> Option<LimitRule> {
 
 fn time_rule(item: &Value, source: &str) -> Option<LimitRule> {
     use chrono::Timelike;
-    let local = str_of(item.get("local"), 25);
-    let window_end = str_of(item.get("window_end"), 25);
+    let (local, window_end) = super::simple::clocks(str_of(item.get("local"), 25), str_of(item.get("window_end"), 25));
     let said = numbers_in(source);
     let grounded = |t: chrono::NaiveTime| {
         // Written out in words ("half past seven"): nothing to compare with.

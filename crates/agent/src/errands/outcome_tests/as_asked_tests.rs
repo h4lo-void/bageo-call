@@ -12,6 +12,7 @@ mod last_word;
 mod not_asked;
 mod one_ruling;
 mod simple;
+mod simple_calls;
 mod three_things;
 
 /// One language: the errand, its words for when, and what the other side may say.
@@ -325,7 +326,7 @@ fn as_asked_is_read_from_the_owners_own_words() {
     };
     let task = "幫我掛明天下午三點，要李醫師";
     let visit = json!({"kind": "book", "when": "明天下午三點", "needs": ["要李醫師"]});
-    assert_eq!(read(task, visit.clone(), json!({})), Some(Visit { kind: VisitKind::Book, when: "明天下午三點".into(), needs: vec!["要李醫師".into()] }));
+    assert_eq!(read(task, visit.clone(), json!({})), Some(Visit { kind: VisitKind::Book, when: "明天下午三點".into(), needs: vec!["要李醫師".into()], ..Default::default() }));
     for (visit, more) in [
         (json!({"kind": "", "when": "", "needs": []}), json!({})),
         (json!({"kind": "book", "when": "後天", "needs": []}), json!({})),

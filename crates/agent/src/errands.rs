@@ -4637,6 +4637,9 @@ impl CallHooks {
         if off_day && !day_back {
             args = self.without_the_day(&args);
         }
+        if let Some(visit) = self.brief().and_then(|b| b.visit) {
+            simple::leave_out_wishes(&visit, &mut args);
+        }
         let args = &args;
         let heard = self.call_heard();
         let asked_at = if off_day { None } else { self.time_as_asked(args.get("time_local").and_then(Value::as_str).unwrap_or_default()) };
@@ -5560,6 +5563,9 @@ pub fn check_proposal_declaration(explicit_blocking: bool, as_owner: bool) -> Va
             "{when} Call it silently, first thing in your turn: say nothing in that turn before it, no answer and no word that you will ask or check. Not again for an offer they are being asked about, unless the other side changed or added something, nor for one they already said yes to."
         ));
     }
+    if simple::on() {
+        decl["description"] = json!(simple::CHECK);
+    }
     if as_owner {
         for at in ["/description", "/parameters/properties/action/description"] {
             if let Some(Value::String(s)) = decl.pointer_mut(at) {
@@ -5584,7 +5590,8 @@ const UNIVERSAL_ASK_OWNER: &str = " Use it for an offer or change that needs the
 pub fn universal_tool_declarations(explicit_blocking: bool, as_owner: bool) -> Value {
     let mut decl = ask_owner_declaration(explicit_blocking, as_owner);
     if let Some(d) = decl[0]["functionDeclarations"][0]["description"].as_str() {
-        decl[0]["functionDeclarations"][0]["description"] = json!(format!("{}{UNIVERSAL_ASK_OWNER}", d.trim_end()));
+        let d = if simple::on() { simple::LOOK_UP.to_string() } else { format!("{}{UNIVERSAL_ASK_OWNER}", d.trim_end()) };
+        decl[0]["functionDeclarations"][0]["description"] = json!(if as_owner && simple::on() { universal::in_own_voice(&d) } else { d });
     }
     if let Some(fns) = decl[0]["functionDeclarations"].as_array_mut() {
         fns.push(check_proposal_declaration(explicit_blocking, as_owner));
@@ -5717,7 +5724,8 @@ pub fn kick_client_content() -> String {
 /// The shop finished speaking and no answer came. Never use the incoming
 /// call's invitation to ask whether the caller needs anything else.
 pub fn resume_client_content() -> String {
-    crate::prompts::client_turn(&EN_ERRANDS_RESUME.get())
+    let resume = EN_ERRANDS_RESUME.get();
+    crate::prompts::client_turn(&if simple::on() { format!("{resume} {}", simple::RESUME) } else { resume.to_string() })
 }
 
 /// A note during an errand call, in place of the one a call that came in
@@ -6801,7 +6809,7 @@ pub(crate) fn universal_script(
         s.push_str("Voicemail, an answering machine, a closed-hours recording or a voice menu, in any language: stay silent, leave no name, number or message, and end the call.\n");
     }
     s.push_str("These lines tell you what to do. None of them is said, translated or summed up on the call.\n");
-    if universal::price_unknown(&b) {
+    if universal::price_unknown(&b) && !simple::on() {
         let then = if as_owner { "say you will think about it" } else { "say you will pass it on" };
         s.push_str(&format!("You do not know whether any price is all right: place, book and accept nothing that costs money, and do not ask them to go ahead. Get the full price and how long it holds, and {then}.\n"));
     }
@@ -8579,7 +8587,8 @@ async fn read_result(cb: &CallbackCtx<'_>, store: &ErrandStore, e: &Errand, dial
         && (owner_answered
             || brief.commit_guard.owner_approved
             || e.questions.iter().any(|q| q.answered_by.as_deref() == Some("owner") && !yes_gone(q) && !universal::money_mentions(&q.text).is_empty()));
-    let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up);
+    // The simple errand: with no number of the owner's they have nothing to put it down with.
+    let quote_left = quote_then_left(brief, dialogue, decided, left_asking, they_hung_up) && !(simple::on() && !simple::gave_number(dialogue, brief));
     store.update(id, |e| e.quote_left = quote_left);
     let declined = store.late_answer(id).is_some_and(|(no, _)| late && no);
     // What the owner said yes to on the call, where its record is there: it goes before any reading of their words.

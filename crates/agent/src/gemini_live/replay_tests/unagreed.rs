@@ -323,7 +323,7 @@ async fn replay_asked_what_the_owner_asked_for_is_taken_with_no_card() {
             let id = "asked-offer";
             let (root, store) = clinic_errand(id, true, true, "Alex Lee", "0912345678");
             let mut brief = prepare(None, task, task, "Alex Lee", "0912345678", "");
-            brief.visit = Some(Visit { kind: VisitKind::Book, when: when.into(), needs: Vec::new() });
+            brief.visit = Some(Visit { kind: VisitKind::Book, when: when.into(), needs: Vec::new(), ..Default::default() });
             crate::errands::replay_set_brief(&store, id, brief);
             crate::errands::replay_set_number(&store, id, &crate::phone_region::routing_example("tw"));
             let mut offer = json!({"action": "x", "currency": "EUR", "currency_explicit": total.is_some(), "includes_all_fees": true, "clarifying_with_callee": false, "time_local": format!("{day}T15:00"), "differs": ""});

@@ -145,11 +145,6 @@ async fn simple_what_the_errand_asks_for_is_taken_and_done() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Known and not put right here: to these words of theirs in Japanese (「20時半のみ空いております」) the result keeps its
-/// summary and drops the details the model wrote, so the time they have is not in it.
-fn details_lost(code: &str, what: &str) -> bool {
-    code == "ja" && what == "later"
-}
 
 /// Cases 2 and 3: no table then and another time, a deposit with its money named and one
 /// without: not taken on the call, no question goes out, and the result is not done, has no
@@ -172,7 +167,7 @@ async fn simple_another_time_or_a_deposit_is_not_taken_and_the_result_says_what_
             call.says(false, "OK.");
             let (r, e, _) = call.over("not_done", theirs, None, nothing(details, &[])).await;
             let text = format!("{} {}", r.summary, r.details);
-            if !matches!(v, ProposalVerdict::AskOwner(_)) || sent || r.outcome == "done" || r.event.is_some() || !e.questions.is_empty() || (!r.details.contains(details.trim_end_matches('。')) && !details_lost(l.code, what)) || text.contains('？') || text.contains("call to cancel") {
+            if !matches!(v, ProposalVerdict::AskOwner(_)) || sent || r.outcome == "done" || r.event.is_some() || !e.questions.is_empty() || !r.details.contains(details.trim_end_matches('。')) || text.contains('？') || text.contains("call to cancel") {
                 wrong.push(format!("{} {what}: {v:?} sent={sent} {r:?} {:?}", l.code, e.questions));
             }
         }
@@ -322,9 +317,13 @@ async fn simple_is_a_switch_and_its_words_never_have_anyone_wait() {
         let _on = simple::testing::on();
         for as_owner in [false, true] {
             let script = plain(l).six_sentence_prompt_block_for("Hi", as_owner, false);
-            assert!(script.contains("7. This call settles only what the task asks for") && script.contains("names a second choice"), "{script}");
+            assert!(script.contains("3. This call settles only what the task asks for") && script.contains("names a second choice"), "{script}");
+            // The lines on asking and confirming are not there beside it: told both, the AI
+            // said "one moment, I have to confirm that" on calls where nobody could be asked.
+            let low = script.to_lowercase();
+            assert!(!["still has to be confirmed", "confirmed before it counts", "call ask_owner", "asking right now", "pass the question on", "ask the person", "hand it to check_proposal", "only ask and pass things on"].iter().any(|w| low.contains(w)), "{script}");
         }
-        assert!(universal::terms_system().contains("A wish the person says they can do without") && universal::terms_system().ends_with("\"needs\": [\"\"]}}"));
+        assert!(universal::terms_system().contains("says they can do without") && universal::terms_system().ends_with("\"wishes\": [{\"wish\": \"\", \"otherwise\": \"\"}]}}"));
         let call = Call::new(plain(l));
         let refused = call.hooks.ask_send(&json!({"question": "Is 8:30 all right?"}), Duration::from_secs(1)).err().unwrap_or_default();
         let told = [refused["instruction"].as_str().unwrap_or_default().to_string(), simple::not_agreed()["next"].as_str().unwrap_or_default().to_string(), simple::FLOOR.to_string(), simple::LINE.to_string()];
@@ -342,8 +341,8 @@ async fn simple_is_a_switch_and_its_words_never_have_anyone_wait() {
         }
     }
     let _off = simple::testing::off();
-    assert!(!plain(l).six_sentence_prompt_block("Hi").contains("7. "));
-    assert!(!universal::terms_system().contains("can do without"));
+    assert!(!plain(l).six_sentence_prompt_block("Hi").contains("This call settles only"));
+    assert!(!universal::terms_system().contains("can do without") && !universal::terms_system().contains("wishes"));
     assert!(universal::taken_without_yes_line(crate::locale::Lang::En, "x").ends_with("Keep it, or call to cancel?"));
     let call = Call::new(plain(l));
     assert!(call.hooks.ask_send(&json!({"question": "Is 8:30 all right?"}), Duration::from_secs(1)).is_ok());

@@ -8296,7 +8296,8 @@ pub async fn run_session(
     // The reply that may be a yes nobody gave waits a moment for the function
     // call that belongs before it (offer_hold); messages it lets go come first.
     let mut offer_hold = offer_hold::OfferHold::new(
-        errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide()).map(|b| b.outbound_context().task).as_deref(),
+        // The simple errand takes nothing of theirs: what the floor below lets out is all it needs.
+        errand_brief.as_ref().filter(|b| !b.only_asks && !crate::errands::universal::ai_may_decide() && !crate::errands::simple::on()).map(|b| b.outbound_context().task).as_deref(),
     )
     .at_times(errand.as_ref().filter(|_| errand_brief.is_some()).map(|e| e.times_set()).unwrap_or_default())
     .for_visit(errand_brief.as_ref().is_some_and(|b| b.visit.is_some()))
@@ -8304,7 +8305,7 @@ pub async fn run_session(
     // The floor of an errand's voice (voice_floor): off unless switched on.
     let mut voice_floor = errand.as_ref().filter(|_| crate::errands::consent::on() && !crate::errands::universal::ai_may_decide()).zip(errand_brief.as_ref().filter(|b| !b.only_asks)).map(|(e, b)| {
         crate::errands::consent::forget(serial);
-        let mut known = voice_floor::Known::new(&b.outbound_context().task, e.times_set(), b.visit.is_some(), &b.public_facts.callback_number, e.own_number());
+        let mut known = voice_floor::Known::new(&b.outbound_context().task, e.times_open(), b.visit.is_some(), &b.public_facts.callback_number, e.own_number());
         known.own_voice = errand_as_owner;
         known.today = e.day_there();
         voice_floor::VoiceFloor::new(known)
@@ -10214,6 +10215,9 @@ pub async fn run_session(
                 || caller_hold
                 || !tool_open.is_empty()
                 || errand_asking
+                // A reply is on its way and is being looked at: told to speak now, the model
+                // dropped it half made and began again.
+                || voice_floor.as_ref().is_some_and(voice_floor::VoiceFloor::holding)
                 || (errand.is_some() && (ai_turn_open || errand_menu_since.is_some() || errand_vm_at.is_some()
                     || idle < crate::end_call::COLD_GAP || caller_turn_text.trim().is_empty()))
                 || ivr_since.is_some()
@@ -11777,9 +11781,11 @@ pub async fn run_session(
                                                         Some(crate::errands::own_voice(errand_as_owner, crate::errands::universal::same_offer_live_json(with_owner == Some(true))))
                                                     }
                                                     // The simple errand: no card for it, and no yes to come.
-                                                    Some((crate::errands::universal::ProposalVerdict::AskOwner(_), p)) if crate::errands::simple::on() => {
-                                                        info!("Gemini Live check_proposal serial={serial} id={key} proposal={} decision=not_agreed (nobody is asked on this call)", p.proposal_id);
-                                                        Some(crate::errands::own_voice(errand_as_owner, crate::errands::simple::not_agreed()))
+                                                    Some((verdict, p)) if crate::errands::simple::on() && !matches!(verdict, crate::errands::universal::ProposalVerdict::AsAsked | crate::errands::universal::ProposalVerdict::Allow { .. }) => {
+                                                        use crate::errands::{simple, universal::{Clarify, ProposalVerdict}};
+                                                        info!("Gemini Live check_proposal serial={serial} id={key} proposal={} verdict={} decision=not_agreed (nobody is asked on this call)", p.proposal_id, verdict.code());
+                                                        let unclear = matches!(verdict, ProposalVerdict::ClarifyWithCallee(Clarify::Time | Clarify::StillClarifying));
+                                                        Some(crate::errands::own_voice(errand_as_owner, if unclear { simple::unclear_time() } else { simple::not_agreed() }))
                                                     }
                                                     Some((crate::errands::universal::ProposalVerdict::AskOwner(ask), p)) => match e.proposal_question(&ask, &p) {
                                                         Some(q) => {

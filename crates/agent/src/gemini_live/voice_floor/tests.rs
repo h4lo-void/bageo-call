@@ -10,6 +10,7 @@ use super::*;
 use crate::errands::consent::{Phone, Reply, Verdict};
 
 mod side6;
+mod simple;
 
 /// `d` days from today at `h`: the calls say "tomorrow", and the test runs on any day.
 /// Where a call named the day by its weekday or date as well, those words are left out.
