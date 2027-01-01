@@ -89,11 +89,11 @@ fn by_record_a_yes_pressed_on_the_card_is_the_yes_to_what_was_booked() {
 fn by_record_an_entry_on_the_line_that_settles_it_stands() {
     let r = ruled(&kept("visit_pa_2_27"));
     assert_eq!((text(&r, "outcome"), text(&r, "event"), text(&r, "record_leave")), ("done", "2027-01-03T16:00:00+05:30", "Yes"), "{r}");
-    // A quote with an hour that the line has not is none of that line: no entry, and why.
+    // A quote with an hour that the line has not is none of that line: the entry is at the
+    // day and the hour their own line has, and never at the one made up.
     let made_up = reading(kept("visit_pa_2_27"), |v| v["event"]["quote"] = json!("ਪਰਸੋਂ ਸ਼ਾਮ 5:30 ਵਜੇ ਪੱਕੀ ਹੋ ਗਈ ਹੈ"));
     let r = ruled(&made_up);
-    assert!(r["event"].is_null(), "{r}");
-    assert!(text(&r, "outcome") != "done" || text(&r, "details").contains("Not added to your calendar: the time is not clear from what they said."), "{r}");
+    assert_eq!((text(&r, "outcome"), text(&r, "event")), ("done", "2027-01-03T16:00:00+05:30"), "{r}");
     // Another hour than the card's is not the owner's yes.
     let r = ruled(&reading(kept("visit_pa_2_27"), |v| v["event"]["start"] = json!("2027-01-03T17:00")));
     assert_eq!((text(&r, "outcome"), r["event"].as_str()), ("need_owner", None), "{r}");
@@ -197,9 +197,9 @@ const MORE_CALLS: &[Call] = &[
 ];
 
 /// Their words for a day that the list of day words does not read yet: Hebrew with "ל"
-/// joined on before the word, the day after tomorrow in Punjabi and in Cantonese. Nothing
+/// joined on before the word, the day after tomorrow in Cantonese. Nothing
 /// tells then that the day is another one. (For the list of day words, which is not kept here.)
-const THEIRS_UNREAD: &[(&str, &str)] = &[("he", "היום"), ("he", "מחרתיים"), ("pa", "ਪਰਸੋਂ"), ("yue", "後日")];
+const THEIRS_UNREAD: &[(&str, &str)] = &[("he", "היום"), ("he", "מחרתיים"), ("yue", "後日")];
 
 /// The errand's own day does not read in these (Taiwanese "明仔載"): whether theirs is
 /// another one nobody can tell. Their words go into the line, and no entry is made for a
