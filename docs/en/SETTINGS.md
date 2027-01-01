@@ -232,7 +232,7 @@ Most people never need the settings here.
 | Language of notifications and summaries | The notices and summaries you read use this language. It does not change the language the AI speaks to callers. The default is the same as Language. |
 | If asked, don't say it's an AI | Applies only when As me is selected. Off: asked whether it is you, or whether it is AI, it says plainly that it is an AI speaking for you. |
 | Languages for each SIM | Press Add a SIM region. Pick a region and a main language for each SIM, and add up to two more languages. A call to that SIM starts in the main language. A number from abroad is judged by its country code, and uses the extra language when that region is one of them. The phone app needs to be 1.0 or newer. |
-| Receive texts from the phone | Off: texts the phone receives are not stored, and you are not notified. A text Bageo sends for you (for example an appointment reply) still goes out. |
+| Receive texts from the phone | On by default. Off: texts the phone receives are not stored, and you are not notified. A text Bageo sends for you (for example an appointment reply) still goes out. |
 
 ### How it answers
 

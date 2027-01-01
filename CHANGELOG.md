@@ -62,9 +62,9 @@
 
 ## Texts · 簡訊 · 短信
 
-- **The standalone phone app can now forward received texts too.** Linked phones could already, with the [text forwarder](tools/sms_forward/README.md). *Forward received texts* under *Permissions and advanced* sends each text the phone receives, verification codes included, to your notification channels. It is off by default. See [Settings](docs/en/SETTINGS.md).
-- **手機獨立版現在也能轉發收到的簡訊。** 電腦連動版原本就可以，用[簡訊轉發工具](tools/sms_forward/README.md)。「權限與進階」的「轉發收到的簡訊」把手機收到的簡訊（含驗證碼）送到通知管道。預設關閉。見[設定參考](docs/zh-TW/SETTINGS.md)。
-- **手机独立版现在也能转发收到的短信。** 电脑联动版原本就可以，用[短信转发工具](tools/sms_forward/README.md)。“权限与进阶”的“转发收到的短信”把手机收到的短信（含验证码）发到通知渠道。默认关闭。见[设置参考](docs/zh-CN/SETTINGS.md)。
+- **The standalone phone app can now forward received texts too.** Linked phones could already, with the [text forwarder](tools/sms_forward/README.md); there, *Receive texts from the phone* is on by default. *Forward received texts* under *Permissions and advanced* sends each text the phone receives, verification codes included, to your notification channels. In the standalone phone app it is off by default. See [Settings](docs/en/SETTINGS.md).
+- **手機獨立版現在也能轉發收到的簡訊。** 電腦連動版原本就可以，用[簡訊轉發工具](tools/sms_forward/README.md)，「接收簡訊」預設開啟。「權限與進階」的「轉發收到的簡訊」把手機收到的簡訊（含驗證碼）送到通知管道。獨立版預設關閉。見[設定參考](docs/zh-TW/SETTINGS.md)。
+- **手机独立版现在也能转发收到的短信。** 电脑联动版原本就可以，用[短信转发工具](tools/sms_forward/README.md)，“接收短信”默认开启。“权限与进阶”的“转发收到的短信”把手机收到的短信（含验证码）发到通知渠道。独立版默认关闭。见[设置参考](docs/zh-CN/SETTINGS.md)。
 
 ## Summaries · 摘要 · 摘要
 
