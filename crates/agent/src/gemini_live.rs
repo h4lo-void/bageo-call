@@ -11103,12 +11103,6 @@ pub async fn run_session(
                             Some((_, p)) => brief_now.as_ref().map(|b| crate::errands::universal::public_offer_summary(b, p)).unwrap_or_default(),
                             None => args["question"].as_str().unwrap_or_default().to_string(),
                         };
-                        // A chat took it at once: it is with the owner, and no word of a
-                        // delivery will follow to say so.
-                        if reached && voice_floor.is_some() {
-                            let shows = crate::errands::universal::numbers_in(&kept);
-                            e.with_consent(|c| c.delivered(shows, theirs_cards.contains(&key)));
-                        }
                         ask_waiting.insert(key.clone());
                         ask_questions.insert(key.clone(), kept);
                         if let Some((q, p)) = card.as_ref() {
@@ -11955,12 +11949,6 @@ pub async fn run_session(
                                                 Some((_, p)) => e.brief().map(|b| crate::errands::universal::public_offer_summary(&b, p)).unwrap_or_default(),
                                                 None => question,
                                             };
-                                            // A chat took it at once: it is with the owner, and no
-                                            // word of a delivery will follow to say so.
-                                            if reached && voice_floor.is_some() {
-                                                let shows = ask_shows.get(&key).cloned().unwrap_or_else(|| crate::errands::universal::numbers_in(&kept_question));
-                                                e.with_consent(|c| c.delivered(shows, false));
-                                            }
                                             ask_questions.insert(key.clone(), kept_question);
                                             if let Some((q, p)) = proposal.as_ref() {
                                                 ask_offers.insert(key.clone(), p.clone());
