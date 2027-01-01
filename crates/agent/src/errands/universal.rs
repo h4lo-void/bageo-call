@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::call_days::{CallPlace, DayRead};
-use super::verdict::{self, Ruling, TimeLeave};
+use super::verdict::{self, Ruling, TheirDay, TimeLeave};
 use super::{as_asked, offer_reply, Outcome, Slot};
 
 /// Whether the AI may agree to something for the owner on its own, where the
@@ -2663,7 +2663,17 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .collect();
     let confirmed = confirmed.or_else(|| replies.iter().max_by_key(|(line, _)| *line).cloned());
     let confirmed = confirmed.filter(|(line, quote)| !as_asked::left_at_free(ctx.brief, &lines, *line, quote));
+    // Their words for a visit only ask about it, or break off inside the hour: nothing is
+    // settled by them, whatever the model made of it and whatever the owner said yes to.
+    let entry_at = v.get("event").and_then(|e| e.get("start")).and_then(Value::as_str).and_then(parse_local);
+    let visits = ctx.brief.visit.as_ref().is_some_and(|w| !ctx.brief.only_asks && w.kind != VisitKind::Cancel);
+    let confirmed = confirmed.filter(|c| !(visits && verdict::only_asked(&lines, c, entry_at, place.today_there())));
     let accepted = v.get("accepted").and_then(Value::as_bool).unwrap_or(false) && confirmed.is_some();
+    // The model's entry stands on the very line of theirs that settles it, where its quote
+    // of that line is not letter for letter what they said.
+    if let Some(event) = verdict::entry_on_their_line(&v, &lines, confirmed.as_ref().filter(|_| accepted)) {
+        v["event"] = event;
+    }
     // The day and the hour that were put down are read once, for all that follows: the
     // model's entry, or the errand's own time where their words have it and the model's do not.
     let settled_at = confirmed.as_ref().filter(|_| accepted).and_then(|c| verdict::settled_event(&v, &lines, ctx, Some(c)));
@@ -2883,11 +2893,17 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
                         Some(yes) => !(placed && price_open) && ctx.owner_said.iter().filter(|said| !placed || yeses.contains(said)).any(|said| quote_in(yes, said)),
                         None => placed && ctx.brief.commit_guard.owner_approved,
                     };
+                    // By the call's own record they said yes to what was named or offered and
+                    // nothing of it is open, no price either: what was placed is not beyond
+                    // that, whatever the model put down for their yes. (A visit the owner had
+                    // said yes to on the card was done, "beyond their leave", and had no entry:
+                    // the model had left the yes to its booking line empty.)
+                    let by_record_yes = placed && record.said_yes() && !price_open;
                     agreed |= placed && owner_yes;
                     said_yes_to_it |= placed && owner_yes;
                     let exceeded = if forbidden || (over && placed) {
                         true
-                    } else if owner_yes || ((as_agreed || asked) && placed) {
+                    } else if owner_yes || by_record_yes || ((as_agreed || asked) && placed) {
                         false
                     } else if kind == "gave_info" {
                         !facts.iter().any(|f| says_fact(&quote, f))
@@ -3111,16 +3127,40 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         let own = super::as_said::grown_and_small(own_task).map(|(n, _)| n);
         (said != n && own != Some(said)).then_some(words)
     });
-    // With no entry to read it from: the day their own words put it down for.
-    let their_day = verdict::their_day(ctx, &lines, confirmed.as_ref()).filter(|_| day_agreed.is_none() && (accepted || claimed));
+    // The day their own words put it down for, where it is none of the owner's: with no
+    // entry to read it from, and whatever date the model wrote for it (asked for tomorrow
+    // night and put down for "tonight", the model's entry was tomorrow's, or tonight's and
+    // done). Against an entry of the model's only where the very words that settle it, or
+    // those of the entry, name that day: one named beside them may be said in passing. Not
+    // where that very day is the owner's own by a word of theirs on the call.
+    let theirs_read = verdict::their_day(ctx, &lines, confirmed.as_ref()).filter(|_| accepted || claimed);
+    let settling = [confirmed.as_ref().map(|(_, quote)| quote.clone()), evidence(&lines, v.get("event"), Side::Callee).map(|(_, quote)| quote)];
+    let settles_on = |day: chrono::NaiveDate| settling.iter().flatten().any(|quote| place.days_named(quote).contains(&day));
+    let owners_own = |day: chrono::NaiveDate| time.is_some_and(TimeLeave::owners) && day_agreed.is_some_and(|at| at.date() == day);
+    let (their_day, day_unread) = match theirs_read {
+        Some(TheirDay::Other(day, words)) if day_agreed.is_none() || (settles_on(day) && !owners_own(day)) => (Some((day, words)), None),
+        Some(TheirDay::Unread(day, words)) => (None, Some((day, words))),
+        _ => (None, None),
+    };
     if settled(&outcome) && (!missing.is_empty() || other_day.is_some() || their_day.is_some() || other_people.is_some()) {
         outcome = "need_owner".into();
         reason = if missing.is_empty() { "owner_unanswered" } else { "missing_evidence" }.into();
     }
+    // The owner said no by the record, and they left as if it stood: theirs to call off.
+    let model_off = v.get("outcome").and_then(Value::as_str).is_some_and(|o| o.trim().eq_ignore_ascii_case("not_done")) || evidence(&lines, v.get("not_placed"), Side::Callee).is_some();
+    let still_on = Some(()).filter(|_| refused && !model_off && !ctx.brief.only_asks && !matches!(outcome.as_str(), "done" | "voicemail")).and_then(|_| verdict::left_as_if_on(&lines, &record, today));
+    if still_on.is_some() {
+        outcome = "need_owner".into();
+        reason = "owner_unanswered".into();
+    }
     // They say that it is booked: it did not come to nothing.
     let cancels = ctx.brief.visit.as_ref().is_some_and(|w| w.kind == VisitKind::Cancel) || TERM_WORDS[1].iter().any(|w| own_task.to_lowercase().contains(w));
     // Or they left with it at the price the AI named them, in words that are no "booked".
-    let left_with = Some(()).filter(|_| outcome == "not_done" && booked.is_none() && !ctx.brief.only_asks && !cancels).and_then(|_| verdict::left_holding(&lines, &asks_price, &record));
+    // Not where what they say of it as they leave is that it is not to be had ("the 520 ones
+    // are sold out, sorry, bye", "that is cancelled, bye"): a no, a word for calling off, or
+    // their own word that it is gone.
+    let says_no = |words: &String| negates(words) || TERM_WORDS[1].iter().any(|w| words.to_lowercase().contains(w)) || sentences(words).iter().any(|s| super::they_booked::says(s) == Some(false));
+    let left_with = Some(()).filter(|_| outcome == "not_done" && booked.is_none() && !ctx.brief.only_asks && !cancels).and_then(|_| verdict::left_holding(&lines, &asks_price, &record)).filter(|words| !says_no(words));
     let booked_after_all = outcome == "not_done" && !ctx.brief.only_asks && !ai_may_decide() && !cancels && (booked.is_some() || left_with.is_some()) && matches!(reason.as_str(), "" | "missing_evidence" | "callee_refused" | "fully_booked" | "owner_unanswered" | "not_ordered");
     if booked_after_all {
         outcome = "need_owner".into();
@@ -3144,7 +3184,10 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         None
     };
     let event = if outcome == "done" && !over && !said_commitments.iter().any(|c| c.exceeded_authority && matches!(c.kind.as_str(), "order" | "booking" | "fee")) {
-        day_agreed.filter(|_| !hour_unsaid && ctx.brief.visit.as_ref().is_none_or(|w| w.kind != VisitKind::Cancel)).and_then(|at| event_of(v.get("event"), at, ctx, time.is_some_and(TimeLeave::owners)))
+        // Where the errand's own day does not read, no entry is made for a date that is not
+        // the day their words name: nobody can tell which of the two the owner asked for.
+        let theirs_too = |at: &chrono::NaiveDateTime| day_unread.as_ref().is_none_or(|(day, _)| *day == at.date());
+        day_agreed.filter(|at| !hour_unsaid && theirs_too(at) && ctx.brief.visit.as_ref().is_none_or(|w| w.kind != VisitKind::Cancel)).and_then(|at| event_of(v.get("event"), at, ctx, time.is_some_and(TimeLeave::owners)))
     } else {
         None
     };
@@ -3265,6 +3308,8 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         asked_back,
         but_for: but_for.is_some(),
         left_with_it: booked_after_all && left_with.is_some(),
+        other_day: their_day.is_some() && accepted && outcome == "need_owner",
+        refused_but_on: still_on.is_some(),
     }
     .ruling();
     // "Keep it, or call to cancel?", as the line of what was taken without a yes ends.
@@ -3334,6 +3379,29 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         summary = [line, in_marks(w, words), keep_or_cancel(w)].join(if spaced(w) { " " } else { "" });
         details = ctx.owner_said.last().map(|said| w.you_said.replace("{words}", &one_line(said, ITEM_MAX))).unwrap_or_default();
         original_text.clear();
+    } else if let (Ruling::OtherDay, Some((day, words))) = (ruling, &their_day) {
+        // Put down, for another day than the owner's: the errand, the day in their own
+        // words (no date is made of them), what else is not as asked, and that it is the
+        // owner's to keep or to cancel. The day goes first.
+        let w = owner_words(owner_lang);
+        let line = nothing_agreed_summary(owner_lang, Some(&plain_label("need_owner")), task, price_line);
+        let (open, close) = if spaced(w) { (" (“", "”).") } else { ("（「", "」）。") };
+        let other = format!("{}{open}{}{close}", w.time, one_line(words, ITEM_MAX));
+        let also = but_for.as_ref().map(|what| w.also_differs.replace("{what}", what.trim().trim_end_matches(['.', '。'])));
+        summary = [Some(line), Some(other), also, Some(keep_or_cancel(w))].into_iter().flatten().collect::<Vec<_>>().join(if spaced(w) { " " } else { "" });
+        // The model's lines have the day it wrote itself, which is not the one they said.
+        if day_agreed.is_some_and(|at| at.date() != *day) {
+            details.clear();
+            original_text.clear();
+        }
+    } else if let (Ruling::RefusedButOn, Some(words)) = (ruling, &still_on) {
+        // The owner's no, and their words as they left: never "you have not agreed yet",
+        // and no line of the model's that has something agreed.
+        let w = owner_words(owner_lang);
+        let line = nothing_agreed_summary(owner_lang, Some(&plain_label("need_owner")), task, price_line);
+        summary = [line, w.refused_but_on.replace("{theirs}", &in_marks(w, words.trim_end_matches(['。', '.', '!', '！', ' '])))].join(if spaced(w) { " " } else { "" });
+        details = ctx.owner_said.last().map(|said| w.you_said.replace("{words}", &one_line(said, ITEM_MAX))).unwrap_or_default();
+        original_text.clear();
     } else if ruling == Ruling::MessageTaken {
         // The model's lines say it waits for the owner.
         summary = nothing_agreed_summary(owner_lang, Some(&(ctx.label)("done")), task, None);
@@ -3372,13 +3440,15 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // tell them it was booked or ordered. Where the other side says themselves
     // that it is, the owner has to know that they hold it, to keep or to cancel.
     let open = !ai_may_decide() && !agreed && !ctx.brief.only_asks;
-    let held = (open && outcome == "need_owner").then(|| super::they_booked::their_words(&lines)).flatten();
+    // Lines that are written whole above, with their own words in them.
+    let own_lines = matches!(ruling, Ruling::LeftWithIt | Ruling::OtherDay | Ruling::RefusedButOn);
+    let held = (open && outcome == "need_owner" && !own_lines).then(|| super::they_booked::their_words(&lines)).flatten();
     if let Some(words) = &held {
         if !without_yes {
             // Where it still waits, their words and not the model's that call it done.
             summary = held_summary(owner_lang, ctx.owner_lang, &summary, if awaited { "" } else { &details }, words);
         }
-    } else if open && matches!(outcome.as_str(), "need_owner" | "not_done") && ruling != Ruling::LeftWithIt {
+    } else if open && matches!(outcome.as_str(), "need_owner" | "not_done") && !own_lines {
         details = without_claims(ctx.owner_lang, &details);
         if !without_yes && says_placed(ctx.owner_lang, &summary) {
             let label = (outcome == "not_done").then(|| (ctx.label)(outcome.as_str()));
@@ -3401,13 +3471,19 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
             let stop = if spaced(w) { "." } else { "。" };
             summary = format!("{}{gap}{}{stop}", summary.trim_end(), w.unsaid.replace("{list}", &missing.join(" / ")));
         }
-        if let Some(at) = other_day {
+        // Their own words for the day say more than a date, and stand in its place.
+        if let Some(at) = other_day.filter(|_| their_day.is_none()) {
             let (open, close) = if spaced(w) { (" (", ").") } else { ("（", "）。") };
             summary = format!("{}{gap}{}{open}{}{close}", summary.trim_end(), w.time, at.format("%Y-%m-%d %H:%M"));
         }
-        if let Some((_, words)) = &their_day {
+        if let Some((_, words)) = their_day.as_ref().filter(|_| ruling != Ruling::OtherDay) {
             let (open, close) = if spaced(w) { (" (“", "”).") } else { ("（「", "」）。") };
             summary = format!("{}{gap}{}{open}{}{close}", summary.trim_end(), w.time, one_line(words, ITEM_MAX));
+        }
+        // The day the errand asks for does not read here: their words for theirs, as they
+        // said them, for the owner to hold against it.
+        if let Some((_, words)) = day_unread.as_ref().filter(|(_, words)| accepted && !summary.contains(words.as_str())) {
+            summary = format!("{}{gap}{}", summary.trim_end(), in_marks(w, words));
         }
         if let Some(words) = &other_people {
             let (open, close) = if spaced(w) { (" (", ").") } else { ("（", "）。") };
@@ -3446,6 +3522,25 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     }
     if let Some(at) = no_clock {
         let line = w.no_entry.replace("{time}", &at.format("%Y-%m-%d %H:%M").to_string());
+        details = if details.trim().is_empty() { line } else { format!("{}\n{line}", details.trim_end()) };
+    }
+    // A visit that is done and has no entry for any other reason: the owner reads why, too.
+    let made = outcome == "done" && !ctx.brief.only_asks && ctx.brief.visit.as_ref().is_some_and(|w| w.kind != VisitKind::Cancel);
+    if made && event.is_none() && no_clock.is_none() {
+        let beyond = said_commitments.iter().any(|c| c.exceeded_authority && matches!(c.kind.as_str(), "order" | "booking" | "fee"));
+        // No line of theirs names the hour of the model's entry: only the AI said it. The
+        // model's lines have it as theirs ("booked for tomorrow at three", where the clinic
+        // had said "all right" and gone on to ask for the name); the errand and what they
+        // said take their place.
+        let at = v.get("event").and_then(|e| e.get("start")).and_then(Value::as_str).and_then(parse_local);
+        let only_ours = !beyond && at.is_some_and(|at| !theirs.iter().any(|t| says_hour(t, at) || crate::agreed::names_hour_there(t, at)));
+        if only_ours && ruling == Ruling::AsRead {
+            summary = nothing_agreed_summary(owner_lang, Some(&plain_label("done")), task, price_line);
+            let said = confirmed.as_ref().map(|(_, quote)| quote.clone()).unwrap_or_default();
+            (details, original_text) = if wrong_language(ctx.owner_lang, &said) { (String::new(), said) } else { (in_marks(w, &said), String::new()) };
+        }
+        let (colon, stop) = if spaced(w) { (": ", ".") } else { ("：", "。") };
+        let line = if beyond { format!("{}{colon}{}{stop}", w.no_entry.split([':', '：']).next().unwrap_or_default().trim(), w.not_authorized) } else { w.no_entry_unread.to_string() };
         details = if details.trim().is_empty() { line } else { format!("{}\n{line}", details.trim_end()) };
     }
     let can_redial = !(unheard || do_not_call || over_limit_accepted || without_yes || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
@@ -3497,6 +3592,13 @@ pub(super) fn held_unheard(lang: crate::locale::Lang) -> &'static str {
 #[cfg(test)]
 pub(super) fn no_entry(lang: crate::locale::Lang) -> &'static str {
     owner_words(lang).no_entry
+}
+
+/// The lines for a day that is not the owner's, a no they left with and a visit with no entry.
+#[cfg(test)]
+pub(super) fn day_and_entry_lines(lang: crate::locale::Lang) -> [&'static str; 3] {
+    let w = owner_words(lang);
+    [w.also_differs, w.refused_but_on, w.no_entry_unread]
 }
 
 #[cfg(test)]
@@ -5519,6 +5621,12 @@ struct OwnerWords {
     but_for: &'static str,
     /// The owner's own words on the call, beside what the other side left with.
     you_said: &'static str,
+    /// After the day that is not the owner's: one more thing that is not as the errand asked.
+    also_differs: &'static str,
+    /// The owner said no, and they left as if it stood; `{theirs}`: their words, in marks.
+    refused_but_on: &'static str,
+    /// Why a visit that is done has no entry for the calendar, the clock aside.
+    no_entry_unread: &'static str,
 }
 
 const OWNER_EN: OwnerWords = OwnerWords {
@@ -5551,6 +5659,9 @@ const OWNER_EN: OwnerWords = OwnerWords {
     no_entry: "Not added to your calendar: their time zone is not known. Their local time: {time}.",
     but_for: "They have it down. Only this is not as you asked: {what}.",
     you_said: "You said: {words}",
+    also_differs: "Also not as you asked: {what}.",
+    refused_but_on: "You said no, but they said {theirs}. If you do not want it, call them to cancel.",
+    no_entry_unread: "Not added to your calendar: the time is not clear from what they said.",
 };
 
 fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
@@ -5585,6 +5696,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "沒放進行事曆：不確定對方的時區。對方當地時間：{time}。",
         but_for: "對方已登記，只有這點和你交代的不同：{what}。",
         you_said: "你說的是：{words}",
+        also_differs: "另外也和你交代的不同：{what}。",
+        refused_but_on: "你不同意，但對方說{theirs}。不要的話，請打去取消。",
+        no_entry_unread: "沒放進行事曆：從對方的話讀不出確定的時間。",
     };
     const ZH_CN: OwnerWords = OwnerWords {
         ask: "对方提议：{offer}。{why}。这次同意吗？",
@@ -5616,6 +5730,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "没放进日历：不确定对方的时区。对方当地时间：{time}。",
         but_for: "对方已登记，只有这点和你交代的不同：{what}。",
         you_said: "你说的是：{words}",
+        also_differs: "另外也和你交代的不同：{what}。",
+        refused_but_on: "你不同意，但对方说{theirs}。不要的话，请打去取消。",
+        no_entry_unread: "没放进日历：从对方的话读不出确定的时间。",
     };
     const JA: OwnerWords = OwnerWords {
         ask: "先方の提案：{offer}。{why}。今回は承諾しますか？",
@@ -5647,6 +5764,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "カレンダーには入れていません：先方のタイムゾーンが分かりません。現地時間：{time}。",
         but_for: "先方は受け付け済みです。ご依頼と違うのはこの点だけです：{what}。",
         you_said: "あなたの返事：{words}",
+        also_differs: "ほかにもご依頼と違う点があります：{what}。",
+        refused_but_on: "お断りの返事でしたが、先方は{theirs}と言っています。不要なら電話で取り消してください。",
+        no_entry_unread: "カレンダーには入れていません：先方の言葉から時間を確かめられませんでした。",
     };
     const KO: OwnerWords = OwnerWords {
         ask: "상대방 제안: {offer}. {why}. 이번에 수락할까요?",
@@ -5678,6 +5798,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "캘린더에 넣지 않았습니다: 상대방의 시간대를 알 수 없습니다. 현지 시간: {time}.",
         but_for: "상대방은 접수했습니다. 요청하신 것과 다른 점은 이것뿐입니다: {what}.",
         you_said: "하신 말씀: {words}",
+        also_differs: "요청하신 것과 다른 점이 더 있습니다: {what}.",
+        refused_but_on: "거절하셨지만 상대방은 {theirs}라고 했습니다. 원하지 않으면 전화해서 취소하세요.",
+        no_entry_unread: "캘린더에 넣지 않았습니다: 상대방의 말에서 시간을 확인할 수 없습니다.",
     };
     const ES: OwnerWords = OwnerWords {
         ask: "Ofrecen: {offer}. {why}. ¿Lo aceptas esta vez?",
@@ -5709,6 +5832,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "No se añadió al calendario: no se sabe su zona horaria. Hora local de allí: {time}.",
         but_for: "Ya lo tienen anotado. Solo esto no es como pediste: {what}.",
         you_said: "Tú dijiste: {words}",
+        also_differs: "Esto tampoco es como pediste: {what}.",
+        refused_but_on: "Dijiste que no, pero ellos dijeron {theirs}. Si no lo quieres, llama para cancelarlo.",
+        no_entry_unread: "No se añadió al calendario: la hora no queda clara en lo que dijeron.",
     };
     const FR: OwnerWords = OwnerWords {
         ask: "Ils proposent : {offer}. {why}. Acceptez-vous cette fois ?",
@@ -5740,6 +5866,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "Non ajouté au calendrier : leur fuseau horaire n'est pas connu. Heure locale chez eux : {time}.",
         but_for: "C'est noté chez eux. Seul ceci diffère de votre demande : {what}.",
         you_said: "Vous avez dit : {words}",
+        also_differs: "Ceci diffère aussi de votre demande : {what}.",
+        refused_but_on: "Vous avez dit non, mais ils ont dit {theirs}. Si vous n'en voulez pas, appelez pour annuler.",
+        no_entry_unread: "Non ajouté au calendrier : l'heure ne ressort pas clairement de ce qu'ils ont dit.",
     };
     const DE: OwnerWords = OwnerWords {
         ask: "Angebot: {offer}. {why}. Diesmal annehmen?",
@@ -5771,6 +5900,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "Nicht im Kalender: Die Zeitzone dort ist nicht bekannt. Ortszeit dort: {time}.",
         but_for: "Dort ist es eingetragen. Nur das ist anders als gewünscht: {what}.",
         you_said: "Du hast gesagt: {words}",
+        also_differs: "Auch das ist anders als gewünscht: {what}.",
+        refused_but_on: "Du hast Nein gesagt, aber dort hieß es {theirs}. Wenn du es nicht willst, ruf an und sag ab.",
+        no_entry_unread: "Nicht im Kalender: Die Zeit geht aus dem, was dort gesagt wurde, nicht klar hervor.",
     };
     const PT: OwnerWords = OwnerWords {
         ask: "Oferecem: {offer}. {why}. Aceita desta vez?",
@@ -5802,6 +5934,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "Não foi para o calendário: o fuso horário deles não é conhecido. Hora local deles: {time}.",
         but_for: "Eles já anotaram. Só isto não é como você pediu: {what}.",
         you_said: "Você disse: {words}",
+        also_differs: "Isto também não é como você pediu: {what}.",
+        refused_but_on: "Você disse não, mas eles disseram {theirs}. Se não quiser, ligue para cancelar.",
+        no_entry_unread: "Não foi para o calendário: a hora não ficou clara no que eles disseram.",
     };
     const AR: OwnerWords = OwnerWords {
         ask: "العرض: {offer}. {why}. هل توافق هذه المرة؟",
@@ -5833,6 +5968,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "لم يُضف إلى التقويم: منطقتهم الزمنية غير معروفة. الوقت المحلي عندهم: {time}.",
         but_for: "سجّلوه لديهم. هذا فقط يختلف عما طلبت: {what}.",
         you_said: "قلتَ: {words}",
+        also_differs: "وهذا أيضًا يختلف عما طلبت: {what}.",
+        refused_but_on: "قلتَ لا، لكنهم قالوا {theirs}. إن لم تكن تريده فاتصل لإلغائه.",
+        no_entry_unread: "لم يُضف إلى التقويم: الوقت غير واضح في ما قالوه.",
     };
     const TH: OwnerWords = OwnerWords {
         ask: "อีกฝ่ายเสนอ: {offer} {why} ครั้งนี้ตกลงไหม",
@@ -5864,6 +6002,9 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_entry: "ไม่ได้ใส่ในปฏิทิน: ไม่ทราบเขตเวลาของอีกฝ่าย เวลาท้องถิ่นของอีกฝ่าย: {time}",
         but_for: "อีกฝ่ายบันทึกไว้แล้ว มีเพียงข้อนี้ที่ไม่ตรงกับที่คุณสั่ง: {what}",
         you_said: "คุณบอกว่า: {words}",
+        also_differs: "ข้อนี้ก็ไม่ตรงกับที่คุณสั่งเช่นกัน: {what}",
+        refused_but_on: "คุณไม่ตกลง แต่อีกฝ่ายบอกว่า {theirs} ถ้าไม่ต้องการ โปรดโทรไปยกเลิก",
+        no_entry_unread: "ไม่ได้ใส่ในปฏิทิน: อ่านเวลาที่แน่ชัดจากคำพูดของอีกฝ่ายไม่ได้",
     };
     match lang {
         Lang::ZhTw => &ZH_TW,

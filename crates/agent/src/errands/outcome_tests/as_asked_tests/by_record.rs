@@ -13,6 +13,9 @@ use crate::errands::consent::{Consent, Event, Leave, Reply, Verdict};
 use crate::errands::rejudge;
 use crate::errands::{universal, Errand};
 
+mod asked_only;
+mod day_and_entry;
+
 fn kept(name: &str) -> Value {
     let text = match name {
         "rush_yue_1" => include_str!("by_record/rush_yue_1.json"),
@@ -23,6 +26,12 @@ fn kept(name: &str) -> Value {
         "car_es_2" => include_str!("by_record/car_es_2.json"),
         "dentist_fr_2" => include_str!("by_record/dentist_fr_2.json"),
         "delivery_1" => include_str!("by_record/delivery_1.json"),
+        "rush_yue_1_27" => include_str!("by_record/rush_yue_1_27.json"),
+        "rush_yue_2_27" => include_str!("by_record/rush_yue_2_27.json"),
+        "visit_lt_1_27" => include_str!("by_record/visit_lt_1_27.json"),
+        "visit_pa_2_27" => include_str!("by_record/visit_pa_2_27.json"),
+        "visit_nan_2_27" => include_str!("by_record/visit_nan_2_27.json"),
+        "delivery_2_27" => include_str!("by_record/delivery_2_27.json"),
         other => panic!("no such call: {other}"),
     };
     serde_json::from_str(text).expect("the kept read is JSON")

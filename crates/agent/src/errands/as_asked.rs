@@ -684,13 +684,15 @@ fn settles(visit: &Visit, lines: &[(bool, &str)], line: usize, quote: &str, at: 
         !s.is_empty() && (s.contains(&words) || words.contains(&s))
     };
     // A caption may write what they state as a question ("¿Cita confirmada para el viernes a
-    // las 3? Que tenga un buen día. Adiós."): where they take leave after it in the same
-    // breath and ask nothing more, they wait for no answer, and it is what they state.
+    // las 3? Que tenga un buen día. Adiós."): where it says itself that it is put down, and
+    // they take leave after it in the same breath and ask nothing more, they wait for no
+    // answer, and it is what they state. Any other question with a goodbye after it is still
+    // one ("¿Quiere que le apunte mañana a las 15:00? Tengo que colgar. Adiós.").
     let all = sentences(whole);
     let leaves = all.last().is_some_and(|s| !asks(s)) && all.iter().rposition(|s| asks(s)).is_some_and(|q| all[q + 1..].iter().any(|s| crate::agreed::took_leave(s)));
     // "It is in our book, and what is the name?" has both in one sentence.
     let stated = |s: String| match asks(&s) {
-        true if leaves => Some(s.replace(['?', '？', '؟', '¿'], "")),
+        true if leaves => Some(s.replace(['?', '？', '؟', '¿'], "")).filter(booked),
         true => s.rfind(['，', ',', '、', '،']).map(|i| s[..i].to_string()).filter(booked),
         false => Some(s),
     };
