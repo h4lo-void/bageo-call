@@ -154,7 +154,7 @@ fn only_counts_people(need: &str) -> bool {
 }
 
 /// What differs, as the model that read the call has it, is a wish the errand says it can do
-/// without: more than half of the wish in one piece is in it, or what the errand says it
+/// without: half of the wish or more in one piece is in it, or what the errand says it
 /// takes instead. Told in another language than the errand's it is not found here, and the
 /// model is told of the wishes itself.
 pub(super) fn of_a_wish(visit: &Visit, differs: &str) -> bool {
@@ -162,7 +162,7 @@ pub(super) fn of_a_wish(visit: &Visit, differs: &str) -> bool {
     let in_it = |part: &str| {
         let part = letters(part);
         let run = (0..part.len()).map(|i| (i..part.len()).take_while(|j| whole.windows(j + 1 - i).any(|w| *w == part[i..=*j])).count()).max().unwrap_or(0);
-        part.len() >= 2 && run >= 2 && run * 2 > part.len()
+        part.len() >= 2 && run >= 2 && run * 2 >= part.len()
     };
     on() && visit.wishes.iter().any(|w| in_it(&w.wish) || in_it(&w.otherwise))
 }

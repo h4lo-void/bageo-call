@@ -169,6 +169,26 @@ fn simple_any_hour_the_errand_leaves_open_is_done_and_in_the_calendar() {
     }
 }
 
+/// The seventh trial: two tables that were put down as asked were the owner's to decide.
+/// 「良い1日を」 at the end was read as the first of the month, and 「窗邊座位已滿」 has only
+/// half of the errand's 「窗邊位置」. The first of the month, said as a day, still is one.
+#[test]
+fn simple_a_good_day_is_no_date_and_half_of_a_wish_is_the_wish() {
+    let _on = simple::testing::on();
+    let all = calls_of(include_str!("simple_calls_2.json"));
+    let of = |case: &str| all.iter().find(|c| c["case"] == case).unwrap_or_else(|| panic!("{case}")).clone();
+    for (case, entry) in [("table-ja-good-day", "2027-01-02T20:00:00+09:00"), ("table-zh-TW-soft-window", "2027-01-02T19:00:00+08:00")] {
+        let r = rejudge::again(&of(case)).unwrap();
+        assert!(r["outcome"] == "done" && r["event"].as_str() == Some(entry) && !leaves_open(r["summary"].as_str().unwrap()), "{case}: {r}");
+    }
+    let mut first = of("table-ja-good-day");
+    first["dialogue"] = json!(first["dialogue"].as_str().unwrap().replace("良い1日を", "2月1日の夜8時です"));
+    assert_ne!(rejudge::again(&first).unwrap()["outcome"], "done");
+    let mut hard = of("table-zh-TW-soft-window");
+    hard["errand"]["brief"]["visit"] = json!({"kind": "book", "when": "明天晚上七點", "needs": ["窗邊位置"]});
+    assert_ne!(rejudge::again(&hard).unwrap()["outcome"], "done");
+}
+
 /// table-ko-allergy: the owner's number said back with a word between its two halves
 /// (010 1234에 5678로) is no number of theirs: done, with its entry. Another one still is.
 #[test]

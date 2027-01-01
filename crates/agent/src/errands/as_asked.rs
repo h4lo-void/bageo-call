@@ -93,6 +93,9 @@ fn is_number(c: char) -> bool {
 /// `text` without the number of a floor, a room or a queue, and without the last digits of a
 /// telephone number: 「請到二樓」, "room 4", 「您是 12 號」 are of no time and no amount.
 fn without_places(text: &str) -> String {
+    // 「良い1日を」, have a good day, is not the first of the month (the simple errand).
+    let good_day = |t: String, w: &str| t.replace(w, " ");
+    let text = if super::simple::on() { ["良い", "よい", "いい", "素敵な"].iter().flat_map(|w| [format!("{w}1日を"), format!("{w}一日を")]).fold(text.to_string(), |t, w| good_day(t, &w)) } else { text.to_string() };
     let c: Vec<char> = text.chars().collect();
     let mut out = c.clone();
     let glued = |w: &str| w.chars().next().is_some_and(unspaced);
