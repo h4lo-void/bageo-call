@@ -189,6 +189,30 @@ fn simple_a_good_day_is_no_date_and_half_of_a_wish_is_the_wish() {
     assert_ne!(rejudge::again(&hard).unwrap()["outcome"], "done");
 }
 
+/// The tenth trial. The AI took no fish for the chicken, and the shop made it five of the
+/// pork by itself and hung up: the owner is told in their words, and to call it off. Said of
+/// a line that is not theirs, or of a table that was put down as asked, it changes nothing.
+#[test]
+fn simple_what_they_put_down_by_themselves_is_told() {
+    let _on = simple::testing::on();
+    let all = calls_of(include_str!("simple_calls_2.json"));
+    let with = |case: &str, they_put: Value| {
+        let mut call = all.iter().find(|c| c["case"] == case).unwrap_or_else(|| panic!("{case}")).clone();
+        let mut reply: Value = serde_json::from_str(call["reply"].as_str().unwrap()).unwrap();
+        reply["they_put"] = they_put;
+        call["reply"] = json!(reply.to_string());
+        rejudge::again(&call).unwrap()
+    };
+    let r = with("delivery-five-pork", json!({"line": 5, "quote": "改成五個都排骨好了。"}));
+    let summary = r["summary"].as_str().unwrap();
+    assert!(r["outcome"] == "need_owner" && r["event"].is_null() && summary.contains("改成五個都排骨好了") && summary.contains("請打去取消") && !summary.contains('？'), "{r}");
+    assert_eq!(with("delivery-five-pork", Value::Null)["outcome"], "not_done");
+    assert_eq!(with("delivery-five-pork", json!({"line": 4, "quote": "改成五個都排骨好了。"}))["outcome"], "not_done", "a line of the AI");
+    assert_eq!(with("delivery-five-pork", json!({"line": 5, "quote": "我們送六個過去了"}))["outcome"], "not_done", "words nobody said");
+    let r = with("table-ja-good-day", json!({"line": 7, "quote": "明日午後8時、山田様3名でのご予約を承りました。"}));
+    assert!(r["outcome"] == "done" && r["event"].is_string(), "{r}");
+}
+
 /// table-ko-allergy: the owner's number said back with a word between its two halves
 /// (010 1234에 5678로) is no number of theirs: done, with its entry. Another one still is.
 #[test]

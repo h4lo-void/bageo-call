@@ -3601,6 +3601,12 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         let what = Some(listed(no_refs(what.clone()))).filter(|t| !t.trim().is_empty() && !wrong_language(ctx.owner_lang, t)).unwrap_or_else(|| quote.clone());
         summary = taken_without_yes(owner_lang, &what, price_line);
         details = format!("{}\n{}", in_marks(w, quote), details.trim()).trim().to_string();
+    } else if let Some(theirs) = super::simple::they_put(&v, &lines).filter(|_| !ctx.brief.only_asks && !accepted && matches!(outcome.as_str(), "not_done" | "need_owner")) {
+        // And where they put it down themselves: in their own words, and to call it off.
+        outcome = "need_owner".into();
+        reason = "owner_unanswered".into();
+        (commit, event) = (Some(CommitState::PossibleCommit), None);
+        summary = held_summary(owner_lang, ctx.owner_lang, &summary, "", &theirs);
     }
     let can_redial = !(unheard || do_not_call || over_limit_accepted || without_yes || commit == Some(CommitState::PossibleCommit) || matches!(outcome.as_str(), "done" | "fallback"));
     let hint = NextCallHint {
