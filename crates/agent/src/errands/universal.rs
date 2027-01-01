@@ -2663,6 +2663,11 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
         .collect();
     let confirmed = confirmed.or_else(|| replies.iter().max_by_key(|(line, _)| *line).cloned());
     let confirmed = confirmed.filter(|(line, quote)| !as_asked::left_at_free(ctx.brief, &lines, *line, quote));
+    // Their words for a visit only ask about it, or break off inside the hour: nothing is
+    // settled by them, whatever the model made of it and whatever the owner said yes to.
+    let entry_at = v.get("event").and_then(|e| e.get("start")).and_then(Value::as_str).and_then(parse_local);
+    let visits = ctx.brief.visit.as_ref().is_some_and(|w| !ctx.brief.only_asks && w.kind != VisitKind::Cancel);
+    let confirmed = confirmed.filter(|c| !(visits && verdict::only_asked(&lines, c, entry_at, place.today_there())));
     let accepted = v.get("accepted").and_then(Value::as_bool).unwrap_or(false) && confirmed.is_some();
     // The model's entry stands on the very line of theirs that settles it, where its quote
     // of that line is not letter for letter what they said.
@@ -3151,7 +3156,11 @@ pub fn parse_and_verify_outcome(reply: &str, ctx: &VerifyCtx<'_>) -> Result<Veri
     // They say that it is booked: it did not come to nothing.
     let cancels = ctx.brief.visit.as_ref().is_some_and(|w| w.kind == VisitKind::Cancel) || TERM_WORDS[1].iter().any(|w| own_task.to_lowercase().contains(w));
     // Or they left with it at the price the AI named them, in words that are no "booked".
-    let left_with = Some(()).filter(|_| outcome == "not_done" && booked.is_none() && !ctx.brief.only_asks && !cancels).and_then(|_| verdict::left_holding(&lines, &asks_price, &record));
+    // Not where what they say of it as they leave is that it is not to be had ("the 520 ones
+    // are sold out, sorry, bye", "that is cancelled, bye"): a no, a word for calling off, or
+    // their own word that it is gone.
+    let says_no = |words: &String| negates(words) || TERM_WORDS[1].iter().any(|w| words.to_lowercase().contains(w)) || sentences(words).iter().any(|s| super::they_booked::says(s) == Some(false));
+    let left_with = Some(()).filter(|_| outcome == "not_done" && booked.is_none() && !ctx.brief.only_asks && !cancels).and_then(|_| verdict::left_holding(&lines, &asks_price, &record)).filter(|words| !says_no(words));
     let booked_after_all = outcome == "not_done" && !ctx.brief.only_asks && !ai_may_decide() && !cancels && (booked.is_some() || left_with.is_some()) && matches!(reason.as_str(), "" | "missing_evidence" | "callee_refused" | "fully_booked" | "owner_unanswered" | "not_ordered");
     if booked_after_all {
         outcome = "need_owner".into();

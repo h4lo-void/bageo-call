@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use super::as_asked::{self, Heard, Reads};
 use super::as_said;
 use super::call_days::DayRead;
-use super::consent::Leave;
+use super::consent::{Event, Leave, Reply};
 use super::universal::{event_day, evidence, money_mentions, numbers_in, numbers_said, outside_part_asked, parse_local, says_hour, sentences, settled, side_of, time_within, LimitRule, Side, VerifyCtx, VisitKind, MILLI};
 use crate::appointments::said_day;
 use crate::locale::Lang;
@@ -242,6 +242,8 @@ pub(super) struct ByRecord {
     pub leave: Option<Leave>,
     /// The amounts they said yes to by name and did not take back.
     pub amounts: Vec<i128>,
+    /// A yes of theirs is in it: one pressed on a card, or one to an amount by name.
+    pub yes_given: bool,
 }
 
 impl ByRecord {
@@ -250,9 +252,12 @@ impl ByRecord {
         matches!(self.leave, Some(Leave::Free | Leave::Yes))
     }
 
-    /// The owner said yes to what they named or offered.
+    /// The owner said yes to what they named or offered: the record comes to a yes, and a
+    /// yes of theirs is in it. An answer to a question about something else is none, however
+    /// the record counts it (they were asked "is it the first visit?", said "the first", and
+    /// "no refunds", which nobody had put to them, was written up as agreed and done).
     pub(super) fn said_yes(&self) -> bool {
-        self.leave == Some(Leave::Yes)
+        self.leave == Some(Leave::Yes) && self.yes_given
     }
 
     /// The owner said no to what they named or offered last.
@@ -268,7 +273,12 @@ impl ByRecord {
 
 /// [`ByRecord`] of the call that is ruled on.
 pub(super) fn by_record(ctx: &VerifyCtx<'_>) -> ByRecord {
-    ctx.consent.map_or_else(ByRecord::default, |c| ByRecord { leave: Some(c.leave()), amounts: c.yes_amounts() })
+    let given = |e: &Event| match e {
+        Event::Answer { reply, yes, .. } => matches!(reply, Reply::Yes) || !yes.is_empty(),
+        Event::OwnerSaid { yes, .. } => !yes.is_empty(),
+        _ => false,
+    };
+    ctx.consent.map_or_else(ByRecord::default, |c| ByRecord { leave: Some(c.leave()), amounts: c.yes_amounts(), yes_given: c.events().iter().any(given) })
 }
 
 /// Their last words where they hold it though no word of theirs known here says so: the
@@ -296,6 +306,39 @@ pub(super) fn left_as_if_on(lines: &[&str], record: &ByRecord, today: Option<Nai
     let last = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee).map(|(_, words)| words).last()?;
     let to_come = |s: &String| !s.contains(['?', '？', '؟']) && said_day::days_of(s, today).iter().any(|d| *d >= today);
     sentences(last).into_iter().rev().find(to_come).filter(|_| crate::agreed::took_leave(last)).map(|s| s.trim().to_string())
+}
+
+/// The words of theirs that are to settle a visit only ask about it, or break off: a
+/// sentence of that line asks and names the hour of the entry (`at`; with none, a day), and
+/// nothing they state there or after it names that hour or says that it is put down. Or the
+/// line ends inside the hour ("明日の15:"). A question that says itself that it is put down,
+/// its mark aside, with their goodbye after it and nothing asked since, is what a caption
+/// made of a statement ("¿Cita confirmada para el viernes a las 3? Adiós."); any other
+/// question with a goodbye is still one ("Shall I put you down for tomorrow at 15:00? I have
+/// to run, bye." was written up as booked). Whatever the model that read the call made of
+/// it, and whatever the owner's yes: nobody answered them.
+pub(super) fn only_asked(lines: &[&str], confirmed: &(usize, String), at: Option<NaiveDateTime>, today: Option<NaiveDate>) -> bool {
+    let Some(line) = confirmed.0.checked_sub(1).and_then(|i| lines.get(i)).map(|l| side_of(l).1) else { return false };
+    let asks = |s: &str| s.contains(['?', '？', '؟']);
+    let names = |s: &str| match at {
+        Some(at) => says_hour(s, at) || crate::agreed::names_hour_there(s, at),
+        None => today.is_some_and(|day| !said_day::days_of(s, day).is_empty()),
+    };
+    let booked = |s: &str| super::they_booked::says(s.trim().trim_end_matches(['?', '？', '؟'])) == Some(true);
+    let all = sentences(line);
+    if !all.iter().any(|s| asks(s) && names(s)) {
+        let cut = line.trim_end().strip_suffix([':', '：']).is_some_and(|head| head.ends_with(|c: char| c.is_numeric()));
+        return cut && !all.iter().any(|s| booked(s));
+    }
+    let leaves = |i: usize| all.last().is_some_and(|s| !asks(s)) && all[i + 1..].iter().any(|s| crate::agreed::took_leave(s));
+    // "It is in our book, and what is the name?" has both in one sentence.
+    let before_it = |s: &str| s.rfind(['，', ',', '、', '،']).is_some_and(|i| booked(&s[..i]));
+    if all.iter().enumerate().any(|(i, s)| asks(s) && (before_it(s) || (booked(s) && leaves(i)))) {
+        return false;
+    }
+    let states = |s: &String| !asks(s) && (names(s) || booked(s));
+    let after = lines[confirmed.0..].iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee).flat_map(|(_, words)| sentences(words));
+    !all.iter().any(states) && !after.into_iter().any(|s| states(&s))
 }
 
 /// The numbers of three figures and more that the owner gave for the call (a year, a

@@ -13,6 +13,7 @@ use crate::errands::consent::{Consent, Event, Leave, Reply, Verdict};
 use crate::errands::rejudge;
 use crate::errands::{universal, Errand};
 
+mod asked_only;
 mod day_and_entry;
 
 fn kept(name: &str) -> Value {
