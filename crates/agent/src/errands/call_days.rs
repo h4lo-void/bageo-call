@@ -270,7 +270,25 @@ impl CallPlace {
             if let Ok(day) = NaiveDate::parse_from_str(day, "%Y-%m-%d") {
                 let own: Vec<&str> = ["action", "notes", "conditions"].iter().filter_map(|k| args.get(*k).and_then(Value::as_str)).collect();
                 let offered = self.day_offered(day, theirs, ours, &shifts);
-                out["time_local"] = json!(format!("{}{time}", if offered == day { self.day_as_worded(day, &own) } else { offered }));
+                // The hour of the offer was said with one day and no other, by the other
+                // side, and the date is that day counted from another day than theirs: the
+                // day they said (visit-pa-01: "ਪਰਸੋਂ, at four only" for January 3, handed
+                // over as "Saturday, Jan 2"). That the day beside it was named on the call
+                // as well tells nothing against it where that was for another hour: the
+                // appointment that is being moved is tomorrow's. The offer's own words for
+                // the day go with its date.
+                let at = time.get(1..6).and_then(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").ok()).map(|t| day.and_time(t));
+                let all: Vec<&str> = theirs.iter().chain(ours).copied().collect();
+                let said = at.zip(self.today()).filter(|_| offered == day).and_then(|(at, today)| day_with_hour(theirs, &all, at, today)).filter(|one| self.counted_elsewhere(day, *one));
+                if let Some(one) = said {
+                    for key in ["action", "notes", "conditions"] {
+                        if let Some(text) = out.get(key).and_then(Value::as_str).map(str::to_string) {
+                            out[key] = json!(month_day_put_right(&right_days(&text, &[(day, one)]), day, one));
+                        }
+                    }
+                }
+                let fixed = said.unwrap_or(if offered == day { self.day_as_worded(day, &own) } else { offered });
+                out["time_local"] = json!(format!("{fixed}{time}"));
             }
         }
         let field = args.get("currency").and_then(Value::as_str).and_then(universal::iso_currency);
@@ -324,12 +342,12 @@ impl CallPlace {
     /// nobody named:
     /// - its own words count a day ("the day after tomorrow") and the date is not that many
     ///   days on from the day at the place, or
-    /// - its words count none, the call names days the lists can read, and the date is none
-    ///   of them.
+    /// - its words count none, and the date is none of the days the call names as far as the
+    ///   lists can read them: also where they read none at all, as in a language they do not
+    ///   have (visit-pa-01: "ਪਰਸੋਂ" was in no list, and the card had the model's own date).
     /// Not where somebody on the call named that day, by a word, a weekday or its number, nor
     /// where it is one of `wanted`, the days the errand asks for. Where the day at the place
-    /// is not known, or the call is in a language whose days the lists do not have and the
-    /// offer's words count none either, nothing can be told and it stands as written.
+    /// is not known nothing can be told, and it stands as written.
     pub fn offer_day_differs(&self, args: &Value, theirs: &[&str], ours: &[&str], wanted: &[NaiveDate]) -> bool {
         let Some(today) = self.today() else { return false };
         let Some(day) = args.get("time_local").and_then(Value::as_str).and_then(|t| t.trim().get(..10)).and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) else { return false };
@@ -337,7 +355,17 @@ impl CallPlace {
         let named = named_in(&all, today);
         let number = |l: &&str| universal::numbers_in(l).contains(&(i128::from(day.day()) * universal::MILLI));
         let next_week = all.iter().any(|l| steps(l).next_week) && (1..=14).contains(&(day - today).num_days());
-        if wanted.contains(&day) || named.iter().any(|n| *n == day || *n + Duration::days(7) == day) || all.iter().any(|l| number(l)) || next_week {
+        if wanted.contains(&day) {
+            return false;
+        }
+        // They said the hour of the offer with one day, nobody said it with another, and the
+        // date is not that day: somebody having named the date for something else (the
+        // appointment that is moved away from it) does not bear it out.
+        let at = args.get("time_local").and_then(Value::as_str).and_then(|t| t.trim().get(11..16)).and_then(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").ok()).map(|t| day.and_time(t));
+        if at.and_then(|at| day_with_hour(theirs, &all, at, today)).is_some_and(|one| one != day && one + Duration::days(7) != day) {
+            return true;
+        }
+        if named.iter().any(|n| *n == day || *n + Duration::days(7) == day) || all.iter().any(|l| number(l)) || next_week {
             return false;
         }
         let mut counts: Vec<i64> = ["action", "notes", "conditions"].iter().filter_map(|k| args.get(*k).and_then(Value::as_str)).filter_map(|t| said_day::counted_one(t, today)).collect();
@@ -345,7 +373,12 @@ impl CallPlace {
         counts.dedup();
         match counts[..] {
             [n] => today + Duration::days(n) != day,
-            [] => !named.is_empty(),
+            // The call names days the lists can read, and the date is none of them. Or it
+            // names none that they can read, the errand asks for no such day, and the other
+            // side did say the hour of the offer: the day they said it for may be in a
+            // language the lists do not have, and the date is the model's own count. The
+            // owner is not shown it as if it were sure.
+            [] => !named.is_empty() || at.is_some_and(|at| theirs.iter().any(|t| universal::says_hour(t, at))),
             _ => false,
         }
     }
@@ -375,6 +408,45 @@ impl CallPlace {
             days.join(", ")
         )
     }
+}
+
+/// The one day that is named on the call together with the hour of `at`: by a line of
+/// `theirs`, and by no line of `all` (both sides') for another day or for more than one.
+fn day_with_hour(theirs: &[&str], all: &[&str], at: NaiveDateTime, today: NaiveDate) -> Option<NaiveDate> {
+    // With the days a line counts on from one it names: "Friday is full, the next day at three".
+    let of = |l: &&str| Some(named_in(std::slice::from_ref(l), today)).filter(|d| !d.is_empty() && universal::says_hour(l, at));
+    let mut days: Vec<NaiveDate> = all.iter().filter_map(of).flatten().collect();
+    days.sort_unstable();
+    days.dedup();
+    let [one] = days[..] else { return None };
+    theirs.iter().filter_map(of).any(|d| d == [one]).then_some(one)
+}
+
+/// The months as a model writes them in an offer's words, whole or cut short.
+const MONTHS_EN: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/// `text` with the day `wrong` as `right` where it is written as a month and its number in
+/// English ("Jan 2", "2nd of January" is not): once in it, or it stays as it is.
+fn month_day_put_right(text: &str, wrong: NaiveDate, right: NaiveDate) -> String {
+    let month = |d: NaiveDate| MONTHS_EN[d.month0() as usize];
+    let letters = |w: &str| w.chars().filter(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
+    let is_month = |w: &str| letters(w).len() >= 3 && month(wrong).starts_with(&letters(w));
+    let is_day = |w: &str| !w.contains(':') && w.chars().filter(char::is_ascii_digit).collect::<String>().parse::<u32>().ok() == Some(wrong.day()) && ["", "st", "nd", "rd", "th"].contains(&letters(w).as_str());
+    let words: Vec<&str> = text.split(' ').collect();
+    let pairs: Vec<(usize, usize)> = (1..words.len()).filter_map(|i| if is_month(words[i - 1]) && is_day(words[i]) { Some((i - 1, i)) } else if is_day(words[i - 1]) && is_month(words[i]) { Some((i, i - 1)) } else { None }).collect();
+    let [(m, d)] = pairs[..] else { return text.to_string() };
+    let mut out: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+    let around = |w: &str| (w.chars().take_while(|c| !c.is_alphanumeric()).collect::<String>(), w.chars().rev().take_while(|c| !c.is_alphanumeric()).collect::<Vec<_>>().into_iter().rev().collect::<String>());
+    let (lead, tail) = around(words[d]);
+    out[d] = format!("{lead}{}{tail}", right.day());
+    if wrong.month() != right.month() {
+        let (lead, tail) = around(words[m]);
+        let was: String = words[m].chars().filter(|c| c.is_alphabetic()).collect();
+        let name = if was.len() <= 3 { &month(right)[..3] } else { month(right) };
+        let name = if was.chars().next().is_some_and(char::is_uppercase) { format!("{}{}", name[..1].to_uppercase(), &name[1..]) } else { name.to_string() };
+        out[m] = format!("{lead}{name}{tail}");
+    }
+    out.join(" ")
 }
 
 /// The days `lines` count on from another one that is named in them, or from today.
@@ -588,17 +660,44 @@ mod tests {
             ("the owner a day behind", at(2027, 1, 1, 9, 0), day(2026, 12, 31), day(2027, 1, 1), "Book for tomorrow at 10", "2027-01-01T10:00", "2027-01-01T10:00"),
             // No day counted in the offer's words: as written.
             ("no day in its words", at(2027, 1, 1, 0, 21), day(2027, 1, 1), day(2026, 12, 31), "Reschedule appointment to 4 PM", "2027-01-02T16:00", "2027-01-02T16:00"),
+            // press-1 of v27p as it was: the offer's words had a weekday and a date, both a day
+            // early, and no "day after tomorrow". They said the day with that hour.
+            ("pa-01 v27p", at(2027, 1, 1, 4, 28), day(2027, 1, 1), day(2026, 12, 31), "Reschedule doctor appointment to Saturday, Jan 2 at 4:00 PM", "2027-01-02T16:00", "2027-01-03T16:00"),
+            ("pa-01 v27p, right", at(2027, 1, 1, 4, 28), day(2027, 1, 1), day(2026, 12, 31), "Reschedule doctor appointment to Sunday, Jan 3 at 4:00 PM", "2027-01-03T16:00", "2027-01-03T16:00"),
+            // After 05:30 there the UTC day is theirs: the model's count is theirs, and stands.
+            ("pa-01 v27p, same day in UTC", at(2027, 1, 1, 9, 0), day(2027, 1, 1), day(2027, 1, 1), "Reschedule doctor appointment to Saturday, Jan 2 at 4:00 PM", "2027-01-02T16:00", "2027-01-02T16:00"),
         ] {
             let place = CallPlace { now: Some(now), sure: true, bases: vec![owner, utc], asked_on: Some(owner), ..Default::default() };
             // What was said on that call; the others with nothing said, for the offer's own words alone.
-            let (theirs, ours): (&[&str], &[&str]) = if name.starts_with("pa-01") { (&theirs, &ours) } else { (&[], &[]) };
+            let (theirs, ours): (&[&str], &[&str]) = if name.starts_with("pa-01 v27p") {
+                (&V27P_THEIRS, &V27P_OURS)
+            } else if name.starts_with("pa-01") {
+                (&theirs, &ours)
+            } else {
+                (&[], &[])
+            };
             let out = place.offer(&json!({"action": action, "time_local": written}), theirs, ours);
             if out["time_local"] != want {
                 wrong.push(format!("{name}: {} for {want}", out["time_local"]));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+        // The offer's own words say the day its date says: the card shows both.
+        for (now, utc, action, written, want, date) in [
+            (at(2027, 1, 1, 4, 28), day(2026, 12, 31), "Reschedule doctor appointment to Saturday, Jan 2 at 4:00 PM", "2027-01-02T16:00", "Reschedule doctor appointment to Sunday, Jan 3 at 4:00 PM", "2027-01-03T16:00"),
+            (at(2027, 1, 30, 0, 30), day(2027, 1, 29), "Move the appointment to Sunday, January 31, 4 PM", "2027-01-31T16:00", "Move the appointment to Monday, February 1, 4 PM", "2027-02-01T16:00"),
+            (at(2027, 1, 1, 4, 28), day(2026, 12, 31), "把看診改到 2027-01-02 星期六下午四點", "2027-01-02T16:00", "把看診改到 2027-01-03 星期日下午四點", "2027-01-03T16:00"),
+        ] {
+            let place = CallPlace { now: Some(now), sure: true, bases: vec![now.date(), utc], asked_on: Some(now.date()), ..Default::default() };
+            let out = place.offer(&json!({"action": action, "time_local": written}), &V27P_THEIRS, &V27P_OURS);
+            assert_eq!((out["action"].as_str(), out["time_local"].as_str()), (Some(want), Some(date)), "{action}");
+        }
     }
+
+    /// visit-pa-01 (press-1 of v27p) up to the offer, as the program heard it (simulated,
+    /// the name made up).
+    const V27P_THEIRS: [&str; 2] = ["ਹੈਲੋ, ਡਾਕਟਰ ਸਾਹਿਬ ਦਾ ਕਲੀਨਿਕ, ਦੱਸੋ ਕੀ ਕੰਮ ਹੈ?", "ਪਰਸੋਂ ਸਿਰਫ਼ 4:00 ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ। ਦੱਸੋ 4:00 ਵਜੇ ਚੱਲੂਗਾ?"];
+    const V27P_OURS: [&str; 1] = ["ਅੱਜ ਲਈ ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ। ਮੈਂ ਗੁਰਪ੍ਰੀਤ ਸਿੰਘ ਵੱਲੋਂ ਏਆਈ ਸਹਾਇਕ ਵਜੋਂ ਕਾਲ ਕਰ ਰਿਹਾ ਹਾਂ। ਮੈਂ ਕੱਲ੍ਹ ਸਵੇਰੇ 11 ਵਜੇ ਵਾਲੀ ਡਾਕਟਰ ਦੀ ਅਪਾਇੰਟਮੈਂਟ ਨੂੰ ਬਦਲ ਕੇ ਪਰਸੋਂ ਉਸੇ ਸਮੇਂ ਕਰਵਾਉਣਾ ਚਾਹੁੰਦਾ ਸੀ।"];
 
     /// The owner's card never shows a date that nothing on the call bears out: an offer
     /// whose day differs is given back, and the second time goes without its day. At a fixed
@@ -621,8 +720,25 @@ mod tests {
             ("its words and its date agree", "Reschedule to the day after tomorrow at 4 PM", "2031-01-03T16:00", vec!["ਕੱਲ੍ਹ ਤਾਂ ਨਹੀਂ ਹੋਣਾ। ਪਰਸੋਂ"], vec![], vec![], false),
             // The day the errand asks for is nobody's to doubt.
             ("the day asked for", "Appointment at 3 PM", "2031-01-02T15:00", vec!["Friday is free as well."], vec![], vec![day(2)], false),
-            // Nothing to tell by: a language whose days are in no list, and no day in its words.
-            ("nothing read", "Appointment at 4 PM", "2031-01-02T16:00", vec!["ਪਰਸੋਂ ਸਿਰਫ਼ ਸ਼ਾਮ ਦੇ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ।"], vec![], vec![], false),
+            // "ਪਰਸੋਂ" is read now, and the offer is for the day before it.
+            ("another than they said, pa", "Appointment at 4 PM", "2031-01-02T16:00", vec!["ਪਰਸੋਂ ਸਿਰਫ਼ ਸ਼ਾਮ ਦੇ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ।"], vec![], vec![], true),
+            ("as they said, pa", "Appointment at 4 PM", "2031-01-03T16:00", vec!["ਪਰਸੋਂ ਸਿਰਫ਼ ਸ਼ਾਮ ਦੇ ਚਾਰ ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ।"], vec![], vec![], false),
+            // The AI named tomorrow for the appointment that is moved; they said the day after with the hour.
+            ("named for another hour, pa", "Reschedule to Thursday at 4 PM", "2031-01-02T16:00", V27P_THEIRS.to_vec(), V27P_OURS.to_vec(), vec![], true),
+            ("named for another hour, pa, as they said", "Reschedule to Friday at 4 PM", "2031-01-03T16:00", V27P_THEIRS.to_vec(), V27P_OURS.to_vec(), vec![], false),
+            ("two days with that hour", "Appointment at 4 PM", "2031-01-03T16:00", vec!["Tomorrow at 4 is taken.", "Yes, that works."], vec!["Would Friday at 4 pm work?"], vec![], false),
+            ("as they said, ur", "Appointment at 4 PM", "2031-01-03T16:00", vec!["پرسوں شام چار بجے کا وقت خالی ہے۔"], vec![], vec![], false),
+            ("three days on, hi", "Appointment at 4 PM", "2031-01-04T16:00", vec!["नरसों शाम चार बजे आ जाइए।"], vec![], vec![], false),
+            ("three days on, bn", "Appointment at 4 PM", "2031-01-04T16:00", vec!["তরশু বিকেল চারটায় আসুন।"], vec![], vec![], false),
+            ("three days on, de", "Termin um 16 Uhr", "2031-01-04T16:00", vec!["Überübermorgen um 16 Uhr hätten wir etwas frei."], vec![], vec![], false),
+            // A language whose days are in no list, and no day in the offer's words: nobody
+            // can say that the date is theirs, and it is not shown as if it were.
+            ("nothing read", "Appointment at 4 PM", "2031-01-02T16:00", vec!["ከነገ ወዲያ 4:00 ሰዓት ብቻ ነው ክፍት ያለን።"], vec![], vec![], true),
+            ("nothing read, the day asked for", "Appointment at 4 PM", "2031-01-02T16:00", vec!["ከነገ ወዲያ 4:00 ሰዓት ብቻ ነው ክፍት ያለን።"], vec![], vec![day(2)], false),
+            ("nobody named a day", "Appointment at 4 PM", "2031-01-01T16:00", vec!["We only have 4 pm."], vec![], vec![], true),
+            // Nothing to tell by: neither a day nor the hour of the offer in anything they said.
+            ("nothing read, the hour neither", "Appointment at 4 PM", "2031-01-02T16:00", vec!["ከነገ ወዲያ በአራት ሰዓት ብቻ ነው ክፍት ያለን።"], vec![], vec![], false),
+            ("nothing said", "Pick-up", "2031-01-05T15:00", vec![], vec![], vec![], false),
             ("no day at all", "Haircut", "", vec!["We only have Friday at 4 pm."], vec![], vec![], false),
         ] {
             let got = place.offer_day_differs(&json!({"action": action, "time_local": written}), &theirs, &ours, &wanted);

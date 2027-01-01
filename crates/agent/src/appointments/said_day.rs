@@ -496,11 +496,12 @@ pub(super) fn dates_of(value: &str, now: NaiveDateTime, began: Option<NaiveDateT
 /// The same words in languages only an errand's call may be in, as they are written,
 /// the longer ones first. Not "homme" alone: it is a man in French.
 const MORE: &[(i64, &[&str])] = &[
+    (3, &["überübermorgen", "ueberuebermorgen", "overovermorgen", "popojutrze", "popozítří", "послепослезавтра", "नरसों", "তরশু", "निकोर्सि", "ترسوں"]),
     (
         2,
         &[
             "parīt", "poryt", "ülehomme", "ülehomseks", "ylihuomenna", "pozítří", "pozajtra", "pojutrišnjem", "prekosutra", "прекосутра", "вдругиден", "задутре", "паслязаўтра", "poimâine", "demà passat", "pasadomañá", "holnapután", "pasnesër", "ზეგ", "kesho kutwa", "öbür gün", "birigün", "biri gün",
-            "etzi", "oormôre", "нөгөөдөр", "бүрсігүні", "পরশু", "परवा", "पर्सि", "પરમ દિવસે", "நாளை மறுநாள்", "ఎల్లుండి", "ನಾಡಿದ್ದು", "ನಾಳಿದ್ದು", "മറ്റന്നാൾ", "අනිද්දා",
+            "etzi", "oormôre", "нөгөөдөр", "бүрсігүні", "পরশু", "परवा", "पर्सि", "પરમ દિવસે", "நாளை மறுநாள்", "ఎల్లుండి", "ನಾಡಿದ್ದು", "ನಾಳಿದ್ದು", "മറ്റന്നാൾ", "අනිද්දා", "ਪਰਸੋਂ", "پرسوں",
         ],
     ),
     (
@@ -519,7 +520,7 @@ const MORE: &[(i64, &[&str])] = &[
     ),
 ];
 /// Scripts without spaces.
-const MORE_GLUED: &[(i64, &[&str])] = &[(2, &["ມື້ຮື", "ខានស្អែក", "သန်ဘက်ခါ"]), (1, &["ມື້ອື່ນ", "ថ្ងៃស្អែក", "မနက်ဖြန်"]), (0, &["ມື້ນີ້", "ថ្ងៃនេះ", "ဒီနေ့"])];
+const MORE_GLUED: &[(i64, &[&str])] = &[(3, &["มะเรื่อง"]), (2, &["ມື້ຮື", "ខានស្អែក", "သန်ဘက်ခါ"]), (1, &["ມື້ອື່ນ", "ថ្ងៃស្អែក", "မနက်ဖြန်", "聽晚", "聽朝", "听日", "听晚", "听朝"]), (0, &["ມື້ນີ້", "ថ្ងៃនេះ", "ဒီနေ့"])];
 
 /// How the weekdays begin in them, Monday first; `=`: the whole word.
 const MORE_WEEKDAYS: [&[&str]; 7] = [
@@ -891,6 +892,49 @@ mod tests {
                 assert_eq!(day_in(said, today), Said::Counted(1, next), "{today} {said}");
             }
         }
+    }
+
+    /// visit-pa-01 (v27p): "ਪਰਸੋਂ" was in no list, and the owner's card had the model's own
+    /// date. Tomorrow, the day after and the day after that, as an errand's call may say
+    /// them; a sentence with none of them counts no day.
+    #[test]
+    fn the_days_an_errands_call_counts_in_more_languages() {
+        let mut wrong = Vec::new();
+        for (said, days) in [
+            ("ਪਰਸੋਂ ਸਿਰਫ਼ 4:00 ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ।", vec![2]),
+            ("ਕੱਲ੍ਹ ਤਾਂ ਨਹੀਂ ਹੋਣਾ। ਪਰਸੋਂ ਆ ਜਾਓ।", vec![1, 2]),
+            ("پرسوں شام چار بجے کا وقت خالی ہے۔", vec![2]),
+            ("ترسوں صبح آ جائیں۔", vec![3]),
+            ("नरसों शाम चार बजे आ जाइए।", vec![3]),
+            ("परसों शाम चार बजे आ जाइए।", vec![2]),
+            ("তরশু বিকেল চারটায় আসুন।", vec![3]),
+            ("পরশু বিকেল চারটায় আসুন।", vec![2]),
+            ("निकोर्सि बिहान आउनुहोस्।", vec![3]),
+            ("Überübermorgen um 16 Uhr hätten wir etwas frei.", vec![3]),
+            ("Overovermorgen om vier uur kan het.", vec![3]),
+            ("Popojutrze o szesnastej mamy wolne.", vec![3]),
+            ("Popozítří ve čtyři máme volno.", vec![3]),
+            ("Послепослезавтра в четыре есть окно.", vec![3]),
+            ("มะเรื่องบ่ายสี่โมงว่างค่ะ", vec![3]),
+            ("訂聽晚八點，四個人，想要窗邊位。", vec![1]),
+            ("聽朝九點得唔得？", vec![1]),
+            ("听日下昼三点得唔得？", vec![1]),
+            // One thing changed: no day in them.
+            ("ਸਿਰਫ਼ 4:00 ਵਜੇ ਦਾ ਟਾਈਮ ਖਾਲੀ ਹੈ।", vec![]),
+            ("شام چار بجے کا وقت خالی ہے۔", vec![]),
+            ("शाम चार बजे आ जाइए।", vec![]),
+            ("বিকেল চারটায় আসুন।", vec![]),
+            ("Um 16 Uhr hätten wir etwas frei.", vec![]),
+            ("В четыре есть окно.", vec![]),
+            ("บ่ายสี่โมงว่างค่ะ", vec![]),
+            ("訂八點，四個人，想要窗邊位。", vec![]),
+        ] {
+            let got = counted(said);
+            if got != days {
+                wrong.push(format!("{said}: {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
