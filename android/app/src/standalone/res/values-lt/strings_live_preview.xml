@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">DI atsiliepia</string>
     <string name="lp_reject_failed">Nepavyko atmesti. Atsilieps DI.</string>
     <string name="lp_answer_failed">Nepavyko atsiliepti. Bandykite dar kartą.</string>
+    <string name="lp_sample_greeting">Alio, čia Li DI asistentas. Li dabar negali atsiliepti. Ką perduoti?</string>
+    <string name="lp_sample_caller">Picą palikau prie durų.</string>
+    <string name="lp_sample_reply">Ačiū, pranešiu Li.</string>
+    <string name="lp_sample_topic">Picos pristatymas</string>
 </resources>

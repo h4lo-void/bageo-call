@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI odbiera</string>
     <string name="lp_reject_failed">Nie udało się odrzucić. Odbierze AI.</string>
     <string name="lp_answer_failed">Nie udało się odebrać. Spróbuj ponownie.</string>
+    <string name="lp_sample_greeting">Halo, tu asystent AI Lee. Lee nie może teraz odebrać. Co przekazać?</string>
+    <string name="lp_sample_caller">Pizza już czeka pod drzwiami.</string>
+    <string name="lp_sample_reply">Dzięki, dam znać Lee.</string>
+    <string name="lp_sample_topic">Dostawa pizzy</string>
 </resources>

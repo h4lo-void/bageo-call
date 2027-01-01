@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">Tekoäly vastaa</string>
     <string name="lp_reject_failed">Hylkääminen epäonnistui. Tekoäly vastaa.</string>
     <string name="lp_answer_failed">Vastaaminen epäonnistui. Yritä uudelleen.</string>
+    <string name="lp_sample_greeting">Hei, olen Leen tekoälyavustaja. Lee ei nyt pääse puhelimeen. Mitä kerron terveisiä?</string>
+    <string name="lp_sample_caller">Jätin pizzan oven taakse.</string>
+    <string name="lp_sample_reply">Kiitos, kerron Leelle.</string>
+    <string name="lp_sample_topic">Pizzakuljetus</string>
 </resources>

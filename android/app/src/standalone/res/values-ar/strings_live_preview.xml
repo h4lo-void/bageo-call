@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">الذكاء الاصطناعي يرد</string>
     <string name="lp_reject_failed">تعذّر الرفض. سيرد الذكاء الاصطناعي.</string>
     <string name="lp_answer_failed">تعذّر الرد. حاول مرة أخرى.</string>
+    <string name="lp_sample_greeting">سامي مشغول. أنا مساعده بالذكاء الاصطناعي، أبلّغه بشيء؟</string>
+    <string name="lp_sample_caller">تركت البيتزا عند الباب.</string>
+    <string name="lp_sample_reply">شكرًا، سأخبر سامي.</string>
+    <string name="lp_sample_topic">توصيل البيتزا</string>
 </resources>

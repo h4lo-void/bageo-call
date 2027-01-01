@@ -33,4 +33,8 @@
     <string name="lp_evt_ai_live">AI 응답 중</string>
     <string name="lp_reject_failed">거절하지 못했어요. AI가 받아요.</string>
     <string name="lp_answer_failed">받지 못했어요. 다시 시도해 주세요.</string>
+    <string name="lp_sample_greeting">여보세요, 이 씨의 AI 비서예요. 지금 전화를 못 받으시는데 전할 말씀이 있으세요?</string>
+    <string name="lp_sample_caller">피자는 문 앞에 뒀어요.</string>
+    <string name="lp_sample_reply">감사합니다. 전해 드릴게요.</string>
+    <string name="lp_sample_topic">피자 배달</string>
 </resources>

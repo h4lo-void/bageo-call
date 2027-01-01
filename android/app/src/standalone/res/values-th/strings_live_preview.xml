@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI กำลังรับสาย</string>
     <string name="lp_reject_failed">ปฏิเสธไม่ได้ AI จะรับสายแทน</string>
     <string name="lp_answer_failed">รับสายไม่ได้ ลองอีกครั้ง</string>
+    <string name="lp_sample_greeting">สวัสดีค่ะ นี่ผู้ช่วย AI ของลีค่ะ ตอนนี้ลีไม่สะดวกรับสาย ฝากอะไรไว้ไหมคะ</string>
+    <string name="lp_sample_caller">วางพิซซ่าไว้หน้าประตูแล้วครับ</string>
+    <string name="lp_sample_reply">ขอบคุณค่ะ เดี๋ยวบอกลีให้นะคะ</string>
+    <string name="lp_sample_topic">ส่งพิซซ่า</string>
 </resources>

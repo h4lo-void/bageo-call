@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI sedang menjawab</string>
     <string name="lp_reject_failed">Gagal menolak. AI akan menjawab.</string>
     <string name="lp_answer_failed">Gagal menjawab. Coba lagi.</string>
+    <string name="lp_sample_greeting">Halo, saya asisten AI Lee. Lee sedang sibuk. Ada pesan?</string>
+    <string name="lp_sample_caller">Pizzanya sudah saya taruh di depan pintu.</string>
+    <string name="lp_sample_reply">Terima kasih, nanti saya sampaikan.</string>
+    <string name="lp_sample_topic">Pengantaran pizza</string>
 </resources>

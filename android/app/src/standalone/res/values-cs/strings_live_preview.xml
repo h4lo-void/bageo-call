@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI odpovídá</string>
     <string name="lp_reject_failed">Odmítnutí se nezdařilo. Hovor přijme AI.</string>
     <string name="lp_answer_failed">Hovor se nepodařilo přijmout. Zkuste to znovu.</string>
+    <string name="lp_sample_greeting">Dobrý den, tady AI asistent Leeho. Teď to nemůže vzít. Mám něco vyřídit?</string>
+    <string name="lp_sample_caller">Pizza je u dveří.</string>
+    <string name="lp_sample_reply">Díky, vyřídím mu to.</string>
+    <string name="lp_sample_topic">Rozvoz pizzy</string>
 </resources>

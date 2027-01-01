@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI відповідає</string>
     <string name="lp_reject_failed">Не вдалося відхилити. Відповість AI.</string>
     <string name="lp_answer_failed">Не вдалося відповісти. Спробуйте ще раз.</string>
+    <string name="lp_sample_greeting">Алло, я ШІ-помічник Лі. Лі зараз не може відповісти. Що передати?</string>
+    <string name="lp_sample_caller">Піца вже під дверима.</string>
+    <string name="lp_sample_reply">Дякую, передам Лі.</string>
+    <string name="lp_sample_topic">Доставка піци</string>
 </resources>

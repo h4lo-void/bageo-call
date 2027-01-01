@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">ה-AI עונה</string>
     <string name="lp_reject_failed">הדחייה נכשלה. ה-AI יענה.</string>
     <string name="lp_answer_failed">המענה נכשל. נסו שוב.</string>
+    <string name="lp_sample_greeting">שלום, כאן עוזר ה-AI של לי. לי לא יכול לענות כרגע. מה למסור?</string>
+    <string name="lp_sample_caller">השארתי את הפיצה ליד הדלת.</string>
+    <string name="lp_sample_reply">תודה, אמסור ללי.</string>
+    <string name="lp_sample_topic">משלוח פיצה</string>
 </resources>

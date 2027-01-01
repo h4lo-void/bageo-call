@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">Nagasagot ang AI</string>
     <string name="lp_reject_failed">Wala maisalikway. Ang AI ang motubag.</string>
     <string name="lp_answer_failed">Wala makasagot. Sulayi pag-usab.</string>
+    <string name="lp_sample_greeting">Hello, busy pa si Lee. AI assistant ko niya. Naa kay ipatugon?</string>
+    <string name="lp_sample_caller">Gibilin nako ang pizza sa pultahan.</string>
+    <string name="lp_sample_reply">Salamat, ingnon nako si Lee.</string>
+    <string name="lp_sample_topic">Delivery sa pizza</string>
 </resources>

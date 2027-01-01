@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">АИ одговара</string>
     <string name="lp_reject_failed">Одбивањето не успеа. АИ ќе одговори.</string>
     <string name="lp_answer_failed">Одговорот не успеа. Обидете се повторно.</string>
+    <string name="lp_sample_greeting">Ало, јас сум асистентот со ВИ на Ли. Ли сега не може да се јави. Што да пренесам?</string>
+    <string name="lp_sample_caller">Ја оставив пицата пред врата.</string>
+    <string name="lp_sample_reply">Фала, ќе му кажам на Ли.</string>
+    <string name="lp_sample_topic">Достава на пица</string>
 </resources>

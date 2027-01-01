@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">TI vastab</string>
     <string name="lp_reject_failed">Keeldumine ebaõnnestus. TI vastab.</string>
     <string name="lp_answer_failed">Vastamine ebaõnnestus. Proovige uuesti.</string>
+    <string name="lp_sample_greeting">Tere, olen Lee tehisaruabiline. Lee ei saa praegu vastata. Mida edasi öelda?</string>
+    <string name="lp_sample_caller">Jätsin pitsa ukse taha.</string>
+    <string name="lp_sample_reply">Aitäh, annan Leele teada.</string>
+    <string name="lp_sample_topic">Pitsakuller</string>
 </resources>

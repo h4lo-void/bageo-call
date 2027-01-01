@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI ځواب ورکوي</string>
     <string name="lp_reject_failed">رد نه شو. AI به ځواب ورکړي.</string>
     <string name="lp_answer_failed">ځواب نه شو ورکړل. بیا هڅه وکړئ.</string>
+    <string name="lp_sample_greeting">سلام، زه د لي د مصنوعي ځیرکتیا مرستیال یم. لي اوس بوخت دی. څه پیغام لرئ؟</string>
+    <string name="lp_sample_caller">پیزا مې د دروازې مخې ته کېښوده.</string>
+    <string name="lp_sample_reply">مننه، لي ته به ووایم.</string>
+    <string name="lp_sample_topic">د پیزا رسونه</string>
 </resources>

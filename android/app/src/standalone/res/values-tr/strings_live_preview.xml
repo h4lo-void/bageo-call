@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI yanıtlıyor</string>
     <string name="lp_reject_failed">Reddedilemedi. AI yanıtlayacak.</string>
     <string name="lp_answer_failed">Açılamadı. Tekrar deneyin.</string>
+    <string name="lp_sample_greeting">Alo, ben Lee’nin yapay zekâ asistanıyım. Lee şu an müsait değil. Ne ileteyim?</string>
+    <string name="lp_sample_caller">Pizzayı kapının önüne bıraktım.</string>
+    <string name="lp_sample_reply">Teşekkürler, Lee’ye söylerim.</string>
+    <string name="lp_sample_topic">Pizza teslimatı</string>
 </resources>

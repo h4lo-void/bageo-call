@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">L\'IA risponde</string>
     <string name="lp_reject_failed">Impossibile rifiutare. Risponderà l\'IA.</string>
     <string name="lp_answer_failed">Impossibile rispondere. Riprova.</string>
+    <string name="lp_sample_greeting">Pronto, sono l’assistente IA di Lee. Ora non può rispondere. Vuole lasciare un messaggio?</string>
+    <string name="lp_sample_caller">Ho lasciato la pizza davanti alla porta.</string>
+    <string name="lp_sample_reply">Grazie, avviso Lee.</string>
+    <string name="lp_sample_topic">Consegna della pizza</string>
 </resources>

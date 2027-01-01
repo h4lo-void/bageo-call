@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">La IA respon</string>
     <string name="lp_reject_failed">No s\'ha pogut rebutjar. Respondrà la IA.</string>
     <string name="lp_answer_failed">No s\'ha pogut respondre. Torneu-ho a provar.</string>
+    <string name="lp_sample_greeting">Hola, soc l’assistent d’IA d’en Lee. Ara no s’hi pot posar. Li dic res?</string>
+    <string name="lp_sample_caller">He deixat la pizza a la porta.</string>
+    <string name="lp_sample_reply">Gràcies, l’hi diré.</string>
+    <string name="lp_sample_topic">Repartiment de pizza</string>
 </resources>
