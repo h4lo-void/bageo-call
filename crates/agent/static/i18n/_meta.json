@@ -4931,7 +4931,7 @@
     "placeholders": []
   },
   "mcp_actions_h": {
-    "where": "MCP section, one line under that dropdown listing the actions. English: To-dos, answers, phone mode, lists.",
+    "where": "MCP section, one line under that dropdown listing the actions. English: To-dos, phone mode, lists.",
     "who": "the owner",
     "placeholders": []
   },
