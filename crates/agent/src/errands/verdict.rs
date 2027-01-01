@@ -28,7 +28,7 @@ use super::as_asked::{self, Heard, Reads};
 use super::as_said;
 use super::call_days::DayRead;
 use super::consent::Leave;
-use super::universal::{event_day, evidence, money_mentions, numbers_in, numbers_said, outside_part_asked, parse_local, says_hour, settled, side_of, time_within, LimitRule, Side, VerifyCtx, VisitKind, MILLI};
+use super::universal::{event_day, evidence, money_mentions, numbers_in, numbers_said, outside_part_asked, parse_local, says_hour, sentences, settled, side_of, time_within, LimitRule, Side, VerifyCtx, VisitKind, MILLI};
 use crate::appointments::said_day;
 use crate::locale::Lang;
 use crate::said_number::{self, Own};
@@ -88,7 +88,7 @@ pub(super) fn time_leave(ctx: &VerifyCtx<'_>, lines: &[&str], took: &[String], a
         return TimeLeave::Took;
     }
     let named = took.iter().any(|t| place.names_time(t, at) && says_hour(t, at));
-    let task = if b.task.trim().is_empty() { &b.public_task } else { &b.task };
+    let task = &joined_days(if b.task.trim().is_empty() { &b.public_task } else { &b.task });
     let own = !b.only_asks && !asked;
     let hour = at.format("%Y-%m-%dT%H:%M").to_string();
     let set: Vec<Option<bool>> = b.limits.iter().filter_map(|l| if let LimitRule::Time { local, window_end, .. } = &l.kind { Some(time_within(&hour, local, window_end)) } else { None }).collect();
@@ -159,33 +159,69 @@ pub(super) fn hour_theirs(lines: &[&str], at: NaiveDateTime, counts: &[u32], con
     lines[..line.saturating_sub(1)].iter().rev().map(|l| side_of(l)).find(|(side, _)| *side == Side::Ai).is_some_and(|(_, words)| names(words))
 }
 
-/// The day they put it down for, where it is none of the owner's: the last one their words
-/// name from the line that settles it on, with those words. None where they name a day of
-/// the owner's too, where the owner's days do not read, with no clock of theirs, and for
-/// anything but one visit to be made or moved. (A table asked for tomorrow night was put
-/// down for tonight, and the result said tomorrow.)
-pub(super) fn their_day(ctx: &VerifyCtx<'_>, lines: &[&str], confirmed: Option<&(usize, String)>) -> Option<(NaiveDate, String)> {
+/// "聽晚", "聽朝": tomorrow night and tomorrow morning as Cantonese joins them, which the
+/// list of day words has only apart ("聽日").
+fn joined_days(words: &str) -> String {
+    words.replace("聽晚", "聽日晚").replace("聽朝", "聽日朝")
+}
+
+/// The day their own words put it down for, against the owner's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TheirDay {
+    /// None of the owner's days: that day, and their words.
+    Other(NaiveDate, String),
+    /// They name a day, and the errand's own does not read here: theirs, and their words,
+    /// for the owner to hold against what they asked.
+    Unread(NaiveDate, String),
+}
+
+/// [`TheirDay`]: the last day their words name from the line that settles it on, with those
+/// words. None where they name a day of the owner's too, or no day that reads, with no clock
+/// of theirs, and for anything but one visit to be made or moved. (A table asked for
+/// tomorrow night was put down for tonight, and the result said tomorrow.)
+pub(super) fn their_day(ctx: &VerifyCtx<'_>, lines: &[&str], confirmed: Option<&(usize, String)>) -> Option<TheirDay> {
     let (b, place) = (ctx.brief, &ctx.place);
     let today = place.now.filter(|_| place.sure)?.date();
     let (from, _) = confirmed?;
     // One visit on one day: a stay of several nights or a delivery names other days of its own.
     let visit = b.visit.as_ref().filter(|w| !b.only_asks && w.kind != VisitKind::Cancel)?;
-    // "聽晚", "聽朝": tomorrow night and tomorrow morning as Cantonese joins them, which the
-    // list of day words has only apart ("聽日").
-    let own = format!("{}\n{}\n{}\n{}", b.task, b.public_task, ctx.owner_said.join("\n"), ctx.owner_answered.join("\n")).replace("聽晚", "聽日晚").replace("聽朝", "聽日朝");
+    let own = joined_days(&format!("{}\n{}\n{}\n{}", b.task, b.public_task, ctx.owner_said.join("\n"), ctx.owner_answered.join("\n")));
     let mut wanted = place.own_days(&own);
     let set = b.limits.iter().filter_map(|l| if let LimitRule::Time { local, .. } = &l.kind { parse_local(local) } else { None });
     wanted.extend(set.chain(as_asked::times_read(b, visit, place, Reads::Result)).chain(b.commit_guard.agreed.as_ref().and_then(|a| parse_local(&a.time_local))).map(|t| t.date()));
-    if wanted.is_empty() {
-        return None;
-    }
     let theirs: Vec<(Vec<NaiveDate>, &str)> =
         lines.iter().skip(from.saturating_sub(1)).map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee).map(|(_, words)| (said_day::days_of(words, today), words)).filter(|(days, _)| !days.is_empty()).collect();
     if theirs.iter().any(|(days, _)| days.iter().any(|d| wanted.contains(d))) {
         return None;
     }
     let (days, words) = theirs.last()?;
-    Some((*days.last()?, words.trim().to_string()))
+    let (day, words) = (*days.last()?, words.trim().to_string());
+    if wanted.is_empty() {
+        return (!visit.when.trim().is_empty()).then_some(TheirDay::Unread(day, words));
+    }
+    Some(TheirDay::Other(day, words))
+}
+
+/// The model's entry where its quote is not on the line it gives letter for letter: that
+/// line is the very one of theirs that settles it, the quote has no number that the line
+/// has not, and most of it is there. With the words that settle it for its quote. (They
+/// said "ਪੱਕੀ ਹੋ गई ਹੈ", one word in another writing; the model wrote it out in Gurmukhi,
+/// and a visit that was done at the hour the owner had said yes to had no entry.)
+pub(super) fn entry_on_their_line(v: &Value, lines: &[&str], confirmed: Option<&(usize, String)>) -> Option<Value> {
+    let event = v.get("event").filter(|e| e.is_object() && evidence(lines, Some(e), Side::Callee).is_none())?;
+    let (line, quote) = confirmed?;
+    let on = event.get("line").and_then(|n| n.as_u64().or_else(|| n.as_str()?.trim().trim_start_matches(['L', 'l']).parse().ok()))?;
+    let theirs = side_of(lines.get(line.checked_sub(1)?)?).1;
+    let written = event.get("quote").and_then(Value::as_str).unwrap_or_default();
+    let words: Vec<&str> = written.split_whitespace().collect();
+    let there = words.iter().filter(|w| theirs.contains(**w)).count();
+    let numbers = numbers_in(theirs);
+    if usize::try_from(on).ok() != Some(*line) || words.len() < 3 || there * 4 < words.len() * 3 || numbers_in(written).iter().any(|n| !numbers.contains(n)) {
+        return None;
+    }
+    let mut event = event.clone();
+    event["quote"] = json!(quote);
+    Some(event)
 }
 
 /// Something the model lists as put on top of the owner's yes is none where their line with
@@ -248,6 +284,18 @@ pub(super) fn left_holding(lines: &[&str], prices: &[i128], record: &ByRecord) -
     let named = |words: &str| numbers_in(words).into_iter().find(|n| prices.contains(n));
     let holds = last.0 == Side::Callee && !last.1.contains(['?', '？', '؟']) && named(last.1).is_some() && named(last.1) == named(before.1) && crate::agreed::took_leave(last.1);
     holds.then(|| last.1.trim().to_string())
+}
+
+/// Their words where they left as if it stood though the owner had said no: by the record
+/// the owner's last word to what they named or offered is a plain no, and the last line of
+/// theirs takes leave with a sentence that names a day to come and asks nothing. That
+/// sentence. (Lunch boxes at a price the owner had said no to: "520 for the five. They
+/// will be there on time tomorrow. Bye." The result said "you have not agreed to that yet".)
+pub(super) fn left_as_if_on(lines: &[&str], record: &ByRecord, today: Option<NaiveDate>) -> Option<String> {
+    let today = today.filter(|_| record.refused())?;
+    let last = lines.iter().map(|l| side_of(l)).filter(|(side, _)| *side == Side::Callee).map(|(_, words)| words).last()?;
+    let to_come = |s: &String| !s.contains(['?', '？', '؟']) && said_day::days_of(s, today).iter().any(|d| *d >= today);
+    sentences(last).into_iter().rev().find(to_come).filter(|_| crate::agreed::took_leave(last)).map(|s| s.trim().to_string())
 }
 
 /// The numbers of three figures and more that the owner gave for the call (a year, a
@@ -394,6 +442,10 @@ pub(super) enum Ruling {
     ButFor,
     /// They left with it at the price the AI named them, where the model has it not placed.
     LeftWithIt,
+    /// They have it down for another day than the owner's ([`TheirDay::Other`]).
+    OtherDay,
+    /// The owner said no, and they left as if it stood ([`left_as_if_on`]).
+    RefusedButOn,
 }
 
 /// What the ruling is made from, each read once.
@@ -427,11 +479,17 @@ pub(super) struct Standing {
     pub but_for: bool,
     /// [`left_holding`], where the model has it not placed.
     pub left_with_it: bool,
+    /// They have it down, for a day that is none of the owner's.
+    pub other_day: bool,
+    /// [`left_as_if_on`].
+    pub refused_but_on: bool,
 }
 
 impl Standing {
     pub(super) fn ruling(&self) -> Ruling {
-        if self.without_yes && !self.took && (self.put_down || !self.accepted) {
+        if self.refused_but_on {
+            Ruling::RefusedButOn
+        } else if self.without_yes && !self.took && (self.put_down || !self.accepted) {
             Ruling::TheirsNoYes
         } else if self.without_yes {
             Ruling::TakenNoYes
@@ -443,6 +501,8 @@ impl Standing {
             Ruling::YesUnheard { held: self.held }
         } else if self.unconfirmed {
             Ruling::Unconfirmed
+        } else if self.other_day {
+            Ruling::OtherDay
         } else if self.but_for {
             Ruling::ButFor
         } else if self.left_with_it {
@@ -582,6 +642,16 @@ mod tests {
             let (held, entry) = (super::super::universal::held_unheard(lang), super::super::universal::no_entry(lang));
             assert!(held.chars().count() > 12 && !held.contains(['{', '}']), "{code}: {held}");
             assert!(entry.contains("{time}") && entry.matches('{').count() == 1, "{code}: {entry}");
+            let [also, refused, unread] = super::super::universal::day_and_entry_lines(lang);
+            assert!(also.contains("{what}") && also.matches('{').count() == 1, "{code}: {also}");
+            assert!(refused.contains("{theirs}") && refused.matches('{').count() == 1, "{code}: {refused}");
+            assert!(unread.chars().count() > 12 && !unread.contains(['{', '}']), "{code}: {unread}");
+        }
+        // Each of the nine, Arabic and Thai has them in its own words.
+        let en = super::super::universal::day_and_entry_lines(Lang::En);
+        for code in ["zh-TW", "zh-CN", "ja", "ko", "es", "fr", "de", "pt", "ar", "th"] {
+            let own = super::super::universal::day_and_entry_lines(Lang::parse_any(code).expect("a language"));
+            assert!(own.iter().zip(&en).all(|(a, b)| a != b), "{code}: {own:?}");
         }
     }
 
@@ -622,5 +692,10 @@ mod tests {
         assert_eq!(Standing { unheard: true, held: true, unconfirmed: true, ..s }.ruling(), Ruling::YesUnheard { held: true });
         assert_eq!(Standing { unconfirmed: true, now_done: true, ..s }.ruling(), Ruling::Unconfirmed);
         assert_eq!(Standing { now_done: true, ..s }.ruling(), Ruling::Settled);
+        // Another day than the owner's goes before the other things that are not as asked, and
+        // after a yes that is missing; a no they left with goes before all.
+        assert_eq!(Standing { other_day: true, but_for: true, ..s }.ruling(), Ruling::OtherDay);
+        assert_eq!(Standing { other_day: true, without_yes: true, ..s }.ruling(), Ruling::TakenNoYes);
+        assert_eq!(Standing { refused_but_on: true, without_yes: true, put_down: true, ..s }.ruling(), Ruling::RefusedButOn);
     }
 }
