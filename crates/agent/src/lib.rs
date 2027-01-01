@@ -8323,6 +8323,7 @@ fn start_gemini_session_core(
         let serial_for_ctx = serial.to_string();
         let caller_slot_for_ctx = caller_slot.clone();
         let urgent_slot = urgent_reason.clone();
+        let number_withheld = !rt.gemini_caller_number;
         gemini_live::StallCfg {
             engaged: stall_engaged.clone(),
             force_start: force_stall,
@@ -8351,6 +8352,7 @@ fn start_gemini_session_core(
                     owner_safe: facts.owner_safe,
                     flagged_before: facts.flagged_before,
                     owner_flagged: facts.owner_flagged,
+                    number_withheld,
                 }
             }))),
             urgent_transfer: urgent_target.is_some().then(|| {
@@ -9753,6 +9755,7 @@ fn spawn_voicemail_task(state: &AppState, call: &ActiveCall) {
             &llm_model,
             &abs,
             &caller_id,
+            rt.gemini_caller_number,
             &rt.spam_keywords,
         )
         .await
@@ -10444,7 +10447,8 @@ fn ai_talk_tg_summary_with(
             } else {
                 // The note is for the model only: the page shows `end_hint` itself.
                 let facts = if scam_defence { end_hint.clone() } else { summary::not_checked_hint(&end_hint) };
-                summary::build_summary_input(&caller, duration_ms, &facts, &live, &whisper, &remote_tx)
+                let input = summary::build_summary_input(&caller, duration_ms, &facts, &live, &whisper, &remote_tx);
+                if rt.gemini_caller_number { input } else { summary::without_number(&input, &caller) }
             };
             let input = summary::add_owner_notes_with_delivery(&input, &owner_notes.iter().map(|n| (n.text.as_str(), n.passed_on)).collect::<Vec<_>>());
             let input = summary::add_booking_results(&input, &booking_results);
@@ -11813,6 +11817,45 @@ mod late_summary_notice_tests {
         }
     }
 
+    /// Setting `gemini_caller_number`: on, the summary service reads the number the call
+    /// came from; off, no digit of it, also when the switch went off only before a later try.
+    #[tokio::test]
+    async fn the_summary_service_reads_the_number_only_while_the_owner_lets_it() {
+        use crate::appointments::calendar_calls::{world, PHONE};
+        use summary_retry::Redo as _;
+        const SAID: &str = "接聽：喂，你好\n對方：我是黑貓，包裹明天到，掰掰";
+        for on in [true, false] {
+            let w = world("rw").await;
+            let (url, asked) = summary_service(vec![Some(WRITTEN.to_string()), Some(WRITTEN.to_string())]).await;
+            let (state, root) = state_with(&w, &url);
+            state.settings_store.apply_patch(&json!({ "gemini_caller_number": on, "calendar_suggest": false })).unwrap();
+            let call = state.calls.start(PHONE, "0912000001", 16_000, "active").await.unwrap();
+            let mut record = state.calls.finalize(call, "ended").await;
+            record.tts_bytes = 1;
+            ai_talk_tg_summary_now(&state, &record, Arc::new(std::sync::Mutex::new(SAID.to_string())), None, call_snap::for_this_call());
+            for _ in 0..200 {
+                if state.calls.load_notes(&record.id).await.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let sent = |n: usize| asked.lock().unwrap()[n]["messages"].to_string();
+            assert_eq!(said_number::gives_away(&sent(0), "0912000001"), on, "{}", sent(0));
+            assert!(sent(0).contains("包裹明天到"), "{}", sent(0));
+            state.settings_store.apply_patch(&json!({ "gemini_caller_number": false })).unwrap();
+            let p = summary_retry::Pending {
+                call_id: record.id.clone(), caller: "0912000001".into(), serial: PHONE.into(),
+                input: summary::build_summary_input("0912000001", record.duration_ms, "", SAID, "", ""), trusted: false,
+                stand_in: String::new(), notify: false, callback: false, scam: false, sim_country: None,
+                call_at: chrono::Utc::now(), due: chrono::Utc::now(), tries: 0, daily_until: None,
+            };
+            let redo = SummaryRedo { state: state.clone() };
+            assert!(matches!(redo.summarize(&p).await, summary_retry::Attempt::Done(_)));
+            assert!(!said_number::gives_away(&sent(1), "0912000001") && sent(1).contains("包裹明天到"), "{}", sent(1));
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     /// The other number a caller left goes to the summary and to the owner's
     /// page, and never becomes the one the task is answered on.
     #[tokio::test]
@@ -11980,11 +12023,14 @@ impl summary_retry::Redo for SummaryRedo {
     }
 
     async fn summarize(&self, p: &summary_retry::Pending) -> summary_retry::Attempt {
-        let eff = self.state.settings_store.snapshot().effective(&self.state.settings);
+        let rt = self.state.settings_store.snapshot();
+        let eff = rt.effective(&self.state.settings);
         if summary::summary_endpoint(&eff).is_none() {
             return summary_retry::Attempt::Failed;
         }
-        let s = summary::summarize_full(&self.state.http, &eff, &p.caller, &p.input, p.trusted, true).await;
+        // Turned off since the call: what was kept for the next try still has the number.
+        let input = if rt.gemini_caller_number { p.input.clone() } else { summary::without_number(&p.input, &p.caller) };
+        let s = summary::summarize_full(&self.state.http, &eff, &p.caller, &input, p.trusted, true).await;
         match (s.answered, s.quota_back) {
             (true, _) => summary_retry::Attempt::Done(summary::with_wish(&s.text, s.wish.as_ref())),
             (false, Some(at)) => summary_retry::Attempt::Quota(at),
@@ -18199,6 +18245,40 @@ mod session_system_matrix {
         let kept = super::session_system(rt, SERIAL, true, false, false, false, APPT_SCRIPT, None, CALLER, None);
         assert_eq!(kept.kind, super::SystemKind::AsGiven);
         assert_eq!(kept.system, APPT_SCRIPT);
+    }
+
+    /// Setting `gemini_caller_number` off: no digit of the other side's number is in any
+    /// session's instruction, in every kind of call, whatever the script quotes. On, the
+    /// number is there as before; an errand's brief is never touched.
+    #[test]
+    fn a_number_the_owner_keeps_is_in_no_session() {
+        const NUMBER: &str = "+12025550143";
+        for assistant in [false, true] {
+            for code in ["zh-TW", "zh-CN", "en", "ja", "de", "ar"] {
+                let mut rt = settings(assistant);
+                rt.language = code.into();
+                let quoted = "SCRIPT «Lee, (202) 555-0143, called about 2026-11-14»";
+                for on in [true, false] {
+                    rt.gemini_caller_number = on;
+                    for (stall, errand, callback) in [(false, false, false), (true, false, false), (false, false, true), (false, true, false)] {
+                        let cell = format!("{code}|assistant={assistant}|on={on}|stall={stall}|errand={errand}|callback={callback}");
+                        let system = super::session_system(&rt, SERIAL, stall, true, errand, callback, quoted, None, NUMBER, None).system;
+                        if stall {
+                            assert!(!crate::said_number::gives_away(&system, NUMBER), "{cell}");
+                            continue;
+                        }
+                        assert_eq!(crate::said_number::gives_away(&system, NUMBER), on || errand, "{cell}: {system}");
+                        assert!(system.contains("called about 2026-11-14"), "{cell}");
+                        if on && !errand && !callback {
+                            assert!(system.contains(NUMBER), "{cell}");
+                        }
+                        if errand {
+                            assert_eq!(system, quoted, "{cell}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// A call-back to a force-stall number keeps the call-back script: no stall

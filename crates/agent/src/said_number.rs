@@ -348,6 +348,69 @@ fn apart(a: &str, b: &str) -> usize {
     rows[a.len()][b.len()]
 }
 
+/// The digits of a number that are the same however it is written: no country code, no
+/// trunk 0.
+const CORE_DIGITS: usize = 8;
+/// A shorter run of digits is no phone number of its own.
+const RUN_MIN: usize = 6;
+
+/// `text` without the number `caller_id` where it is written in digits of any script, with
+/// or without its country code and however it is grouped (setting `gemini_caller_number`
+/// off: the owner may have put it in a contact's name or note).
+pub fn without_caller(text: &str, caller_id: &str) -> String {
+    let typed = crate::extract::typed_digit;
+    let number: String = caller_id.chars().filter_map(typed).collect();
+    let number = number.trim_start_matches('0');
+    if number.len() < RUN_MIN || caller_id.chars().any(char::is_alphabetic) {
+        return text.to_string();
+    }
+    let core = &number[number.len().saturating_sub(CORE_DIGITS)..];
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if typed(chars[i]).is_none() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        // The run: digits with at most two marks or spaces between them.
+        let (mut end, mut digits) = (i, String::new());
+        let mut at = i;
+        while at < chars.len() && at <= end + 2 {
+            match typed(chars[at]) {
+                Some(d) => {
+                    digits.push(d);
+                    end = at + 1;
+                }
+                None if chars[at].is_alphanumeric() || chars[at] == '\n' => break,
+                None => {}
+            }
+            at += 1;
+        }
+        let run = digits.trim_start_matches('0');
+        if run.contains(core) || (run.len() >= RUN_MIN && number.ends_with(run)) {
+            while out.ends_with(['+', '＋', '(', '（']) {
+                out.pop();
+            }
+            out.push('…');
+        } else {
+            out.extend(&chars[i..end]);
+        }
+        i = end;
+    }
+    out
+}
+
+/// Whether the last four digits of `number` are in `text`, however they are grouped: what
+/// no text for Gemini may have with setting `gemini_caller_number` off.
+#[cfg(test)]
+pub(crate) fn gives_away(text: &str, number: &str) -> bool {
+    let end: String = number.chars().filter(char::is_ascii_digit).collect();
+    let close: String = text.chars().filter(|c| !is_gap(*c) && !matches!(c, ' ' | '-' | '.' | '(' | ')')).collect();
+    close.contains(&end[end.len() - 4..])
+}
+
 /// The caller's number the ways it is said: at home, and from abroad.
 pub struct Own {
     ways: Vec<String>,
@@ -812,6 +875,35 @@ impl Own {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_callers_number_is_taken_out_however_it_is_written() {
+        for (caller, text) in [
+            ("+886912345678", "Lee 0912-345-678, office"),
+            ("0912345678", "王先生（+886 912 345 678）"),
+            ("+886912345678", "0912345678"),
+            ("+12025550143", "Ana (202) 555-0143 trabajo"),
+            ("+12025550143", "Анна, +1 202 555 0143"),
+            ("+12025550143", "سامي ٢٠٢٥٥٥٠١٤٣"),
+            ("+12025550143", "สมชาย ๒๐๒-๕๕๕-๐๑๔๓"),
+            ("+12025550143", "राम २०२५५५०१४३"),
+            ("+12025550143", "call 5550143 after six"),
+        ] {
+            let left = without_caller(text, caller);
+            assert!(left.contains('…') && !left.chars().any(char::is_numeric), "{caller} {text}: {left}");
+        }
+        assert_eq!(without_caller("Lee 0912-345-678, office 0223456789.\nRoom 12", "+886912345678"), "Lee …, office 0223456789.\nRoom 12");
+        // Another number, a date, a hidden caller, a short number: untouched, letter for letter.
+        for (caller, text) in [
+            ("+12025550143", "Ben 415 555 0199, since 2026-11-14 (10:30)"),
+            ("+12025550143", "👩‍👩‍👧 ครอบครัว 12 คน, नमस्ते"),
+            ("", "Lee 0912345678"),
+            ("unknown (from abroad)", "Lee 0912345678"),
+            ("110", "call 110 in an emergency"),
+        ] {
+            assert_eq!(without_caller(text, caller), text, "{caller}");
+        }
+    }
 
     /// The last whole number, and the caller's words after it.
     #[test]

@@ -10544,8 +10544,10 @@ pub async fn run_session(
             if let Some(text) = written {
                 number_read = text.len();
                 let talk = who_said_what(&text);
-                let caller = review_ctx().number;
-                let found = crate::contacts::number_note(&talk, &caller, crate::call_sim_country(serial).as_deref(), prompt_lang);
+                let caller = review_ctx();
+                let found = (!caller.number_withheld)
+                    .then(|| crate::contacts::number_note(&talk, &caller.number, crate::call_sim_country(serial).as_deref(), prompt_lang))
+                    .flatten();
                 if let Some((note, key)) = found.filter(|(_, key)| !numbers_told.contains(key)) {
                     let payload = in_spoken_language(crate::stall_script::client_note(&note), Some(call_language.spoken()));
                     match send_text_before_deadline(&mut sink, payload, tokio::time::Instant::now() + KICK_SEND_TIMEOUT, "gemini number check note send").await {
@@ -13790,7 +13792,10 @@ pub async fn run_session(
                                         }
                                     }
                                     let incoming = errand.is_none();
-                                    let own = number_own.get_or_insert_with(|| if incoming { crate::said_number::Own::of(&review_ctx().number, sim.as_deref()) } else { None });
+                                    let own = number_own.get_or_insert_with(|| {
+                                        let caller = incoming.then(&review_ctx).filter(|c| !c.number_withheld)?;
+                                        crate::said_number::Own::of(&caller.number, sim.as_deref())
+                                    });
                                     let written = || transcript_out.as_ref().and_then(|b| b.lock().ok().map(|g| who_said_what(&g))).unwrap_or_default();
                                     let lines = |talk: &[(bool, String)]| talk.iter().filter(|(caller, _)| *caller).count();
                                     let mut found = None;

@@ -1155,6 +1155,8 @@
     "sms_err_sim_not_found": "O chip SIM escolhido não foi encontrado.",
     "sms_receive": "Receber SMS",
     "sms_receive_h": "Desligado: SMS recebidos não são salvos. Respostas de reserva ainda saem.",
+    "f_caller_num": "Enviar ao Gemini o número de quem liga",
+    "f_caller_num_h": "Serve para conferir o número que deixam. Desligado: um número mal ouvido não é corrigido.",
     "f_keep": "Dias para guardar os registros",
     "f_keep_h": "Ligações, SMS, ligações da IA e itens a fazer vencidos são excluídos.",
     "f_keep_h_phone": "Ligações, gravações, ligações da IA e itens a fazer vencidos são excluídos.",

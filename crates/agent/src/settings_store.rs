@@ -617,6 +617,11 @@ pub struct RuntimeSettings {
     /// console hides its Texts tab; sending texts is not affected.
     #[serde(default = "default_true")]
     pub sms_receive: bool,
+    /// The number a call comes from goes to Gemini and the summary service, so the AI can
+    /// check a number the caller leaves. Off: no digit of it is sent; it still shows in the
+    /// console, the notifications and the records.
+    #[serde(default = "default_true")]
+    pub gemini_caller_number: bool,
     /// The phone app only: texts the phone receives go to the notification channels
     /// ([`crate::sms_relay`]). Off unless the owner turns it on.
     #[serde(default)]
@@ -2134,6 +2139,7 @@ impl RuntimeSettings {
             backup_items: default_backup_items(),
             backup_include_calls: false,
             sms_receive: true,
+            gemini_caller_number: true,
             sms_forward: false,
             backup_encrypt: false,
             backup_password: String::new(),
@@ -3070,6 +3076,9 @@ impl RuntimeSettings {
         if let Some(v) = ov.sms_receive {
             self.sms_receive = v;
         }
+        if let Some(v) = ov.gemini_caller_number {
+            self.gemini_caller_number = v;
+        }
         if let Some(v) = ov.sms_forward {
             self.sms_forward = v;
         }
@@ -3659,6 +3668,8 @@ struct Overrides {
     backup_include_calls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sms_receive: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gemini_caller_number: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sms_forward: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5225,6 +5236,7 @@ fn patch_overrides(ov: &mut Overrides, patch: &Value) {
     }
     patch_backup_items(ov, patch);
     p_bool(patch, "sms_receive", &mut ov.sms_receive);
+    p_bool(patch, "gemini_caller_number", &mut ov.gemini_caller_number);
     p_bool(patch, "sms_forward", &mut ov.sms_forward);
     p_bool(patch, "backup_encrypt", &mut ov.backup_encrypt);
     p_secret(patch, "backup_password", &mut ov.backup_password);
@@ -6276,6 +6288,33 @@ mod tests {
         let older = r#"{"owner_name": "Lee"}"#;
         assert!(!again.replace_from_backup(older, true, false, false).unwrap().sms_forward);
         assert!(again.replace_from_backup(&kept, true, false, false).unwrap().sms_forward);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On for a new install, for settings saved before it existed and after restoring a
+    /// backup without it; off stays off across a restart and its own backup.
+    #[test]
+    fn gemini_caller_number_is_on_until_turned_off_and_older_settings_have_it_on() {
+        let dir = std::env::temp_dir().join(format!("bageo-call-callernum-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("config")).expect("temp settings dir");
+        let mut base = Settings::from_env();
+        base.calls_data_dir = dir.to_string_lossy().to_string();
+        assert!(SettingsStore::load(base.clone()).snapshot().gemini_caller_number);
+        std::fs::write(dir.join("config").join("settings.json"), r#"{"sms_receive": true}"#).unwrap();
+        let store = SettingsStore::load(base.clone());
+        assert!(store.snapshot().gemini_caller_number);
+        assert_eq!(store.masked_json()["gemini_caller_number"], json!(true));
+        assert!(!store.apply_patch(&json!({ "gemini_caller_number": false })).unwrap().gemini_caller_number);
+        let again = SettingsStore::load(base.clone());
+        assert!(!again.snapshot().gemini_caller_number);
+        assert_eq!(again.masked_json()["gemini_caller_number"], json!(false));
+        // Another setting changed later leaves it alone.
+        assert!(!again.apply_patch(&json!({ "sms_receive": false })).unwrap().gemini_caller_number);
+        let kept = String::from_utf8(again.overrides_json()).unwrap();
+        assert!(again.replace_from_backup(r#"{"owner_name": "Lee"}"#, true, false, false).unwrap().gemini_caller_number);
+        assert!(!again.replace_from_backup(&kept, true, false, false).unwrap().gemini_caller_number);
+        assert!(!SettingsStore::load(base).snapshot().gemini_caller_number);
+        assert!(again.apply_patch(&json!({ "gemini_caller_number": true })).unwrap().gemini_caller_number);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

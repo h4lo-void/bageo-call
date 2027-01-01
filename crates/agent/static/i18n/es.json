@@ -1155,6 +1155,8 @@
     "sms_err_sim_not_found": "No se encontró la tarjeta SIM elegida.",
     "sms_receive": "Recibir SMS",
     "sms_receive_h": "Apagado: no se guardan los SMS. Las respuestas de citas sí se envían.",
+    "f_caller_num": "Enviar a Gemini el número de quien llama",
+    "f_caller_num_h": "Sirve para comprobar el número que dejan. Apagado: si se oye mal, no se corrige.",
     "f_keep": "Días que se guardan los registros",
     "f_keep_h": "Se borran llamadas, SMS, encargos y pendientes pasados de fecha.",
     "f_keep_h_phone": "Se borran llamadas, grabaciones, encargos y pendientes pasados de fecha.",

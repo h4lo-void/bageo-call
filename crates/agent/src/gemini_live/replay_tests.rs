@@ -1903,6 +1903,40 @@ async fn replay_a_number_cut_short_is_told_in_the_next_pause() {
     }
 }
 
+/// Setting `gemini_caller_number` off: nothing is compared. Neither the number heard wrong,
+/// cut short, read out wrong nor the very same one brings a note, and no digit of the number
+/// goes out on the line.
+#[tokio::test]
+async fn replay_a_number_the_owner_keeps_is_never_compared() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (said, ai) in [
+        ("My number is 202 555 0193. Read it back, please.", "It is 202 555 0193."),
+        ("My number is 202 555 0.", "Got it."),
+        ("Call me on the number you see.", "It is 202 555 0193."),
+    ] {
+        reset_refused_flags();
+        crate::locales_store::testing::use_builtin();
+        let mut s = opened();
+        s.push(Step::Await("realtimeInput.activityEnd", 1));
+        s.extend([Step::Send(in_text(said)), Step::Send(model_audio(300)), Step::Send(out_text(ai)), Step::Send(turn_complete())]);
+        let fake = Fake::start(vec![s]).await;
+        let mut cfg = stall_cfg(None, false);
+        cfg.caller_context = Some(CallerContextFn(Arc::new(|| crate::stall_review::CallerContext { number: "+12025550143".into(), number_withheld: true, ..Default::default() })));
+        let words: Arc<StdMutex<String>> = Arc::default();
+        let call = Call::start(Opts { persona: true, stall: Some(cfg), transcript: Some(words.clone()), ..Opts::default() });
+        assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        call.say(caller_turn(600));
+        tokio::time::sleep(Duration::from_millis(4500)).await;
+        let sent = client_texts(&fake, 0);
+        let written = words.lock().unwrap().clone();
+        let (r, force) = call.hang_up().await;
+        report("number_withheld", &fake, &r, force);
+        assert!(written.contains(ai), "{written}");
+        assert!(!sent.iter().any(|t| t.contains("Number check") || t.contains("號碼核對") || crate::said_number::gives_away(t, "+12025550143")), "{sent:?}");
+    }
+}
+
 /// Persona: opened, the caller says something (no goodbye), the AI answers
 /// with its own goodbye; then `then`.
 fn ai_says_bye(then: Vec<Step>) -> Vec<Step> {

@@ -1922,15 +1922,16 @@ pub(crate) fn with_contact(prompt: &str, rt: &RuntimeSettings, c: Option<&Contac
 
 /// `prompt` with how a number left for a call back is said back, and the number
 /// this call comes from, so what they leave can be checked against it. A hidden
-/// number gets the first only; a blacklist or stall contact neither.
-pub fn with_caller_number(prompt: &str, caller_id: &str, sim_country: Option<&str>, lang: Lang) -> String {
+/// number, or one the owner keeps from Gemini (`send` false: setting
+/// `gemini_caller_number`), gets the first only; a blacklist or stall contact neither.
+pub fn with_caller_number(prompt: &str, caller_id: &str, sim_country: Option<&str>, lang: Lang, send: bool) -> String {
     let number = caller_id.trim();
     let shown = number.chars().filter(char::is_ascii_digit).count() >= 6 && number.chars().all(|c| c.is_ascii_digit() || "+ -()".contains(c));
     if (!shown && !number.is_empty()) || (shown && lookup_exact(number, sim_country).is_some_and(|c| c.kind == "blacklist" || c.kind == "stall")) {
         return prompt.to_string();
     }
     let mut block = in_prompt_words(lang, &ZH_NUMBER_READING_BLOCK, &EN_NUMBER_READING_BLOCK);
-    if shown {
+    if shown && send {
         let theirs = in_prompt_words(lang, &ZH_CALLER_NUMBER_BLOCK, &EN_CALLER_NUMBER_BLOCK);
         block.push_str(&crate::prompt_book::fill_in(&theirs, &[("number", &number)]));
     }
@@ -4192,24 +4193,38 @@ mod tests {
     #[test]
     fn the_prompt_carries_the_number_the_call_comes_from_unless_hidden() {
         for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn] {
-            let with = with_caller_number("PROMPT", "+12025550143", None, lang);
+            let with = with_caller_number("PROMPT", "+12025550143", None, lang, true);
             assert!(with.contains("+12025550143") && !with.contains("{number}"), "{with}");
-            let hidden = with_caller_number("PROMPT", "", None, lang);
+            let hidden = with_caller_number("PROMPT", "", None, lang, true);
             assert!(hidden.starts_with("PROMPT") && hidden.len() > "PROMPT".len() && !hidden.contains("+1"), "{hidden}");
             for hidden in ["unknown", "private", "Anonymous"] {
-                assert_eq!(with_caller_number("PROMPT", hidden, None, lang), "PROMPT", "{hidden:?}");
+                assert_eq!(with_caller_number("PROMPT", hidden, None, lang, true), "PROMPT", "{hidden:?}");
             }
         }
-        let en = with_caller_number("PROMPT", "+12025550143", None, Lang::En);
+        let en = with_caller_number("PROMPT", "+12025550143", None, Lang::En, true);
         assert!(en.contains("Say it to this caller only") && en.contains("digit for digit in their order: none added"), "{en}");
         assert!(en.contains("say the whole number again"), "{en}");
-        assert!(with_caller_number("PROMPT", "", None, Lang::ZhTw).contains("成對唸的數字不要自己補零"));
+        assert!(with_caller_number("PROMPT", "", None, Lang::ZhTw, true).contains("成對唸的數字不要自己補零"));
         // Asked to read it, "I have your number" is no answer.
         assert!(en.contains("say all of it: that you have it is no answer") && !en.contains("say you have the number"), "{en}");
-        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("一定整組唸出來"));
+        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw, true).contains("一定整組唸出來"));
         // "What number is this?" got the caller's own number read out as the owner's.
         assert!(en.contains("not the number they reached"), "{en}");
-        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw).contains("不是他打到的"));
+        assert!(with_caller_number("PROMPT", "+12025550143", None, Lang::ZhTw, true).contains("不是他打到的"));
+    }
+
+    /// Setting `gemini_caller_number` off: the prompt of a shown number is word for word
+    /// that of a hidden one, and how a number is read back stays in it.
+    #[test]
+    fn a_number_the_owner_keeps_is_not_in_the_prompt() {
+        for lang in [Lang::En, Lang::ZhTw, Lang::ZhCn, Lang::Ja, Lang::Es, Lang::De] {
+            for number in ["+12025550143", "0912-345-678", "+44 7700 900123"] {
+                let kept = with_caller_number("PROMPT", number, None, lang, false);
+                assert_eq!(kept, with_caller_number("PROMPT", "", None, lang, true), "{number}");
+                assert!(kept.len() > "PROMPT".len() && !crate::said_number::gives_away(&kept, number), "{kept}");
+            }
+            assert_eq!(with_caller_number("PROMPT", "private", None, lang, false), "PROMPT");
+        }
     }
 
     #[test]

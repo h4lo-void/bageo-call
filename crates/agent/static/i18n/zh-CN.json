@@ -1155,6 +1155,8 @@
     "sms_err_sim_not_found": "找不到指定的 SIM 卡。",
     "sms_receive": "接收短信",
     "sms_receive_h": "关闭后不收；预约回复仍发。",
+    "f_caller_num": "把来电号码发给 Gemini",
+    "f_caller_num_h": "用来核对对方留的电话。关闭后，听错号码不会自动改正。",
     "f_keep": "记录保留几天",
     "f_keep_h": "逾期删除通话、短信、代打和待处理事项。",
     "f_keep_h_phone": "逾期删除通话、录音、代打、待处理事项。",

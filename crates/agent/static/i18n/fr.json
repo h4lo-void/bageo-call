@@ -1155,6 +1155,8 @@
     "sms_err_sim_not_found": "La carte SIM choisie est introuvable.",
     "sms_receive": "Recevoir les SMS",
     "sms_receive_h": "Désactivé : les SMS reçus ne sont pas gardés. Les réponses de rendez-vous partent quand même.",
+    "f_caller_num": "Envoyer le numéro de l'appelant à Gemini",
+    "f_caller_num_h": "Sert à vérifier le numéro laissé. Désactivé : un chiffre mal entendu n'est pas corrigé.",
     "f_keep": "Nombre de jours de conservation",
     "f_keep_h": "Appels, SMS, appels IA et tâches trop anciens sont supprimés.",
     "f_keep_h_phone": "Appels, enregistrements, appels IA et tâches trop anciens sont supprimés.",

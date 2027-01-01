@@ -6740,6 +6740,16 @@
     "who": "the owner",
     "placeholders": []
   },
+  "f_caller_num": {
+    "where": "Settings, Advanced, a switch, on by default: whether the phone number a call comes from is sent to Gemini (the AI service). Off, no digit of it is sent. English: Send the caller's number to Gemini",
+    "who": "the owner",
+    "placeholders": []
+  },
+  "f_caller_num_h": {
+    "where": "Settings, Advanced, the note under the switch: the number is used to check the number a caller leaves to be called back on. With the switch off, a digit the AI heard wrong stays wrong. English: Checks the call-back number they leave. Off: a misheard digit isn't corrected.",
+    "who": "the owner",
+    "placeholders": []
+  },
   "sms_retry": {
     "where": "the text-message page. English: Retry",
     "who": "the owner",

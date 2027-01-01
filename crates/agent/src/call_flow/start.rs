@@ -796,6 +796,8 @@ pub(crate) struct SystemPick {
 /// `is_callback` is the call site's flag (`callback_cfg.is_some()`): a call-back
 /// keeps that script, and does not take the stall prompt or [`contacts::with_caller`].
 /// `errand` is `errand.is_some()` at the call site. Answering and errands are unchanged.
+/// With setting `gemini_caller_number` off no digit of the other side's number is in it,
+/// also where a contact's name or note has it; an errand's brief is the owner's own words.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn session_system(
     rt: &RuntimeSettings,
@@ -809,7 +811,7 @@ pub(crate) fn session_system(
     caller_id: &str,
     urgent: Option<(urgent_call::TransferWho, bool)>,
 ) -> SystemPick {
-    if force_stall && persona && !errand && !is_callback {
+    let mut pick = if force_stall && persona && !errand && !is_callback {
         SystemPick {
             kind: SystemKind::Stall,
             system: rt.persona_stall_system_prompt_in(prompt_lang),
@@ -824,6 +826,7 @@ pub(crate) fn session_system(
                 caller_id,
                 sim.as_deref(),
                 lang,
+                rt.gemini_caller_number,
             ),
         }
     } else {
@@ -831,5 +834,9 @@ pub(crate) fn session_system(
             kind: SystemKind::AsGiven,
             system: system.to_string(),
         }
+    };
+    if !rt.gemini_caller_number && !errand {
+        pick.system = said_number::without_caller(&pick.system, caller_id);
     }
+    pick
 }

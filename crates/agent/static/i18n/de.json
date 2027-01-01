@@ -1155,6 +1155,8 @@
     "sms_err_sim_not_found": "Die gewählte SIM-Karte wurde nicht gefunden.",
     "sms_receive": "SMS empfangen",
     "sms_receive_h": "Aus: eingehende SMS werden nicht gespeichert. Terminantworten gehen trotzdem raus.",
+    "f_caller_num": "Nummer des Anrufers an Gemini senden",
+    "f_caller_num_h": "Prüft die hinterlassene Rückrufnummer. Aus: falsch verstandene Ziffern werden nicht korrigiert.",
     "f_keep": "So viele Tage bleiben Daten gespeichert",
     "f_keep_h": "Ältere Anrufe, SMS, KI-Anrufe und Zu-tun werden gelöscht.",
     "f_keep_h_phone": "Ältere Anrufe, Aufnahmen, KI-Anrufe und Zu-tun werden gelöscht.",

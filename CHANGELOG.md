@@ -29,9 +29,9 @@
 
 ## Answering calls · 接聽 · 接听
 
-- **A number the caller leaves is checked.** The AI compares it with the number they are calling from and puts a misheard digit right during the call. For this, the caller's number is now sent to Gemini on ordinary calls too. Hidden numbers and people on the blacklist or stall list are left out. See [Privacy](docs/en/PRIVACY_AND_LEGAL.md).
-- **會核對對方留的電話。** AI 會跟來電號碼比對，聽錯的數字當場改正。為了核對，一般來電的號碼現在也會送到 Gemini；隱藏號碼、黑名單和拖延名單上的不會送。見[隱私](docs/zh-TW/PRIVACY_AND_LEGAL.md)。
-- **会核对对方留的电话。** AI 会跟来电号码比对，听错的数字当场改正。为了核对，一般来电的号码现在也会送到 Gemini；隐藏号码、黑名单和拖延名单上的不会送。见[隐私](docs/zh-CN/PRIVACY_AND_LEGAL.md)。
+- **A number the caller leaves is checked.** The AI compares it with the number they are calling from and puts a misheard digit right during the call. For this, the caller's number is now sent to Gemini on ordinary calls too. Hidden numbers and people on the blacklist or stall list are left out. To keep it from Gemini, turn off *Send the caller's number to Gemini* in *Settings → Advanced* (*Permissions and advanced* in the standalone phone app). See [Privacy](docs/en/PRIVACY_AND_LEGAL.md).
+- **會核對對方留的電話。** AI 會跟來電號碼比對，聽錯的數字當場改正。為了核對，一般來電的號碼現在也會送到 Gemini；隱藏號碼、黑名單和拖延名單上的不會送。不想送，可以在「設定 → 進階」（手機獨立版是「權限與進階」）關掉「把來電號碼送給 Gemini」。見[隱私](docs/zh-TW/PRIVACY_AND_LEGAL.md)。
+- **会核对对方留的电话。** AI 会跟来电号码比对，听错的数字当场改正。为了核对，一般来电的号码现在也会送到 Gemini；隐藏号码、黑名单和拖延名单上的不会送。不想送，可以在「设置 → 高级」（手机独立版是「权限与进阶」）关掉「把来电号码发给 Gemini」。见[隐私](docs/zh-CN/PRIVACY_AND_LEGAL.md)。
 - **It follows the caller's language sooner, and says times the local way.** Half hours and the parts of the day are said and understood as people there say them. When the language changes, the AI no longer reads its own rules out loud.
 - **更快跟著對方的語言，時間照當地的說法。** 幾點半、早上或下午，都照當地人的習慣說和聽。換語言時，也不會再把自己的規則念出來。
 - **更快跟着对方的语言，时间照当地的说法。** 几点半、早上或下午，都按当地人的习惯说和听。换语言时，也不会再把自己的规则念出来。

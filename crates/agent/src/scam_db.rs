@@ -1898,7 +1898,7 @@ pub fn caller_facts_in(book: &NumberBook, local: &[LocalNumber], raw: &str, sim:
         f.notes.push(format!("The owner's own list marks this number as {}{}{note}.", n.verdict, typology_note(&n.typology)));
     }
     for r in number_rules(raw, sim) {
-        f.notes.push(format!("Number hint ({}): {}", r.id, r.note));
+        f.notes.push(format!("{HINT_PREFIX}{}): {}", r.id, r.note));
     }
     f
 }
@@ -1914,7 +1914,37 @@ pub fn caller_facts(raw: &str, sim: Option<&str>) -> CallerFacts {
     f
 }
 
+const HINT_PREFIX: &str = "Number hint (";
+
+/// A line of [`CallerFacts::notes`] without any digit of the number `raw` (setting
+/// `gemini_caller_number` off). A number rule's words may name the prefix it matched: such
+/// a hint keeps only its name. None: nothing is left of it.
+pub(crate) fn note_without_digits(note: &str, raw: &str) -> Option<String> {
+    let has_digit = |s: &str| s.chars().any(char::is_numeric);
+    let Some((id, _)) = note.strip_prefix(HINT_PREFIX).and_then(|r| r.split_once(')')) else {
+        return Some(crate::said_number::without_caller(note, raw));
+    };
+    if !has_digit(note) {
+        return Some(note.to_string());
+    }
+    (!has_digit(id)).then(|| format!("{HINT_PREFIX}{id})"))
+}
+
+/// [`country_review_brief`] without the country codes of its cross-border note, which is
+/// picked by the country of the caller's number.
+pub(crate) fn brief_without_codes(brief: &str) -> String {
+    brief
+        .lines()
+        .map(|l| match l.split_once("): ") {
+            Some((head, words)) if l.starts_with(CROSS_BORDER_PREFIX) && words.chars().any(char::is_numeric) => format!("{head})\n"),
+            _ => format!("{l}\n"),
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- country intelligence
+
+const CROSS_BORDER_PREFIX: &str = "Cross-border note (";
 
 const SIM_NOTE_PREFIX: &str = "Phone SIM region: ";
 const COUNTRY_BRIEF_MAX_CHARS: usize = 780;
@@ -2040,7 +2070,7 @@ pub fn country_review_brief(
         if s != c {
             if let Some(cp) = base.countries.get(c) {
                 if !cp.cross_border_note.trim().is_empty() {
-                    out.push_str(&format!("Cross-border note ({}->{}): {}\n", cp.code, s.to_ascii_uppercase(), cp.cross_border_note.trim()));
+                    out.push_str(&format!("{CROSS_BORDER_PREFIX}{}->{}): {}\n", cp.code, s.to_ascii_uppercase(), cp.cross_border_note.trim()));
                 }
             }
         }

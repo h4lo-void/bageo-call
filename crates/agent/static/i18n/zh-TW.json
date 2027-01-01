@@ -1155,6 +1155,8 @@
     "sms_err_sim_not_found": "找不到指定的 SIM 卡。",
     "sms_receive": "接收簡訊",
     "sms_receive_h": "關閉後不收；預約回覆仍寄。",
+    "f_caller_num": "把來電號碼送給 Gemini",
+    "f_caller_num_h": "用來核對對方留的電話。關閉後，聽錯號碼不會自動改正。",
     "f_keep": "紀錄保留幾天",
     "f_keep_h": "逾期刪通話、簡訊、代打和待處理事項。",
     "f_keep_h_phone": "逾期刪通話、錄音、代打、待處理事項。",

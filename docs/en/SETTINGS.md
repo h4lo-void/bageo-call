@@ -233,6 +233,7 @@ Most people never need the settings here.
 | If asked, don't say it's an AI | Applies only when As me is selected. Off: asked whether it is you, or whether it is AI, it says plainly that it is an AI speaking for you. |
 | Languages for each SIM | Press Add a SIM region. Pick a region and a main language for each SIM, and add up to two more languages. A call to that SIM starts in the main language. A number from abroad is judged by its country code, and uses the extra language when that region is one of them. The phone app needs to be 1.0 or newer. |
 | Receive texts from the phone | On by default. Off: texts the phone receives are not stored, and you are not notified. A text Bageo sends for you (for example an appointment reply) still goes out. |
+| Send the caller's number to Gemini | On by default. The AI uses it to check the call-back number a caller leaves. Off: no digit of it goes to Gemini or the summary service, and a misheard digit is not corrected. You still see the number everywhere. In the standalone phone app it is under *Settings → Permissions and advanced*. |
 
 ### How it answers
 

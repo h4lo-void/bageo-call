@@ -1155,6 +1155,8 @@
     "sms_err_sim_not_found": "The chosen SIM card is not in the phone.",
     "sms_receive": "Receive texts from the phone",
     "sms_receive_h": "Off: incoming texts aren't saved. Booking replies still go out.",
+    "f_caller_num": "Send the caller's number to Gemini",
+    "f_caller_num_h": "Checks the call-back number they leave. Off: a misheard digit isn't corrected.",
     "f_keep": "Days to keep records",
     "f_keep_h": "Older calls, texts, errands and to-dos are deleted.",
     "f_keep_h_phone": "Older calls, recordings, errands and to-dos are deleted.",
