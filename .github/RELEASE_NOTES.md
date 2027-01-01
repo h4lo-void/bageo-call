@@ -9,7 +9,7 @@
 - Callers can cancel or change a booking by phone, if you allow it. Anyone who has not made up their mind is left for you to decide.
 - The AI follows the caller's language sooner, says times the local way, and checks the number a caller leaves. For this, the caller's number is now sent to Gemini on ordinary calls too.
 - AI errands are simpler. The AI agrees only to what you wrote, second choices included, and never to a deposit or an extra charge. It no longer asks you during the call; if it can't be done, the result says why.
-- The standalone phone app can answer common questions from what you wrote, such as hours and prices, has a shop mode, and can forward received texts to your notification channels (off by default; verification codes are included).
+- The standalone phone app can answer common questions from what you wrote, such as hours and prices, has a shop mode, and can now forward received texts to your notification channels, as linked phones already could (off by default; verification codes are included).
 
 ## 繁體中文
 
@@ -18,6 +18,6 @@
 - 你允許的話，對方可以打來取消或改時間。還沒決定的，一律留給你決定。
 - 更快跟著對方的語言，時間照當地的說法，也會核對對方留的電話。為了核對，一般來電的號碼現在也會送到 Gemini。
 - AI 代打變簡單了：AI 只答應你寫的，寫了的備案也算，訂金和加錢一律不答應。通話中不再問你，沒辦成會寫原因。
-- 手機獨立版可以照你寫好的營業時間、價格等回答常見問題，有店家模式，也能把收到的簡訊轉發到通知管道（預設關閉，含驗證碼）。
+- 手機獨立版可以照你寫好的營業時間、價格等回答常見問題，有店家模式，現在也能像電腦連動版一樣，把收到的簡訊轉發到通知管道（預設關閉，含驗證碼）。
 
 [Full changelog / 完整更新紀錄](https://github.com/h4lo-void/bageo-call/blob/v2.7.7/CHANGELOG.md)
