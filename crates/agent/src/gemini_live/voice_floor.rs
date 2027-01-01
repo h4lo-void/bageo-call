@@ -246,6 +246,25 @@ impl VoiceFloor {
         }
     }
 
+    /// The numbers in what the model asks the owner (`asks`: the call of its function, or
+    /// the question alone) that are the other side's to say yes to, and those of them named
+    /// as money. Its question only: the choices it offers with it are its own answers to it,
+    /// and "both of them" among them is no condition of anybody's (cross-en-02: «兩者皆有»
+    /// was taken for a two they had named, and the owner was asked to agree to a time they
+    /// had only said back). A number written out in words counts where the question names
+    /// it as money or the other side has said it on this call: "the two of them", "a couple
+    /// of things", a counter or a turn of phrase of the model's own is nobody's to agree to,
+    /// in whichever language. One in figures counts as it did.
+    fn asked_terms(&self, asks: &str) -> Option<(Vec<i128>, Vec<Vec<i128>>)> {
+        let question = serde_json::from_str::<serde_json::Value>(asks).ok().and_then(|v| v.get("question").and_then(serde_json::Value::as_str).map(str::to_string)).unwrap_or_else(|| asks.to_string());
+        let (numbers, money, ..) = terms_in(&question, &self.known)?;
+        let worded = numbers_in(&question.chars().map(|c| if crate::extract::typed_digit(c).is_some() { ' ' } else { c }).collect::<String>());
+        let heard = numbers_in(&self.named.iter().map(|(_, t)| t.as_str()).chain(self.waited.iter().map(String::as_str)).chain([self.answering.as_str(), self.theirs.as_str()]).collect::<Vec<_>>().join(" "));
+        let figured = numbers_in(&question.chars().map(|c| if crate::extract::typed_digit(c).is_some() || matches!(c, '.' | ',') { c } else { ' ' }).collect::<String>());
+        let numbers: Vec<i128> = numbers.into_iter().filter(|n| !worded.contains(n) || figured.contains(n) || heard.contains(n) || money.iter().flatten().any(|m| m == n)).collect();
+        (!numbers.is_empty()).then_some((numbers, money))
+    }
+
     /// A turn of the model's is over. It said that the owner has to be asked and handed
     /// what they named to nobody: only once the question is on its way is that true.
     fn turn_over(&mut self, c: &Consent) {
@@ -359,7 +378,7 @@ impl VoiceFloor {
             if m.offers || m.asks.is_some_and(|q| c.shows_open(&numbers_in(q))) {
                 (self.handed, self.at_end) = (true, false);
             }
-            if let Some((numbers, money, ..)) = m.asks.and_then(|q| terms_in(q, &self.known)).filter(|(numbers, ..)| !numbers.is_empty()) {
+            if let Some((numbers, money)) = m.asks.and_then(|q| self.asked_terms(q)) {
                 c.terms(self.rounds, numbers, money, false, true);
             }
             if matches!(self.turn, Turn::Dropping { .. }) {
@@ -548,10 +567,16 @@ impl VoiceFloor {
         Ok(())
     }
 
-    /// `said` has the owner's telephone number in it, or part of it, or another long number.
+    /// `said` has the owner's telephone number in it, or part of it, or another long number:
+    /// in figures, or read out digit by digit in the words of whichever language, right or
+    /// wrong (visit-pa-01: "ਅੱਠ ਇੱਕ ਦੋ ਤਿੰਨ ਚਾਰ ਪੰਜ ਛੇ ਸੱਤ ਅੱਠ", one digit short of the owner's
+    /// number, was neither the number read right nor one broken off, and went out with
+    /// nothing agreed). A reply that is mostly single digits said as words is one as well.
     fn gives_number(&self, said: &str) -> bool {
         let phone = &self.known.phone;
-        digit_runs(said).iter().any(|run| run.len() >= 7 || (run.len() >= 4 && phone.contains(run.as_str()))) || self.known.own.as_ref().is_some_and(|own| own.reads_right(said) || own.broken_off(said))
+        let long = |run: &String| run.len() >= 7 || (run.len() >= 4 && phone.contains(run.as_str()));
+        let (spelled, mostly) = crate::said_number::spelled_out(said);
+        digit_runs(said).iter().any(long) || mostly || spelled.iter().any(long) || self.known.own.as_ref().is_some_and(|own| own.reads_right(said) || own.broken_off(said))
     }
 
     /// A reply went out as it came: what it said is no news when they say it back.

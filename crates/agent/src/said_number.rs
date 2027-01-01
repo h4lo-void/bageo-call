@@ -240,6 +240,91 @@ fn runs_and_open(text: &[char], words: &Words) -> (Vec<Vec<String>>, usize) {
     (out, open)
 }
 
+/// A number read out digit by digit in the words of any language here ("ਅੱਠ ਇੱਕ ਦੋ ਤਿੰਨ…",
+/// "nine one two three"), figures among them or not: the digits of each such run, in the
+/// language that reads the most of them, and whether most of what `text` says is that (five
+/// words or more that are each one digit, and more than every other word of it). Whose number
+/// it is, or whether it is right, is not asked. A run counts only word by word: a word that
+/// is a digit only in part ("이상" in Korean, whose "이" is two) ends it, and so a sentence
+/// that has such syllables among its words is none. Figures alone are not looked at here.
+pub fn spelled_out(text: &str) -> (Vec<String>, bool) {
+    let folded = fold(text);
+    let tokens: Vec<&[char]> = folded.split(|c| is_gap(*c) || is_mark(*c)).filter(|t| !t.is_empty()).collect();
+    let mut best: (Vec<String>, bool) = (Vec::new(), false);
+    let mut most = 0;
+    for words in WORDS.iter() {
+        // Some: the token is digits and nothing else; true: said in words.
+        let digits = |t: &[char]| -> Option<(String, bool)> {
+            if let Some(typed) = t.iter().map(|c| crate::extract::typed_digit(*c)).collect::<Option<String>>() {
+                return Some((typed, false));
+            }
+            if !words.unspaced {
+                return words.digits.get(t).map(|d| (d.to_string(), true));
+            }
+            let (mut out, mut i) = (String::new(), 0);
+            while i < t.len() {
+                let len = (1..=words.longest.min(t.len() - i)).rev().find(|n| words.digits.contains_key(&t[i..i + n]))?;
+                out.push(words.digits[&t[i..i + len]]);
+                i += len;
+            }
+            Some((out, true))
+        };
+        let (mut runs, mut run, mut worded, mut said) = (Vec::new(), String::new(), false, 0);
+        for t in &tokens {
+            match digits(t) {
+                Some((d, in_words)) => {
+                    run.push_str(&d);
+                    worded |= in_words;
+                    said += usize::from(in_words);
+                }
+                None if !run.is_empty() && BETWEEN.contains(&t.iter().collect::<String>().as_str()) => {}
+                None => {
+                    if worded {
+                        runs.push(run.clone());
+                    }
+                    run.clear();
+                    worded = false;
+                }
+            }
+        }
+        if worded {
+            runs.push(run);
+        }
+        // Thai, Lao, Khmer and Burmese write a sentence without a space in it, and their
+        // words for the digits are no part of other words: a long row of them inside one.
+        let inside = words.unspaced && words.digits.keys().next().and_then(|k| k.first()).is_some_and(|c| matches!(*c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}'));
+        if inside {
+            let (mut i, mut row) = (0, String::new());
+            while i < folded.len() {
+                let len = (1..=words.longest.min(folded.len() - i)).rev().find(|n| words.digits.contains_key(&folded[i..i + n]));
+                match len {
+                    Some(n) => {
+                        row.push(words.digits[&folded[i..i + n]]);
+                        i += n;
+                    }
+                    None if is_gap(folded[i]) || is_mark(folded[i]) => i += 1,
+                    None => {
+                        if row.len() >= MIN_DIGITS + 1 {
+                            runs.push(row.clone());
+                        }
+                        row.clear();
+                        i += 1;
+                    }
+                }
+            }
+            if row.len() >= MIN_DIGITS + 1 {
+                runs.push(row);
+            }
+        }
+        let all: usize = runs.iter().map(String::len).sum();
+        if all > most {
+            most = all;
+            best = (runs, !words.unspaced && said >= 5 && said * 2 > tokens.len());
+        }
+    }
+    best
+}
+
 /// How many digits are wrong, missing, too many or the wrong way round.
 fn apart(a: &str, b: &str) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
