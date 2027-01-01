@@ -19,7 +19,7 @@ Bageo nimmt Anrufe auf deiner eigenen Nummer an und kann auch für dich anrufen.
 
 - **Anrufe annehmen.** Es lässt einmal klingeln und geht dann in der Art der Annahme ran, die du gewählt hast. Es legt auf, wenn die andere Person sich verabschiedet.
 - **Werben und Betrug abfangen.** Ist „Anrufer hinhalten“ an, fragt die KI weiter, gibt nichts heraus und sagt zu nichts zu.
-- **Für dich anrufen.** Schreib auf, was erledigt werden soll, dann ruft es an. Wenn es unsicher ist, fragt es dich auf dem Bildschirm. Es sagt nicht von sich aus zu.
+- **Für dich anrufen.** Schreib auf, was erledigt werden soll, und auch, welche Alternativen passen, etwa „19 Uhr, sonst 20 Uhr“. Es sagt nur zu, was du geschrieben hast, keine Anzahlung und keinen Aufpreis, und fragt während des Gesprächs nicht nach. Klappt es nicht, steht der Grund im Ergebnis.
 - **In der Sprache der anrufenden Person antworten.** Nur Sprachen, die das Sprachmodell offiziell unterstützt. Wie viele es sind und wie du Kantonesisch wählst: [Funktionen](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Wie du jedes davon einstellst: [Funktionen](docs/en/FEATURES.md).

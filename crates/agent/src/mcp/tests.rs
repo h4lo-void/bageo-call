@@ -174,6 +174,17 @@ async fn the_call_tools_follow_the_setting() {
 }
 
 #[tokio::test]
+async fn a_simple_errand_has_no_question_to_answer() {
+    let _simple = crate::errands::simple::testing::on();
+    let rig = Rig::new();
+    let c = rig.controller();
+    rig.set(json!({"mcp_actions": "direct"}));
+    let names = tool_names(&c).await;
+    assert!(names.contains(&"decide_task".to_string()));
+    assert!(!names.contains(&"answer_ai_question".to_string()));
+}
+
+#[tokio::test]
 async fn a_call_request_is_checked_and_counted() {
     let rig = Rig::new();
     let c = rig.controller();

@@ -96,7 +96,7 @@ If texts wait for unlock because Bageo could not find where the phone receives t
 | *Place an international call?* | This SIM and the number are not in the same country. Continue only if you mean to call. Cancel and it does not call. |
 | *The AI can't call this number (emergency, special or premium-rate number).* | Emergency numbers, short codes and premium-rate numbers are not dialed. Call it yourself. |
 | *No AI phone is available right now (none connected, or all in normal phone mode).* | The phone is not connected, or they are all normal phones. Under *System → Phones*, switch one back so the AI answers. |
-| The question the AI asked does not appear on the screen | You see it while that errand is open, or, on the phone app, by tapping the question notice. It waits 40 seconds from when it reached you. If it was not answered, the result is *Your decision needed*, with the options. |
+| The AI turned down a different time | On an errand, the AI agrees only to what you wrote, second choices included. It turns down a deposit, an extra charge or anything else you did not write, and does not ask you during the call. If it can't be done, the result says why and what the other side offered. Change the task and call again. |
 
 ## Notifications
 

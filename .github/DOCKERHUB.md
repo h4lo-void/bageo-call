@@ -8,7 +8,7 @@
 
 - **Answers calls.** It lets the phone ring once (3 seconds by default), then picks up in the answer style you chose. It hangs up when the other person says goodbye. You get a summary after every call.
 - **Screens sales and scam calls.** With "Keep them talking" on, the AI keeps asking, gives nothing out, and agrees to nothing. "Longest such call" is 30 minutes by default (3 to 360).
-- **Places calls for you.** Write what needs doing. If it is not sure, it asks you on screen. It does not agree on its own.
+- **Places calls for you.** Write what needs doing, with any second choice you'd take. It agrees only to what you wrote, never to a deposit or an extra charge. If it can't be done, the result says why.
 - **Answers in the caller's language.** Only languages the voice model officially supports. The console has 9 built in. The phone app has 72. [How many, and Cantonese](https://github.com/h4lo-void/bageo-call/blob/main/docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 - **32 notification services.** Telegram, LINE, Discord, email, and more. You can add up to 30 channels. Each message goes to every channel that is on.
 - **Passes urgent calls to you.** You choose who can be forwarded to your phone ("Settings" → "How it answers" → "Forward to your phone").
@@ -138,7 +138,7 @@ Every tag has `linux/amd64` and `linux/arm64`. The same images are on `ghcr.io/h
 
 - **接電話。** 響一下再接（預設 3 秒），用你選的身分講話。對方說再見才掛。每通都有摘要。
 - **擋推銷和詐騙。** 「陪他聊、拖時間」開著時，AI 會一直問、不給資料、不答應任何事。「這類電話最長」預設 30 分鐘。
-- **AI 代打。** 寫清楚要辦的事。拿不準會在畫面上問你，不會自己答應。
+- **AI 代打。** 寫清楚要辦的事，能接受的備案也寫上。它只答應你寫的，訂金和加錢都不答應。沒辦成，結果會寫原因。
 - **照對方的語言回。** 只用語音模型官方支援的語言。控制台內建 9 種，手機 App 內建 72 種。
 - **32 種通知管道。** 掛斷後送摘要。最多可加 30 個管道。
 - **急事轉給你。** 誰可以轉接由你決定（「設定」→「接聽方式」→「轉接到你的手機」）。

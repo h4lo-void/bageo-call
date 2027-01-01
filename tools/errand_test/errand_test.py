@@ -290,13 +290,13 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("list", help="all errands")
     for name in ("show", "cancel"):
         sub.add_parser(name).add_argument("id")
-    live = sub.add_parser("live", help="the call's lines and a waiting question (tells the call the owner is watching)")
+    live = sub.add_parser("live", help="read live captions (counts as watching the call)")
     live.add_argument("id")
     live.add_argument("--after", type=int, default=0)
     say = sub.add_parser("say", help="answer or tell the AI during the call")
     say.add_argument("id")
     say.add_argument("text")
-    say.add_argument("--question", default="", help="the question id being answered")
+    say.add_argument("--question", default="", help="question id for older versions only")
     for name in ("create", "run"):
         c = sub.add_parser(name)
         c.add_argument("--number", required=True)

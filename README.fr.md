@@ -19,7 +19,7 @@ Bageo décroche les appels de votre propre numéro, et peut aussi appeler à vot
 
 - **Il décroche.** Il laisse sonner une fois, puis répond dans le style de réponse que vous avez choisi. Il raccroche quand l’autre personne dit au revoir.
 - **Il arrête le démarchage et les arnaques.** Avec « Les faire parler » activé, l’IA continue de poser des questions, ne donne aucune information et n’accepte rien.
-- **Il appelle à votre place.** Écrivez clairement ce qu’il faut faire, et il passe l’appel. S’il n’est pas sûr, il vous demande à l’écran. Il n’accepte rien tout seul.
+- **Il appelle à votre place.** Écrivez ce qu’il faut faire, avec les alternatives qui vous conviennent, par exemple « 19 h, ou 20 h si c’est complet ». Il n’accepte que ce que vous avez écrit, jamais d’acompte ni de supplément, et ne vous consulte pas pendant l’appel. Si ce n’est pas possible, le résultat indique pourquoi.
 - **Il répond dans la langue de l’appelant.** Uniquement les langues prises en charge officiellement par le modèle vocal. Combien il y en a, et comment choisir le cantonais : [Fonctions](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Comment régler chaque point : [Fonctions](docs/en/FEATURES.md).

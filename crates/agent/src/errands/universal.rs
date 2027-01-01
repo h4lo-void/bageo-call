@@ -117,8 +117,8 @@ pub struct UniversalBrief {
     /// Questions only the owner can answer, kept for the owner's side.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unresolved: Vec<String>,
-    /// The owner let the AI decide something, and it asks them first all the
-    /// same ([AI_MAY_DECIDE] off): their card says so.
+    /// The owner offered discretion that was stripped from the task.
+    /// In simple mode this flag does not trigger a question.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub asks_first: bool,
     /// The errand only asks something or passes something on: nothing in it to
@@ -5753,7 +5753,7 @@ const OWNER_EN: OwnerWords = OwnerWords {
     no_budget: "It costs money and you set no budget",
     may: "The AI may decide on its own: {list}",
     only_ask: "The AI only asks and passes things on; it agrees to nothing for you.",
-    asks_first: "The AI asks you first and won't agree to anything on its own.",
+    asks_first: "The AI agrees only to what you wrote. If that isn't possible, the result says why.",
     answered_about: "You answered about {price}.",
     they_add: "They want to add: {what}.",
     price_now: "They now say {price} in all.",
@@ -5790,7 +5790,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "要付費，但你沒有設定預算",
         may: "AI 可以自己決定：{list}",
         only_ask: "AI 只詢問和轉達，不替你答應任何事。",
-        asks_first: "AI 會先問你，不會自己答應。",
+        asks_first: "AI 只答應你寫的。沒辦成，結果會寫原因。",
         answered_about: "你回覆的是 {price}。",
         they_add: "對方還想加：{what}。",
         price_now: "對方現在說共 {price}。",
@@ -5824,7 +5824,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "要付费，但你没有设定预算",
         may: "AI 可以自己决定：{list}",
         only_ask: "AI 只询问和转达，不替你答应任何事。",
-        asks_first: "AI 会先问你，不会自己答应。",
+        asks_first: "AI 只答应你写的。没办成，结果会写明原因。",
         answered_about: "你回复的是 {price}。",
         they_add: "对方还想加：{what}。",
         price_now: "对方现在说共 {price}。",
@@ -5858,7 +5858,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "費用がかかりますが、予算が設定されていません",
         may: "AI が自分で決めてよいこと：{list}",
         only_ask: "AI は確認と伝言だけで、あなたの代わりに何も約束しません。",
-        asks_first: "AI は先にあなたに確認し、勝手に承諾しません。",
+        asks_first: "AI は書かれた内容だけを承諾します。できなかったときは、結果に理由が出ます。",
         answered_about: "お返事は {price} についてのものです。",
         they_add: "先方が追加したいもの：{what}。",
         price_now: "先方は今、合計 {price} と言っています。",
@@ -5892,7 +5892,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "비용이 드는데 예산을 정하지 않았습니다",
         may: "AI가 스스로 정할 수 있는 일: {list}",
         only_ask: "AI는 묻고 전달만 하며, 대신 약속하지 않습니다.",
-        asks_first: "AI가 먼저 물어보고, 마음대로 수락하지 않습니다.",
+        asks_first: "AI는 적어 둔 내용만 수락합니다. 안 되면 결과에 이유가 표시됩니다.",
         answered_about: "답하신 금액: {price}.",
         they_add: "상대방이 추가하려는 것: {what}.",
         price_now: "상대방이 지금 말한 총액: {price}.",
@@ -5926,7 +5926,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "Tiene un costo y no fijaste presupuesto",
         may: "La IA puede decidir por su cuenta: {list}",
         only_ask: "La IA solo pregunta y transmite; no acepta nada en tu nombre.",
-        asks_first: "La IA te pregunta antes y no acepta nada por su cuenta.",
+        asks_first: "La IA solo acepta lo que hayas escrito. Si no es posible, el resultado dice por qué.",
         answered_about: "Respondiste sobre {price}.",
         they_add: "Quieren añadir: {what}.",
         price_now: "Ahora dicen {price} en total.",
@@ -5960,7 +5960,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "C'est payant et vous n'avez pas fixé de budget",
         may: "L'IA peut décider seule : {list}",
         only_ask: "L'IA se contente de demander et de transmettre ; elle n'accepte rien en votre nom.",
-        asks_first: "L'IA vous demande d'abord et n'accepte rien de sa propre initiative.",
+        asks_first: "L'IA n'accepte que ce que vous avez écrit. Si ce n'est pas possible, le résultat indique pourquoi.",
         answered_about: "Vous avez répondu pour {price}.",
         they_add: "Ils veulent ajouter : {what}.",
         price_now: "Ils annoncent maintenant {price} au total.",
@@ -5994,7 +5994,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "Es kostet etwas, und Sie haben kein Budget festgelegt",
         may: "Die KI darf selbst entscheiden: {list}",
         only_ask: "Die KI fragt nur nach und richtet aus; sie sagt nichts für Sie zu.",
-        asks_first: "Die KI fragt dich zuerst und sagt nichts eigenmächtig zu.",
+        asks_first: "Die KI sagt nur zu, was du geschrieben hast. Klappt das nicht, steht der Grund im Ergebnis.",
         answered_about: "Deine Antwort galt {price}.",
         they_add: "Sie möchten hinzufügen: {what}.",
         price_now: "Jetzt nennen sie insgesamt {price}.",
@@ -6028,7 +6028,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "Tem custo e você não definiu orçamento",
         may: "A IA pode decidir sozinha: {list}",
         only_ask: "A IA só pergunta e repassa; não aceita nada em seu nome.",
-        asks_first: "A IA pergunta a você antes e não aceita nada por conta própria.",
+        asks_first: "A IA só aceita o que você escreveu. Se não der, o resultado explica o motivo.",
         answered_about: "Você respondeu sobre {price}.",
         they_add: "Querem incluir: {what}.",
         price_now: "Agora dizem {price} no total.",
@@ -6062,7 +6062,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "فيه تكلفة ولم تحدد ميزانية",
         may: "يمكن للمساعد أن يقرر بنفسه: {list}",
         only_ask: "المساعد يسأل وينقل فقط، ولا يوافق على شيء نيابةً عنك.",
-        asks_first: "المساعد يسألك أولاً ولا يوافق على شيء من تلقاء نفسه.",
+        asks_first: "لا يوافق المساعد إلا على ما كتبته. وإن تعذّر ذلك، توضح النتيجة السبب.",
         answered_about: "كان ردك على {price}.",
         they_add: "يريدون إضافة: {what}.",
         price_now: "يقولون الآن إن الإجمالي {price}.",
@@ -6096,7 +6096,7 @@ fn owner_words(lang: crate::locale::Lang) -> &'static OwnerWords {
         no_budget: "มีค่าใช้จ่ายแต่คุณไม่ได้ตั้งงบไว้",
         may: "AI ตัดสินใจเองได้: {list}",
         only_ask: "AI แค่ถามและส่งต่อ ไม่รับปากอะไรแทนคุณ",
-        asks_first: "AI จะถามคุณก่อน และไม่ตกลงอะไรเอง",
+        asks_first: "AI ตกลงเฉพาะที่คุณเขียนไว้ ถ้าทำไม่ได้ ผลการโทรจะบอกเหตุผล",
         answered_about: "คุณตอบเรื่องราคา {price}",
         they_add: "อีกฝ่ายอยากเพิ่ม: {what}",
         price_now: "ตอนนี้อีกฝ่ายบอกราคารวม {price}",
@@ -6524,12 +6524,12 @@ pub fn owner_reply_for_live(b: &UniversalBrief, reply: &OwnerReply) -> Value {
     }
 }
 
-/// What the AI may decide on its own, for the owner's card before the dial
-/// (plan §4.2 #4, §5.2): the actions by name, or that it only asks; that it
-/// asks them first where their words let it decide and it may not
-/// ([AI_MAY_DECIDE]).
+/// Describe the scope of the call on the preflight, chat and MCP cards.
 pub fn actions_line(b: &UniversalBrief, lang: crate::locale::Lang) -> String {
     let w = owner_words(lang);
+    if super::simple::on() {
+        return if b.only_asks { w.only_ask } else { w.asks_first }.to_string();
+    }
     if b.asks_first && !ai_may_decide() {
         return w.asks_first.to_string();
     }

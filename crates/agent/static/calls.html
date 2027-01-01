@@ -11662,7 +11662,7 @@ function erBriefPayload() {
   const src = erPre && erPre.brief ? JSON.parse(JSON.stringify(erPre.brief)) : {};
   if ($("erBriefTask")) src.public_task = $("erBriefTask").value.trim();
   if (erPre && erPre.mayDecide) src.allowed_actions = erBriefLines("erBriefMay");
-  if ($("erBriefAsk")) src.unresolved = erBriefLines("erBriefAsk");
+  if (!BOOT.simpleErrands && $("erBriefAsk")) src.unresolved = erBriefLines("erBriefAsk");
   return src;
 }
 function erBriefShow(fill) {
@@ -11678,9 +11678,11 @@ function erBriefShow(fill) {
   }
   // The box for what the AI may decide shows only while Bageo lets it decide anything.
   $("erBriefMayRow").hidden = !erPre.mayDecide;
+  $("erBriefAsk").parentElement.hidden = !!BOOT.simpleErrands;
   const only = !erPre.mayDecide || !$("erBriefMay").value.trim();
   $("erBriefOnly").hidden = !only;
-  $("erBriefOnly").textContent = t(!erPre.mayDecide && erPre.brief.asks_first ? "er_brief_asks_first" : "er_brief_ask_only");
+  const asWritten = BOOT.simpleErrands ? !erPre.brief.only_asks : !erPre.mayDecide && erPre.brief.asks_first;
+  $("erBriefOnly").textContent = t(asWritten ? "er_brief_asks_first" : "er_brief_ask_only");
 }
 function erApplyPre(body, pre, op, fromStart) {
   if (pre && typeof pre.type === "string" && pre.type) body.place_type = pre.type;
@@ -11871,6 +11873,7 @@ function erPreRender(opt) {
   $("erPreT").dataset.i18n = title;
   $("erPreT").textContent = t(title);
   $("erPreOk").hidden = !!erPre.remind;
+  $("erPreGo").hidden = !!BOOT.simpleErrands && !erPre.remind && !erPre.missing.length && !erPre.optional.length;
   const goKey = erPre.remind ? "er_pre_dial" : "er_pre_go";
   $("erPreGo").dataset.i18n = goKey;
   $("erPreGo").textContent = t(goKey);
@@ -11895,7 +11898,7 @@ function erPreRender(opt) {
   $("erPre").hidden = !!erPre.hiddenCard;
   erPreLock();
   if (opt && opt.keepFocus) return;
-  const first = $("erPre").querySelector("input") || $("erPreGo");
+  const first = $("erPre").querySelector("input") || ($("erPreGo").hidden ? $("erPreOk") : $("erPreGo"));
   if (first) first.focus();
 }
 // The language changed. The card is asked again on the next start.
@@ -12213,7 +12216,7 @@ async function erPoll(id) {
         if (stick) st.els.lines.scrollTop = st.els.lines.scrollHeight;
       }
     }
-    st.question = d.question || null;
+    st.question = BOOT.simpleErrands ? null : d.question || null;
     st.watching = !!d.watching;
     if (d.status) st.status = d.status;
     if (st.els) { erEmptyLine(st); erRenderQ(id, st); }
@@ -12371,6 +12374,7 @@ function erAwaiting() {
 // The other side left before the owner answered: the answer still counts for the result.
 // The latest one first, as on the call. Its box is kept while the card is drawn anew.
 function erLateQ(e) {
+  if (BOOT.simpleErrands) return null;
   const q = (Array.isArray(e.questions) ? e.questions : []).filter((x) => x.still_open).pop();
   if (!q) { erLate.delete(e.id); return null; }
   const key = JSON.stringify([lang, q.id, q.untranslated, q.text, q.original, q.options]);

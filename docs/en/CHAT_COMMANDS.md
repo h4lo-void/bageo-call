@@ -5,7 +5,7 @@ When you are not in front of the console, you can run Bageo from the chat that r
 - Look up the call log.
 - Have the AI place a call.
 - Deal with things waiting for you.
-- Answer a question the AI asks you during a call.
+- Send the AI a line to pass on during a call.
 - Switch a phone to AI answering or to a normal phone.
 
 Telegram, Discord, Slack and Matrix are supported. Other notification channels cannot chat, but they can use [one-tap buttons and command links](#other-notification-channels).
@@ -93,7 +93,6 @@ A number such as `1` or `#2` means an item on the last list this chat showed (`/
 | `/errands` | AI errands and their results |
 | `/cancel [#]` | Stop an AI errand (no number = the one in progress) |
 | `/say [#] <text>` | Tell the AI one line during a call |
-| `/answer <text>` | Answer a question the AI asked you |
 | `/mode <phone> ai\|normal` | Switch a phone's mode (`ai` = the AI answers, `normal` = a normal phone). The phone is a name, or a number from `/status` |
 | `/contacts <name>` | Find a contact |
 | `/block <number> [name or reason]` | Add to the blacklist |
@@ -116,7 +115,7 @@ These come back first as a summary, with *Go ahead* / *Drop* buttons (you can al
 - Placing a call.
 - Switching a phone's mode.
 - Accepting or ignoring a to-do.
-- Plain text that was read as "something for the AI to say on a call" or "an answer to the AI's question". Typing `/say`, or replying to that question, is sent at once.
+- Plain text interpreted as a message to pass on during a call. An explicit `/say` sends it immediately.
 
 Rules for a confirmation:
 
@@ -125,18 +124,13 @@ Rules for a confirmation:
 - A new request replaces the old one. A to-do already handled in the console or on a card is not changed.
 - The checks before a call are the same as in the console: emergency numbers, short codes and premium-rate numbers are never dialed, a SIM for that number's country is required, and so on.
 
-## Questions the AI asks you during a call
+## During an AI errand
 
-When an AI errand is unsure and needs you to decide, it asks you first, then goes on with the call. The question goes to every chat that has commands on. The options the AI lists become buttons.
+On an errand, the AI agrees only to what you wrote, second choices included. It turns down a deposit, an extra charge or anything else you did not write, and does not ask you during the call.
 
-- Within 40 seconds, tap a button or reply to that message.
-- The console can answer too. The first answer counts.
-- It counts only if you are looking at the live view of that errand (the *Errands* page). The console being open on another page does not count.
-- On the phone app, a question notice the phone actually shows also counts. You then have 40 seconds, and tapping the notice opens that question. If notifications are off, it does not count. The computer-linked app has no such notice.
-- If no chat with commands on can be reached, you are not looking at that errand, and the phone did not show the notice, the AI does not wait it out. It notes what is still undecided and wraps up.
-- The question goes to chats with commands on, to the console, and, on the phone app, to the phone's own notice. It does not go out through an ordinary notification channel.
+`/say` gives the AI a line to pass on. It approves nothing you had not asked for.
 
-The result of an AI errand is still sent as an ordinary notification.
+The result of an AI errand is still sent as an ordinary notification. If it can't be done, the result says why and what the other side offered. Change the task and call again.
 
 ## Safety
 

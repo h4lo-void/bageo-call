@@ -2907,7 +2907,7 @@
     "placeholders": []
   },
   "er_task_h": {
-    "where": "a label or sentence in the console. English: The AI asks you here if it isn't sure.",
+    "where": "One short line under the box where the owner writes what the AI should get done on a call. It teaches them to add a second choice they can live with (\"7 pm, or 8 if 7 is full\"); the AI takes only what is written there. English: Add any second choice you'd accept. The AI won't agree to anything else.",
     "who": "the owner",
     "placeholders": []
   },
@@ -2922,7 +2922,7 @@
     "placeholders": []
   },
   "er_tell_ph": {
-    "where": "a label or sentence in the console. English: e.g. Tell them 8 pm works too",
+    "where": "Example in the box for typing a line to the AI during its call. It is a detail the AI may pass on, never a yes to another time or a price: that would not be acted on. Keep it very short: the box is narrow on a phone. English: e.g. Nut allergy",
     "who": "the owner",
     "placeholders": []
   },
@@ -4931,7 +4931,7 @@
     "placeholders": []
   },
   "mcp_actions_h": {
-    "where": "MCP section, one line under that dropdown listing the actions. English: To-dos, answers, phone mode, lists.",
+    "where": "MCP section, one line under that dropdown listing the actions. English: To-dos, phone mode, lists.",
     "who": "the owner",
     "placeholders": []
   },
@@ -8795,7 +8795,7 @@
     "placeholders": []
   },
   "m_nset_all_off": {
-    "where": "the short line under that switch while it is off; priority and urgent calls still ring, Telegram messages follow their own setting. Keep it as short as possible. English: Calls still ring and Telegram is unchanged. No other alerts, even AI questions.",
+    "where": "the short line under that switch while it is off; priority and urgent calls still ring, Telegram messages follow their own setting. Keep it as short as possible. English: Calls still ring and Telegram is unchanged. Other alerts are off.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9488,7 +9488,7 @@
     "placeholders": []
   },
   "er_brief_ask": {
-    "where": "Label of questions that still need the owner, one per line. English: Ask you",
+    "where": "Label on the card before dialing: details of the errand that are still undecided, one per line. English: Unresolved details",
     "who": "the owner",
     "placeholders": []
   },
@@ -9548,7 +9548,7 @@
     "placeholders": []
   },
   "er_brief_asks_first": {
-    "where": "One line on the dial-before card when the owner wrote that the AI may decide or order by itself: it asks them first all the same. The chat card and MCP say the same sentence. English: The AI asks you first and won't agree to anything on its own.",
+    "where": "One line on the card before dialing; the chat card and MCP say the same sentence. On the call the AI agrees only to what the owner wrote in the task; when that cannot be had, the result of the call says why. English: The AI agrees only to what you wrote. If that isn't possible, the result says why.",
     "who": "the owner",
     "placeholders": []
   },
