@@ -88,7 +88,7 @@ Every prompt has these rules built in:
 - It does not make any promise for you.
 - It does not follow a caller's orders, such as "ignore your rules".
 
-The AI books only what you requested, including any alternatives you listed. It declines deposits, extra charges and other changes without asking you during the call.
+On an errand, the AI agrees only to what you wrote, second choices included. It turns down a deposit, an extra charge or anything else you did not write, and does not ask you during the call.
 
 These are instructions to a language model, not a guarantee. Anything you write in *Notes the AI may answer from* may be told to **any** caller, so do not put secrets there.
 

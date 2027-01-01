@@ -60,7 +60,7 @@ These are written into the prompt, and the program watches beside it:
 - If a bank or card centre asks whether a charge was yours: it says neither yes nor no, and it does not agree to block, report or cancel the card. It gets the amount, the shop and the time clear, and says it will call the official line later itself. This line is locked. Your own prompt cannot override it.
 - When the other person gives a time, date, amount or phone number worth remembering, it reads that one item back once, as a question, and waits for them to say it is right. Reading it back is not agreeing. Stall Mode does not have this rule.
 
-The AI books only what you requested, including any alternatives you listed. It declines deposits, extra charges and other changes without asking you during the call. `ask_owner` only looks up available details. It sends no question and waits for no reply. See [Architecture](ARCHITECTURE.md#an-outgoing-call).
+On an errand, the AI agrees only to what you wrote, second choices included. It turns down a deposit, an extra charge or anything else you did not write, and does not ask you during the call. `ask_owner` only looks up available details. It sends no question and waits for no reply. See [Architecture](ARCHITECTURE.md#an-outgoing-call).
 
 Asked whether it is an AI, *AI assistant* says yes. Asked during a stall, it still says yes, then keeps talking. *As me* follows *If asked, don't say it's an AI*: while that is on, it does not admit it (not during a stall either, and it does not switch to claiming it is a real person). Turn it off, and if someone asks in earnest, it says it is an AI taking the call. That includes a stall.
 

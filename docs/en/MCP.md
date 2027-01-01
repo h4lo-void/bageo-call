@@ -52,15 +52,14 @@ If the tool is on another network, it needs an HTTPS address that can reach Bage
 | `cancel_call` | Stop a queued or in-progress errand by `id` | `confirm` or `direct` |
 | `say_to_call` | Tell the AI one line during a call. `id` may be empty, but only one call may be on the line | `direct` only |
 | `decide_task` | Accept (`approve` true) or ignore (`approve` false) a to-do by `id` from `list_tasks` | `mcp_actions` is `confirm` or `direct` |
-| `answer_ai_question` | Legacy `text` reply. New errands send no questions. | `mcp_actions` is `confirm` or `direct` |
 | `set_phone_mode` | Switch `phone` (name or serial from `get_status`; empty when only one phone is connected) to `ai` or `normal` | `mcp_actions` is `confirm` or `direct` |
 | `set_contact_list` | Put `number` on `kind` (`whitelist`, `blacklist`, `stall`) or take it off (`unblock`). `name` is an optional label | `mcp_actions` is `confirm` or `direct` |
 
-With `confirm`, `request_call` first asks you to press *Go ahead*. After that, look at `list_errands`. The confirmation waits 2 minutes. A request that includes `at` always waits for *Go ahead*. Even in `direct` mode, the AI books only what you requested, including any alternatives you listed. It declines deposits, extra charges and other changes without asking you during the call.
+With `confirm`, `request_call` first asks you to press *Go ahead*. After that, look at `list_errands`. The confirmation waits 2 minutes. A request that includes `at` always waits for *Go ahead*. With `direct` too, the AI agrees only to what `task` says, second choices included. It turns down a deposit, an extra charge or anything else, and does not ask you during the call.
 
-`decide_task`, `answer_ai_question`, `set_phone_mode` and `set_contact_list` do the same when `mcp_actions` is `confirm`: the result is `kind=confirm` and nothing changes until you press *Go ahead*. With `direct`, they happen at once. At most 30 of these four per hour, all tools together. Every request that reaches your chat counts, whether you agreed or not.
+`decide_task`, `set_phone_mode` and `set_contact_list` do the same when `mcp_actions` is `confirm`: the result is `kind=confirm` and nothing changes until you press *Go ahead*. With `direct`, they happen at once. At most 30 of these three per hour, all tools together. Every request that reaches your chat counts, whether you agreed or not.
 
-Spell out dates, times and acceptable alternatives in `task`.
+Write times, dates and any second choice clearly in `task` ("half past four in the afternoon, or five").
 
 Every result has text and `structuredContent`. An error is `isError: true`, with the same codes as the [API](API.md), for example `no_phone`, `not_allowed`, `bad_day`, `grab_needs_time` and `bad_grab_min`.
 

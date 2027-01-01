@@ -81,9 +81,9 @@ Missed while on another call: 555-0100 (Pixel 9)
 Time: Nov 14, 18:02
 ```
 
-## Questions during an AI errand
+## The result of an AI errand
 
-You get the result after the call. No questions go to the phone, console or [chat](CHAT_COMMANDS.md) during the call. If the booking falls through, check the result for the reason and what the other party offered. Edit the task and call again.
+You get the result after the call. During the call, no question is sent to your phone, the console or a [chat](CHAT_COMMANDS.md). If it can't be done, the result says why and what the other side offered. Change the task and call again.
 
 ## Appointments
 

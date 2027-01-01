@@ -94,7 +94,7 @@ Before using Don't answer: send to your phone, switch the phone to Normal phone,
 
 ## Errands
 
-What the AI goes by when calling for you. In the phone app, you can also set up errand result notifications here.
+What the AI goes by when it calls someone for you. In the phone app, this page also has the notice for its results.
 
 | Setting | What it does |
 |---|---|

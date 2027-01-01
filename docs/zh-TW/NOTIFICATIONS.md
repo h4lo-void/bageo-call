@@ -83,7 +83,7 @@ https://calendar.google.com/calendar/render?action=TEMPLATE&…
 
 ## AI 代打結果
 
-通話結束後會收到代打結果。通話中不會透過手機、控制台或[聊天室](CHAT_COMMANDS.md)請你做決定。沒訂成時，先看結果裡的原因和對方提出的條件，改好交辦再打。
+通話結束後會收到結果。通話中不會在手機、控制台或[聊天室](CHAT_COMMANDS.md)問你問題。沒辦成時，結果會寫原因和對方提的條件，改好交辦再打一次。
 
 ## 行程預約
 

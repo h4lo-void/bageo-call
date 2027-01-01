@@ -19,7 +19,7 @@ Bageo contesta las llamadas de tu propio número y también puede llamar por ti.
 
 - **Contesta llamadas.** Deja que suene una vez y descuelga con el estilo de respuesta que elegiste. Cuelga cuando la otra persona se despide.
 - **Para ventas y estafas.** Con «Entretenerlos» activado, la IA sigue preguntando, no da datos y no acepta nada.
-- **Llama por ti.** Indica las alternativas que te sirven, como «a las ocho si no hay sitio a las siete». La IA reserva según tus instrucciones, sin aceptar pagos ni consultarte durante la llamada. Si no puede reservar, revisa el motivo, cambia el encargo y vuelve a llamar.
+- **Llama por ti.** Escribe lo que hay que hacer y las alternativas que te sirvan, como «a las siete, o a las ocho si está lleno». Solo acepta lo que hayas escrito, nunca una señal ni un cargo extra, y no te consulta durante la llamada. Si no es posible, el resultado dice por qué.
 - **Responde en el idioma de quien llama.** Solo idiomas que el modelo de voz admite de forma oficial. Cuántos hay y cómo elegir cantonés: [Funciones](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Cómo se configura cada cosa: [Funciones](docs/en/FEATURES.md).

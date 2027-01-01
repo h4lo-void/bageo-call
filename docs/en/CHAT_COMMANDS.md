@@ -93,7 +93,6 @@ A number such as `1` or `#2` means an item on the last list this chat showed (`/
 | `/errands` | AI errands and their results |
 | `/cancel [#]` | Stop an AI errand (no number = the one in progress) |
 | `/say [#] <text>` | Tell the AI one line during a call |
-| `/answer <text>` | For older versions only. No answer is needed on new errands. |
 | `/mode <phone> ai\|normal` | Switch a phone's mode (`ai` = the AI answers, `normal` = a normal phone). The phone is a name, or a number from `/status` |
 | `/contacts <name>` | Find a contact |
 | `/block <number> [name or reason]` | Add to the blacklist |
@@ -127,11 +126,11 @@ Rules for a confirmation:
 
 ## During an AI errand
 
-The AI books only what you requested, including any alternatives you listed. It declines deposits, extra charges and other changes without asking you during the call.
+On an errand, the AI agrees only to what you wrote, second choices included. It turns down a deposit, an extra charge or anything else you did not write, and does not ask you during the call.
 
-`/say` sends a message to the AI. It cannot approve a change.
+`/say` gives the AI a line to pass on. It approves nothing you had not asked for.
 
-The result of an AI errand is still sent as an ordinary notification. If the booking falls through, check the result for the reason and what the other party offered. Edit the task and call again.
+The result of an AI errand is still sent as an ordinary notification. If it can't be done, the result says why and what the other side offered. Change the task and call again.
 
 ## Safety
 

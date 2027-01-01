@@ -35,7 +35,7 @@ Bageo answers calls on your own number, and can place calls for you. Self-hosted
 
 - **Answers calls.** It lets the phone ring once, then picks up in the answer style you chose. It hangs up when the other person says goodbye.
 - **Screens sales and scam calls.** With "Keep them talking" on, the AI keeps asking, gives nothing out, and agrees to nothing.
-- **Places calls for you.** Include any alternatives you’d accept, such as 8 pm if 7 pm is full. The AI books only what you specified, never agrees to fees and won’t interrupt the call to ask you. If it can’t book, check the reason, edit the task and try again.
+- **Places calls for you.** Write down what needs doing, with any second choice you'd take, such as "7 pm, or 8 if 7 is full". It agrees only to what you wrote, never to a deposit or an extra charge, and does not ask you during the call. If it can't be done, the result says why.
 - **Answers in the caller's language.** Only languages the voice model officially supports. For how many, and how to choose Cantonese, see [Features](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 How to set up each one: [Features](docs/en/FEATURES.md).

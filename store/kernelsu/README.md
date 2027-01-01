@@ -16,7 +16,7 @@ Bageo lets an AI answer the calls to your own phone number. It runs entirely on 
 
 - **Answers your calls.** It picks up after one ring and talks like a person.
 - **Keeps scammers busy.** It spots sales and scam calls and stalls them for up to 6 hours, without giving out any real details.
-- **Makes calls for you.** Try “Book a table for four at 7 pm, or 8 pm if 7 is full.” It sticks to your instructions without interrupting you. If it can’t book, the result tells you why.
+- **Makes calls for you.** Write one line, such as "book a table for 4 at 7 pm, or 8 if 7 is full", and it makes the call. It agrees only to what you wrote. If it can't be done, the result says why.
 - **Speaks many languages.** It speaks the languages Gemini supports and switches when the caller does. The app itself comes in 72 languages.
 - **Tells you what happened.** After every call you get a short summary, the transcript and the recording, all kept on your phone.
 
@@ -101,7 +101,7 @@ Bageo 让 AI 替你接打到你自己号码的电话。它完全在一台已 roo
 
 - **替你接电话。** 响一声就接，说话像真人。
 - **拖住骗子。** 识别推销和诈骗电话，最长拖延 6 小时，不给出任何真实资料。
-- **帮你打电话。** 比如“订明晚 7 点 4 位，没位子就订 8 点”。AI 只按要求预订，通话中不会问你，没订成会在结果里说明原因。
+- **帮你打电话。** 写一句话，比如“订明晚 7 点 4 位，没位子的话 8 点也行”，它就替你打。它只答应你写的，没办成，结果会写明原因。
 - **会说多种语言。** Gemini 支持的语言它都能说，对方换语言它也跟着换。App 界面有 72 种语言。
 - **告诉你发生了什么。** 每通电话结束后都有简短摘要、逐字稿和录音，全部留在你的手机上。
 

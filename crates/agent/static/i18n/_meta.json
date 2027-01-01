@@ -2907,7 +2907,7 @@
     "placeholders": []
   },
   "er_task_h": {
-    "where": "Hint below the errand task. Include acceptable fallback choices. English: List any alternatives you’d accept. The AI won’t agree to others.",
+    "where": "One short line under the box where the owner writes what the AI should get done on a call. It teaches them to add a second choice they can live with (\"7 pm, or 8 if 7 is full\"); the AI takes only what is written there. English: Add any second choice you'd accept. The AI won't agree to anything else.",
     "who": "the owner",
     "placeholders": []
   },
@@ -9488,7 +9488,7 @@
     "placeholders": []
   },
   "er_brief_ask": {
-    "where": "Pre-call brief label for details left unresolved. English: Unresolved details",
+    "where": "Label on the card before dialing: details of the errand that are still undecided, one per line. English: Unresolved details",
     "who": "the owner",
     "placeholders": []
   },
@@ -9548,7 +9548,7 @@
     "placeholders": []
   },
   "er_brief_asks_first": {
-    "where": "Pre-call, chat and MCP cards. Only the written choices are acceptable. English: The AI agrees only to what you wrote. The result explains any refusals.",
+    "where": "One line on the card before dialing; the chat card and MCP say the same sentence. On the call the AI agrees only to what the owner wrote in the task; when that cannot be had, the result of the call says why. English: The AI agrees only to what you wrote. If that isn't possible, the result says why.",
     "who": "the owner",
     "placeholders": []
   },

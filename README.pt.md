@@ -19,7 +19,7 @@ O Bageo atende as ligações do seu próprio número e também pode ligar por vo
 
 - **Atende ligações.** Deixa tocar uma vez e atende no estilo de atendimento que você escolheu. Desliga quando a outra pessoa se despede.
 - **Segura vendas e golpes.** Com “Manter a pessoa falando” ligado, a IA continua perguntando, não passa dados e não aceita nada.
-- **Liga por você.** Inclua as alternativas que servem para você, como “às 20h se não houver vaga às 19h”. A IA reserva conforme o pedido, sem aceitar cobranças nem consultar você durante a ligação. Se não conseguir, confira o motivo, ajuste o pedido e ligue de novo.
+- **Liga por você.** Escreva o que precisa ser feito e as alternativas que servem para você, como “às 19h, ou às 20h se estiver lotado”. Ele só aceita o que você escreveu, nunca um sinal ou uma taxa extra, e não consulta você durante a ligação. Se não der, o resultado explica o motivo.
 - **Responde no idioma de quem liga.** Só idiomas que o modelo de voz aceita oficialmente. Quantos são e como escolher cantonês: [Funções](docs/en/FEATURES.md#nine-languages-two-sims-transcripts-with-a-translation).
 
 Como configurar cada item: [Funções](docs/en/FEATURES.md).
