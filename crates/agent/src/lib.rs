@@ -114,6 +114,7 @@ mod services;
 mod settings_store;
 mod shop_claims;
 mod sms_hook;
+mod sms_relay;
 mod sms_store;
 mod spoken_clock;
 mod scam_db;

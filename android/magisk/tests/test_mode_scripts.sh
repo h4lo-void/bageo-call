@@ -648,6 +648,8 @@ mkdir -p "$ST/system/priv-app/$PKG/bageo_assets"
 run_apply ai sa-mute-1
 eq "exit" "$RC" 0; is_ai_phone
 eq "READ_CONTACTS granted" "$(grep -c 'pm grant com.pixelcallai.streamer android.permission.READ_CONTACTS' "$ST/calls")" 1
+eq "RECEIVE_SMS granted" "$(grep -c 'pm grant com.pixelcallai.streamer android.permission.RECEIVE_SMS' "$ST/calls")" 1
+eq "READ_SMS not granted" "$(grep -c 'android.permission.READ_SMS' "$ST/calls")" 0
 eq "spare_mute set" "$(cat "$ST/data/spare_mute" 2>/dev/null | tr -d '\n')" 1
 run_apply ai app-nodnd-sa-2
 eq "exit" "$RC" 0; eq "spare_mute cleared on nodnd" "$([ -e "$ST/data/spare_mute" ] && echo present || echo absent)" absent
