@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI atbild</string>
     <string name="lp_reject_failed">Neizdevās noraidīt. Atbildēs AI.</string>
     <string name="lp_answer_failed">Neizdevās atbildēt. Mēģini vēlreiz.</string>
+    <string name="lp_sample_greeting">Hallo, te Lī MI palīgs. Lī pašlaik nevar atbildēt. Ko nodot?</string>
+    <string name="lp_sample_caller">Picu atstāju pie durvīm.</string>
+    <string name="lp_sample_reply">Paldies, pateikšu Lī.</string>
+    <string name="lp_sample_topic">Picas piegāde</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI svarar</string>
     <string name="lp_reject_failed">Kunde inte avvisa. AI svarar.</string>
     <string name="lp_answer_failed">Kunde inte svara. Försök igen.</string>
+    <string name="lp_sample_greeting">Hej, jag är Lees AI-assistent. Lee kan inte svara just nu. Ska jag hälsa något?</string>
+    <string name="lp_sample_caller">Jag har ställt pizzan utanför dörren.</string>
+    <string name="lp_sample_reply">Tack, jag säger till Lee.</string>
+    <string name="lp_sample_topic">Pizzaleverans</string>
 </resources>

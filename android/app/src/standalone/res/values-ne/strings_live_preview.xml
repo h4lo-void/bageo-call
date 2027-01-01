@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">एआईले उठाउँदैछ</string>
     <string name="lp_reject_failed">अस्वीकार गर्न सकिएन। एआईले उठाउनेछ।</string>
     <string name="lp_answer_failed">उठाउन सकिएन। फेरि प्रयास गर्नुहोस्।</string>
+    <string name="lp_sample_greeting">हेलो, ली अहिले फोन उठाउन सक्नुहुन्न। म उहाँको एआई सहायक हुँ। केही खबर छ?</string>
+    <string name="lp_sample_caller">पिज्जा ढोकाअगाडि राखिदिएको छु।</string>
+    <string name="lp_sample_reply">धन्यवाद, लीलाई भनिदिन्छु।</string>
+    <string name="lp_sample_topic">पिज्जा डेलिभरी</string>
 </resources>

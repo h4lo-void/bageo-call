@@ -33,4 +33,8 @@
     <string name="lp_evt_ai_live">AI 応答中</string>
     <string name="lp_reject_failed">拒否できませんでした。AI が応答します。</string>
     <string name="lp_answer_failed">応答できませんでした。もう一度お試しください。</string>
+    <string name="lp_sample_greeting">もしもし、リーのAIアシスタントです。今、電話に出られません。ご伝言はありますか？</string>
+    <string name="lp_sample_caller">ピザ、玄関前に置きました。</string>
+    <string name="lp_sample_reply">ありがとうございます。リーに伝えますね。</string>
+    <string name="lp_sample_topic">ピザの配達</string>
 </resources>

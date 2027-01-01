@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">Gervigreind svarar</string>
     <string name="lp_reject_failed">Ekki tókst að hafna. Gervigreind svarar.</string>
     <string name="lp_answer_failed">Ekki tókst að svara. Reyndu aftur.</string>
+    <string name="lp_sample_greeting">Halló, ég er gervigreindaraðstoðarmaður Lee. Lee kemst ekki í símann. Á ég að skila einhverju?</string>
+    <string name="lp_sample_caller">Ég skildi pizzuna eftir við dyrnar.</string>
+    <string name="lp_sample_reply">Takk, ég læt Lee vita.</string>
+    <string name="lp_sample_topic">Pítsusending</string>
 </resources>

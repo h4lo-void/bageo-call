@@ -33,4 +33,8 @@
     <string name="lp_evt_ai_live">AI 接听中</string>
     <string name="lp_reject_failed">没能拒接，AI 会接听。</string>
     <string name="lp_answer_failed">没能接起，请再试一次。</string>
+    <string name="lp_sample_greeting">喂，小王这会儿忙，我是 AI 助手。要捎个话吗？</string>
+    <string name="lp_sample_caller">披萨到了，给您放门口了。</string>
+    <string name="lp_sample_reply">好，我跟小王说一声，谢谢。</string>
+    <string name="lp_sample_topic">披萨外卖</string>
 </resources>

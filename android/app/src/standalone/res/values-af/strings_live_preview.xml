@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">KI beantwoord</string>
     <string name="lp_reject_failed">Kon nie weier nie. Die KI sal antwoord.</string>
     <string name="lp_answer_failed">Kon nie antwoord nie. Probeer weer.</string>
+    <string name="lp_sample_greeting">Hallo, Lee is besig. Ek is Lee se KI-assistent. Enige boodskap?</string>
+    <string name="lp_sample_caller">Ek het die pizza by die deur gelos.</string>
+    <string name="lp_sample_reply">Dankie, ek sê vir Lee.</string>
+    <string name="lp_sample_topic">Pizza-aflewering</string>
 </resources>

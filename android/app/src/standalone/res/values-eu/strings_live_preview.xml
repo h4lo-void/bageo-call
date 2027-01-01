@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">IA erantzuten ari da</string>
     <string name="lp_reject_failed">Ezin izan da baztertu. IAk erantzungo du.</string>
     <string name="lp_answer_failed">Ezin izan da erantzun. Saiatu berriro.</string>
+    <string name="lp_sample_greeting">Kaixo, Leeren AA laguntzailea naiz. Orain ezin du erantzun. Zer esango diot?</string>
+    <string name="lp_sample_caller">Pizza ate ondoan utzi dut.</string>
+    <string name="lp_sample_reply">Eskerrik asko, esango diot.</string>
+    <string name="lp_sample_topic">Pizza banaketa</string>
 </resources>

@@ -37,6 +37,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.pixelcallai.streamer.CallAudioService
+import com.pixelcallai.streamer.Prefs
 import com.pixelcallai.streamer.R
 import com.pixelcallai.streamer.VerdictBanner
 
@@ -276,10 +277,7 @@ class CallPreviewActivity : Activity() {
             finish()
             return
         }
-        val caller = i.getStringExtra(EXTRA_PREVIEW_CALLER).orEmpty().ifBlank { NotifyPreviewCodec.SAMPLE_CALLER }
-        val callerName = i.getStringExtra(EXTRA_PREVIEW_NAME).orEmpty()
-        val lineText = i.getStringExtra(EXTRA_PREVIEW_LINE).orEmpty()
-        previewState = sampleLiveState(this, caller, callerName, lineText)
+        previewState = sampleLiveState(this, i.getLongExtra(EXTRA_PREVIEW_START, System.currentTimeMillis()))
         armPreviewClose()
     }
 
@@ -600,17 +598,13 @@ class CallPreviewActivity : Activity() {
 
     companion object {
         private const val STATE_PREVIEW_DEADLINE = "lp_preview_deadline"
+        private const val EXTRA_PREVIEW_START = "bageo_preview_start"
         const val EXTRA_PREVIEW_ONLY = "bageo_preview_only"
-        const val EXTRA_PREVIEW_CALLER = "bageo_preview_caller"
-        const val EXTRA_PREVIEW_NAME = "bageo_preview_name"
-        const val EXTRA_PREVIEW_LINE = "bageo_preview_line"
 
-        fun previewIntent(ctx: Context, caller: String, callerName: String, lineText: String): Intent =
+        fun previewIntent(ctx: Context, startedAtMs: Long): Intent =
             Intent(ctx, CallPreviewActivity::class.java).apply {
                 putExtra(EXTRA_PREVIEW_ONLY, true)
-                putExtra(EXTRA_PREVIEW_CALLER, caller)
-                putExtra(EXTRA_PREVIEW_NAME, callerName)
-                putExtra(EXTRA_PREVIEW_LINE, lineText)
+                putExtra(EXTRA_PREVIEW_START, startedAtMs)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -618,36 +612,43 @@ class CallPreviewActivity : Activity() {
                 )
             }
 
-        internal fun sampleLiveState(
-            ctx: Context,
-            caller: String,
-            callerName: String,
-            lineText: String,
-            startedAtMs: Long = System.currentTimeMillis(),
-        ): LiveState = LiveState(
-            call = "preview-ai-live",
-            recordId = null,
-            instanceId = 0L,
-            phase = LivePhase.AI_ANSWERING,
-            mode = "incoming",
-            callerNumber = caller,
-            callerName = callerName,
-            region = "",
-            kind = "mobile",
-            last = null,
-            lines = if (lineText.isNotBlank()) listOf(LiveLine("p1", Who.CALLER, lineText, true, null, null, null)) else emptyList(),
-            verdict = null,
-            aiSpeaking = true,
-            startedAtMs = startedAtMs,
-            ringEndsAtMs = 0L,
-            ownerLang = com.pixelcallai.streamer.Prefs.appLanguage(ctx),
-            rtl = LiveText.isUiRtl(ctx),
-            labels = emptyMap(),
-            translateActive = false,
-            translateDismissed = false,
-            notes = emptyList(),
-            noteNotice = null,
-        )
+        // The notification's description is not something the caller said.
+        internal fun sampleLiveState(ctx: Context, startedAtMs: Long): LiveState {
+            val local = Prefs.localized(ctx)
+            val locale = LiveText.uiLocale(ctx)
+            val taiwan = locale.language == "zh" && (locale.country == "TW" || locale.script == "Hant")
+            return LiveState(
+                call = "preview-ai-live",
+                recordId = null,
+                instanceId = 0L,
+                phase = LivePhase.AI_ANSWERING,
+                mode = "incoming",
+                callerNumber = if (taiwan) NotifyPreviewCodec.SAMPLE_CALLER else "+12125550147",
+                callerName = "",
+                region = if (taiwan) "tw" else "us",
+                kind = "mobile",
+                last = null,
+                lines = listOf(
+                    LiveLine("p1", Who.AI, local.getString(R.string.lp_sample_greeting), true, null, null),
+                    LiveLine("p2", Who.CALLER, local.getString(R.string.lp_sample_caller), true, null, null),
+                    LiveLine("p3", Who.AI, local.getString(R.string.lp_sample_reply), true, null, null),
+                ),
+                verdict = LiveVerdict(
+                    VerdictBanner.SCENARIO, "delivery", local.getString(R.string.lp_sample_topic),
+                    null, "high", urgent = false, released = false,
+                ),
+                aiSpeaking = true,
+                startedAtMs = startedAtMs,
+                ringEndsAtMs = 0L,
+                ownerLang = Prefs.appLanguage(ctx),
+                rtl = LiveText.isUiRtl(ctx),
+                labels = emptyMap(),
+                translateActive = false,
+                translateDismissed = false,
+                notes = emptyList(),
+                noteNotice = null,
+            )
+        }
     }
 }
 

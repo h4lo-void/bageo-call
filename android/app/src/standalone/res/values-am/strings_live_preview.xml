@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI እየመለሰ ነው</string>
     <string name="lp_reject_failed">አለመቀበል አልተቻለም። AI ይመልሳል።</string>
     <string name="lp_answer_failed">ማንሳት አልተቻለም። እንደገና ይሞክሩ።</string>
+    <string name="lp_sample_greeting">ሰላም፣ ሊ አሁን ስልክ ማንሳት አይችልም። የሊ AI ረዳት ነኝ። ምን ልንገረው?</string>
+    <string name="lp_sample_caller">ፒዛውን በሩ ላይ አስቀምጫለሁ።</string>
+    <string name="lp_sample_reply">እሺ፣ ለሊ እነግረዋለሁ። አመሰግናለሁ።</string>
+    <string name="lp_sample_topic">የፒዛ ዴሊቨሪ</string>
 </resources>

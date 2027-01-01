@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI ກຳລັງຕອບສາຍ</string>
     <string name="lp_reject_failed">ປະຕິເສດບໍ່ສຳເລັດ. AI ຈະຕອບສາຍ.</string>
     <string name="lp_answer_failed">ຮັບສາຍບໍ່ສຳເລັດ. ລອງໃໝ່.</string>
+    <string name="lp_sample_greeting">ສະບາຍດີ, ຂ້ອຍເປັນຜູ້ຊ່ວຍ AI ຂອງລີ. ຕອນນີ້ລີບໍ່ວ່າງຮັບສາຍ. ມີຫຍັງຝາກບອກບໍ?</string>
+    <string name="lp_sample_caller">ຂ້ອຍວາງພິຊຊາໄວ້ໜ້າປະຕູແລ້ວ.</string>
+    <string name="lp_sample_reply">ຂອບໃຈ, ຂ້ອຍຈະບອກລີໃຫ້.</string>
+    <string name="lp_sample_topic">ສົ່ງພິຊຊາ</string>
 </resources>

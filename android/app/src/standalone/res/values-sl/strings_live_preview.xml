@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI odgovarja</string>
     <string name="lp_reject_failed">Zavrnitev ni uspela. Odgovoril bo AI.</string>
     <string name="lp_answer_failed">Sprejem ni uspel. Poskusite znova.</string>
+    <string name="lp_sample_greeting">Halo, tukaj Leejev pomočnik z umetno inteligenco. Lee se zdaj ne more oglasiti. Kaj naj sporočim?</string>
+    <string name="lp_sample_caller">Pica je pred vrati.</string>
+    <string name="lp_sample_reply">Hvala, bom povedal Leeju.</string>
+    <string name="lp_sample_topic">Dostava pice</string>
 </resources>

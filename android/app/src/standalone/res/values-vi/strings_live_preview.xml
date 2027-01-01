@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI đang trả lời</string>
     <string name="lp_reject_failed">Không từ chối được. AI sẽ trả lời.</string>
     <string name="lp_answer_failed">Không nghe máy được. Hãy thử lại.</string>
+    <string name="lp_sample_greeting">A lô, mình là trợ lý AI của Lee. Lee đang bận, bạn có nhắn gì không?</string>
+    <string name="lp_sample_caller">Mình để bánh pizza trước cửa rồi nhé.</string>
+    <string name="lp_sample_reply">Cảm ơn bạn, mình sẽ nhắn lại cho Lee.</string>
+    <string name="lp_sample_topic">Giao pizza</string>
 </resources>

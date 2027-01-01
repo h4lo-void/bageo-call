@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">Sumasagot ang AI</string>
     <string name="lp_reject_failed">Hindi natanggihan. Sasagot ang AI.</string>
     <string name="lp_answer_failed">Hindi nasagot. Subukan muli.</string>
+    <string name="lp_sample_greeting">Hello, abala pa si Lee. AI assistant niya ako. May ipapabilin ka ba?</string>
+    <string name="lp_sample_caller">Iniwan ko na po ang pizza sa may pinto.</string>
+    <string name="lp_sample_reply">Salamat po, sasabihin ko kay Lee.</string>
+    <string name="lp_sample_topic">Delivery ng pizza</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI ಉತ್ತರಿಸುತ್ತಿದೆ</string>
     <string name="lp_reject_failed">ನಿರಾಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. AI ಉತ್ತರಿಸುತ್ತದೆ.</string>
     <string name="lp_answer_failed">ಕರೆ ಸ್ವೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.</string>
+    <string name="lp_sample_greeting">ಹಲೋ, ಲೀ ಅವರಿಗೆ ಈಗ ಫೋನ್ ಎತ್ತಲು ಆಗುತ್ತಿಲ್ಲ. ನಾನು ಅವರ ಎಐ ಸಹಾಯಕ. ಏನಾದರೂ ಹೇಳಬೇಕಾ?</string>
+    <string name="lp_sample_caller">ಪಿಜ್ಜಾ ಬಾಗಿಲ ಬಳಿ ಇಟ್ಟಿದ್ದೇನೆ.</string>
+    <string name="lp_sample_reply">ಧನ್ಯವಾದ, ಲೀ ಅವರಿಗೆ ಹೇಳುತ್ತೇನೆ.</string>
+    <string name="lp_sample_topic">ಪಿಜ್ಜಾ ಡೆಲಿವರಿ</string>
 </resources>

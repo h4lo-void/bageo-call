@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI inapokea simu</string>
     <string name="lp_reject_failed">Imeshindwa kukataa. AI itapokea.</string>
     <string name="lp_answer_failed">Imeshindwa kupokea. Jaribu tena.</string>
+    <string name="lp_sample_greeting">Hujambo, mimi ni msaidizi wa AI wa Lee. Lee hawezi kupokea simu sasa. Nimwambie nini?</string>
+    <string name="lp_sample_caller">Nimeacha piza mlangoni.</string>
+    <string name="lp_sample_reply">Asante, nitamjulisha Lee.</string>
+    <string name="lp_sample_topic">Uwasilishaji wa piza</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">AI جواب دے رہا ہے</string>
     <string name="lp_reject_failed">مسترد نہیں ہو سکی۔ AI جواب دے گا۔</string>
     <string name="lp_answer_failed">کال اٹھائی نہیں جا سکی۔ دوبارہ کوشش کریں۔</string>
+    <string name="lp_sample_greeting">ہیلو، میں لی کا اے آئی اسسٹنٹ ہوں۔ لی ابھی فون نہیں اٹھا سکتے۔ کوئی پیغام ہے؟</string>
+    <string name="lp_sample_caller">پیزا دروازے پر رکھ دیا ہے۔</string>
+    <string name="lp_sample_reply">شکریہ، میں لی کو بتا دوں گا۔</string>
+    <string name="lp_sample_topic">پیزا ڈیلیوری</string>
 </resources>

@@ -37,4 +37,8 @@
     <string name="lp_evt_ai_live">ਏਆਈ ਜਵਾਬ ਦੇ ਰਿਹਾ ਹੈ</string>
     <string name="lp_reject_failed">ਇਨਕਾਰ ਨਹੀਂ ਹੋ ਸਕਿਆ। ਏਆਈ ਜਵਾਬ ਦੇਵੇਗਾ।</string>
     <string name="lp_answer_failed">ਚੁੱਕ ਨਹੀਂ ਸਕੇ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।</string>
+    <string name="lp_sample_greeting">ਹੈਲੋ, ਲੀ ਹੁਣੇ ਫ਼ੋਨ ਨਹੀਂ ਚੁੱਕ ਸਕਦੇ। ਮੈਂ ਉਹਨਾਂ ਦਾ ਏਆਈ ਸਹਾਇਕ ਹਾਂ। ਕੋਈ ਸੁਨੇਹਾ ਹੈ?</string>
+    <string name="lp_sample_caller">ਪੀਜ਼ਾ ਦਰਵਾਜ਼ੇ ਕੋਲ ਰੱਖ ਦਿੱਤਾ ਹੈ।</string>
+    <string name="lp_sample_reply">ਧੰਨਵਾਦ, ਮੈਂ ਲੀ ਨੂੰ ਦੱਸ ਦਿਆਂਗਾ।</string>
+    <string name="lp_sample_topic">ਪੀਜ਼ੇ ਦੀ ਡਿਲੀਵਰੀ</string>
 </resources>
