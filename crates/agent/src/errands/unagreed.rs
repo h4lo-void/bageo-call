@@ -40,6 +40,8 @@ pub struct Told {
     taken_back: usize,
     unsourced: Vec<String>,
     itself: usize,
+    /// The cards with the other side's own words that went to the owner, as they read.
+    cards: Vec<String>,
 }
 
 // ----- what an answer covers
@@ -1171,19 +1173,54 @@ impl CallHooks {
         };
         let kept: Vec<&str> = all.iter().copied().filter(|s| !to_tell(s)).collect();
         let all = if kept.is_empty() { all } else { kept };
-        // Where it is long, the sentences with a number in them first: none of those is cut off.
-        let (numbered, rest): (Vec<&str>, Vec<&str>) = all.iter().copied().partition(|s| !numbers_in(s).is_empty());
-        let whole = all.join(" ");
-        let words = if numbered.is_empty() || whole.chars().count() <= THEIRS_WHOLE { whole } else { numbered.into_iter().chain(rest).collect::<Vec<_>>().join(" ") };
-        if words.is_empty() {
+        if all.is_empty() {
             return None;
         }
+        // Where it is long, the sentences that matter first, so that none of them is cut off:
+        // an amount of theirs that has no yes before anything else (visit-lt-01: "the treatment
+        // costs 70 euros" came last and was cut, and the owner said yes to a card with only
+        // the hour on it), then their other numbers nobody has agreed to, the other sentences
+        // with a number, those with none, and last what the owner has said yes to already.
+        let (dear, open, agreed) = self.with_consent(|c| c.for_card());
+        let rank = |s: &str| {
+            let n = numbers_in(s);
+            if n.iter().any(|x| dear.iter().flatten().any(|d| d == x)) {
+                0
+            } else if n.iter().any(|x| open.contains(x)) {
+                1
+            } else if n.is_empty() {
+                3
+            } else if n.iter().all(|x| agreed.contains(x)) {
+                4
+            } else {
+                2
+            }
+        };
+        let mut ranked = all.clone();
+        ranked.sort_by_key(|s| rank(s));
+        let card = |order: &[&str]| universal::their_words_card(&order.join(" "), notify_lang());
+        // Every amount with no yes that is in their words at all is on the card as it reads.
+        let has_dear = |q: &universal::OwnerQuestion| {
+            let on = numbers_in(&q.text);
+            dear.iter().all(|d| d.iter().any(|x| on.contains(x)) || !all.iter().any(|s| numbers_in(s).iter().any(|x| d.contains(x))))
+        };
+        let as_said = all.iter().all(|s| numbers_in(s).is_empty()) || all.join(" ").chars().count() <= THEIRS_WHOLE;
+        let first = Some(card(&all)).filter(|q| as_said && has_dear(q)).unwrap_or_else(|| card(&ranked));
         let mut told = self.unagreed.lock().unwrap_or_else(|p| p.into_inner());
         if told.itself >= ITSELF_MAX {
             return None;
         }
+        // The same card is not sent twice: the owner has answered it, and what is still open
+        // was not on it. Asked about again is just that, where their words have it.
+        let q = if told.cards.contains(&first.text) {
+            let only: Vec<&str> = ranked.iter().copied().filter(|s| rank(s) <= 1).collect();
+            Some(card(&only)).filter(|q| !only.is_empty() && !told.cards.contains(&q.text))?
+        } else {
+            first
+        };
         told.itself += 1;
-        Some(universal::their_words_card(&words, notify_lang()).ask_args())
+        told.cards.push(q.text.clone());
+        Some(q.ask_args())
     }
 
     /// The question the program sends to the owner itself: the AI was told to call for it
