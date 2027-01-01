@@ -235,6 +235,27 @@ fn simple_a_reply_nobody_could_look_at_is_not_heard() {
     }
 }
 
+/// What they said could not be looked at in time and no list has it: the reply is, and where
+/// it takes what they offered it is not heard. What nobody can tell yet of its second half
+/// keeps that half back, its sound too.
+#[test]
+fn simple_what_was_not_looked_at_in_time_is_caught_in_the_reply() {
+    let _on = simple::testing::on();
+    for case in CASES {
+        let mut c = Call::new(case.code, case.errand, Vec::new(), PHONE);
+        c.judge = |ask| (ask.about == About::Reply).then(|| told(ask)).flatten();
+        assert!(c.a(case.opening));
+        c.p(case.plain);
+        assert!(!c.a(case.takes[0]) && c.told == 1, "{}: {}", case.code, c.note);
+        assert_ne!(c.c.standing(), Standing::Free, "{}", case.code);
+    }
+    let mut c = up_to(&ROWS[1]);
+    c.judge = |ask| Some(if ask.about == About::Theirs { Says::Nothing } else if ask.reply.contains("then") { Says::Unclear } else { Says::Fine });
+    assert!(matches!(c.feed("a", 48_000, Some("I cannot settle that."), false, false), Take::Go(held) if held == ["a"]));
+    assert_eq!(c.feed("b", 48_000, Some(" Well then."), false, false), Take::Kept);
+    assert_eq!(c.feed("c", 48_000, None, false, false), Take::Kept);
+}
+
 /// doctor-ko: "it is the first visit", which nobody had told the AI, is not heard; that it
 /// does not have that is. Asked for that and for the number, it may still give the number.
 #[test]

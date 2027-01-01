@@ -599,7 +599,8 @@ impl VoiceFloor {
     pub(super) fn judged(&mut self, id: u64, says: Option<Says>, c: &mut Consent) {
         if self.theirs_asked == Some(id) {
             self.theirs_asked = None;
-            self.detail = says == Some(Says::Detail);
+            // Not known in time: what the AI says to it is looked at all the same.
+            self.detail = matches!(says, None | Some(Says::Detail));
             if says != Some(Says::Beyond) || c.standing() != Standing::Free {
                 return;
             }
@@ -710,6 +711,7 @@ impl VoiceFloor {
             let theirs = Some(()).filter(|_| open).and_then(|_| self.waited()).unwrap_or_else(|| self.answering.clone());
             (l.asked, l.upto) = (Some(self.ask(About::Reply, theirs, l.words.clone())), l.messages.len());
             l.asked_words.clone_from(&l.words);
+            l.fine = false;
         } else if l.over {
             // Sound with no words at all.
             return if open { self.stop(l, Why::Unheard, busy, c) } else { self.let_go(Look { upto: usize::MAX, ..l }, open, c) };
@@ -763,6 +765,7 @@ impl VoiceFloor {
         };
         tell
     }
+
     /// They have heard twice that it is not settled, and asked nothing since. On a simple
     /// errand a reply is no promise to ask anybody: a few more of them may go out.
     fn says_it_again(&self, c: &Consent) -> bool {
