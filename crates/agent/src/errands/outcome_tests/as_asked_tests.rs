@@ -70,6 +70,7 @@ struct Call {
     id: String,
     hooks: Arc<CallHooks>,
     lines: Vec<String>,
+    _one_clock: OneClock,
 }
 
 impl Call {
@@ -79,7 +80,7 @@ impl Call {
         let id = format!("asked-{}", uuid::Uuid::new_v4().simple());
         rig.store.insert(Errand { id: id.clone(), number: crate::phone_region::routing_example("tw"), task: brief.task.clone(), identity: "assistant".into(), status: ON_CALL.into(), attempts: 1, created_at: now_stamp(), brief: Some(brief), ..Default::default() });
         let hooks = rig.store.attach_call(&id, "rec-asked");
-        Call { rig, id, hooks, lines: Vec::new() }
+        Call { rig, id, hooks, lines: Vec::new(), _one_clock: OneClock::hold() }
     }
 
     fn says(&mut self, theirs: bool, text: &str) {

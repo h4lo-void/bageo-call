@@ -7066,6 +7066,8 @@ impl CallClock {
     /// `owner`, with the other side's clock when its offset (`theirs`, with its
     /// zone) is not the owner's.
     fn at(owner: chrono::DateTime<chrono::FixedOffset>, theirs: Option<(chrono::FixedOffset, String)>) -> Self {
+        #[cfg(test)]
+        let theirs = theirs.filter(|_| !OneClock::is_on());
         let theirs = theirs.filter(|(off, _)| off != owner.offset()).map(|(off, zone)| (owner.with_timezone(&off), zone));
         Self { owner, theirs, day_unknown: false }
     }
@@ -7075,6 +7077,34 @@ impl CallClock {
             zones::Hit::Known(off, name) => Self::at(owner, Some((off, name))),
             zones::Hit::Unknown => Self { owner, theirs: None, day_unknown: true },
         }
+    }
+}
+
+/// While it lives, the place called keeps the owner's clock on this thread: for the tests
+/// that say "tomorrow" on both sides of a call, which are two days while it is past
+/// midnight in only one of the two places.
+#[cfg(test)]
+pub(crate) struct OneClock(());
+
+#[cfg(test)]
+thread_local!(static ONE_CLOCK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+#[cfg(test)]
+impl OneClock {
+    pub(crate) fn hold() -> Self {
+        ONE_CLOCK.with(|n| n.set(n.get() + 1));
+        Self(())
+    }
+
+    fn is_on() -> bool {
+        ONE_CLOCK.with(|n| n.get() > 0)
+    }
+}
+
+#[cfg(test)]
+impl Drop for OneClock {
+    fn drop(&mut self) {
+        ONE_CLOCK.with(|n| n.set(n.get() - 1));
     }
 }
 
