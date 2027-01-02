@@ -5373,9 +5373,12 @@ impl CallAppointments {
     /// `list` without what this call left itself: that has its tasks while the call is
     /// still read ([`EarlyTasks`]).
     fn from_before(&self, mut list: Vec<Prior>) -> Vec<Prior> {
-        list.retain(|p| !self.owns(&p.appt));
+        // One it set with no look at the calendar (no access to it) has a tag of its own.
+        let calls = { let b = self.book(); [b.call_id.clone(), b.record_id.clone()] };
+        let set_here = |t: &TaskRecord| !t.call_id.is_empty() && calls.contains(&t.call_id);
+        list.retain(|p| !self.owns(&p.appt) && !set_here(&p.task));
         for p in &mut list {
-            p.changes.retain(|t| !t.appointment.as_ref().is_some_and(|a| self.owns(a)));
+            p.changes.retain(|t| !t.appointment.as_ref().is_some_and(|a| self.owns(a)) && !set_here(t));
         }
         list
     }
@@ -27048,6 +27051,15 @@ pub(crate) mod calendar_calls {
             assert!(o.settle_changes(&s.book, "", PHONE, Some("tw"), false).await.note.is_none());
             assert!(o.settle_changes(&s.book, CALLER, PHONE, Some("tw"), true).await.note.is_none());
             assert!(prior_note(&rt, &w.store, CALLER, PHONE, Some("tw"), "another").await.is_some());
+            // On a real call with no access to the calendar: the time it had set itself was
+            // listed as one from before it.
+            let task = w.store.list(0).await.remove(0);
+            assert!(!task.call_id.is_empty());
+            s.book.of_call(&task.call_id);
+            let out = o.settle_changes(&s.book, CALLER, PHONE, Some("tw"), false).await;
+            assert!(out.results.is_empty() && out.note.is_none(), "{out:?}");
+            s.book.of_call("another");
+            assert!(o.settle_changes(&s.book, CALLER, PHONE, Some("tw"), false).await.note.is_some());
             rt.appointment_calendar = false;
             let o = w.owner(&rt, &calls);
             let out = o.settle_changes(&s.book, CALLER, PHONE, Some("tw"), false).await;

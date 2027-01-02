@@ -1957,6 +1957,10 @@ const UNHEARD_SPEAKS_WITHIN: Duration = Duration::from_millis(1_500);
 /// They said goodbye with something wrong in it and the AI put it right: how long the line
 /// stays open for their word on that.
 const PUT_RIGHT_WAIT: Duration = Duration::from_secs(5);
+/// How long an errand's line stays open after a goodbye of the AI's that came with its answer
+/// to a question of theirs ("the name is Lee, thank you, goodbye"): they still have to say
+/// that it is put down.
+const ANSWERED_BYE_WAIT: Duration = Duration::from_secs(7);
 
 /// The AI was told to say that the owner is being asked: their answer waits for it so long.
 const INSTEAD_REPLY_WAIT: Duration = Duration::from_secs(3);
@@ -8027,6 +8031,8 @@ pub async fn run_session(
     let mut post_arm_talk = false;
     // An errand: goodbyes after our own that were answered ([`errand_is_over`]).
     let mut errand_byes: u32 = 0;
+    // The AI's goodbye came with its answer to a question of theirs (ANSWERED_BYE_WAIT).
+    let mut asked_before_bye: Option<bool> = None;
     let mut post_arm_chunks: u64 = 0;
     let mut post_arm_turn: u64 = 0;
     let mut post_arm_at: Option<tokio::time::Instant> = None;
@@ -9795,6 +9801,13 @@ pub async fn run_session(
         // They have it wrong as they leave, and the AI has just said so: their word on it counts.
         let put_right = errand.as_ref().filter(|_| goodbye_pending && bye_from_caller && !await_errand_reply && audio_chunks_out > chunks_at_last_caller_eou && !turn_ends_with_closing(&ai_reply_text));
         let hangup_delay = if put_right.is_some_and(|e| e.answers_goodbye_with_news()) { hangup_delay.max(PUT_RIGHT_WAIT) } else { hangup_delay };
+        if !goodbye_pending {
+            asked_before_bye = None;
+        }
+        let asked_first = errand.as_ref()
+            .filter(|_| goodbye_pending && !bye_from_caller && !caller_end_signal && !wrap_up_sent && !post_arm_talk && errand_byes < 2)
+            .is_some_and(|e| *asked_before_bye.get_or_insert_with(|| e.they_asked_last()));
+        let hangup_delay = if asked_first { hangup_delay.max(ANSWERED_BYE_WAIT) } else { hangup_delay };
         let fire_wav = tick_goodbye_play_clock(
             goodbye_pending,
             player_idle,

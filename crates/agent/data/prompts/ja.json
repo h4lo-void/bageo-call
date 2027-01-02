@@ -112,6 +112,6 @@
     "scenario_cue_schedule_invite_assistant": "日程の誘い：感じよく日時を復唱し、伝えると言う。承諾はしない。",
     "scenario_cue_work_request_assistant": "仕事の用件：一つずつ復唱し、伝えると言う。承諾はしない。",
     "scenario_cue_emergency_assistant": "身内の急病やけが：誰が、どうして、どこに、折り返しが要ることを復唱し、すぐ伝えると言う。",
-    "scenario_cue_wrong_number": "間違い電話：短く伝える。伝言は受けず、持ち主の名前・身元・番号は言わない。"
+    "scenario_cue_wrong_number": "別の人宛てなら間違い電話と伝え、名前・身元・番号は言わない。持ち主宛てなら普通に用件を聞いて控える。"
   }
 }

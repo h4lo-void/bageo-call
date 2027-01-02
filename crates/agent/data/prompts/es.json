@@ -109,6 +109,6 @@
     "scenario_cue_schedule_invite_assistant": "Invitación: amable, repite día y hora; se lo pasas. No digas que sí.",
     "scenario_cue_work_request_assistant": "Trabajo: repite cada punto; se lo pasas. No aceptes nada.",
     "scenario_cue_emergency_assistant": "Alguien herido: repite quién, qué pasó, dónde y que llame pronto; lo pasas enseguida.",
-    "scenario_cue_wrong_number": "Número equivocado: dilo; sin recado, sin nombre, datos ni número del titular."
+    "scenario_cue_wrong_number": "Si es para otro: número equivocado, sin nombre ni número. Si es para el titular: anótalo."
   }
 }

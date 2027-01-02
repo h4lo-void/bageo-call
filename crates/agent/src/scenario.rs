@@ -983,7 +983,7 @@ mod tests {
             assert!(en(Scenario::Emergency, assistant).contains("say back who, what happened, where"));
         }
         assert!(en(Scenario::CasualChat, false).contains("not busy") && !en(Scenario::CasualChat, false).contains("as usual"));
-        assert!(en(Scenario::WrongNumber, false).contains("no message") && en(Scenario::WrongNumber, false).contains("number."));
+        assert!(en(Scenario::WrongNumber, false).contains("no name or number given") && en(Scenario::WrongNumber, false).contains("For the owner: take it down"));
         let zh = |s, assistant| cue_with(s, Lang::ZhTw, false, false, assistant).unwrap();
         assert!(zh(Scenario::Emergency, false).contains("不說要趕過去") && zh(Scenario::Emergency, true).contains("趕快回電"));
         assert!(zh(Scenario::CasualChat, false).contains("籠統帶過") && zh(Scenario::WorkRequest, true).contains("說會轉達"));
@@ -1101,8 +1101,8 @@ mod tests {
         let en = cue(Scenario::BankVerify, Lang::En, None, false).unwrap();
         assert!(en.contains("neither yes nor no") && en.contains("no block"), "{en}");
         let wrong = cue(Scenario::WrongNumber, Lang::ZhTw, None, false).unwrap();
-        assert!(wrong.contains("別報出你的名字"), "{wrong}");
-        assert!(cue(Scenario::WrongNumber, Lang::En, None, false).unwrap().contains("never give the owner's name"));
+        assert!(wrong.contains("別報出你的名字") && wrong.contains("照常聽他說、記下來"), "{wrong}");
+        assert!(cue(Scenario::WrongNumber, Lang::En, None, false).unwrap().contains("no name or number given"));
         // No cue tells the AI to make the caller wait.
         for lang in crate::locale::ALL {
             for s in Scenario::ALL.into_iter().filter(|s| *s != Scenario::None) {

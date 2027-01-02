@@ -109,6 +109,6 @@
     "scenario_cue_schedule_invite_assistant": "Einladung: Tag und Zeit wiederholen, du gibst es weiter. Kein Ja.",
     "scenario_cue_work_request_assistant": "Arbeit: jeden Punkt wiederholen, du gibst es weiter. Kein Ja.",
     "scenario_cue_emergency_assistant": "Jemand verletzt: wer, was, wo, „bald zurückrufen“ wiederholen; sofort weitergeben.",
-    "scenario_cue_wrong_number": "Falsch verbunden: kurz sagen; keine Nachricht, kein Name, keine Nummer des Inhabers."
+    "scenario_cue_wrong_number": "Für wen anders: falsch verbunden, kein Name, keine Nummer. Für den Inhaber: notieren."
   }
 }
