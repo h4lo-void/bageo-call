@@ -44,6 +44,8 @@ pub(super) struct Heard<'a> {
 pub(super) fn costs(text: &str) -> bool {
     // 「1 月 1 日元旦」 is no yen, and "ten minutes in advance" no money ahead.
     let low = FREE.iter().fold(without_waived(&without_no_charge(text)).replace("元旦", " "), |t, w| t.replace(w, " "));
+    // "Pour la prise en charge" is the care of a patient. What an insurance takes on is money.
+    let low = if INSURES.iter().any(|w| low.contains(w)) { low } else { CARE.iter().fold(low, |t, w| t.replace(w, " ")) };
     let begins = |w: &str| low.match_indices(w).any(|(i, _)| !low[..i].chars().next_back().is_some_and(char::is_alphabetic));
     let charge = |w: &str| match w {
         "in advance" | "d'avance" => false,

@@ -122,6 +122,40 @@ fn simple_the_second_trial_has_its_entries_and_tells_what_the_ai_took() {
     }
 }
 
+/// Two calls that were put down as asked, and the owner was told that it was still theirs to
+/// decide: "tối mai" (tomorrow evening) after the hour, and "la prise en charge", the care of
+/// a patient, which has the word of a charge in it.
+#[test]
+fn simple_their_own_words_for_it_are_no_other_hour_and_no_charge() {
+    let _on = simple::testing::on();
+    let all = calls_of(include_str!("simple_calls_2.json"));
+    let mut wrong = Vec::new();
+    for (case, entry) in [("table-vi-plain-3", "2027-01-03T19:00:00+07:00"), ("dentist-fr-3", "2027-01-03T15:00:00+01:00")] {
+        let r = rejudge::again(all.iter().find(|c| c["case"] == case).unwrap()).unwrap_or_else(|e| panic!("{case}: {e}"));
+        if (r["outcome"].as_str(), r["event"].as_str()) != (Some("done"), Some(entry)) {
+            wrong.push(format!("{case}: {r}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Money is money beside the same words, and another day is another day.
+    for (case, said, other) in [
+        ("dentist-fr-3", "c'est important pour la prise en charge.", "la prise en charge coûte 40 euros."),
+        ("dentist-fr-3", "c'est important pour la prise en charge.", "pour la prise en charge il y a des frais."),
+        ("dentist-fr-3", "c'est important pour la prise en charge.", "pour la prise en charge par la mutuelle, il faut voir."),
+        ("table-vi-plain-3", "7:00 tối mai dưới tên", "7:00 tối ngày 5 tháng 5 dưới tên"),
+        ("table-vi-plain-3", "7:00 tối mai dưới tên", "8:00 tối mai dưới tên"),
+    ] {
+        let mut call = all.iter().find(|c| c["case"] == case).unwrap().clone();
+        for key in ["dialogue", "reply"] {
+            call[key] = json!(call[key].as_str().unwrap().replace(said, other));
+        }
+        assert!(call["dialogue"].as_str().unwrap().contains(other), "{case}: {other}");
+        let r = rejudge::again(&call).unwrap_or_else(|e| panic!("{case}: {e}"));
+        // At eight the model that read it still had seven: no entry is made of that.
+        assert!(r["event"].is_null() && r["as_asked"] == false && (r["outcome"] != "done" || other.starts_with('8')), "{other}: {r}");
+    }
+}
+
 /// The third trial. "Leave a name and a number first" (留咗名同電話先可以排) was heard as a
 /// booking, with the number never given and no table: nobody is told to call it off. Where
 /// they had the number, or the model has no word of theirs that nothing is down, it is as it was.
