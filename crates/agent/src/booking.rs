@@ -1436,6 +1436,10 @@ fn names_hour(text: &str, spaced: &str, compact: &str, at: NaiveDateTime) -> boo
     }
     // "Ten doesn't work", but not "for ten people" or "all three". One and two are too common.
     let word = HOURS_EN[h12];
+    // Written like that: "tên", a name in Vietnamese, is "ten" once it is folded.
+    if !text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == word) {
+        return false;
+    }
     let words: Vec<&str> = spaced.split_whitespace().collect();
     words.iter().enumerate().filter(|(_, w)| **w == word).any(|(i, _)| {
         let (before, after) = (i.checked_sub(1).map_or("", |i| words[i]), words.get(i + 1).copied().unwrap_or_default());
@@ -1765,6 +1769,8 @@ const MONTHS_VI: [&str; 12] = ["một", "hai", "ba", "tư", "năm", "sáu", "b�
 const BEFORE_MONTHS: &[&str] = &["in", "en", "em", "im", "bulan", "شهر"];
 /// "Monday at 10, may I…".
 const AFTER_MAY: &[&str] = &["i", "we", "you", "he", "she", "they"];
+/// Vietnamese, folded: with one of these "mai" is tomorrow, and no May.
+const BEFORE_MAI: &[&str] = &["ngay", "sang", "trua", "chieu", "toi", "dem"];
 
 /// Weeks, months, years and days said from today, and how many on. The longer ones
 /// first: what is found is cut out.
@@ -1826,8 +1832,9 @@ fn months_said(text: &str, spaced: &str, compact: &str) -> Vec<u32> {
         let link = |w: &str| matches!(w, "de" | "of" | "the");
         let before = list[..i].iter().rev().copied().find(|w| !link(w)).unwrap_or_default();
         let after = list[i + 1..].iter().copied().find(|w| !link(w)).unwrap_or_default();
-        // "Ngày mai 10 giờ" is tomorrow.
-        let other = (list[i] == "may" && AFTER_MAY.contains(&after)) || (list[i] == "mai" && list.contains(&"gio"));
+        // "Ngày mai 10 giờ" and "7:00 tối mai" are tomorrow.
+        let tomorrow = list[i] == "mai" && (list.contains(&"gio") || i.checked_sub(1).is_some_and(|b| BEFORE_MAI.contains(&list[b])));
+        let other = (list[i] == "may" && AFTER_MAY.contains(&after)) || tomorrow;
         !other && (of_day(before) || of_day(after) || BEFORE_MONTHS.contains(&before))
     };
     for (word, glued, m) in NAMES.iter() {
@@ -2098,6 +2105,19 @@ mod tests {
         assert!(!names_exactly(said, ten, &[]) && names_exactly(said, ten, &[at(8, 11, 0)]));
     }
 
+    /// "Tên", a name, is the English ten without its accent, and "tối mai" has the word of
+    /// May: a Vietnamese shop that read the booking back had named another hour.
+    #[test]
+    fn vietnamese_words_are_no_english_hour_and_no_may() {
+        let at = |d: u32, h: u32| chrono::NaiveDate::from_ymd_opt(2027, 1, d).unwrap().and_hms_opt(h, 0, 0).unwrap();
+        let today = at(2, 0).date();
+        for said in ["bàn cho 5 người vào 7:00 tối mai dưới tên Nguyễn Văn An", "Đặt tối mai 5 người lúc 7:00, tên An", "7 giờ tối mai, tên An", "TÊN AN, 7:00 TỐI MAI"] {
+            assert!(!names_beyond_on(said, &[at(3, 19)], today), "{said}");
+        }
+        for said in ["8:00 tối mai, tên An", "7:00 ngày 5 tháng 5, tên An", "le 5 mai à 19 heures", "am 5. Mai um 19 Uhr", "ten tomorrow", "Ten, please", "at ten"] {
+            assert!(names_beyond_on(said, &[at(3, 19)], today), "{said}");
+        }
+    }
     /// The month, the year and "next week" have to fit as well: in 2027 February 7th and
     /// March 7th are both a Sunday.
     #[test]

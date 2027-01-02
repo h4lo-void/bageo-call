@@ -4782,6 +4782,12 @@ impl CallHooks {
         Some((place_of(&e, &e.sim_country, call_now()), of("callee"), of("ai")))
     }
 
+    /// The last the other side said asks for something ("what name, please?"): the AI has
+    /// only answered it, and their word on it is still to come.
+    pub(crate) fn they_asked_last(&self) -> bool {
+        self.call_said().is_some_and(|(_, theirs, _)| theirs.last().is_some_and(|t| crate::end_call::ends_on_question(t)))
+    }
+
     /// The owner's reply to an offer's question, for the call (plan §4.3):
     /// an approval of that exact offer keeps it as possibly placed (plan §5.1).
     /// Checked under the store's lock: an offer the owner decided after a
@@ -18474,7 +18480,7 @@ mod locked_texts {
         let mut out = Vec::new();
         let task = "Book a table for two at seven tonight";
         let brief = universal::prepare(None, task, task, "Alex", "", "Alex");
-        let clock = CallClock::for_number("+12125550123", "us");
+        let clock = CallClock::for_number_at("2026-12-15T12:00:30+08:00".parse().unwrap(), "+12125550123", "us");
         for lang in locale::ALL {
             for as_owner in [false, true] {
                 out.push(universal_script(&brief, lang, None, as_owner, false, "Alex", &clock));

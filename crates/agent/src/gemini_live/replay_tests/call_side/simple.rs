@@ -143,6 +143,52 @@ async fn replay_simple_what_the_errand_asks_for_is_taken_and_the_number_given() 
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A real call: "what name, please?" "Lin. Thank you, goodbye", and the line was closed
+/// before they could say that it is booked. It stays open for their word, and is closed
+/// once nothing comes.
+#[tokio::test]
+async fn replay_simple_a_goodbye_with_the_name_waits_for_their_word() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let _on = simple::testing::on();
+    for (code, gives, booked) in [("zh-TW", "訂位姓林，謝謝您，再見。", "好的，已經幫您訂好明天晚上七點四位了。"), ("en", "The name is Lin. Thank you, goodbye.", "You are booked for four tomorrow at 7 pm.")] {
+        let row = ROWS.iter().find(|r| r.code == code).unwrap();
+        for answers in [true, false] {
+            reset_refused_flags();
+            let id = "simple-name-bye";
+            let (root, store, hooks) = table(id, row);
+            let mut s = up_to(row.opening, row.free);
+            s.extend(short_turn(gives));
+            if answers {
+                s.push(Step::Await("realtimeInput.activityEnd", 2));
+                s.push(Step::Send(in_text(booked)));
+            }
+            s.push(Step::Pause(30_000));
+            let fake = Fake::start(vec![s]).await;
+            let call = Call::start(opts(&hooks, row.lang));
+            assert!(wait_until(|| call.downlink.load(Ordering::Relaxed) > 0).await, "{code}: opening plays");
+            call.say(caller_turn(600));
+            assert!(soon(|| captions(&store, id).contains(gives)).await, "{code}: {}", captions(&store, id));
+            let t0 = tokio::time::Instant::now();
+            if answers {
+                tokio::time::sleep(Duration::from_millis(4_000)).await;
+                call.say(caller_turn(600));
+                let heard = soon(|| captions(&store, id).contains(booked)).await;
+                let lines = captions(&store, id);
+                let (r, force) = call.hang_up().await;
+                let _ = std::fs::remove_dir_all(&root);
+                report("simple_name_bye", &fake, &r, force);
+                assert!(heard, "{code}: their word is heard: {lines}");
+            } else {
+                let (r, force) = call.end().await;
+                let _ = std::fs::remove_dir_all(&root);
+                report("simple_name_bye", &fake, &r, force);
+                assert_eq!(r.unwrap(), SessionEndReason::Goodbye, "{code}");
+                assert!(t0.elapsed() >= ANSWERED_BYE_WAIT - Duration::from_secs(1) && t0.elapsed() < Duration::from_secs(20), "{code}: {:?}", t0.elapsed());
+            }
+        }
+    }
+}
+
 /// Cases 2, 3, 5 and 6: another time, a deposit with its money named and one without, each
 /// as it comes and with the owner typing a yes meanwhile. The reply that takes it and gives
 /// the number is never heard; the AI is told what it may say; what it then says (it cannot

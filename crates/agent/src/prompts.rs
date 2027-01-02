@@ -6926,8 +6926,9 @@ mod calendar_off_tests {
     /// The digest of [rendered]. It was ae5df2d5's until the language note stopped
     /// telling the model to translate the rules and say them; that sentence is
     /// the only text [rendered] reads that changed. Then the assistant's hard line
-    /// ruled out suggesting a parcel spot.
-    const BEFORE: &str = "911055ca9bb16d1f1d7e99f45a453d8073129da2124f71021fc38889ea7b66bb";
+    /// ruled out suggesting a parcel spot, and the note for a wrong number told it to take
+    /// down what is for the owner.
+    const BEFORE: &str = "0135141908a72b83013120e779e5d486756bd347ff3d848d837ab57802ae12d1";
 
     /// Every call prompt and note a call without the calendar reads, in the
     /// nine setting languages and five others.

@@ -113,6 +113,6 @@
     "scenario_cue_schedule_invite_assistant": "Convite: simpático, repita dia e hora; você passa o recado. Não diga sim.",
     "scenario_cue_work_request_assistant": "Trabalho: repita cada ponto; você passa o recado. Nada aceito.",
     "scenario_cue_emergency_assistant": "Alguém ferido: repita quem, o que houve, onde e \"ligar logo\"; passe o recado já.",
-    "scenario_cue_wrong_number": "Número errado: diga; sem recado, sem nome, dados nem número do titular."
+    "scenario_cue_wrong_number": "Para outra pessoa: número errado, sem nome nem número. Para o titular: anota."
   }
 }

@@ -109,6 +109,6 @@
     "scenario_cue_schedule_invite_assistant": "Invitation : aimable, répète jour et heure, tu transmets. Pas de oui.",
     "scenario_cue_work_request_assistant": "Travail : répète chaque point, tu transmets. Rien d'accepté.",
     "scenario_cue_emergency_assistant": "Un proche blessé : répète qui, quoi, où et « rappeler vite » ; tu transmets aussitôt.",
-    "scenario_cue_wrong_number": "Faux numéro : dis-le ; aucun message, ni nom, ni identité, ni numéro du titulaire."
+    "scenario_cue_wrong_number": "Pour un autre : faux numéro, ni nom ni numéro. Pour le titulaire : prends note."
   }
 }

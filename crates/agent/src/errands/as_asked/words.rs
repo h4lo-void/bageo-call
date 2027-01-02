@@ -96,6 +96,10 @@ pub(super) const PAY_INSIDE: &[&str] = &[
 pub(super) const FREE: &[&str] = &[
     "不用錢", "不用钱", "不用付錢", "不用付钱", "不用付費", "不用付费", "不用繳", "不用缴", "免費", "免费", "不收錢", "不收钱", "無料", "무료", "free of charge", "at no cost", "no cost", "sin costo", "sin coste", "sans frais", "kostenlos", "kostenfrei", "kosteloos", "gratis", "бесплатн", "безкоштовн", "безплатн", "bezpłatn", "ücretsiz", "निःशुल्क", "ฟรี", "miễn phí", "مجانا", "مجانًا", "مجاني",
 ];
+/// The care of a patient and who is in charge: the word of a charge in them is none.
+pub(super) const CARE: &[&str] = &["pour la prise en charge", "pour une prise en charge", "pour votre prise en charge", "pour sa prise en charge", "pour une meilleure prise en charge", "pour vous prendre en charge", "pour la prendre en charge", "pour le prendre en charge", "person in charge", "is in charge"];
+/// Beside [CARE]: who pays is what they speak of.
+pub(super) const INSURES: &[&str] = &["sécu", "assurance", "mutuelle", "cpam", "vitale", "rembours", "partiel", "insurance"];
 /// Before a number they make it money: 「收兩百」.
 pub(super) const TAKES: &[char] = &['收', '交', '付', '扣', '繳', '缴', '補', '补', '押', '花'];
 

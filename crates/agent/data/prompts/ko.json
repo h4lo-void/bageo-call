@@ -118,6 +118,6 @@
     "scenario_cue_schedule_invite_assistant": "일정 약속: 친근하게 날짜·시간을 되말하고 전하겠다고 하기. 승낙은 하지 않기.",
     "scenario_cue_work_request_assistant": "업무 용건: 하나씩 되말하고 전하겠다고 하기. 승낙은 하지 않기.",
     "scenario_cue_emergency_assistant": "가족이 다치거나 아픔: 누가, 왜, 어디 있는지, 빨리 전화해 달라는 것을 되말하고 바로 전하겠다고 하기.",
-    "scenario_cue_wrong_number": "잘못 걸린 전화: 짧게 알려 주기. 메모는 받지 말고 주인 이름·신원·번호는 말하지 않기."
+    "scenario_cue_wrong_number": "다른 사람을 찾으면 잘못 걸었다고 알리고 이름·신원·번호는 말하지 않기. 주인에게 온 전화면 용건을 받아 적기."
   }
 }
